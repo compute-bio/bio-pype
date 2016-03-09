@@ -1,7 +1,7 @@
 import os
 
 
-def get_env_modules_cmd():
+def get_module_cmd():
    try:
       modules_home = os.environ.get('MODULESHOME')
       if modules_home:
