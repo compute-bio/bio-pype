@@ -8,37 +8,35 @@ AUTHOR  = "Favero Francesco"
 MAIL    = "francesco.favero@bric.ku.dk"
 
 import sys, argparse
-from sequenza.misc import package_contents, DefaultHelpParser, SubcommandHelpFormatter
-import sequenza.programs
+from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
+import pype.modules
 
 def main():
    '''
    Execute the function with args
    '''
-   parser = DefaultHelpParser(prog = 'sequenza-utils', formatter_class=lambda prog: SubcommandHelpFormatter(prog, max_help_position=20, width=75),
-                              description='Sequenza Utils is an ensemble of tools capable of perform various tasks, primarily aimed to convert bam/pileup files to a format usable by the sequenza R package',
+   parser = DefaultHelpParser(prog = 'pype', formatter_class=lambda prog: SubcommandHelpFormatter(prog, max_help_position=20, width=75),
+                              description='Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC', add_help = False,
                               epilog = 'This is version {0} - Francesco Favero - {1}'.format(VERSION, DATE))
+   parser.add_argument('-p', '--profile', dest = 'profile', type = str, default = 'pcawg',
+                       help = 'Slect profile to set reference genome and tools versions')
    subparsers = parser.add_subparsers(dest='module')
 
-   modules = package_contents(sequenza.programs)
-   progs = {}
-   for module in modules:
-      try:
-         __import__(module)
-         module_name = module.split('.')[-1]
-         m = getattr(sequenza.programs, module_name)
-         m.add_parser(subparsers, module_name)
-         progs[module_name] = getattr(m, module_name)
-      except AttributeError:
-         pass
+
+   modules = get_modules(pype.modules, subparsers, {})
+   args, extra = parser.parse_known_args()
+
    try:
-      used_module =  sys.argv[1]
-      if used_module in progs.keys():
-         progs[used_module](parser, subparsers, used_module)
+      used_module   = args.module
+      if used_module in modules.keys():
+         modules[used_module](parser, subparsers, used_module, extra)
       else:
-         return parser.parse_args()
+         if args.module == None:
+            return parser.print_help()
+         else:
+            return parser.parse_args(args)
    except IndexError:
-      return parser.parse_args(['-h'])
+      return parser.print_help()
 
 if __name__ == "__main__":
    main()
