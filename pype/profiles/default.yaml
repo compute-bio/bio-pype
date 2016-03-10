@@ -1,0 +1,18 @@
+info:
+   description: Default profile aiming to comply with settings used in the PCAWG project
+   date:        10/03/2016
+
+files:
+   genome_fa:    /home/databases/sanger/PanCancer/hs37d5/genome.fa
+   genome_fa_gz: /home/databases/sanger/PanCancer/hs37d5/genome.fa.gz
+
+programs:
+   samtools_0:
+      - samtools
+      - 0.1.19
+   samtools_1:
+      - samtools
+      - 1.12
+   bwa:
+      - bwa
+      - 0.7.10
