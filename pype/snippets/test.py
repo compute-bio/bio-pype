@@ -11,7 +11,7 @@ def test_args(parser, subparsers, argv):
                    help='test option')
    return parser.parse_args(argv)
 
-def test(parser, subparsers, module_name, argv):
+def test(parser, subparsers, module_name, argv, profile):
    args = test_args(add_parser(subparsers, module_name), subparsers, argv)
    if args.opt:
       greetings = args.opt
