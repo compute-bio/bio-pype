@@ -1,6 +1,6 @@
 from pype.misc import package_files
 import pype.profiles
-import os, argparse, pprint, yaml
+import os, argparse, yaml
 
 def add_parser(subparsers, module_name):
    return subparsers.add_parser(module_name, help = 'List of profiles', add_help = False)
@@ -21,7 +21,7 @@ def profiles_args(parser, subparsers, argv):
    except IndexError:
       return parser.print_help()
 
-def profiles(parser, subparsers, module_name, argv):
+def profiles(parser, subparsers, module_name, argv, profiles):
    args = profiles_args(add_parser(subparsers, module_name), subparsers, argv)
 
 def get_profiles(parent, subparsers, profs):
@@ -32,16 +32,30 @@ def get_profiles(parent, subparsers, profs):
             prof_dict = yaml.load(prof)
             prof_name = os.path.basename(profile).strip('.yaml')
             subparsers.add_parser(prof_name, help = prof_dict['info']['description'], add_help = False)
-            profs[prof_name] = ProfileFile(profile)
+            profs[prof_name] = ProfileFile(profile, prof_name)
       except AttributeError:
          pass
    return profs
 
 class ProfileFile:
-   def __init__(self, path):
-      self.file = path
-   def describe(self):
-      with open(self.file, 'rb') as file:
+   def __init__(self, path, name):
+      self.__path__ = path
+      self.__name__ = name
+      with open(self.__path__, 'rb') as file:
          profile = yaml.safe_load(file)
-      pp = pprint.PrettyPrinter(indent=3)
-      pp.pprint(profile)
+         for key in profile:
+            setattr(self, key, profile[key])
+   def describe(self):
+      print("Name       : %s" % self.__name__)
+      print("Description: %s" % self.info["description"])
+      print("Date       : %s" % self.info["date"])
+      print("Files      :")
+      for file in self.files:
+         print("\tID: %s" % file)
+         print("\t\tpath: %s" % self.files[file])
+      print("Programs   :")
+      for program in self.programs:
+         print("\tID: %s" % program)
+         print("\t\tname: %s" % self.programs[program][0])
+         print("\t\tversion: %s" % self.programs[program][1])
+      print("File Path  : %s" % self.__path__)

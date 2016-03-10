@@ -5,14 +5,14 @@ import argparse
 def add_parser(subparsers, module_name):
    return subparsers.add_parser(module_name, help = 'Snippets', add_help = False)
 
-def snippets_args(parser, subparsers, argv):
+def snippets_args(parser, subparsers, argv, profile):
    lastparsers = parser.add_subparsers(dest='snippet')
-   snippets = get_modules(pype.snippets, lastparsers, {})
+   snippets    = get_modules(pype.snippets, lastparsers, {})
    args, extra = parser.parse_known_args(argv)
    try:
       used_snippet =  args.snippet
       if used_snippet in snippets.keys():
-         snippets[used_snippet](parser, lastparsers, used_snippet, extra)
+         snippets[used_snippet](parser, lastparsers, used_snippet, extra, profile)
       else:
          if args.snippet == None:
             return parser.print_help()
@@ -21,6 +21,5 @@ def snippets_args(parser, subparsers, argv):
    except IndexError:
       return parser.print_help()
 
-def snippets(parser, subparsers, module_name, argv):
-   args = snippets_args(add_parser(subparsers, module_name), subparsers, argv)
-   #print(args)
+def snippets(parser, subparsers, module_name, argv, profile):
+   args = snippets_args(add_parser(subparsers, module_name), subparsers, argv, profile)
