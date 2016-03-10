@@ -1,6 +1,14 @@
 from setuptools import setup
 import sys
 
+from pype import __version__
+
+VERSION = __version__.VERSION
+DATE    = __version__.DATE
+AUTHOR  = __version__.AUTHOR
+MAIL    = __version__.MAIL
+WEBSITE = __version__.WEBSITE
+
 install_requires = ['PyYAML']
 
 if sys.version_info < (2, 7):
@@ -13,12 +21,12 @@ except ImportError:
 
 setup(
    name='cpm_pypeline',
-   version='0.0.1',
+   version=VERSION,
    description='Managements of tools and easy creation of pipelines in the computerome nodes.',
    long_description=open('README.rst').read(),
-   author='Francesco Favero',
-   author_email='francesco.favero@bric.ku.dk',
-   url='computerome.cbs.dtu.dk',
+   author=AUTHOR,
+   author_email=MAIL,
+   url=WEBSITE,
    license='GPLv3',
    packages=['pype', 'pype.modules', 'pype.snippets', 'pype.profiles', 'pype.pipelines'],
    test_suite = 'test',

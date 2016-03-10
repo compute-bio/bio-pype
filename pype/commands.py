@@ -2,14 +2,15 @@
 # -*- coding: utf-8 -*-
 
 
-VERSION = "0.0.1"
-DATE    = "7 March 2016"
-AUTHOR  = "Favero Francesco"
-MAIL    = "francesco.favero@bric.ku.dk"
-
 import sys, argparse
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
+from pype import __version__
 import pype.modules
+
+VERSION = __version__.VERSION
+DATE    = __version__.DATE
+AUTHOR  = __version__.AUTHOR
+MAIL    = __version__.MAIL
 
 def main():
    '''
@@ -18,7 +19,7 @@ def main():
    parser = DefaultHelpParser(prog = 'pype', formatter_class=lambda prog: SubcommandHelpFormatter(prog, max_help_position=20, width=75),
                               description='Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC', add_help = False,
                               epilog = 'This is version {0} - Francesco Favero - {1}'.format(VERSION, DATE))
-   parser.add_argument('-p', '--profile', dest = 'profile', type = str, default = 'pcawg',
+   parser.add_argument('-p', '--profile', dest = 'profile', type = str, default = 'default',
                        help = 'Slect profile to set reference genome and tools versions')
    subparsers = parser.add_subparsers(dest='module')
 
@@ -28,6 +29,7 @@ def main():
 
    try:
       used_module   = args.module
+      print(args.profile)
       if used_module in modules.keys():
          modules[used_module](parser, subparsers, used_module, extra)
       else:
