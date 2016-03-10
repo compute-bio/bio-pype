@@ -1,7 +1,7 @@
 from setuptools import setup
 import sys
 
-install_requires = []
+install_requires = ['PyYAML']
 
 if sys.version_info < (2, 7):
    raise Exception('cpm_pypeline requires Python 2.7 or higher.')
@@ -20,10 +20,10 @@ setup(
    author_email='francesco.favero@bric.ku.dk',
    url='computerome.cbs.dtu.dk',
    license='GPLv3',
-   packages=['pype', 'pype.snippets', 'pype.profiles', 'pype.pipelines'],
+   packages=['pype', 'pype.modules', 'pype.snippets', 'pype.profiles', 'pype.pipelines'],
    test_suite = 'test',
    entry_points = {
-      'console_scripts': ['pype = cpm_pypeline.commands:main']
+      'console_scripts': ['pype = pype.commands:main']
    },
    install_requires=install_requires,
    classifiers = [
