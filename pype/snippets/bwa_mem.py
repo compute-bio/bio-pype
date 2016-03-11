@@ -1,5 +1,6 @@
+import os, shlex, subprocess, datetime
+from pype.modules.profiles import get_profiles
 from pype.env_modules import get_module_cmd
-import argparse, shlex, subprocess
 
 def add_parser(subparsers, module_name):
    return subparsers.add_parser(module_name, help = 'Align fastQ file with the BWA mem algorithm', add_help = False)
@@ -24,6 +25,9 @@ def bwa_mem_args(parser, subparsers, argv):
    return parser.parse_args(argv)
 
 def bwa_mem(parser, subparsers, module_name, argv, profile):
+
+   profile       = get_profiles({})[profile]
+   print profile.describe()
    module = get_module_cmd()
    module('add', 'tools', 'ngs')
    module('add', "/".join(map(str, profile.programs['bwa'])))
@@ -50,9 +54,10 @@ def bwa_mem(parser, subparsers, module_name, argv, profile):
       print("error")
    header   = "\'%s\'" % header
    bwa_cmd  = ['bwa', 'mem', '-t', '8', '-T', '0', '-R', header, genome, args.f1, args.f2]
+   
    bamsort_cmd = ['bamsort', 'inputformat=sam', 'level=1', 'inputthreads=2', 'outputthreads=2',
                   'calmdnm=1', 'calmdnmrecompindetonly=1', 'calmdnmreference=%s' % genome,
-                  'tmpfile=%s' % args.tmp]
+                  'tmpfile=%s' % os.path.join(args.tmp, 'bamsort_%s' % datetime.datetime.now().strftime("%y%m%d%H%M%S"))]
    if args.out:
       bamsort_cmd.append('O=%s' % args.out)
 
