@@ -1,43 +1,70 @@
 from pype.env_modules import get_module_cmd
-import argparse
+import argparse, shlex, subprocess
 
 def add_parser(subparsers, module_name):
    return subparsers.add_parser(module_name, help = 'Align fastQ file with the BWA mem algorithm', add_help = False)
 
 
 def bwa_mem_args(parser, subparsers, argv):
-   parser.add_argument('--test', dest = 'test',
-                   help='Test metavar', required = True)
-   parser.add_argument('-o', dest = 'opt', type = str,
-                   help='test option')
+   parser.add_argument('-h', dest = 'header',
+                       help='Header file containing the @RG groups',
+                       required = True)
+   parser.add_argument('-1', dest = 'f1',
+                       help='First mate fastQ file',
+                       required = True)
+   parser.add_argument('-2', dest = 'f2',
+                       help='Second mate fastQ file',
+                       required = True)
+   parser.add_argument('-t', '--tmp', dest = 'tmp',
+                       help='Temporary folder',
+                       default = '/scratch')
+   parser.add_argument('-o', '--out', dest = 'out',
+                       help='Output name for the bam file',
+                       default = None)
    return parser.parse_args(argv)
 
 def bwa_mem(parser, subparsers, module_name, argv, profile):
    module = get_module_cmd()
-   module('list')
-   module('add', 'tools')
-   for program in profile.programs:
-      module('add', "/".join(map(str, profile.programs[program])))
-   module('list')
-   args = bwa_mem_args(add_parser(subparsers, module_name), subparsers, argv)
-   if args.opt:
-      greetings = args.opt
+   module('add', 'tools', 'ngs')
+   module('add', "/".join(map(str, profile.programs['bwa'])))
+   module('add', "/".join(map(str, profile.programs['biobambam2'])))
+   module('add', "/".join(map(str, profile.programs['samtools_1'])))
+   #module('list')
+
+   genome = profile.files['genome_fa_gz']
+   header = None
+   args   = bwa_mem_args(add_parser(subparsers, module_name), subparsers, argv)
+   
+   if args.header.startswith('@RG'):
+      header = args.header
    else:
-      greetings = 'Hello'
-   print(" ".join(map(str, [greetings, args.test])))
+      try:
+         with open(args.header, 'rb') as head_file:
+            for line in head_file:
+               if line.startswith('@RG'):
+                  header = line.strip()
+                  break
+      except IOError:
+         print("No file")
+   if not header:
+      print("error")
+   header   = "\'%s\'" % header
+   bwa_cmd  = ['bwa', 'mem', '-t', '8', '-T', '0', '-R', header, genome, args.f1, args.f2]
+   bamsort_cmd = ['bamsort', 'inputformat=sam', 'level=1', 'inputthreads=2', 'outputthreads=2',
+                  'calmdnm=1', 'calmdnmrecompindetonly=1', 'calmdnmreference=%s' % genome,
+                  'tmpfile=%s' % args.tmp]
+   if args.out:
+      bamsort_cmd.append('O=%s' % args.out)
 
-
-
-#module add tools ngs
-#module add bwa/0.7.12
-#module add biobambam2/2.0.27
-
-#GENOME=/home/databases/sanger/PanCancer/hs37d5/genome.fa.gz
-
-#HEADER_FILE=$1
-#F1=$2
-#F2=$3
-
-#header=$( cat $HEADER_FILE | head -n 1)
-
-#bwa mem -t 8 -T 0 -R "$header" $GENOME $F1 $F2 
+   bwa_cmd     = shlex.split(' '.join(map(str, bwa_cmd)))
+   bamsort_cmd = shlex.split(' '.join(map(str, bamsort_cmd)))
+   
+   bwa_proc    = subprocess.Popen(bwa_cmd, stdout = subprocess.PIPE)
+   bamsort_proc = subprocess.Popen(bamsort_cmd, stdin = bwa_proc.stdout,
+                                   stdout = subprocess.PIPE)
+   bwa_proc.stdout.close()
+   out0       = bamsort_proc.communicate()[0]
+   if args.out:
+      samtools_cmd  = ['samtools', 'index', args.out]
+      samtools_proc = subprocess.Popen(samtools_cmd)
+      out1          = samtools_proc.communicate()[0]
