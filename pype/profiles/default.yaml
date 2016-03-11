@@ -12,7 +12,10 @@ programs:
       - 0.1.19
    samtools_1:
       - samtools
-      - 1.12
+      - 1.2
+   biobambam2:
+      - biobambam2
+      - 2.0.27
    bwa:
       - bwa
       - 0.7.10
