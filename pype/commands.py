@@ -4,8 +4,7 @@
 
 import sys, argparse
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
-import pype.modules, pype.profiles
-from pype.modules.profiles import get_profiles
+import pype.modules
 from pype import __version__
 
 VERSION = __version__.VERSION
@@ -28,11 +27,10 @@ def main():
    modules  = get_modules(pype.modules, subparsers, {})
    args, extra = parser.parse_known_args()
    try:
-      used_module   = args.module
-      used_profile  = args.profile
-      profile       = get_profiles(pype.profiles, subparsers, {})[used_profile]
-      if used_module in modules.keys():
-         modules[used_module](parser, subparsers, used_module, extra, profile)
+      use_module   = args.module
+      use_profile  = args.profile
+      if use_module in modules.keys():
+         modules[use_module](parser, subparsers, use_module, extra, use_profile)
       else:
          if args.module == None:
             return parser.print_help()
