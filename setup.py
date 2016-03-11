@@ -23,7 +23,7 @@ setup(
    name='cpm_pypeline',
    version=VERSION,
    description='Managements of tools and easy creation of pipelines in the computerome nodes.',
-   long_description=open('README.rst').read(),
+   long_description=open('README.md').read(),
    author=AUTHOR,
    author_email=MAIL,
    url=WEBSITE,
