@@ -27,13 +27,12 @@ def bwa_mem_args(parser, subparsers, argv):
 def bwa_mem(parser, subparsers, module_name, argv, profile):
 
    profile       = get_profiles({})[profile]
-   print profile.describe()
+
    module = get_module_cmd()
    module('add', 'tools', 'ngs')
    module('add', "/".join(map(str, profile.programs['bwa'])))
    module('add', "/".join(map(str, profile.programs['biobambam2'])))
    module('add', "/".join(map(str, profile.programs['samtools_1'])))
-   #module('list')
 
    genome = profile.files['genome_fa_gz']
    header = None
