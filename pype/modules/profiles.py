@@ -7,7 +7,7 @@ def add_parser(subparsers, module_name):
 
 def profiles_args(parser, subparsers, argv):
    lastparsers = parser.add_subparsers(dest='profile')
-   profiles = get_profiles(pype.profiles, lastparsers, {})
+   profiles = get_profiles({}, lastparsers)
    args, extra = parser.parse_known_args(argv)
    try:
       used_profile =  args.profile
@@ -24,14 +24,15 @@ def profiles_args(parser, subparsers, argv):
 def profiles(parser, subparsers, module_name, argv, profiles):
    args = profiles_args(add_parser(subparsers, module_name), subparsers, argv)
 
-def get_profiles(parent, subparsers, profs):
+def get_profiles(profs, subparsers = None, parent = pype.profiles):
    profiles = package_files(parent, '.yaml')
    for profile in profiles:
       try:
          with open(profile, 'rb') as prof:
             prof_dict = yaml.load(prof)
             prof_name = os.path.basename(profile).strip('.yaml')
-            subparsers.add_parser(prof_name, help = prof_dict['info']['description'], add_help = False)
+            if subparsers:
+               subparsers.add_parser(prof_name, help = prof_dict['info']['description'], add_help = False)
             profs[prof_name] = ProfileFile(profile, prof_name)
       except AttributeError:
          pass
