@@ -30,6 +30,7 @@ setup(
    license='GPLv3',
    packages=['pype', 'pype.modules', 'pype.snippets', 'pype.profiles', 'pype.pipelines'],
    test_suite = 'test',
+   package_data={'pype.profiles': ['*.yaml']},
    entry_points = {
       'console_scripts': ['pype = pype.commands:main']
    },
