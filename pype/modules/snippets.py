@@ -1,6 +1,5 @@
 from pype import __config__
 from pype.misc import get_modules
-import argparse
 
 PYPE_SNIPPETS =__config__.PYPE_SNIPPETS
 

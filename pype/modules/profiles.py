@@ -1,6 +1,6 @@
 from pype import __config__
 from pype.misc import package_files
-import os, argparse, yaml
+import os, yaml
 
 PYPE_PROFILES =__config__.PYPE_PROFILES
 
