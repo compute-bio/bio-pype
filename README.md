@@ -31,9 +31,13 @@ curl -L -o ~/venv_files/virtualenv.py https://github.com/pypa/virtualenv/raw/dev
 python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files ~/venv_cpm_pypeline
 # Activate the environment
 source ~/venv_cpm_pypeline/bin/activate
+
 # Install cpm_pipeline as instructed above
+
 # The pype command line utility will be available upon the "activation" of the environment or by specifying the full path, in this case:
+
 # ~/venv_cpm_pypeline/bin/pype
+
 # To deactivate the virtual env:
 deactivate
 ```
