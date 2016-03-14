@@ -1,13 +1,15 @@
+from pype import __config__
 from pype.misc import get_modules
-import pype.snippets
 import argparse
+
+PYPE_SNIPPETS =__config__.PYPE_SNIPPETS
 
 def add_parser(subparsers, module_name):
    return subparsers.add_parser(module_name, help = 'Snippets', add_help = False)
 
 def snippets_args(parser, subparsers, argv, profile):
    lastparsers = parser.add_subparsers(dest='snippet')
-   snippets    = get_modules(pype.snippets, lastparsers, {})
+   snippets    = get_modules(PYPE_SNIPPETS, lastparsers, {})
    args, extra = parser.parse_known_args(argv)
    try:
       used_snippet =  args.snippet

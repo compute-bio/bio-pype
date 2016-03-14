@@ -1,6 +1,8 @@
+from pype import __config__
 from pype.misc import package_files
-import pype.profiles
 import os, argparse, yaml
+
+PYPE_PROFILES =__config__.PYPE_PROFILES
 
 def add_parser(subparsers, module_name):
    return subparsers.add_parser(module_name, help = 'List of profiles', add_help = False)
@@ -24,8 +26,8 @@ def profiles_args(parser, subparsers, argv):
 def profiles(parser, subparsers, module_name, argv, profiles):
    args = profiles_args(add_parser(subparsers, module_name), subparsers, argv)
 
-def get_profiles(profs, subparsers = None, parent = pype.profiles):
-   profiles = package_files(parent, '.yaml')
+def get_profiles(profs, subparsers = None):
+   profiles = package_files(PYPE_PROFILES, '.yaml')
    for profile in profiles:
       try:
          with open(profile, 'rb') as prof:
