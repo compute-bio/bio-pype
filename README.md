@@ -4,7 +4,7 @@ CPM pypeline
 Simple and slim python framework to build, organize and standardize bioinformatic analyses in the [Computerome HPC][1]
 
 
->The system depends [msub/torque][2] for submit and queing jobs,  and on the [Environment Modules][3] to load the neccessary tools.
+>The system depends [msub/torque][2] for submit and queuing jobs,  and on the [Environment Modules][3] to load the necessary tools.
 
 Install
 -------
@@ -25,16 +25,17 @@ Access first level modules:
 ```
 $ pype
 error: too few arguments
-usage: pype [-p PROFILE] {snippets} ...
+usage: pype [-p PROFILE] {snippets,profiles} ...
 
 Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC
 
 positional arguments:
     snippets        Snippets
+    profiles        List of profiles
 
 optional arguments:
   -p PROFILE, --profile PROFILE
-                    Slect profile to set reference genome and tools
+                    Select profile to set reference genome and tools
                     versions
 
 This is version 0.0.1 - Francesco Favero - 7 March 2016
@@ -66,10 +67,18 @@ $ pype snippets test --test World
 Hello World
 ```
 ```
-$ pype snippets test --test World -o Bye
-Bye World
+$ pype snippets test --test mate -o Cheers
+Cheers mate
 ```
 
+
+It is possible to pass local folders where to pick custom snippets and profiles via environment variables:
+ 
+```
+$ PYPE_SNIPPETS="/path/to/custom_snippets" PYPE_PROFILES="/path/to/custom_profiles" pype
+```
+
+Or alternatively it is possible to set custom **PYPE_SNIPPETS** and **PYPE_PROFILES** in the *~/.bashrc* (or alternatives) file.
 
 [1]: https://computerome.dtu.dk
 [2]: http://www.adaptivecomputing.com/

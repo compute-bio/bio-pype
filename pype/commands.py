@@ -20,7 +20,7 @@ def main():
                               description='Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC', add_help = False,
                               epilog = 'This is version {0} - Francesco Favero - {1}'.format(VERSION, DATE))
    parser.add_argument('-p', '--profile', dest = 'profile', type = str, default = 'default',
-                       help = 'Slect profile to set reference genome and tools versions')
+                       help = 'Select the profile. This will set the reference genome and tools versions')
    subparsers = parser.add_subparsers(dest='module')
 
 
