@@ -17,7 +17,8 @@ cd cpm_pypeline
 python setup.py test
 python setup.py install
 ```
-> **Installation with virtualenv on computerome:**
+
+**Installation with virtualenv on computerome:**
 > ```
 > mkdir ~/venv_files
 > 
