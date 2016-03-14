@@ -1,0 +1,21 @@
+info:
+   description: Test Profile
+   date:        14/03/2016
+
+files:
+   genome_fa:    /abs/path/fo/fasta.fa
+   genome_fa_gz: /abs/path/fo/fasta.fa.gz
+
+programs:
+   samtools_0:
+      - samtools
+      - 0.1.19
+   samtools_1:
+      - samtools
+      - 1.2
+   bwa:
+      - bwa
+      - 0.7.10
+   start:
+      - star
+      - 2.5.1b
