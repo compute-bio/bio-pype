@@ -9,9 +9,12 @@ Simple and slim python framework to build, organize and standardize bioinformati
 Install
 -------
 
+It is strongly advised to use [virtualenv][4] to install the module locally.
+
 ```
 git clone https://bitbucket.org/ffavero/cpm_pypeline
 cd cpm_pypeline
+python setup.py test
 python setup.py install
 ```
 
@@ -71,3 +74,4 @@ Bye World
 [1]: https://computerome.dtu.dk
 [2]: http://www.adaptivecomputing.com/
 [3]: http://modules.sourceforge.net
+[4]: https://virtualenv.pypa.io
