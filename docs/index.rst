@@ -30,6 +30,14 @@ Installation
 
    install
 
+Usage
+-------------
+
+.. toctree::
+   :maxdepth: 2
+
+   usage
+
 API reference
 -------------
 
