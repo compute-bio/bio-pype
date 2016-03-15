@@ -3,51 +3,43 @@ CPM pypeline
 
 A simple and lightweight python framework to organize bioinformatics analyses on the `Computerome HPC`_.
 
-The framework is build upon the `Environment Modules`_ and the `moab/torque`_ queing system.
+The framework is build to use the `Environment Modules`_ and the `moab/torque`_ queuing system.
 
-In a nutshell:
+Aims:
+_____
+
+Bioinformatics programs ofter require a long list of parameters. To name some: genome files, indexes, database, results of previous analyses. The options often depends on many factors (eg: genome version/organism). 
+The analysis results are typical complicate to summarize, and it is not a trivial task to determine repeatability with different software version, or updated databases/sources.
+
+This framework try to make easier the management of sources and programs by offering the organization of sets of programs and files in various profile (in a very minimalistic yaml files), and a simple way to wrap bioinformatics tools in python scripts.
+
+
+Quick Intro
 -------------
-
-The package is taking advantage of the :py:mod:`argparse` module to organize and document the executables modules and the configurations.
-
-The framework offer a way to extend the available programs and configuration by adding files to a folder.
-
-Bioinformatics program ofter require a long list of parameter, specifying genome files, indexes, database, temporary folder.
-The analysis results are typical complicate to summarize, and it is not a trivial task to determine repitibility with different software version.
-
-This framework try to address those problems by offering the configuration of set of programs and files in various profile, and a simple way to wrap bioinformatics tools in python scripts.
-
-Example of a profile:
-   .. code-block:: yaml
-
-        files:
-           genome_fa:    /home/databases/sanger/PanCancer/hs37d5/genome.fa
-           genome_fa_gz: /home/databases/sanger/PanCancer/hs37d5/genome.fa.gz
-
-        programs:
-           samtools_0:
-              - samtools
-              - 0.1.19
-example of loading profile in the framework:
-   .. code-block:: python
-      :emphasize-lines: 4,6,7
-
-      from pype.modules.profiles import get_profiles
-      from pype.env_modules import get_module_cmd
-
-      profile       = get_profiles({})[profile]
-      module = get_module_cmd()
-      module('add', "/".join(map(str, profile.programs['samtools_0'])))
-      genome = profile.files['genome_fa_gz']
-
-Contents:
 
 .. toctree::
    :maxdepth: 2
 
+   quick
+
+Installation
+-------------
+
+.. toctree::
+   :maxdepth: 2
+
+   install
+
+API reference
+-------------
+
+.. toctree::
+   :maxdepth: 2
+
+   api
 
 
-Indices and tables
+Indexes and tables
 ==================
 
 * :ref:`genindex`
@@ -57,5 +49,4 @@ Indices and tables
 
 .. _Computerome HPC: https://computerome.dtu.dk
 .. _Environment Modules: http://modules.sourceforge.net
-.. _moab/torque: http://www.adaptivecomputing.com/
-#[4]: https://virtualenv.pypa.io
+.. _moab/torque: http://www.adaptivecomputing.com
