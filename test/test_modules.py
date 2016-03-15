@@ -30,7 +30,9 @@ class TestModules(unittest.TestCase):
       os.environ['PYPE_PROFILES'] = test_profiles
       modules = get_modules(pype.modules, self.subparsers, {})
       modules['profiles'](self.parser, self.subparsers, 'profiles', ['test'], 'default')      
-      self.assertEqual(sys.stdout.getvalue(), "Name       : test\nDescription: Test Profile\nDate       : 14/03/2016\nFiles      :\n\tID: genome_fa_gz\n\t\tpath: /abs/path/fo/fasta.fa.gz\n\tID: genome_fa\n\t\tpath: /abs/path/fo/fasta.fa\nPrograms   :\n\tID: samtools_1\n\t\tname: samtools\n\t\tversion: 1.2\n\tID: samtools_0\n\t\tname: samtools\n\t\tversion: 0.1.19\n\tID: bwa\n\t\tname: bwa\n\t\tversion: 0.7.10\n\tID: start\n\t\tname: star\n\t\tversion: 2.5.1b\nFile Path  : /home/people/s093829/src/git/cpm_pypeline/test/data/profiles/test.yaml\n")
+      self.assertEqual(sys.stdout.getvalue(), "Name       : test\nDescription: Test Profile\nDate       : 14/03/2016\nFiles      :\n\tID: genome_fa_gz\n\t\tpath: /abs/path/to/fasta.fa.gz\n\tID: genome_fa\n\t\tpath: /abs/path/to/fasta.fa\nPrograms   :\n\tID: samtools_1\n\t\tname: samtools\n\t\tversion: 1.2\n\tID: samtools_0\n\t\tname: samtools\n\t\tversion: 0.1.19\n\tID: bwa\n\t\tname: bwa\n\t\tversion: 0.7.10\n\tID: start\n\t\tname: star\n\t\tversion: 2.5.1b\nFile Path  : /Users/francesco/src/cpm_pypeline/test/data/profiles/test.yaml\n")
+
+
 
    def tearDown(self):
       sys.stdout = self.held

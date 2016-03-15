@@ -36,7 +36,7 @@ And let's assume we have the *snippets* and the *pipelines* that handle the abov
       $ pype profiles
            default:          Default profile
            hg37:             Profile for the hg37 genome
-           hg8:              Profile with the new assembly hg38
+           hg38:             Profile with the new assembly hg38
   
       $ pype snippets
            bwa_mem:          Align paired end fastQ files with the

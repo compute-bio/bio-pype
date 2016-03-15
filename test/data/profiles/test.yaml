@@ -3,8 +3,8 @@ info:
    date:        14/03/2016
 
 files:
-   genome_fa:    /abs/path/fo/fasta.fa
-   genome_fa_gz: /abs/path/fo/fasta.fa.gz
+   genome_fa:    /abs/path/to/fasta.fa
+   genome_fa_gz: /abs/path/to/fasta.fa.gz
 
 programs:
    samtools_0:
