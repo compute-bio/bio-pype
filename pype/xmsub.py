@@ -1,48 +1,49 @@
 
-def xmsub(cmd, name, output_err = '/dev/null',
-          output_out = '/dev/null', dir_exec = None,
-          depends = None, queue = None, partition = None,
-          walltime = None, ncpu = None, mem = None):
-   '''
-   Helps with the xmsub queue system... nothing special
-   '''
-   if not name:
-      sys.exit('Any xmsub processes might have a name... something went wrong')
-   lparms = []
-   if mem:
-      lparms.append('mem='+str(mem))
-   if walltime:
-      lparms.append('walltime='+str(walltime))
-   if depends:
-      lparms.append('depend='+str(depends))
-   if ncpu:
-      lparms.append('procs='+str(ncpu))
-   if partition:
-      lparms.append('partition='+str(partition))
-      if partition == 'uv':
-         lparms.append('flags=sharedmem')
-   xmsub = ['/usr/local/bin/xmsub']
-   xmsub.append('-N')
-   xmsub.append(str(name))
-   if queue:
-      xmsub.append('-q')
-      xmsub.append(str(queue))
-   if dir_exec:
-      xmsub.append('-d')
-      xmsub.append(str(dir_exec))
-   xmsub.append('-o') # no STDIN output file in working dir
-   xmsub.append('/dev/null') # no STDIN output file in working dir
-   xmsub.append('-e') # no STDIN error file in working dir
-   xmsub.append('/dev/null') # no STDIN error file in working dir
-   xmsub.append('-ro')
-   xmsub.append(output_out)
-   xmsub.append('-re')
-   xmsub.append(output_err)
-   if lparms != []:
-      xmsub.append('-l')
-      xmsub.append(','.join(lparms))  
-   xmsub.append('-r')
-   xmsub.append('y')
-   xmsub.append('-de')
-   xmsub.append('"' + cmd + '"')
-   return xmsub
+
+def xmsub(cmd, name, output_err='/dev/null',
+          output_out='/dev/null', dir_exec=None,
+          depends=None, queue=None, partition=None,
+          walltime=None, ncpu=None, mem=None):
+    '''
+    Helps with the xmsub queue system... nothing special
+    '''
+    if not name:
+        sys.exit('Any xmsub processes might have a name... something went wrong')
+    lparms = []
+    if mem:
+        lparms.append('mem=' + str(mem))
+    if walltime:
+        lparms.append('walltime=' + str(walltime))
+    if depends:
+        lparms.append('depend=' + str(depends))
+    if ncpu:
+        lparms.append('procs=' + str(ncpu))
+    if partition:
+        lparms.append('partition=' + str(partition))
+        if partition == 'uv':
+            lparms.append('flags=sharedmem')
+    xmsub = ['/usr/local/bin/xmsub']
+    xmsub.append('-N')
+    xmsub.append(str(name))
+    if queue:
+        xmsub.append('-q')
+        xmsub.append(str(queue))
+    if dir_exec:
+        xmsub.append('-d')
+        xmsub.append(str(dir_exec))
+    xmsub.append('-o')  # no STDIN output file in working dir
+    xmsub.append('/dev/null')  # no STDIN output file in working dir
+    xmsub.append('-e')  # no STDIN error file in working dir
+    xmsub.append('/dev/null')  # no STDIN error file in working dir
+    xmsub.append('-ro')
+    xmsub.append(output_out)
+    xmsub.append('-re')
+    xmsub.append(output_err)
+    if lparms != []:
+        xmsub.append('-l')
+        xmsub.append(','.join(lparms))
+    xmsub.append('-r')
+    xmsub.append('y')
+    xmsub.append('-de')
+    xmsub.append('"' + cmd + '"')
+    return xmsub
