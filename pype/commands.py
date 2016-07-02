@@ -22,7 +22,7 @@ def main():
                                description='Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC', add_help=False,
                                epilog='This is version {0} - Francesco Favero - {1}'.format(VERSION, DATE))
     parser.add_argument('-p', '--profile', dest='profile', type=str, default='default',
-                        help='Select the profile. This will set the reference genome and tools versions')
+                        help='Select the profile. This will define things like databases, reference genomes paths, specific version of programs to loads and other similar configurations')
     subparsers = parser.add_subparsers(dest='module')
 
     modules = get_modules(pype.modules, subparsers, {})

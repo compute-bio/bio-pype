@@ -3,6 +3,7 @@ import sys
 
 PYPE_SNIPPETS = os.environ.get('PYPE_SNIPPETS')
 PYPE_PROFILES = os.environ.get('PYPE_PROFILES')
+PYPE_PIPELINES = os.environ.get('PYPE_PIPELINES')
 
 if PYPE_SNIPPETS:
     base, name = os.path.split(os.path.normpath(PYPE_SNIPPETS))
@@ -21,3 +22,12 @@ if PYPE_PROFILES:
 else:
     import pype.profiles
     PYPE_PROFILES = pype.profiles
+
+if PYPE_PIPELINES:
+    base, name = os.path.split(os.path.normpath(PYPE_PIPELINES))
+    sys.path.append(base)
+    pype_pipelines = __import__(name)
+    PYPE_PIPELINES = pype_pipelines
+else:
+    import pype.pipelines
+    PYPE_PIPELINES = pype.pipelines
