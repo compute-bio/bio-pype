@@ -37,7 +37,7 @@ def get_profiles(profs, subparsers=None):
         try:
             with open(profile, 'rb') as prof:
                 prof_dict = yaml.load(prof)
-                prof_name = os.path.basename(profile).strip('.yaml')
+                prof_name = os.path.basename(os.path.splitext(profile)[0])
                 if subparsers:
                     subparsers.add_parser(prof_name, help=prof_dict['info'][
                                           'description'], add_help=False)
