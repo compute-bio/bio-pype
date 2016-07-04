@@ -1,3 +1,4 @@
+from pydoc import locate
 from pype import __config__
 from pype.misc import package_files
 import os
@@ -59,18 +60,22 @@ class pipelineFile:
                 setattr(self, key, pipeline[key])
 
     def execute(self, parser, argv):
+        types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
         snippet_group = Snippet(self.snippet)
-        parse_snippets = parser.add_parser(self.__name__, help=self.info["description"], add_help=False)
+        parse_snippets = parser.add_parser(self.__name__, help=self.info[
+                                           "description"], add_help=False)
         arguments = snippet_group.all_argumets()
         unique_args = []
         for argument in arguments:
             arg = argument.values()[0]
             if arg not in unique_args:
                 unique_args.append(arg)
-        #print(unique_args)
+        # print(unique_args)
         for arg in unique_args:
-            arg = arg[arg.find("%(")+2:arg.find(")")]
-            parse_snippets.add_argument('--' + arg, dest = arg, help=arg, required=True)       
+            arg_type = types_dict[arg[arg.find(")") + 1]]
+            arg = arg[arg.find("%(") + 2:arg.find(")")]
+            parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
+                arg, arg_type), type=locate(arg_type), required=True)
         args = parse_snippets.parse_args(argv)
         print(args)
 
@@ -88,11 +93,12 @@ class Snippet:
             self.deps = map(Snippet, snippet['dependencies']['snippets'])
         except KeyError:
             pass
+
     def all_argumets(self):
         arguments = self.arguments
         try:
             for dep in self.deps:
-                arguments =  arguments + dep.all_argumets()
+                arguments = arguments + dep.all_argumets()
         except AttributeError:
             pass
         return arguments
