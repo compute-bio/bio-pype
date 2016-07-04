@@ -1,8 +1,10 @@
 from pydoc import locate
 from pype import __config__
 from pype.misc import package_files
+from pype.jobs import Job
 import os
 import yaml
+import time
 
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 
@@ -28,7 +30,7 @@ def pipelines_args(parser, subparsers, argv):
         return parser.print_help()
 
 
-def pipelines(parser, subparsers, module_name, argv, pipelines):
+def pipelines(parser, subparsers, module_name, argv, profile):
     args = pipelines_args(add_parser(
         subparsers, module_name), subparsers, argv)
 
@@ -70,14 +72,13 @@ class pipelineFile:
             arg = argument.values()[0]
             if arg not in unique_args:
                 unique_args.append(arg)
-        # print(unique_args)
         for arg in unique_args:
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
             parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
                 arg, arg_type), type=locate(arg_type), required=True)
         args = parse_snippets.parse_args(argv)
-        print(args)
+        snippet_group.run(vars(args))
 
 
 class Snippet:
@@ -89,6 +90,8 @@ class Snippet:
     def __init__(self, snippet):
         self.name = snippet['name']
         self.arguments = snippet['arguments']
+        self.ncpu = snippet['ncpu']
+        self.time = snippet['time']
         try:
             self.deps = map(Snippet, snippet['dependencies']['snippets'])
         except KeyError:
@@ -102,3 +105,20 @@ class Snippet:
         except AttributeError:
             pass
         return arguments
+
+    def run(self, argv):
+        depends = []
+        try:
+            for dep in self.deps:
+                depends.append(dep.run(argv))
+        except AttributeError:
+            pass
+        arg_str = []
+        depends = ','.join(depends)
+        for argument in self.arguments:
+            arg_str.append(argument.keys()[0])
+            arg_str.append(argument.values()[0] % argv)
+        cmd_str = [self.ncpu, self.time, depends, 'pype', 'snippets', self.name]
+        print ' '.join(map(str, cmd_str + arg_str))
+        time.sleep(1)
+        return(self.name)
