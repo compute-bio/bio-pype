@@ -4,23 +4,23 @@ info:
 snippet:
   name: mutect
   arguments:
-    - normal: '%(normal_bam)s'
-    - tumor: '%(tumor_bam)s'
+    - --normal: '%(normal_bam)s'
+    - --tumor: '%(tumor_bam)s'
   dependencies:
     snippets:
       - name: bwa_mem
         arguments:
-          - 1: '%(normal_f1)s'
-          - 2: '%(normal_f2)s'
-          - o: '%(normal_bam)s'
+          - -1: '%(normal_f1)s'
+          - -2: '%(normal_f2)s'
+          - -o: '%(normal_bam)s'
         dependencies:
           snippets:
             - name: test
               arguments:
-                - a: '%(hello)i'
-                - b: '%(world)f'
+                - -a: '%(hello)i'
+                - -b: '%(world)f'
       - name: bwa_mem
         arguments:
-          - 1: '%(tumor_f1)s'
-          - 2: '%(tumor_f2)s'
-          - o: '%(tumor_bam)s'
+          - -1: '%(tumor_f1)s'
+          - -2: '%(tumor_f2)s'
+          - -o: '%(tumor_bam)s'
