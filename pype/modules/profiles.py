@@ -27,7 +27,7 @@ def profiles_args(parser, subparsers, argv):
         return parser.print_help()
 
 
-def profiles(parser, subparsers, module_name, argv, profiles):
+def profiles(parser, subparsers, module_name, argv, profile):
     args = profiles_args(add_parser(subparsers, module_name), subparsers, argv)
 
 
