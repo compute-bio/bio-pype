@@ -1,3 +1,63 @@
+import shlex
+import subprocess
+
+class Job:
+    def __init__(self, snippet=None, method='msub'):
+        self.commands = snippet.name
+        self.method = method
+        try:
+            self.method = '%s %s' % (self.method, snippet.opts)
+        except AttributeError:
+            pass
+    def launch(self):
+        echo = ['echo',  '%s' % self.commands]
+        echo = shlex.split(' '.join(echo))
+        exec_echo = shlex.split(self.method)
+        echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
+        exec_proc = subprocess.Popen(exec_echo, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
+        echo_proc.stdout.close()
+        out = exec_proc.communicate()[0]
+        print out.strip()
+
+class Snippet:
+    '''
+    This class generates a nested series of objects of class Snippets, which
+    confusingly it is a pipeline: so we don't have a Pipeline class per-se. 
+    '''
+
+    def __init__(self, snippet):
+        self.name = snippet['name']
+        self.arguments = snippet['arguments']
+        try:
+            self.deps = map(Snippet, snippet['dependencies']['snippets'])
+        except KeyError:
+            pass
+
+    def all_argumets(self):
+        arguments = self.arguments
+        try:
+            for dep in self.deps:
+                arguments = arguments + dep.all_argumets()
+        except AttributeError:
+            pass
+        return arguments
+
+    def run(self, argv):
+        depends = []
+        try:
+            for dep in self.deps:
+                depends.append(dep.run(argv))
+        except AttributeError:
+            pass
+        arg_str = []
+        depends = ','.join(depends)
+        for argument in self.arguments:
+            arg_str.append(argument.keys()[0])
+            arg_str.append(argument.values()[0] % argv)
+        cmd_str = [depends, 'pype', 'snippets', self.name]
+        print ' '.join(map(str, cmd_str + arg_str))
+        time.sleep(1)
+        return(self.name)
 
 
 def xmsub(cmd, name, output_err='/dev/null',
