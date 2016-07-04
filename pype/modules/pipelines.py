@@ -2,7 +2,6 @@ from pype import __config__
 from pype.misc import package_files
 import os
 import yaml
-import argparse
 
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 
@@ -18,7 +17,7 @@ def pipelines_args(parser, subparsers, argv):
     try:
         used_pipeline = args.pipeline
         if used_pipeline in pipelines.keys():
-            pipelines[used_pipeline].execute()
+            pipelines[used_pipeline].execute(lastparsers, extra)
         else:
             if args.snippet == None:
                 return parser.print_help()
@@ -59,21 +58,21 @@ class pipelineFile:
             for key in pipeline:
                 setattr(self, key, pipeline[key])
 
-    def execute(self):
+    def execute(self, parser, argv):
         snippet_group = Snippet(self.snippet)
-        print("Name       : %s" % self.__name__)
-        print("Date       : %s" % self.info["date"])
+        parse_snippets = parser.add_parser(self.__name__, help=self.info["description"], add_help=False)
         arguments = snippet_group.all_argumets()
         unique_args = []
         for argument in arguments:
             arg = argument.values()[0]
             if arg not in unique_args:
-                unique_args.append(arg[arg.find("%(")+2:arg.find(")")])
-        pipeline_parser =  argparse.ArgumentParser(description=self.info["description"], add_help=False)
+                unique_args.append(arg)
         #print(unique_args)
         for arg in unique_args:
-           pipeline_parser.add_argument(arg)        
-        args = pipeline_parser.parse_args()
+            arg = arg[arg.find("%(")+2:arg.find(")")]
+            parse_snippets.add_argument('--' + arg, dest = arg, help=arg, required=True)       
+        args = parse_snippets.parse_args(argv)
+        print(args)
 
 
 class Snippet:
