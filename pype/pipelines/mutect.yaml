@@ -17,8 +17,8 @@ snippet:
           snippets:
             - name: test
               arguments:
-                - a: '%(hello)'
-                - b: '%(world)'
+                - a: '%(hello)i'
+                - b: '%(world)f'
       - name: bwa_mem
         arguments:
           - 1: '%(tumor_f1)s'
