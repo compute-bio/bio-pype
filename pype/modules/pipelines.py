@@ -96,9 +96,19 @@ class Snippet:
             self.deps = map(Snippet, snippet['dependencies']['snippets'])
         except KeyError:
             pass
+        try:
+            self.parallel = map(Snippet, snippet['parallel']['snippets'])
+            self.deps = [dep for deps in [par.deps for par in self.parallel] for dep in deps]
+        except KeyError:
+            pass            
 
     def all_argumets(self):
         arguments = self.arguments
+        try:
+            for parallel in self.parallel:
+                arguments = arguments + parallel.all_argumets()
+        except AttributeError:
+            pass
         try:
             for dep in self.deps:
                 arguments = arguments + dep.all_argumets()
@@ -111,6 +121,11 @@ class Snippet:
         try:
             for dep in self.deps:
                 depends.append(dep.run(argv))
+        except AttributeError:
+            pass
+        try:
+            for parallel in self.parallel:
+                parallel.run(argv)
         except AttributeError:
             pass
         arg_str = []
