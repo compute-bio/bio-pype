@@ -16,6 +16,7 @@ def add_parser(subparsers, module_name):
 
 def pipelines_args(parser, subparsers, argv):
     lastparsers = parser.add_subparsers(dest='pipeline')
+    lastparsers.add_argument('--queue', dest='queue', help='Select the queuing system to run the pipeline', default='msub')
     pipelines = get_pipelines({}, lastparsers)
     args, extra = parser.parse_known_args(argv)
     try:
