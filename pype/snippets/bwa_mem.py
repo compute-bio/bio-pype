@@ -7,6 +7,8 @@ import string
 from pype.modules.profiles import get_profiles
 from pype.env_modules import get_module_cmd
 
+def requirements():
+    return({'ncpu': 8, 'time': '24:00:00'})
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='Align fastQ file with the BWA mem algorithm', add_help=False)

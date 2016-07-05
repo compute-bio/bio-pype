@@ -1,12 +1,13 @@
 from pydoc import locate
 from pype import __config__
-from pype.misc import package_files
+from pype.misc import package_files, package_modules
 from pype.jobs import Job
 import os
 import yaml
 import time
 
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
+PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 
 def add_parser(subparsers, module_name):
@@ -91,8 +92,17 @@ class Snippet:
         self.name = snippet['name']
         self.arguments = snippet['arguments']
         self.jobs = []
-        self.ncpu = snippet['ncpu']
-        self.time = snippet['time']
+        try:
+            self.requirements = snippet['requirements']
+        except KeyError:
+            requirements = get_requirements(PYPE_SNIPPETS, self.name)
+            if requirements:
+                self.requirements = requirements
+            else:
+                self.requirements = {}
+
+        #self.ncpu = snippet['ncpu']
+        #self.time = snippet['time']
         try:
             self.deps = map(Snippet, snippet['dependencies']['snippets'])
         except KeyError:
@@ -132,7 +142,19 @@ class Snippet:
         for argument in self.arguments:
             arg_str.append(argument.keys()[0])
             arg_str.append(argument.values()[0] % argv)
-        cmd_str = [self.ncpu, self.time, depends, 'pype', 'snippets', self.name]
+        cmd_str = self.requirements.values() + [depends, 'pype', 'snippets', self.name]
         print ' '.join(map(str, cmd_str + arg_str))
         time.sleep(1)
         return(self.name)
+
+def get_requirements(parent, snippet):
+    mods = package_modules(parent)
+    for mod in mods:
+        try:
+            __import__(mod)
+            mod_name = mod.split('.')[-1]
+            if mod_name == snippet:
+                m = getattr(parent, mod_name)
+                return m.requirements()
+        except AttributeError:
+            pass
