@@ -90,17 +90,17 @@ class Snippet:
     def __init__(self, snippet):
         self.name = snippet['name']
         self.arguments = snippet['arguments']
+        self.jobs = []
         self.ncpu = snippet['ncpu']
         self.time = snippet['time']
         try:
             self.deps = map(Snippet, snippet['dependencies']['snippets'])
         except KeyError:
-            pass
-        try:
-            self.parallel = map(Snippet, snippet['parallel']['snippets'])
-            self.deps = [dep for deps in [par.deps for par in self.parallel] for dep in deps]
-        except KeyError:
-            pass            
+            try:
+                self.parallel = map(Snippet, snippet['parallel']['snippets'])
+                self.deps = [dep for deps in [par.deps for par in self.parallel] for dep in deps]
+            except KeyError:
+                pass            
 
     def all_argumets(self):
         arguments = self.arguments
@@ -117,19 +117,18 @@ class Snippet:
         return arguments
 
     def run(self, argv):
-        depends = []
-        try:
-            for dep in self.deps:
-                depends.append(dep.run(argv))
-        except AttributeError:
-            pass
         try:
             for parallel in self.parallel:
-                parallel.run(argv)
+                 self.jobs = parallel.jobs
+                 parallel.run(argv)
         except AttributeError:
-            pass
+            try:
+                for deps in self.deps:
+                    self.jobs.append(deps.run(argv))
+            except AttributeError:
+                pass
         arg_str = []
-        depends = ','.join(depends)
+        depends = ','.join(self.jobs)
         for argument in self.arguments:
             arg_str.append(argument.keys()[0])
             arg_str.append(argument.values()[0] % argv)

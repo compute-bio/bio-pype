@@ -14,8 +14,8 @@ snippet:
       ncpu: 12
       time: '24:00:00'
       arguments:
-        - --normal: '%(normal2_bam)s'
-        - --tumor: '%(tumor2_bam)s'
+        - --normal: '%(normal_bam)s'
+        - --tumor: '%(tumor_bam)s'
       dependencies:
         snippets:
           - name: bwa_mem
