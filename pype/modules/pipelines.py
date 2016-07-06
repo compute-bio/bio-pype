@@ -1,13 +1,13 @@
 from pydoc import locate
 from pype import __config__
-from pype.misc import package_files, package_modules
-from pype.jobs import Job
+from pype.misc import package_files, get_module_method, get_modules_names
 import os
 import yaml
 import time
 
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
+PYPE_QUEUES = __config__.PYPE_QUEUES
 
 
 def add_parser(subparsers, module_name):
@@ -15,14 +15,16 @@ def add_parser(subparsers, module_name):
 
 
 def pipelines_args(parser, subparsers, argv):
+    queues = get_modules_names(PYPE_QUEUES)
     lastparsers = parser.add_subparsers(dest='pipeline')
-    lastparsers.add_argument('--queue', dest='queue', help='Select the queuing system to run the pipeline', default='msub')
+    parser.add_argument('--queue', dest='queue', action='store', choices = queues, default = queues[0],
+                        help='Select the queuing system to run the pipeline')
     pipelines = get_pipelines({}, lastparsers)
     args, extra = parser.parse_known_args(argv)
     try:
         used_pipeline = args.pipeline
         if used_pipeline in pipelines.keys():
-            pipelines[used_pipeline].execute(lastparsers, extra)
+            pipelines[used_pipeline].submit(lastparsers, extra, args.queue)
         else:
             if args.snippet == None:
                 return parser.print_help()
@@ -47,13 +49,13 @@ def get_pipelines(pipes, subparsers=None):
                 if subparsers:
                     subparsers.add_parser(pipe_name, help=pipe_dict['info'][
                                           'description'], add_help=False)
-                pipes[pipe_name] = pipelineFile(pipeline, pipe_name)
+                pipes[pipe_name] = Pipeline(pipeline, pipe_name)
         except AttributeError:
             pass
     return pipes
 
 
-class pipelineFile:
+class Pipeline:
 
     def __init__(self, path, name):
         self.__path__ = path
@@ -63,7 +65,7 @@ class pipelineFile:
             for key in pipeline:
                 setattr(self, key, pipeline[key])
 
-    def execute(self, parser, argv):
+    def submit(self, parser, argv, queue):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
         snippet_group = Snippet(self.snippet)
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
@@ -80,14 +82,10 @@ class pipelineFile:
             parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
                 arg, arg_type), type=locate(arg_type), required=True)
         args = parse_snippets.parse_args(argv)
-        snippet_group.run(vars(args))
+        snippet_group.run(vars(args), queue)
 
 
 class Snippet:
-    '''
-    This class generates a nested series of objects of class Snippets, which
-    confusingly it is a pipeline: so we don't have a Pipeline class per-se. 
-    '''
 
     def __init__(self, snippet):
         self.name = snippet['name']
@@ -96,22 +94,20 @@ class Snippet:
         try:
             self.requirements = snippet['requirements']
         except KeyError:
-            requirements = get_requirements(PYPE_SNIPPETS, self.name)
+            requirements = get_module_method(PYPE_SNIPPETS, self.name, 'requirements')
             if requirements:
-                self.requirements = requirements
+                self.requirements = requirements()
             else:
                 self.requirements = {}
-
-        #self.ncpu = snippet['ncpu']
-        #self.time = snippet['time']
         try:
             self.deps = map(Snippet, snippet['dependencies']['snippets'])
         except KeyError:
             try:
                 self.parallel = map(Snippet, snippet['parallel']['snippets'])
-                self.deps = [dep for deps in [par.deps for par in self.parallel] for dep in deps]
+                self.deps = [dep for deps in [
+                    par.deps for par in self.parallel] for dep in deps]
             except KeyError:
-                pass            
+                pass
 
     def all_argumets(self):
         arguments = self.arguments
@@ -127,35 +123,38 @@ class Snippet:
             pass
         return arguments
 
-    def run(self, argv):
+    def run(self, argv, queue):
         try:
             for parallel in self.parallel:
-                 self.jobs = parallel.jobs
-                 parallel.run(argv)
+                self.jobs = parallel.jobs
+                parallel.run(argv, queue)
         except AttributeError:
             try:
                 for deps in self.deps:
-                    self.jobs.append(deps.run(argv))
+                    res = deps.run(argv, queue)
+                    if res:
+                        self.jobs.append(res)
             except AttributeError:
                 pass
         arg_str = []
-        depends = ','.join(self.jobs)
+        arg_dict = {}
         for argument in self.arguments:
-            arg_str.append(argument.keys()[0])
-            arg_str.append(argument.values()[0] % argv)
-        cmd_str = self.requirements.values() + [depends, 'pype', 'snippets', self.name]
-        print ' '.join(map(str, cmd_str + arg_str))
-        time.sleep(1)
-        return(self.name)
-
-def get_requirements(parent, snippet):
-    mods = package_modules(parent)
-    for mod in mods:
+            key = argument.keys()[0]
+            value = argument[key] % argv
+            arg_dict[key] = value
+            arg_str.append(key)
+            arg_str.append(value)                
         try:
-            __import__(mod)
-            mod_name = mod.split('.')[-1]
-            if mod_name == snippet:
-                m = getattr(parent, mod_name)
-                return m.requirements()
-        except AttributeError:
+            results =  get_module_method(PYPE_SNIPPETS, self.name, 'results')(arg_dict)
+            completed = sum(map(os.path.isfile, results)) == len(results)
+            print(results)
+        #except AttributeError:
+        except:
+            completed = False
+        if completed:
             pass
+        else:
+            cmd_str = ['python', '-m', 'pype.commands', 'snippets', self.name]
+            queue = get_module_method(PYPE_QUEUES, queue, 'submit')
+            res_queue = queue(' '.join(map(str, cmd_str + arg_str)), self.requirements, self.jobs)
+            return(res_queue)
