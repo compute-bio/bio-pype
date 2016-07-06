@@ -1,7 +1,13 @@
 import argparse
 
+
 def requirements():
-    return({'ncpu': 1, 'time': '12:00:00'})
+    return({'ncpu': 1, 'time': '00:01:00'})
+
+
+def results(argv):
+    return(['/Users/lgq442/rep_bias_norm.pdf'])
+
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='test_snippets', add_help=False)

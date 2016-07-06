@@ -1,14 +1,22 @@
 import os
 import shlex
 import subprocess
-import datetime
-import random
-import string
+from pype.misc import generate_uid
 from pype.modules.profiles import get_profiles
 from pype.env_modules import get_module_cmd
 
+
 def requirements():
     return({'ncpu': 8, 'time': '24:00:00'})
+
+
+def results(argv):
+    try:
+        file = argv['--out']
+    except KeyError:
+        file = argv['-o']
+    return([file, file + '.bai'])
+
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='Align fastQ file with the BWA mem algorithm', add_help=False)
@@ -64,13 +72,12 @@ def bwa_mem(parser, subparsers, module_name, argv, profile):
     bwa_cmd = ['bwa', 'mem', '-t', '8', '-T', '0',
                '-R', header, genome, args.f1, args.f2]
 
-    random_str = ''.join(random.choice(
-        string.ascii_uppercase + string.digits) for _ in range(12))
+    random_str = generate_uid()
     # bamsort_cmd = ['bamsort', 'inputformat=sam', 'level=1', 'inputthreads=1', 'outputthreads=1',
     #               'calmdnm=1', 'calmdnmrecompindetonly=1', 'calmdnmreference=%s' % genome,
     #               'tmpfile=%s' % os.path.join(args.tmp, 'bamsort_%s' % datetime.datetime.now().strftime("%y%m%d%H%M%S"))]
     bamsort_cmd = ['samtools', 'sort', '-l', '1', '-@', '2', '-O', 'bam',
-                   '-T', '%s' % os.path.join(args.tmp, 'bamsort_%s_%s' % (random_str, datetime.datetime.now().strftime("%y%m%d%H%M%S.%f")))]
+                   '-T', '%s' % os.path.join(args.tmp, 'bamsort_%s' % random_str)]
 
     if args.out:
         #bamsort_cmd.append('O=%s' % args.out)
