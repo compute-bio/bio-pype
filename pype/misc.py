@@ -1,5 +1,16 @@
 import os
 import argparse
+import datetime
+import random
+import string
+
+
+def generate_uid():
+    random_str = ''.join(random.choice(
+        string.ascii_uppercase + string.digits) for _ in range(12))
+    random_str = '%s_%s' % (
+        random_str, datetime.datetime.now().strftime("%y%m%d%H%M%S%f"))
+    return random_str
 
 
 def package_modules(package):
@@ -26,6 +37,32 @@ def get_modules(parent, subparsers, progs):
         except AttributeError:
             pass
     return progs
+
+
+def get_modules_names(parent):
+    mods = package_modules(parent)
+    modules = []
+    for mod in mods:
+        try:
+            __import__(mod)
+            mod_name = mod.split('.')[-1]
+            modules.append(mod_name)
+        except AttributeError:
+            pass
+    return modules
+
+
+def get_module_method(parent, module, method):
+    mods = package_modules(parent)
+    for mod in mods:
+        try:
+            __import__(mod)
+            mod_name = mod.split('.')[-1]
+            if mod_name == module:
+                m = getattr(parent, mod_name)
+                return getattr(m, method)
+        except AttributeError:
+            pass
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
