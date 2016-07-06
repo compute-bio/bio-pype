@@ -4,6 +4,7 @@ import sys
 PYPE_SNIPPETS = os.environ.get('PYPE_SNIPPETS')
 PYPE_PROFILES = os.environ.get('PYPE_PROFILES')
 PYPE_PIPELINES = os.environ.get('PYPE_PIPELINES')
+PYPE_QUEUES = os.environ.get('PYPE_QUEUES')
 
 if PYPE_SNIPPETS:
     base, name = os.path.split(os.path.normpath(PYPE_SNIPPETS))
@@ -31,3 +32,13 @@ if PYPE_PIPELINES:
 else:
     import pype.pipelines
     PYPE_PIPELINES = pype.pipelines
+
+
+if PYPE_QUEUES:
+    base, name = os.path.split(os.path.normpath(PYPE_QUEUES))
+    sys.path.append(base)
+    pype_queues = __import__(name)
+    PYPE_QUEUES = pype_queues
+else:
+    import pype.queues
+    PYPE_QUEUES = pype.queues
