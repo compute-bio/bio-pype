@@ -22,7 +22,6 @@ class TestProfiles(unittest.TestCase):
         self.parser = argparse.ArgumentParser(prog='pype', description='Test')
         self.subparsers = self.parser.add_subparsers(dest='modules')
 
-
     def test_get_profiles(self):
         profs = profiles.get_profiles({})
         self.assertEqual(profs['test'].info['description'], 'Test Profile')
