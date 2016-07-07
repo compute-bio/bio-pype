@@ -1,5 +1,5 @@
 VERSION = "0.0.1"
-DATE = "7 March 2016"
+DATE = "7 July 2016"
 AUTHOR = "Favero Francesco"
 MAIL = "francesco.favero@bric.ku.dk"
-WEBSITE = "computerome.cbs.dtu.dk"
+WEBSITE = "http://cpm-pypeline.readthedocs.io"
