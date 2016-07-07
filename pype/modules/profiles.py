@@ -41,13 +41,13 @@ def get_profiles(profs, subparsers=None):
                 if subparsers:
                     subparsers.add_parser(prof_name, help=prof_dict['info'][
                                           'description'], add_help=False)
-                profs[prof_name] = ProfileFile(profile, prof_name)
+                profs[prof_name] = Profile(profile, prof_name)
         except AttributeError:
             pass
     return profs
 
 
-class ProfileFile:
+class Profile:
 
     def __init__(self, path, name):
         self.__path__ = path
