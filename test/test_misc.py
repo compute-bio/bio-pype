@@ -25,7 +25,6 @@ class TestMisc(unittest.TestCase):
         os.environ['PYPE_SNIPPETS'] = test_snippets
         os.environ['PYPE_PROFILES'] = test_profiles
         os.environ['PYPE_PIPELINES'] = test_pipelines
-        #self.modules = get_modules(pype.modules, self.subparsers, {})
 
     def test_generate_uid(self):
         n = 10000
@@ -49,8 +48,8 @@ class TestMisc(unittest.TestCase):
         mods = misc.get_modules(modules, self.subparsers, {})
         a = 'Unit'
         b = 'Test'
-        mods['snippets'](self.parser, self.subparsers, '', [
-            'test', '--test', b, '-o', a], 'default')
+        mods['snippets'](None, self.subparsers, None, [
+            'test', '--test', b, '-o', a], None)
         self.assertEqual(sys.stdout.getvalue(), '%s %s\n' % (a, b))
 
     def test_get_modules_names(self):
