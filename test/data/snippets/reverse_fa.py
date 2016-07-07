@@ -32,7 +32,7 @@ def reverse_fa(parser, subparsers, module_name, argv, profile):
     with open(args.input, 'rt') as input, open(args.output, 'wt') as output:
         fasta_file = fasta(input)
         for item in fasta_file:
-            output.write('> %s reverse\n' % item[0])
+            output.write('>%s reverse\n' % item[0])
             l = len(item[1])
             while l > 61:
                 output.write('%s\n' % item[1][l:l - 61:-1])
