@@ -7,7 +7,8 @@ Simple and slim python framework to build, organize and standardize bioinformati
 >The system is built around the python [argparse][1] module, to provide command line interface to run the configured analyses.
 >The framework is heavily customizable and provides basic method to access to [Environment Modules][3] and implements various queuing systems such as [moab/torque][2].
 
-Install -------
+Install
+-------
 
 It is strongly advised to use [virtualenv][4] to install the module locally.
 
