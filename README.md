@@ -1,13 +1,13 @@
 CPM pypeline
 ============
 
-Simple and slim python framework to build, organize and standardize bioinformatic analyses in the [Computerome HPC][1]
+Simple and slim python framework to build, organize and standardize bioinformatics analyses.
 
 
->The system depends [moab/torque][2] for submit and queuing jobs,  and on the [Environment Modules][3] to load the necessary tools.
+>The system is built around the python [argparse][1] module, to provide command line interface to run the configured analyses.
+>The framework is heavily customizable and provides basic method to access to [Environment Modules][3] and implements various queuing systems such as [moab/torque][2].
 
-Install
--------
+Install -------
 
 It is strongly advised to use [virtualenv][4] to install the module locally.
 
@@ -18,7 +18,9 @@ python setup.py test
 python setup.py install
 ```
 
-**Installation with virtualenv on computerome:**
+**Installation with virtualenv in the [computerome HPC][5] system:**
+
+(Or in system where virtualenv is not installed at system level)
 ```
 mkdir ~/venv_files
  
@@ -65,20 +67,29 @@ optional arguments:
                     programs to loads and other similar configurations
 ```
 
-Access submodules in the selected level:
+More  Details
+-------------
+It is possible to pass local modules for snippets and profiles via environment variables, An example with the package test modules: 
+
 ```
-$ pype snippets
+$ PYPE_SNIPPETS=test/data/snippets pype snippets
 error: too few arguments
-usage: pype snippets {test} ...
+usage: pype snippets {reverse_fa,complement_fa,lower_fa,test} ...
 
 positional arguments:
-  {test}
-    test  test_snippets
+  {reverse_fa,complement_fa,lower_fa,test}
+    reverse_fa          reverse a fasta sequence
+    complement_fa       lower case a fasta sequence
+    lower_fa            lower case a fasta sequence
+    test                test_snippets    
 ```
 
-Execute or access submodule:
+**Snippets**
+
+The snippets are python programs that perform a specific task:
+
 ```
-$ pype snippets test
+$ PYPE_SNIPPETS=test/data/snippets pype snippets test
 error: argument --test is required
 usage: pype snippets test --test TEST [-o OPT]
 
@@ -87,24 +98,88 @@ optional arguments:
   -o OPT       test option
 ```
 ```
-$ pype snippets test --test World
+$ PYPE_SNIPPETS=test/data/snippets pype snippets test --test World
 Hello World
 ```
 ```
-$ pype snippets test --test mate -o Cheers
+$ PYPE_SNIPPETS=test/data/snippets pype snippets test --test mate -o Cheers
 Cheers mate
 ```
+**Pipeline:**
 
+The pipelines are a group of snippets, executable with a specif dependency order.
 
-It is possible to pass local folders where to pick custom snippets and profiles via environment variables:
- 
 ```
-$ PYPE_SNIPPETS="/path/to/custom_snippets" PYPE_PROFILES="/path/to/custom_profiles" pype
+$ PYPE_SNIPPETS=test/data/snippets PYPE_PIPELINES=test/data/pipelines pype pipelines
+error: too few arguments
+usage: pype pipelines [--queue {echo,none}] {rev_compl_low_fa} ...
+
+positional arguments:
+  {rev_compl_low_fa}
+    rev_compl_low_fa   Reverse Complement Lower case a fasta
+
+optional arguments:
+  --queue {echo,none}  Select the queuing system to run the pipeline
 ```
 
-Otherwise, custom **PYPE_SNIPPETS** and **PYPE_PROFILES** paths in the *~/.bashrc* (or equivalents) file would work as well.
+The command line interface for a pipeline is constructed on the fly from a pipeline specific YAML template, which also defines the dependency of the execution:
 
-[1]: https://computerome.dtu.dk
+```
+info:
+   description: Reverse Complement Lower case a fasta
+   date:        06/07/2016
+snippet:
+  name: lower_fa
+  arguments:
+    - -i: '%(complement_fa)s'
+    - -o: '%(output)s'
+  dependencies:
+    snippets:
+      - name: complement_fa
+        arguments:
+          - -i: '%(reverse_fa)s'
+          - -o: '%(complement_fa)s'
+        dependencies:
+          snippets:
+            - name: reverse_fa
+              arguments:
+                - -i: '%(input_fa)s'
+                - -o: '%(reverse_fa)s'
+
+```
+
+resulting argparse interface:
+
+```
+$ PYPE_SNIPPETS=test/data/snippets PYPE_PIPELINES=test/data/pipelines pype pipelines rev_compl_low_fa
+error: argument --complement_fa is required
+usage: pype pipelines rev_compl_low_fa --complement_fa COMPLEMENT_FA --output
+                                       OUTPUT --reverse_fa REVERSE_FA
+                                       --input_fa INPUT_FA
+
+optional arguments:
+  --complement_fa COMPLEMENT_FA
+                        complement_fa type: str
+  --output OUTPUT       output type: str
+  --reverse_fa REVERSE_FA
+                        reverse_fa type: str
+  --input_fa INPUT_FA   input_fa type: str
+```
+
+More details on [read the docs][6] (slowly documenting the various features/changes).
+
+
+TODO:
+-----
+- Write Log for pipeline
+- Test moab/torque end-to-end
+- Cleanup code for Pipeline/Snippet classes 
+- More test cases to test jobs with common deps (parallel tag in the yaml)
+
+
+[1]: https://docs.python.org/2/library/argparse.html
 [2]: http://www.adaptivecomputing.com/
 [3]: http://modules.sourceforge.net
 [4]: https://virtualenv.pypa.io
+[5]: https://computerome.dtu.dk
+[6]: http://cpm-pypeline.readthedocs.io
