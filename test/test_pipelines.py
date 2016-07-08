@@ -2,12 +2,6 @@ import unittest
 import sys
 import os
 import argparse
-test_profiles = 'test/data/profiles'
-test_snippets = 'test/data/snippets'
-test_pipelines = 'test/data/pipelines'
-os.environ['PYPE_PROFILES'] = test_profiles
-os.environ['PYPE_SNIPPETS'] = test_snippets
-os.environ['PYPE_PIPELINES'] = test_pipelines
 from pype.modules import pipelines
 
 try:
@@ -19,7 +13,7 @@ except:
         from io import StringIO
 
 
-class TestPipelines(unittest.TestCase):
+class TestPipelinesi(unittest.TestCase):
 
     def setUp(self):
         self.held, sys.stdout = sys.stdout, StringIO()

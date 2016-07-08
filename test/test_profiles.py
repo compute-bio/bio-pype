@@ -2,8 +2,6 @@ import unittest
 import sys
 import os
 import argparse
-test_profiles = 'test/data/profiles'
-os.environ['PYPE_PROFILES'] = test_profiles
 from pype.modules import profiles
 
 try:
@@ -34,6 +32,7 @@ class TestProfiles(unittest.TestCase):
 
     def tearDown(self):
         sys.stdout = self.held
+
 
 if __name__ == '__main__':
     unittest.main()

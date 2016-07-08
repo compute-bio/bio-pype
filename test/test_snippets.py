@@ -2,10 +2,6 @@ import unittest
 import sys
 import os
 import argparse
-test_profiles = 'test/data/profiles'
-test_snippets = 'test/data/snippets'
-os.environ['PYPE_PROFILES'] = test_profiles
-os.environ['PYPE_SNIPPETS'] = test_snippets
 from pype.modules import snippets
 from pype.misc import generate_uid
 
