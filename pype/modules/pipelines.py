@@ -3,7 +3,6 @@ from pype import __config__
 from pype.misc import package_files, get_module_method, get_modules_names
 import os
 import yaml
-import time
 
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
