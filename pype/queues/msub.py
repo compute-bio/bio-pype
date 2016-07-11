@@ -1,0 +1,35 @@
+from time import sleep
+import shlex
+import subprocess
+from pype.env_modules import get_module_cmd
+
+
+def submit(command, requirements, dependencies):
+    module = get_module_cmd()
+    module('add', 'moab')
+    print(command, requirements,  dependencies)
+    largs = []
+    if len(dependencies) > 0:
+        depend = ['-l', 'depend="%s"' % ' '.join(dependencies)]
+        largs += depend
+    if 'time' in requirements.keys():
+        time = ['-l', 'walltime=%s' % requirements['time']]
+        largs += time
+    if 'ncpu' in requirements.keys():
+        try:
+            nodes = int(requirements['nodes'])
+        except KeyError:
+            nodes = 1
+        cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
+        largs += cpus
+    echo = "echo %s" % command
+    msub = ['msub', '-V'] + largs
+    echo = shlex.split(echo)
+    msub = shlex.split(' '.join(msub))
+    print(' '.join(msub))
+    echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
+    msub_proc = subprocess.Popen(msub, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
+    out = msub_proc.communicate()[0]
+    print(out)
+    sleep(1)
+    return(out.strip())
