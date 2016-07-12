@@ -137,7 +137,7 @@ class Snippet:
         try:
             for parallel in self.parallel:
                 self.jobs = parallel.jobs
-                parallel.run(argv, queue)
+                parallel.run(argv, queue, profile, log)
         except AttributeError:
             try:
                 for deps in self.deps:
