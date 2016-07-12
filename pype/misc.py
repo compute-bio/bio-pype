@@ -65,6 +65,16 @@ def get_module_method(parent, module, method):
             pass
 
 
+class Tee(object):
+
+    def __init__(self, f1, f2):
+        self.f1, self.f2 = f1, f2
+
+    def write(self, msg):
+        self.f1.write(msg)
+        self.f2.write(msg)
+
+
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
 
     def _format_action(self, action):

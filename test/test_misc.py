@@ -1,6 +1,6 @@
+import os
 import unittest
 import sys
-import os
 import argparse
 from pype import misc, modules
 
@@ -19,12 +19,6 @@ class TestMisc(unittest.TestCase):
         self.held, sys.stdout = sys.stdout, StringIO()
         self.parser = argparse.ArgumentParser(prog='pype', description='Test')
         self.subparsers = self.parser.add_subparsers(dest='modules')
-        # test_snippets = 'test/data/snippets'
-        # test_profiles = 'test/data/profiles'
-        # test_pipelines = 'test/data/pipelines'
-        # os.environ['PYPE_SNIPPETS'] = test_snippets
-        # os.environ['PYPE_PROFILES'] = test_profiles
-        # os.environ['PYPE_PIPELINES'] = test_pipelines
 
     def test_generate_uid(self):
         n = 10000
@@ -50,7 +44,9 @@ class TestMisc(unittest.TestCase):
         b = 'Test'
         mods['snippets'](None, self.subparsers, None, [
                          '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
-        self.assertEqual(sys.stdout.getvalue(), '%s %s\n' % (a, b))
+        with open(os.path.join('test/data/tmp', 'test', 'stdout'), 'rt') as results:
+            for line in results:
+                self.assertEqual(line, '%s %s\n' % (a, b))
 
     def test_get_modules_names(self):
         names = misc.get_modules_names(modules)
