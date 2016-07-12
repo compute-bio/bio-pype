@@ -43,5 +43,4 @@ class PypeLogger(ExtLog):
             raise e
 
     def add_log(self, name, level=logging.INFO):
-        #path = os.path.join(self.__path__, name)
         self.programs_logs[name] = ExtLog(name, self.__path__, level=level)
