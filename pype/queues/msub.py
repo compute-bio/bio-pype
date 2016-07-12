@@ -4,10 +4,14 @@ import subprocess
 from pype.env_modules import get_module_cmd
 
 
-def submit(command, requirements, dependencies):
+def submit(command, requirements, dependencies, log, profile):
+    command = 'pype --profile %s snippets --log %s %s' % (profile, log.__path__, command)
+    log.log.info('command: %s' % command)
+    log.log.info('requirements: %s' % requirements)
+    log.log.info('dependencies: %s' % dependencies)
     module = get_module_cmd()
+    log.log.info('load enviroment module moab')
     module('add', 'moab')
-    print(command, requirements,  dependencies)
     largs = []
     if len(dependencies) > 0:
         depend = ['-l', 'depend="%s"' % ' '.join(dependencies)]

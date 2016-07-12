@@ -132,6 +132,8 @@ class Snippet:
         return arguments
 
     def run(self, argv, queue, profile, log):
+        log.log.info('Run Snippet in queue : %s' % queue)
+        log.log.info('arguments: %s' % argv) 
         try:
             for parallel in self.parallel:
                 self.jobs = parallel.jobs
@@ -163,9 +165,13 @@ class Snippet:
         if completed:
             pass
         else:
-            cmd_str = ['python', '-m', 'pype.commands', '--profile',
-                       profile, 'snippets', '--log', log.__path__, self.name]
+            #cmd_str = ['python', '-m', 'pype.commands', '--profile',
+            #           profile, 'snippets', '--log', log.__path__, self.name]
+            queue_name = '%s_%s' % (self.name, queue)
+            log.add_log(queue_name)
+            queuelog = log.programs_logs[queue_name]
+            queuelog.log.info('Executing snippet %s with queue %s' % (self.name, queue))
             queue = get_module_method(PYPE_QUEUES, queue, 'submit')
             res_queue = queue(
-                ' '.join(map(str, cmd_str + arg_str)), self.requirements, self.jobs)
+                ' '.join(map(str, [self.name] + arg_str)), self.requirements, self.jobs, queuelog, profile)
             return(res_queue)
