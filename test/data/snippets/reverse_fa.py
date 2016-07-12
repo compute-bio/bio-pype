@@ -26,7 +26,7 @@ def reverse_fa_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def reverse_fa(parser, subparsers, module_name, argv, profile):
+def reverse_fa(parser, subparsers, module_name, argv, profile, log):
     args = reverse_fa_args(add_parser(
         subparsers, module_name), subparsers, argv)
     with open(args.input, 'rt') as input, open(args.output, 'wt') as output:

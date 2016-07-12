@@ -2,7 +2,6 @@ import os
 import shlex
 import subprocess
 from pype.misc import generate_uid
-from pype.modules.profiles import get_profiles
 from pype.env_modules import get_module_cmd
 
 
@@ -15,7 +14,7 @@ def results(argv):
         file = argv['--out']
     except KeyError:
         file = argv['-o']
-    return([file, file + '.bai'])
+    return([file, '%s.bai' % file])
 
 
 def add_parser(subparsers, module_name):
@@ -41,9 +40,7 @@ def bwa_mem_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def bwa_mem(parser, subparsers, module_name, argv, profile):
-
-    profile = get_profiles({})[profile]
+def bwa_mem(parser, subparsers, module_name, argv, profile, log):
 
     module = get_module_cmd()
     module('add', 'tools', 'ngs')

@@ -32,9 +32,9 @@ class TestPipelinesi(unittest.TestCase):
         compl_fa = 'test/data/tmp/rev_comp.fa'
         out_fa = 'test/data/tmp/rev_comp_low.fa'
         pipelines.pipelines(None, self.subparsers, None, [
-            '--queue', 'none', 'rev_compl_low_fa',
-            '--input_fa', input_fa, '--reverse_fa', rev_fa,
-            '--complement_fa', compl_fa, '--output', out_fa], None)
+                            '--queue', 'none', '--log', 'test/data/tmp', 'rev_compl_low_fa',
+                            '--input_fa', input_fa, '--reverse_fa', rev_fa, '--complement_fa',
+                            compl_fa, '--output', out_fa], 'test')
         with open(input_fa, 'rt') as orig_fa, open(rev_fa, 'rt') as orig_rev_fa, \
                 open(compl_fa, 'rt') as orig_rev_compl_fa, open(out_fa, 'rt') as orig_rev_compl_low_fa:
             orig_entries = []

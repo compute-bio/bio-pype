@@ -1,5 +1,8 @@
+import os
 from pype import __config__
 from pype.misc import get_modules
+from pype.modules.profiles import get_profiles
+from pype.logger import PypeLogger
 
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
@@ -10,13 +13,17 @@ def add_parser(subparsers, module_name):
 
 def snippets_args(parser, subparsers, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
+    parser.add_argument('--log', dest='log', type = str, default = os.getcwd(),
+                        help='Path used to write the snippet logs. Default  working directory.')
     snippets = get_modules(PYPE_SNIPPETS, lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
         used_snippet = args.snippet
         if used_snippet in snippets.keys():
+            profile = get_profiles({})[profile]
+            log = PypeLogger(used_snippet, args.log, profile)
             snippets[used_snippet](parser, lastparsers,
-                                   used_snippet, extra, profile)
+                                   used_snippet, extra, profile, log)
         else:
             if args.snippet == None:
                 return parser.print_help()

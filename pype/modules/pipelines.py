@@ -1,11 +1,14 @@
+import os
+import yaml
 from pydoc import locate
 from pype import __config__
 from pype.misc import package_files, get_module_method, get_modules_names
-import os
-import yaml
+from pype.modules.profiles import get_profiles
+from pype.logger import PypeLogger
 
-PYPE_PIPELINES = __config__.PYPE_PIPELINES
+
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
+PYPE_PIPELINES = __config__.PYPE_PIPELINES
 PYPE_QUEUES = __config__.PYPE_QUEUES
 
 
@@ -13,17 +16,22 @@ def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='List the available pipelines', add_help=False)
 
 
-def pipelines_args(parser, subparsers, argv):
+def pipelines_args(parser, subparsers, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     lastparsers = parser.add_subparsers(dest='pipeline')
-    parser.add_argument('--queue', dest='queue', action='store', choices = queues, default = queues[0],
+    parser.add_argument('--queue', dest='queue', action='store', choices=queues, default=queues[0],
                         help='Select the queuing system to run the pipeline')
+    parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
+                        help='Path used to write the pipeline logs. Default  working directory.')
     pipelines = get_pipelines({}, lastparsers)
     args, extra = parser.parse_known_args(argv)
     try:
         used_pipeline = args.pipeline
         if used_pipeline in pipelines.keys():
-            pipelines[used_pipeline].submit(lastparsers, extra, args.queue)
+            profile = get_profiles({})[profile]
+            log = PypeLogger(used_pipeline, args.log, profile)
+            pipelines[used_pipeline].submit(
+                lastparsers, extra, args.queue, profile.__name__, log)
         else:
             if args.snippet == None:
                 return parser.print_help()
@@ -35,7 +43,7 @@ def pipelines_args(parser, subparsers, argv):
 
 def pipelines(parser, subparsers, module_name, argv, profile):
     args = pipelines_args(add_parser(
-        subparsers, module_name), subparsers, argv)
+        subparsers, module_name), subparsers, argv, profile)
 
 
 def get_pipelines(pipes, subparsers=None):
@@ -64,7 +72,7 @@ class Pipeline:
             for key in pipeline:
                 setattr(self, key, pipeline[key])
 
-    def submit(self, parser, argv, queue):
+    def submit(self, parser, argv, queue, profile, log):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
         snippet_group = Snippet(self.snippet)
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
@@ -81,7 +89,7 @@ class Pipeline:
             parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
                 arg, arg_type), type=locate(arg_type), required=True)
         args = parse_snippets.parse_args(argv)
-        snippet_group.run(vars(args), queue)
+        snippet_group.run(vars(args), queue, profile, log)
 
 
 class Snippet:
@@ -93,7 +101,8 @@ class Snippet:
         try:
             self.requirements = snippet['requirements']
         except KeyError:
-            requirements = get_module_method(PYPE_SNIPPETS, self.name, 'requirements')
+            requirements = get_module_method(
+                PYPE_SNIPPETS, self.name, 'requirements')
             if requirements:
                 self.requirements = requirements()
             else:
@@ -122,7 +131,7 @@ class Snippet:
             pass
         return arguments
 
-    def run(self, argv, queue):
+    def run(self, argv, queue, profile, log):
         try:
             for parallel in self.parallel:
                 self.jobs = parallel.jobs
@@ -130,7 +139,7 @@ class Snippet:
         except AttributeError:
             try:
                 for deps in self.deps:
-                    res = deps.run(argv, queue)
+                    res = deps.run(argv, queue, profile, log)
                     if res:
                         self.jobs.append(res)
             except AttributeError:
@@ -142,18 +151,21 @@ class Snippet:
             value = argument[key] % argv
             arg_dict[key] = value
             arg_str.append(key)
-            arg_str.append(value)                
+            arg_str.append(value)
         try:
-            results =  get_module_method(PYPE_SNIPPETS, self.name, 'results')(arg_dict)
+            results = get_module_method(
+                PYPE_SNIPPETS, self.name, 'results')(arg_dict)
             completed = sum(map(os.path.isfile, results)) == len(results)
             print(results)
-        #except AttributeError:
+        # except AttributeError:
         except:
             completed = False
         if completed:
             pass
         else:
-            cmd_str = ['python', '-m', 'pype.commands', 'snippets', self.name]
+            cmd_str = ['python', '-m', 'pype.commands', '--profile',
+                       profile, 'snippets', '--log', log.__path__, self.name]
             queue = get_module_method(PYPE_QUEUES, queue, 'submit')
-            res_queue = queue(' '.join(map(str, cmd_str + arg_str)), self.requirements, self.jobs)
+            res_queue = queue(
+                ' '.join(map(str, cmd_str + arg_str)), self.requirements, self.jobs)
             return(res_queue)
