@@ -42,16 +42,22 @@ def bwa_mem_args(parser, subparsers, argv):
 
 def bwa_mem(parser, subparsers, module_name, argv, profile, log):
 
+    log.log.info('Load env module modules')
     module = get_module_cmd()
     module('add', 'tools', 'ngs')
     module('add', "/".join(map(str, profile.programs['bwa'])))
-    module('add', "/".join(map(str, profile.programs['biobambam'])))
+    module('add', "/".join(map(str, profile.programs['biobambam2'])))
     module('add', "/".join(map(str, profile.programs['samtools_1'])))
 
+    log.log.info('Use genome file %s' % genome)
     genome = profile.files['genome_fa_gz']
+    log.log('Use genome file %s' % genome)
+
     header = None
+    log.log.info('Process snippets arguments')
     args = bwa_mem_args(add_parser(subparsers, module_name), subparsers, argv)
 
+    log.log.info('Read the reads group tag (@RG):')
     if args.header.startswith('@RG'):
         header = args.header
     else:
@@ -61,14 +67,17 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
                     if line.startswith('@RG'):
                         header = line.strip()
                         break
-        except IOError:
-            print("No file")
+        except IOError as e:
+            log.log.error('@RG argument %s not a file ' % args.header)
+            raise e
     if not header:
-        print("error")
+        log.log.error('No read group available')
+    log.log.info('Preparing bwa mem command line')
     header = "\'%s\'" % header
     bwa_cmd = ['bwa', 'mem', '-t', '8', '-T', '0',
                '-R', header, genome, args.f1, args.f2]
-
+    log.log.info(' '.join(map(str, bwa_cmd)))
+    log.log.info('Preparing bam sorting command line')
     random_str = generate_uid()
     # bamsort_cmd = ['bamsort', 'inputformat=sam', 'level=1', 'inputthreads=1', 'outputthreads=1',
     #               'calmdnm=1', 'calmdnmrecompindetonly=1', 'calmdnmreference=%s' % genome,
@@ -80,16 +89,20 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
         #bamsort_cmd.append('O=%s' % args.out)
         bamsort_cmd = bamsort_cmd + ['-o', '%s' % args.out]
 
+    log.log.info(' '.join(map(str, bamsort_cmd)))
     bwa_cmd = shlex.split(' '.join(map(str, bwa_cmd)))
     bamsort_cmd = shlex.split(' '.join(map(str, bamsort_cmd)))
-
+    log.log.info('Execute bwa mem with python subprocess.Popen')
     bwa_proc = subprocess.Popen(bwa_cmd, stdout=subprocess.PIPE)
-
+    log.log.info('Execute bam sorting with python subprocess.Popen')
     bamsort_proc = subprocess.Popen(bamsort_cmd, stdin=bwa_proc.stdout,
                                     stdout=subprocess.PIPE)
     bwa_proc.stdout.close()
     out0 = bamsort_proc.communicate()[0]
+    log.log.info('Terminate bam sorting')
+
     if args.out:
+        log.log.info('Creating BAM indexes.')
         samtools_cmd = ['samtools', 'index', args.out]
         samtools_proc = subprocess.Popen(samtools_cmd)
         out1 = samtools_proc.communicate()[0]
