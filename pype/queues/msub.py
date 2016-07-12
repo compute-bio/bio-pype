@@ -5,7 +5,8 @@ from pype.env_modules import get_module_cmd
 
 
 def submit(command, requirements, dependencies, log, profile):
-    command = 'pype --profile %s snippets --log %s %s' % (profile, log.__path__, command)
+    command = 'pype --profile %s snippets --log %s %s' % (
+        profile, log.__path__, command)
     log.log.info('command: %s' % command)
     log.log.info('requirements: %s' % requirements)
     log.log.info('dependencies: %s' % dependencies)
@@ -32,7 +33,8 @@ def submit(command, requirements, dependencies, log, profile):
     msub = shlex.split(' '.join(msub))
     print(' '.join(msub))
     echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
-    msub_proc = subprocess.Popen(msub, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
+    msub_proc = subprocess.Popen(
+        msub, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
     out = msub_proc.communicate()[0]
     print(out)
     sleep(1)
