@@ -6,9 +6,9 @@ import subprocess
 def submit(command, requirements, dependencies, log, profile):
     command = 'python -m pype.commands --profile %s snippets --log %s %s' % (
         profile, log.__path__, command)
-    log.log.info('command: %s' % command)
-    log.log.info('requirements: %s' % requirements)
-    log.log.info('dependencies: %s' % dependencies)
+    log.log.info('Command: %s' % command)
+    log.log.info('Requirements: %s' % requirements)
+    log.log.info('Dependencies: %s' % dependencies)
     echo = command
     echo = shlex.split(echo)
     echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)

@@ -7,11 +7,11 @@ from pype.env_modules import get_module_cmd
 def submit(command, requirements, dependencies, log, profile):
     command = 'pype --profile %s snippets --log %s %s' % (
         profile, log.__path__, command)
-    log.log.info('command: %s' % command)
-    log.log.info('requirements: %s' % requirements)
-    log.log.info('dependencies: %s' % dependencies)
+    log.log.info('Command: %s' % command)
+    log.log.info('Requirements: %s' % requirements)
+    log.log.info('Dependencies: %s' % dependencies)
     module = get_module_cmd()
-    log.log.info('load enviroment module moab')
+    log.log.info('Load enviroment module moab')
     module('add', 'moab')
     largs = []
     if len(dependencies) > 0:
@@ -31,11 +31,11 @@ def submit(command, requirements, dependencies, log, profile):
     msub = ['msub', '-V'] + largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
-    print(' '.join(msub))
+    log.log.info('Process command line with subprocess.Popen: %s | %s' % (echo, ' '.join(msub)))
     echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
     msub_proc = subprocess.Popen(
         msub, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
     out = msub_proc.communicate()[0]
-    print(out)
+    log.log.info('Results job id:' % out)
     sleep(1)
     return(out.strip())

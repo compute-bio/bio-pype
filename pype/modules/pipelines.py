@@ -32,6 +32,7 @@ def pipelines_args(parser, subparsers, argv, profile):
             log = PypeLogger('%s_%s' % (generate_uid(), used_pipeline), args.log, profile)
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
+            log.log.info('Pipeline %s terminated' % log.__name__)
         else:
             if args.snippet == None:
                 return parser.print_help()
@@ -74,21 +75,26 @@ class Pipeline:
 
     def submit(self, parser, argv, queue, profile, log):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
+        log.log.info('Prepare argument parser for pipeline')
         snippet_group = Snippet(self.snippet)
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
                                            "description"], add_help=False)
+        log.log.info('Retrieve all arguments required in the pipeline snippets')
         arguments = snippet_group.all_argumets()
         unique_args = []
         for argument in arguments:
             arg = argument.values()[0]
             if arg not in unique_args:
                 unique_args.append(arg)
+        log.log.info('Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(unique_args))
         for arg in unique_args:
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
             parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
                 arg, arg_type), type=locate(arg_type), required=True)
+        log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
+        log.log.info('Run all snippets with arguments %s' % vars(args))
         snippet_group.run(vars(args), queue, profile, log)
 
 
@@ -132,8 +138,8 @@ class Snippet:
         return arguments
 
     def run(self, argv, queue, profile, log):
-        log.log.info('Run Snippet in queue : %s' % queue)
-        log.log.info('arguments: %s' % argv)
+        log.log.info('Submit Snippet with queue : %s' % queue)
+        log.log.info('Submitted arguments: %s' % argv)
         try:
             for parallel in self.parallel:
                 self.jobs = parallel.jobs
@@ -154,27 +160,30 @@ class Snippet:
             arg_dict[key] = value
             arg_str.append(key)
             arg_str.append(value)
+        log.log.info('Snippet %s relevant arguments: %s' % (self.name, arg_dict))
         try:
             results = get_module_method(
                 PYPE_SNIPPETS, self.name, 'results')(arg_dict)
             completed = sum(map(os.path.isfile, results)) == len(results)
-            log.log.info('Results file(s) for snippet %s: %s' % (self.name, ','.join(results)))
+            log.log.info('Results file(s) for snippet %s: %s' % (self.name, ', '.join(results)))
         # except AttributeError:
         except:
             completed = False
         if completed:
-            log.log.info('Found results file(s): skipping execution of snippet %s' % self.name)
+            log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (', '.join(results), self.name))
             pass
         else:
             queue_name = '%s_%s_%s' % (generate_uid(), self.name, queue)
+            log.log.info('Add log information')
             log.add_log(queue_name)
             queuelog = log.programs_logs[queue_name]
+            log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (self.name, ', '.join(results), queuelog.__path__))
             queuelog.log.info(
-                'Executing snippet %s with queue %s' % (self.name, queue))
+                'Execute snippet %s with queue %s' % (self.name, queue))
             queue = get_module_method(PYPE_QUEUES, queue, 'submit')
             if len(self.jobs) > 0:
-                log.log.info('Snippets %s depends on %s' %
-                             (self.name, self.jobs))
+                log.log.info('Snippets %s on queue %s depends on jobs: %s' %
+                             (self.name, queuelog.__name__, ', '.join(self.jobs)))
             res_queue = queue(
                 ' '.join(map(str, [self.name] + arg_str)), self.requirements, self.jobs, queuelog, profile)
             log.log.info('Snippets %s returned %s' % (self.name, res_queue))
