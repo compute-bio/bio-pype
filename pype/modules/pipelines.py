@@ -138,8 +138,7 @@ class Snippet:
         return arguments
 
     def run(self, argv, queue, profile, log):
-        log.log.info('Submit Snippet with queue : %s' % queue)
-        log.log.info('Submitted arguments: %s' % argv)
+        log.log.info('Snippet %s submitted arguments: %s' % (self.name, argv))
         try:
             for parallel in self.parallel:
                 self.jobs = parallel.jobs
@@ -173,8 +172,8 @@ class Snippet:
             log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (', '.join(results), self.name))
             pass
         else:
+            log.log.info('Submit Snippet %s with queue : %s' % (self.name, queue))
             queue_name = '%s_%s_%s' % (generate_uid(), self.name, queue)
-            log.log.info('Add log information')
             log.add_log(queue_name)
             queuelog = log.programs_logs[queue_name]
             log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (self.name, ', '.join(results), queuelog.__path__))
