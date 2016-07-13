@@ -25,14 +25,15 @@ def snippets_args(parser, subparsers, argv, profile):
             log = PypeLogger(used_snippet, args.log, profile)
             log.log.info('Preparing snippet %s' % used_snippet)
             log.log.info('Redirect stdin/stdr to %s' % log.__path__)
-            restore_io = [sys.stdout, sys.stderr]           
-            with open(os.path.join(log.__path__, 'stdout'), 'wt') as stdout, \
-                    open(os.path.join(log.__path__, 'stderr'), 'wt') as stderr:
-                sys.stdout = stdout
-                sys.stderr = Tee(sys.stderr, stderr)
-                snippets[used_snippet](parser, lastparsers,
-                                       used_snippet, extra, profile, log)
-            sys.stdout, sys.stderr = restore_io          
+            restore_io = [sys.stdout, sys.stderr]
+            stdout = open(os.path.join(log.__path__, 'stdout'), 'wt')
+            stderr = open(os.path.join(log.__path__, 'stderr'), 'wt')
+            sys.stderr = Tee(sys.stderr, stderr)
+            sys.stdout = Tee(sys.stdout, stdout)
+            snippets[used_snippet](parser, lastparsers,
+                                   used_snippet, extra, profile, log)
+            sys.stdout, sys.stderr = restore_io
+            map(close, [stderr, stdout])
 
         else:
             if args.snippet == None:
@@ -46,4 +47,3 @@ def snippets_args(parser, subparsers, argv, profile):
 def snippets(parser, subparsers, module_name, argv, profile):
     args = snippets_args(add_parser(subparsers, module_name),
                          subparsers, argv, profile)
-
