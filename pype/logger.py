@@ -30,6 +30,7 @@ class PypeLogger(ExtLog):
 
     def __init__(self, name, path, profile, level=logging.INFO):
         ExtLog.__init__(self, name, path, level=level)
+        self.log.info('Writing logs to folder %s' % self.__path__)
         self.programs_logs = {}
         pype_env = [x for x in os.environ.keys() if x.startswith('PYPE')]
         for env_var in pype_env:
@@ -37,7 +38,7 @@ class PypeLogger(ExtLog):
         try:
             copyfile(profile.__path__, os.path.join(
                 self.__path__, 'profile.yaml'))
-            self.log.info('using profile %s' % profile.__name__)
+            self.log.info('Using profile %s' % profile.__name__)
         except IOError as e:
             self.log.error('Profile IOError %s' % e)
             raise e
