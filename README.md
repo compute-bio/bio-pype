@@ -172,10 +172,7 @@ More details on [read the docs][6] (slowly documenting the various features/chan
 
 TODO:
 -----
-- Write Log for pipeline
-- Test moab/torque end-to-end
-- Cleanup code for Pipeline/Snippet classes 
-- More test cases to test jobs with common deps (parallel tag in the yaml)
+- Mabye cleanup code for Pipeline/Snippet classes 
 
 
 [1]: https://docs.python.org/2/library/argparse.html
