@@ -5,11 +5,11 @@ import random
 import string
 
 
-def generate_uid():
+def generate_uid(n=4):
     random_str = ''.join(random.choice(
-        string.ascii_uppercase + string.digits) for _ in range(12))
+        string.ascii_uppercase + string.digits) for _ in range(n))
     random_str = '%s_%s' % (
-        random_str, datetime.datetime.now().strftime("%y%m%d%H%M%S%f"))
+        datetime.datetime.now().strftime("%y%m%d%H%M%S.%f"), random_str)
     return random_str
 
 
