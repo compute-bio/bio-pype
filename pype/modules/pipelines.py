@@ -158,11 +158,12 @@ class Snippet:
             results = get_module_method(
                 PYPE_SNIPPETS, self.name, 'results')(arg_dict)
             completed = sum(map(os.path.isfile, results)) == len(results)
-            print(results)
+            log.log.info('Found results file(s) for snippet %s: %s' % (self.name, ','.join(results)))
         # except AttributeError:
         except:
             completed = False
         if completed:
+            log.log.info('Results files already present: skipping execution of snippet %s' % self.name)
             pass
         else:
             queue_name = '%s_%s' % (self.name, queue)
