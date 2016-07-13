@@ -33,7 +33,8 @@ def snippets_args(parser, subparsers, argv, profile):
             snippets[used_snippet](parser, lastparsers,
                                    used_snippet, extra, profile, log)
             sys.stdout, sys.stderr = restore_io
-            map(close, [stderr, stdout])
+            stderr.close()
+            stdout.close()
 
         else:
             if args.snippet == None:
