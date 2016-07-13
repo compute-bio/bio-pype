@@ -29,7 +29,8 @@ def pipelines_args(parser, subparsers, argv, profile):
         used_pipeline = args.pipeline
         if used_pipeline in pipelines.keys():
             profile = get_profiles({})[profile]
-            log = PypeLogger('%s_%s' % (generate_uid(), used_pipeline), args.log, profile)
+            log = PypeLogger('%s_%s' %
+                             (generate_uid(), used_pipeline), args.log, profile)
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
@@ -79,14 +80,16 @@ class Pipeline:
         snippet_group = Snippet(self.snippet)
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
                                            "description"], add_help=False)
-        log.log.info('Retrieve all arguments required in the pipeline snippets')
+        log.log.info(
+            'Retrieve all arguments required in the pipeline snippets')
         arguments = snippet_group.all_argumets()
         unique_args = []
         for argument in arguments:
             arg = argument.values()[0]
             if arg not in unique_args:
                 unique_args.append(arg)
-        log.log.info('Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(unique_args))
+        log.log.info(
+            'Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(unique_args))
         for arg in unique_args:
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
@@ -159,24 +162,29 @@ class Snippet:
             arg_dict[key] = value
             arg_str.append(key)
             arg_str.append(value)
-        log.log.info('Snippet %s relevant arguments: %s' % (self.name, arg_dict))
+        log.log.info('Snippet %s relevant arguments: %s' %
+                     (self.name, arg_dict))
         try:
             results = get_module_method(
                 PYPE_SNIPPETS, self.name, 'results')(arg_dict)
             completed = sum(map(os.path.isfile, results)) == len(results)
-            log.log.info('Results file(s) for snippet %s: %s' % (self.name, ', '.join(results)))
+            log.log.info('Results file(s) for snippet %s: %s' %
+                         (self.name, ', '.join(results)))
         # except AttributeError:
         except:
             completed = False
         if completed:
-            log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (', '.join(results), self.name))
+            log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (
+                ', '.join(results), self.name))
             pass
         else:
-            log.log.info('Submit Snippet %s with queue : %s' % (self.name, queue))
+            log.log.info('Submit Snippet %s with queue : %s' %
+                         (self.name, queue))
             queue_name = '%s_%s_%s' % (generate_uid(), self.name, queue)
             log.add_log(queue_name)
             queuelog = log.programs_logs[queue_name]
-            log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (self.name, ', '.join(results), queuelog.__path__))
+            log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (
+                self.name, ', '.join(results), queuelog.__path__))
             queuelog.log.info(
                 'Execute snippet %s with queue %s' % (self.name, queue))
             queue = get_module_method(PYPE_QUEUES, queue, 'submit')
