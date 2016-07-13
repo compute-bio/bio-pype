@@ -36,6 +36,6 @@ def submit(command, requirements, dependencies, log, profile):
     msub_proc = subprocess.Popen(
         msub, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
     out = msub_proc.communicate()[0]
-    log.log.info('Results job id:' % out)
+    log.log.info('Results job id: %s' % out)
     sleep(1)
     return(out.strip())
