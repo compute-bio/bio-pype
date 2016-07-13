@@ -2,7 +2,7 @@ import os
 import yaml
 from pydoc import locate
 from pype import __config__
-from pype.misc import package_files, get_module_method, get_modules_names
+from pype.misc import package_files, get_module_method, get_modules_names, generate_uid
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 
@@ -29,7 +29,7 @@ def pipelines_args(parser, subparsers, argv, profile):
         used_pipeline = args.pipeline
         if used_pipeline in pipelines.keys():
             profile = get_profiles({})[profile]
-            log = PypeLogger(used_pipeline, args.log, profile)
+            log = PypeLogger('%s_%s' % (generate_uid(), used_pipeline), args.log, profile)
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
         else:
@@ -158,15 +158,15 @@ class Snippet:
             results = get_module_method(
                 PYPE_SNIPPETS, self.name, 'results')(arg_dict)
             completed = sum(map(os.path.isfile, results)) == len(results)
-            log.log.info('Found results file(s) for snippet %s: %s' % (self.name, ','.join(results)))
+            log.log.info('Results file(s) for snippet %s: %s' % (self.name, ','.join(results)))
         # except AttributeError:
         except:
             completed = False
         if completed:
-            log.log.info('Results files already present: skipping execution of snippet %s' % self.name)
+            log.log.info('Found results file(s): skipping execution of snippet %s' % self.name)
             pass
         else:
-            queue_name = '%s_%s' % (self.name, queue)
+            queue_name = '%s_%s_%s' % (generate_uid(), self.name, queue)
             log.add_log(queue_name)
             queuelog = log.programs_logs[queue_name]
             queuelog.log.info(
