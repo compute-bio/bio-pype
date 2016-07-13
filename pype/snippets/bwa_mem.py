@@ -42,6 +42,9 @@ def bwa_mem_args(parser, subparsers, argv):
 
 def bwa_mem(parser, subparsers, module_name, argv, profile, log):
 
+    log.log.info('Process snippets arguments')
+    args = bwa_mem_args(add_parser(subparsers, module_name), subparsers, argv)
+
     log.log.info('Load env module modules')
     module = get_module_cmd()
     module('add', 'tools', 'ngs')
@@ -49,13 +52,10 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
     module('add', "/".join(map(str, profile.programs['biobambam2'])))
     module('add', "/".join(map(str, profile.programs['samtools_1'])))
 
-    log.log.info('Use genome file %s' % genome)
     genome = profile.files['genome_fa_gz']
-    log.log('Use genome file %s' % genome)
+    log.log.info('Use genome file %s' % genome)
 
     header = None
-    log.log.info('Process snippets arguments')
-    args = bwa_mem_args(add_parser(subparsers, module_name), subparsers, argv)
 
     log.log.info('Read the reads group tag (@RG):')
     if args.header.startswith('@RG'):
