@@ -171,6 +171,9 @@ class Snippet:
             queuelog.log.info(
                 'Executing snippet %s with queue %s' % (self.name, queue))
             queue = get_module_method(PYPE_QUEUES, queue, 'submit')
+            if len(self.jobs) > 0:
+                log.log.info('Snippets %s depends on %s' %
+                             (self.name, self.jobs))
             res_queue = queue(
                 ' '.join(map(str, [self.name] + arg_str)), self.requirements, self.jobs, queuelog, profile)
             log.log.info('Snippets %s returned %s' % (self.name, res_queue))
