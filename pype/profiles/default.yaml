@@ -5,7 +5,9 @@ info:
 files:
    genome_fa:    /home/databases/sanger/PanCancer/hs37d5/genome.fa
    genome_fa_gz: /home/databases/sanger/PanCancer/hs37d5/genome.fa.gz
-
+   cosmic:       /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/b37_cosmic_v54_120711.vcf.gz
+   dbSNP:        /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/dbsnp_132_b37.leftAligned.vcf.gz
+   exons_lins:   /home/projects/cu_10027/data/genomes/broadinstitute/Broad.human.exome.b37.interval_list_coord.interval_list
 programs:
    samtools_0:
       - samtools
@@ -13,9 +15,18 @@ programs:
    samtools_1:
       - samtools
       - 1.2
+   biobambam:
+      - biobambam
+      - 0.0.191
    biobambam2:
       - biobambam2
-      - 2.0.27
+      - 2.0.27      
    bwa:
       - bwa
       - 0.7.10
+   java7:
+      - java
+      - 1.7.0-openjdk
+   mutect:
+      - mutect
+      - 1.1.7
