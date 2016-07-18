@@ -28,9 +28,9 @@ def mutect_args(parser, subparsers, argv):
                         help='Normal BAM file', required=True)
     parser.add_argument('-t', '--tumor', dest='tumor',
                         help='Tumor BAM file', required=True)
-    parser.add_argument('--initial-lod', dest='ilod', type=float
+    parser.add_argument('--initial-lod', dest='ilod', type=float,
                         help='Initial LOD threshold for calling tumor variant', default=4.0)
-    parser.add_argument('--lod', dest='lod', type=float
+    parser.add_argument('--lod', dest='lod', type=float,
                         help='LOD threshold for calling tumor variant', default=6.3)
     parser.add_argument('-o', '--out', dest='out',
                         help='Output directory', required=True)
@@ -60,16 +60,23 @@ def mutect(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Use exon list at %s' % exons)
 
     log.log.info('Preparing mutect command line')
-    mutect_cmd = ['mutect',  '--analysis_type', 'MuTect', '--reference_sequence', genome,
+    env=dict(os.environ)
+    paths=env['PATH'].split(':')
+    for path in paths:
+        if 'mutect' in path:
+            mutect_path = path
+            break
+    mutect_jar=os.path.join(mutect_path, 'mutect-%s.jar' % profile.programs['mutect'][1])
+    log.log.info('mutect_path %s' % mutect_jar)
+    mutect_cmd = ['java', '-cp', mutect_path, '-jar', mutect_jar, '--analysis_type', 'MuTect', '--reference_sequence', genome,
                   '--intervals', exons, '--input_file:normal', args.normal, '--input_file:tumor', args.tumor,
-                  '--out', args.out, '--cosmic', cosmic, '--dbsnp', dbSNP, '--tumor_lod'. args.lod,
-                  '--initial_tumor_lod', args.ilod, '--coverage_file', os.path.join(args.out, 'mutect_%s_id.coverage' args.sample),
-                  '--vcf', os.path.join(args.out, 'mutect_%s.vcf' args.sample)]
-    log.log.info(' '.join(map(str, mutect_cmd)))
-
+                  '--out', os.path.join(args.out, 'mutect_%s.out' % args.sample), '--cosmic', cosmic, '--dbsnp', dbSNP, '--tumor_lod', args.lod,
+                  '--initial_tumor_lod', args.ilod, '--coverage_file', os.path.join(args.out, 'mutect_%s_id.coverage' % args.sample),
+                  '--vcf', os.path.join(args.out, 'mutect_%s.vcf' % args.sample)]
     mutect_cmd = shlex.split(' '.join(map(str, mutect_cmd)))
+    log.log.info(' '.join(map(str, mutect_cmd)))
     log.log.info('Execute mutect python subprocess.Popen')
-    mutect_proc = subprocess.Popen(mutect_cmd, stdout=subprocess.PIPE)
+    mutect_proc = subprocess.Popen(mutect_cmd)
 
     out0 = mutect_proc.communicate()[0]
     log.log.info('Terminate mutect')
