@@ -1,6 +1,7 @@
-from time import sleep
+import os
 import shlex
 import subprocess
+from time import sleep
 from pype.env_modules import get_module_cmd
 
 
@@ -13,6 +14,9 @@ def submit(command, requirements, dependencies, log, profile):
     module = get_module_cmd()
     log.log.info('Load enviroment module moab')
     module('add', 'moab')
+    stdout = os.path.join(log.__path__, 'stdout')
+    stderr = os.path.join(log.__path__, 'stderr')
+    log.log.info('Redirect stdin/stderr to folder %s' % log.__path__)
     largs = []
     if len(dependencies) > 0:
         depend = ['-l', 'depend="%s"' % ' '.join(dependencies)]
@@ -28,7 +32,7 @@ def submit(command, requirements, dependencies, log, profile):
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
     echo = "echo %s" % command
-    msub = ['msub', '-V', '-o', '/dev/null', '-e', '/dev/null'] + largs
+    msub = ['msub', '-V', '-o', stdout, '-e', stderr] + largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
     log.log.info('Process command line with subprocess.Popen: %s | %s' %
