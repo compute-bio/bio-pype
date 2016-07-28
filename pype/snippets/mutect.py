@@ -16,7 +16,7 @@ def results(argv):
         path = argv['-o']
 
     return([os.path.join(path, 'mutect_%s.vcf' % argv['--sample']),
-            [os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])]])
+            os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])])
 
 
 def add_parser(subparsers, module_name):
