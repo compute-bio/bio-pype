@@ -6,29 +6,20 @@ snippet:
   arguments:
     - --normal: '%(normal_bam)s'
     - --tumor: '%(tumor_bam)s'
-  parallel:
+    - --out: '%(out_dir)s'
+    - --sample: '%(sample_name)s'
+  dependencies:
     snippets:
-    - name: sequenza
-      requirements: {ncpu: 24, time: '24:00:00'}
-      arguments:
-        - --normal: '%(normal_bam)s'
-        - --tumor: '%(tumor_bam)s'
-      dependencies:
-        snippets:
-          - name: bwa_mem
-            requirements: {ncpu: 8, time: '12:00:00'}
-            arguments:
-              - -1: '%(normal_f1)s'
-              - -2: '%(normal_f2)s'
-              - -o: '%(normal_bam)s'
-            dependencies:
-              snippets:
-                - name: test
-                  arguments:
-                    - -a: '%(hello)i'
-                    - -b: '%(world)f'
-          - name: bwa_mem
-            arguments:
-              - -1: '%(tumor_f1)s'
-              - -2: '%(tumor_f2)s'
-              - -o: '%(tumor_bam)s'
+      - name: bwa_mem
+        requirements: {ncpu: 8, time: '12:00:00'}
+        arguments:
+          - -1: '%(normal_f1)s'
+          - -2: '%(normal_f2)s'
+          - -o: '%(normal_bam)s'
+          - -h: '%(header_normal)s'
+      - name: bwa_mem
+        arguments:
+          - -1: '%(tumor_f1)s'
+          - -2: '%(tumor_f2)s'
+          - -o: '%(tumor_bam)s'
+          - -h: '%(header_tumor)s'
