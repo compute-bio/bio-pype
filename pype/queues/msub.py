@@ -16,6 +16,7 @@ def submit(command, requirements, dependencies, log, profile):
     module('add', 'moab')
     stdout = os.path.join(log.__path__, 'stdout')
     stderr = os.path.join(log.__path__, 'stderr')
+    log.log.info('Execution msub into working directory %s' % os.getcwd())
     log.log.info('Redirect stdin/stderr to folder %s' % log.__path__)
     largs = []
     if len(dependencies) > 0:
@@ -32,7 +33,7 @@ def submit(command, requirements, dependencies, log, profile):
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
     echo = "echo %s" % command
-    msub = ['msub', '-V', '-o', stdout, '-e', stderr] + largs
+    msub = ['msub', '-V', '-o', stdout, '-e', stderr, '-d', os.getcwd()] + largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
     log.log.info('Process command line with subprocess.Popen: %s | %s' %
