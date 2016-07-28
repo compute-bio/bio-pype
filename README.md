@@ -172,7 +172,8 @@ More details on [read the docs][6] (slowly documenting the various features/chan
 
 TODO:
 -----
-- Mabye cleanup code for Pipeline/Snippet classes 
+- Mabye cleanup code for Pipeline/Snippet classes
+- Enable to use also pipelines in the pipeline YAML definition
 
 
 [1]: https://docs.python.org/2/library/argparse.html
