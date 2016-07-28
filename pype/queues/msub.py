@@ -33,11 +33,12 @@ def submit(command, requirements, dependencies, log, profile):
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
     echo = "echo %s" % command
-    msub = ['msub', '-V', '-o', stdout, '-e', stderr, '-d', os.getcwd()] + largs
+    msub = ['msub', '-V', '-o', stdout, '-e', stderr, '-d', os.getcwd()] + \
+        largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
     log.log.info('Process command line with subprocess.Popen: %s | %s' %
-                 (echo, ' '.join(msub)))
+                 (' '.join(echo), ' '.join(msub)))
     echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
     msub_proc = subprocess.Popen(
         msub, stdin=echo_proc.stdout, stdout=subprocess.PIPE)
