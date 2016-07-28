@@ -1,6 +1,7 @@
-from time import sleep
+import os
 import shlex
 import subprocess
+from time import sleep
 
 
 def submit(command, requirements, dependencies, log, profile):
