@@ -14,4 +14,4 @@ def submit(command, requirements, dependencies, log, profile):
     echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
     out = echo_proc.communicate()[0]
     sleep(1)
-    # return(out.strip())
+    return(out.strip())
