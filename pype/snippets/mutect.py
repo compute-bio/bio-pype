@@ -16,7 +16,7 @@ def results(argv):
         path = argv['-o']
 
     return([os.path.join(path, 'mutect_%s.vcf' % argv['--sample']),
-            [os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])]])
+            os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])])
 
 
 def add_parser(subparsers, module_name):
@@ -74,6 +74,10 @@ def mutect(parser, subparsers, module_name, argv, profile, log):
                   '--initial_tumor_lod', args.ilod, '--coverage_file', os.path.join(args.out, 'mutect_%s_id.coverage' % args.sample),
                   '--vcf', os.path.join(args.out, 'mutect_%s.vcf' % args.sample)]
     mutect_cmd = shlex.split(' '.join(map(str, mutect_cmd)))
+    args.out
+    if not os.path.exists(args.out):
+        log.log.info('Create a new directory %s' % args.out)
+        os.makedirs(args.out)
     log.log.info(' '.join(map(str, mutect_cmd)))
     log.log.info('Execute mutect python subprocess.Popen')
     mutect_proc = subprocess.Popen(mutect_cmd)

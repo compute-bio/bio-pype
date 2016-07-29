@@ -31,7 +31,7 @@ setup(
     packages=['pype', 'pype.modules', 'pype.snippets',
               'pype.profiles', 'pype.pipelines', 'pype.queues'],
     test_suite='test',
-    package_data={'pype.profiles': ['*.yaml']},
+    package_data={'pype.profiles': ['*.yaml'], 'pype.pipelines': ['*.yaml']},
     entry_points={
         'console_scripts': ['pype = pype.commands:main']
     },
