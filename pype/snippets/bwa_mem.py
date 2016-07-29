@@ -59,13 +59,13 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Read the reads group tag (@RG):')
     if args.header.startswith('@RG'):
-        header = args.header.rstrip().replace(',', '\\t')
+        header = '\t'.join(args.header.rstrip().split(','))
     else:
         try:
             with open(args.header, 'rb') as head_file:
                 for line in head_file:
                     if line.startswith('@RG'):
-                        header = line.strip()
+                        header = line.rstrip()
                         break
         except IOError as e:
             log.log.error('@RG argument %s not a file ' % args.header)
@@ -73,7 +73,7 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
     if not header:
         log.log.error('No read group available')
     log.log.info('Preparing bwa mem command line')
-    header = "\'%s\'" % header
+    header = "\'%s\'" % header.replace('\t', '\\t')
     bwa_cmd = ['bwa', 'mem', '-t', '8', '-T', '0',
                '-R', header, genome, args.f1, args.f2]
     log.log.info(' '.join(map(str, bwa_cmd)))
