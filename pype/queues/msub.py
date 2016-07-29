@@ -18,6 +18,10 @@ def submit(command, requirements, dependencies, log, profile):
     stderr = os.path.join(log.__path__, 'stderr')
     log.log.info('Execution msub into working directory %s' % os.getcwd())
     log.log.info('Redirect stdin/stderr to folder %s' % log.__path__)
+    command = '''#!/bin/bash
+    exec 1>%s
+    exec 2>%s
+    exec %s ''' % (stdout, stderr, command)
     largs = []
     if len(dependencies) > 0:
         depend = ['-l', 'depend="%s"' % ' '.join(dependencies)]
@@ -32,8 +36,8 @@ def submit(command, requirements, dependencies, log, profile):
             nodes = 1
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
-    echo = "echo %s" % command
-    msub = ['msub', '-V', '-o', stdout, '-e', stderr, '-d', os.getcwd()] + \
+    echo = "echo '%s'" % command
+    msub = ['msub', '-V', '-o', '/dev/null', '-e', '/dev/null', '-d', os.getcwd()] + \
         largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
