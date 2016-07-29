@@ -59,7 +59,7 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Read the reads group tag (@RG):')
     if args.header.startswith('@RG'):
-        header = '\t'.join(args.header.rstrip().split(','))
+        header = args.header.rstrip().replace(',', '\\t')
     else:
         try:
             with open(args.header, 'rb') as head_file:
