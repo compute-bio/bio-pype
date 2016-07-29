@@ -23,7 +23,7 @@ def add_parser(subparsers, module_name):
 
 def bwa_mem_args(parser, subparsers, argv):
     parser.add_argument('-h', dest='header',
-                        help='Header file containing the @RG groups',
+                        help='Header file containing the @RG groups, or the comma separated header line',
                         required=True)
     parser.add_argument('-1', dest='f1',
                         help='First mate fastQ file',
@@ -59,7 +59,7 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Read the reads group tag (@RG):')
     if args.header.startswith('@RG'):
-        header = args.header
+        header = '\t'.join(args.header.rstrip().split(','))
     else:
         try:
             with open(args.header, 'rb') as head_file:
