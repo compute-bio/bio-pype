@@ -84,10 +84,15 @@ class Pipeline:
             'Retrieve all arguments required in the pipeline snippets')
         arguments = snippet_group.all_argumets()
         unique_args = []
+        unique_comp_args = []
         for argument in arguments:
             arg = argument.values()[0]
-            if arg not in unique_args:
-                unique_args.append(arg)
+            if type(arg) is str:
+                if arg not in unique_args:
+                    unique_args.append(arg)
+            else:
+                if arg not in unique_comp_args:
+                    unique_comp_args.append(arg)
         log.log.info(
             'Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(unique_args))
         for arg in unique_args:
@@ -97,8 +102,16 @@ class Pipeline:
                 arg, arg_type), type=locate(arg_type), required=True)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
-        log.log.info('Run all snippets with arguments %s' % vars(args))
-        snippet_group.run(vars(args), queue, profile, log)
+        for composite_arg in unique_comp_args:
+            for key in composite_arg[2]:
+                if composite_arg[2][key] in unique_args:
+                    pass
+                else:
+                    raise AttributeError(
+                        "Attribute %s contains tags not defined before" % composite_arg)
+        args = vars(args)
+        log.log.info('Run all snippets with arguments %s' % args)
+        snippet_group.run(args, queue, profile, log)
 
 
 class Snippet:
@@ -158,7 +171,17 @@ class Snippet:
         arg_dict = {}
         for argument in self.arguments:
             key = argument.keys()[0]
-            value = argument[key] % argv
+            try:
+                value = argument[key] % argv
+            except TypeError:
+                snippet, res_key, res_arguments = argument[key]
+                for res_arg_key in res_arguments:
+                    res_arguments[res_arg_key] = res_arguments[
+                        res_arg_key] % argv
+                value = get_module_method(
+                    PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
+                print(snippet, res_key, res_arguments, value)
+
             arg_dict[key] = value
             arg_str.append(key)
             arg_str.append(value)
@@ -167,6 +190,7 @@ class Snippet:
         try:
             results = get_module_method(
                 PYPE_SNIPPETS, self.name, 'results')(arg_dict)
+            results = results.values()
             completed = sum(map(os.path.isfile, results)) == len(results)
             log.log.info('Results file(s) for snippet %s: %s' %
                          (self.name, ', '.join(results)))
