@@ -42,8 +42,8 @@ def oncotator(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Load env module modules')
     module = get_module_cmd()
     module('add', 'tools')
-    module('add', "/".join(map(str, profile.programs['anaconda'])))
-    module('add', "/".join(map(str, profile.programs['R'])))
+    module('add', "/".join(map(str, profile.programs['anaconda2'])))
+    module('add', "/".join(map(str, profile.programs['R3'])))
     module('add', "/".join(map(str, profile.programs['oncotator'])))
 
     db = profile.files['oncotator_db']
