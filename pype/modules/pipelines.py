@@ -111,7 +111,7 @@ class Pipeline:
                         "Attribute %s contains tags not defined before" % composite_arg)
         args = vars(args)
         log.log.info('Run all snippets with arguments %s' % args)
-        snippet_group.run(args, queue, profile, log)
+        return snippet_group.run(args, queue, profile, log)
 
 
 class Snippet:
