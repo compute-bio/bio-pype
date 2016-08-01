@@ -15,8 +15,8 @@ def results(argv):
     except KeyError:
         path = argv['-o']
 
-    return([os.path.join(path, 'mutect_%s.vcf' % argv['--sample']),
-            os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])])
+    return({'vcf': os.path.join(path, 'mutect_%s.vcf' % argv['--sample']),
+            'coverage': os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])})
 
 
 def add_parser(subparsers, module_name):
@@ -60,18 +60,21 @@ def mutect(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Use exon list at %s' % exons)
 
     log.log.info('Preparing mutect command line')
-    env=dict(os.environ)
-    paths=env['PATH'].split(':')
+    env = dict(os.environ)
+    paths = env['PATH'].split(':')
     for path in paths:
         if 'mutect' in path:
             mutect_path = path
             break
-    mutect_jar=os.path.join(mutect_path, 'mutect-%s.jar' % profile.programs['mutect'][1])
+    mutect_jar = os.path.join(mutect_path, 'mutect-%s.jar' %
+                              profile.programs['mutect'][1])
     log.log.info('mutect_path %s' % mutect_jar)
     mutect_cmd = ['java', '-cp', mutect_path, '-jar', mutect_jar, '--analysis_type', 'MuTect', '--reference_sequence', genome,
                   '--intervals', exons, '--input_file:normal', args.normal, '--input_file:tumor', args.tumor,
-                  '--out', os.path.join(args.out, 'mutect_%s.out' % args.sample), '--cosmic', cosmic, '--dbsnp', dbSNP, '--tumor_lod', args.lod,
-                  '--initial_tumor_lod', args.ilod, '--coverage_file', os.path.join(args.out, 'mutect_%s_id.coverage' % args.sample),
+                  '--out', os.path.join(args.out, 'mutect_%s.out' %
+                                        args.sample), '--cosmic', cosmic, '--dbsnp', dbSNP, '--tumor_lod', args.lod,
+                  '--initial_tumor_lod', args.ilod, '--coverage_file', os.path.join(
+                      args.out, 'mutect_%s_id.coverage' % args.sample),
                   '--vcf', os.path.join(args.out, 'mutect_%s.vcf' % args.sample)]
     mutect_cmd = shlex.split(' '.join(map(str, mutect_cmd)))
     args.out

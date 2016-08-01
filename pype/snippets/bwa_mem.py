@@ -14,7 +14,7 @@ def results(argv):
         file = argv['--out']
     except KeyError:
         file = argv['-o']
-    return([file, '%s.bai' % file])
+    return({'bam': file, 'bai': '%s.bai' % file})
 
 
 def add_parser(subparsers, module_name):
