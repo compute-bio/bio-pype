@@ -1,0 +1,30 @@
+info:
+   description: Mutect from fastq files
+   date:        01/07/2016
+snippet:
+  name: oncotator
+  arguments:
+    - --input: [mutect, vcf, {--out: '%(out_dir)s', --sample: '%(sample_name)s'}]
+    - --out: '%(out_vcf)s'
+  dependencies:
+    snippets:
+      - name: mutect
+        arguments:
+          - --normal: '%(normal_bam)s'
+          - --tumor: '%(tumor_bam)s'
+          - --out: '%(out_dir)s'
+          - --sample: '%(sample_name)s'
+        dependencies:
+          snippets:
+            - name: bwa_mem
+              arguments:
+                - -1: '%(normal_f1)s'
+                - -2: '%(normal_f2)s'
+                - -o: '%(normal_bam)s'
+                - -h: '%(header_normal)s'
+            - name: bwa_mem
+              arguments:
+                - -1: '%(tumor_f1)s'
+                - -2: '%(tumor_f2)s'
+                - -o: '%(tumor_bam)s'
+                - -h: '%(header_tumor)s'
