@@ -1,13 +1,14 @@
 info:
    description: Default profile aiming to comply with the settings used in the PCAWG project
    date:        10/03/2016
-
+genome_build: 'hg19'
 files:
    genome_fa:    /home/databases/sanger/PanCancer/hs37d5/genome.fa
    genome_fa_gz: /home/databases/sanger/PanCancer/hs37d5/genome.fa.gz
    cosmic:       /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/b37_cosmic_v54_120711.vcf.gz
    dbSNP:        /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/dbsnp_132_b37.leftAligned.vcf.gz
    exons_lins:   /home/projects/cu_10027/data/genomes/broadinstitute/Broad.human.exome.b37.interval_list_coord.interval_list
+   oncotator_db: /home/databases/oncotator_v1_ds_Jan262014
 programs:
    samtools_0:
       - samtools
@@ -30,3 +31,12 @@ programs:
    mutect:
       - mutect
       - 1.1.7
+   R3:
+      - R
+      - 3.2.1
+   anaconda2:
+      - anaconda2
+      - 2.1.0
+   oncotator:
+      - oncotator
+      - 1.5.1.0
