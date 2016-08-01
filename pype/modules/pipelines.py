@@ -69,6 +69,7 @@ class Pipeline:
     def __init__(self, path, name):
         self.__path__ = path
         self.__name__ = name
+        self.__results__ = None
         with open(self.__path__, 'rb') as file:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
@@ -111,7 +112,7 @@ class Pipeline:
                         "Attribute %s contains tags not defined before" % composite_arg)
         args = vars(args)
         log.log.info('Run all snippets with arguments %s' % args)
-        return snippet_group.run(args, queue, profile, log)
+        self.__results__ = snippet_group.run(args, queue, profile, log)
 
 
 class Snippet:
@@ -180,8 +181,6 @@ class Snippet:
                         res_arg_key] % argv
                 value = get_module_method(
                     PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
-                print(snippet, res_key, res_arguments, value)
-
             arg_dict[key] = value
             arg_str.append(key)
             arg_str.append(value)
@@ -195,7 +194,7 @@ class Snippet:
             log.log.info('Results file(s) for snippet %s: %s' %
                          (self.name, ', '.join(results)))
         # except AttributeError:
-        except:
+        except AttributeError:
             completed = False
         if completed:
             log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (
@@ -204,6 +203,8 @@ class Snippet:
         else:
             log.log.info('Submit Snippet %s with queue : %s' %
                          (self.name, queue))
+            print(completed)
+            print(results)
             queue_name = '%s_%s_%s' % (generate_uid(), self.name, queue)
             log.add_log(queue_name)
             queuelog = log.programs_logs[queue_name]
