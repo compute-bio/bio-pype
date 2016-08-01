@@ -78,7 +78,7 @@ class Pipeline:
     def submit(self, parser, argv, queue, profile, log):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
         log.log.info('Prepare argument parser for pipeline')
-        snippet_group = Snippet(self.snippet)
+        snippet_group = PipelineItem(self.snippet)
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
                                            "description"], add_help=False)
         log.log.info(
@@ -115,7 +115,7 @@ class Pipeline:
         self.__results__ = snippet_group.run(args, queue, profile, log)
 
 
-class Snippet:
+class PipelineItem:
 
     def __init__(self, snippet):
         self.name = snippet['name']
@@ -131,10 +131,10 @@ class Snippet:
             else:
                 self.requirements = {}
         try:
-            self.deps = map(Snippet, snippet['dependencies']['snippets'])
+            self.deps = map(PipelineItem, snippet['dependencies']['snippets'])
         except KeyError:
             try:
-                self.parallel = map(Snippet, snippet['parallel']['snippets'])
+                self.parallel = map(PipelineItem, snippet['parallel']['snippets'])
                 self.deps = [dep for deps in [
                     par.deps for par in self.parallel] for dep in deps]
             except KeyError:
