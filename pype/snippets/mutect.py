@@ -16,7 +16,8 @@ def results(argv):
         path = argv['-o']
 
     return({'vcf': os.path.join(path, 'mutect_%s.vcf' % argv['--sample']),
-            'coverage': os.path.join(path, 'mutect_%s_id.coverage' % argv['--sample'])})
+            'out': os.path.join(path, 'mutect_%s.out' % argv['--sample']),
+            'coverage': os.path.join(path, 'mutect_%s.coverage' % argv['--sample'])})
 
 
 def add_parser(subparsers, module_name):
@@ -74,7 +75,7 @@ def mutect(parser, subparsers, module_name, argv, profile, log):
                   '--out', os.path.join(args.out, 'mutect_%s.out' %
                                         args.sample), '--cosmic', cosmic, '--dbsnp', dbSNP, '--tumor_lod', args.lod,
                   '--initial_tumor_lod', args.ilod, '--coverage_file', os.path.join(
-                      args.out, 'mutect_%s_id.coverage' % args.sample),
+                      args.out, 'mutect_%s.coverage' % args.sample),
                   '--vcf', os.path.join(args.out, 'mutect_%s.vcf' % args.sample)]
     mutect_cmd = shlex.split(' '.join(map(str, mutect_cmd)))
     args.out
