@@ -26,14 +26,11 @@ class TestSnippets(unittest.TestCase):
         b = generate_uid()
         snippets.snippets(None, self.subparsers, None, [
                           '--log', 'test/data/tmp', 'test', '--test', a], 'test')
-        with open(os.path.join('test/data/tmp', 'test', 'stdout'), 'rt') as results:
-            for line in results:
-                self.assertEqual(line, 'Hello %s\n' % a)
+        self.assertEqual(sys.stdout.getvalue(), 'Hello %s\n' % a)
         snippets.snippets(None, self.subparsers, 'test', [
                           '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
-        with open(os.path.join('test/data/tmp', 'test', 'stdout'), 'rt') as results:
-            for line in results:
-                self.assertEqual(line, '%s %s\n' % (a, b))
+        self.assertEqual(sys.stdout.getvalue(),
+                         'Hello %s\n%s %s\n' % (a, a, b))
 
     def tearDown(self):
         sys.stdout = self.held

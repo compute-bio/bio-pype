@@ -24,19 +24,9 @@ def snippets_args(parser, subparsers, argv, profile):
             profile = get_profiles({})[profile]
             log = PypeLogger(used_snippet, args.log, profile)
             log.log.info('Prepare snippet %s' % used_snippet)
-            #log.log.info('Redirect stdin/stderr to %s' % log.__path__)
-            #restore_io = [sys.stdout, sys.stderr]
-            #stdout = open(os.path.join(log.__path__, 'stdout'), 'wt')
-            #stderr = open(os.path.join(log.__path__, 'stderr'), 'wt')
-            #sys.stderr = Tee(sys.stderr, stderr)
-            #sys.stdout = Tee(sys.stdout, stdout)
             log.log.info('Attempt to execute snippet %s' % used_snippet)
             snippets[used_snippet](parser, lastparsers,
                                    used_snippet, extra, profile, log)
-            #sys.stdout, sys.stderr = restore_io
-            #log.log.info('Restore system stdin/stderr')
-            #stderr.close()
-            #stdout.close()
             log.log.info('Snippet %s executed' % used_snippet)
 
         else:
