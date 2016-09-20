@@ -172,8 +172,31 @@ More details on [read the docs][6] (slowly documenting the various features/chan
 
 TODO:
 -----
-- Mabye cleanup code for Pipeline/Snippet classes
+- Cleanup/refactoring of the code for Pipeline/Snippet classes
+- Cleanup the pipeline structure to use the cleanest YAML syntax
 - Enable to use also pipelines in the pipeline YAML definition
+
+Future developments/implementation ideas:
+---------------------------
+
+**PipelineItem Definition:**
+
+Short description for the future plan about pipeline development:
+
+- The PipelineItem are block of information constituting a pipeline.
+- A PipelineItem can be a snippet, another pipeline or the batch execution of a snippets or a pipeline
+- Batch snippet/pipeline requires a tab separated file in which each line defines a run of the snippet/pipeline and each column refers to an argument of the snippet/pipeline (column names defines the specific argument).
+
+
+Possible `PipelineItem` attribute:
+
+- Required:
+  - `type`: possible values: `snippets`, `pipeline`, `batch_snippets`, `batch_pipeline`
+  - `name`: name of the item to look for in the specified `type` category.
+  - `arguments`: specific arguments for the selected `type`/`name` function
+- Optional:
+  - `dependencies`: a list of other `PipelineItem`
+  - `requirements`: dictionary to alter the default in-snippets requirements (apply only for `snippets` and `batch_snippets`)
 
 
 [1]: https://docs.python.org/2/library/argparse.html
