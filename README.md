@@ -185,9 +185,9 @@ Short description for the future plan about pipeline development:
 
 - The PipelineItem are block of information constituting a pipeline.
 - A PipelineItem can be a snippet, another pipeline or the batch execution of a snippets or a pipeline
-- Batch snippet/pipeline requires a tab separated file in which each line defines a run of the snippet/pipeline and each column refers to an argument of the snippet/pipeline (column names defines the specific argument).
-
-
+- The input of a batch snippet/pipeline consists in a tab separated file in which each line defines a run of the snippet/pipeline and each column refers to an argument of the snippet/pipeline (column names defines the specific argument).
+- It would be nice to design a simple way to gather the results files of batches and insert them in a tag defined in the yaml file, to avoid manually cross checking entries from the batch input files and arguments in the pype commmand line
+ 
 Possible `PipelineItem` attribute:
 
 - Required:
