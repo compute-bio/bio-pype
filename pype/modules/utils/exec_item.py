@@ -1,3 +1,4 @@
+import os
 from pype import __config__
 from pype.misc import get_module_method, generate_uid
 
@@ -61,7 +62,6 @@ def exec_snippet(item, argv, queue, profile, log):
             ' '.join(map(str, [item.name] + arg_str)), item.requirements, item.jobs, queuelog, profile)
         log.log.info('Snippets %s returned %s' % (item.name, res_queue))
         return(res_queue)
-    return ('run_snippet', item.type, item.name)
 
 
 def exec_pipeline(item, argv, queue, profile, log):
