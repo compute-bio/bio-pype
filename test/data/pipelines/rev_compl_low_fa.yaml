@@ -1,20 +1,23 @@
 info:
    description: Reverse Complement Lower case a fasta
    date:        06/07/2016
-snippet:
-  name: lower_fa
-  arguments:
-    - -i: '%(complement_fa)s'
-    - -o: '%(output)s'
-  dependencies:
-    snippets:
-      - name: complement_fa
-        arguments:
-          - -i: '%(reverse_fa)s'
-          - -o: '%(complement_fa)s'
-        dependencies:
-          snippets:
-            - name: reverse_fa
-              arguments:
-                - -i: '%(input_fa)s'
-                - -o: '%(reverse_fa)s'
+items:
+  - name: lower_fa
+    type: snippet
+    arguments:
+      -i: '%(complement_fa)s'
+      -o: '%(output)s'
+    dependencies:
+      items:
+        - name: complement_fa
+          type: snippet
+          arguments:
+            -i: '%(reverse_fa)s'
+            -o: '%(complement_fa)s'
+          dependencies:
+            items:
+              - name: reverse_fa
+                type: snippet
+                arguments:
+                  -i: '%(input_fa)s'
+                  -o: '%(reverse_fa)s'
