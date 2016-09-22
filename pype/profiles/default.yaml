@@ -37,10 +37,10 @@ programs:
       - 3.2.1
    anaconda2:
       - anaconda2
-      - 2.1.0
+      - 4.0.0
    oncotator:
       - oncotator
-      - 1.5.1.0
+      - 1.8.0.0
    seqstats:
       - seqstats
       - 0.5.6
