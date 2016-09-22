@@ -110,7 +110,6 @@ class Pipeline:
         log.log.info(
             'Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(arguments))
         for arg in arguments:
-            print arg
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
             parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (

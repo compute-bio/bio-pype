@@ -54,7 +54,6 @@ class PipelineItem:
         possible_types = ('snippet', 'pipeline',
                           'batch_snippet', 'batch_pipeline')
         if self.type in possible_types:
-            print(self.type, self.name, self.jobs)
             if self.type == 'snippet':
                 item_run = exec_snippet(self, argv, queue, profile, log)
             elif self.type == 'pipeline':
