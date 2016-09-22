@@ -4,6 +4,7 @@ from pydoc import locate
 from pype import __config__
 from pype.misc import package_files, get_module_method, get_modules_names, generate_uid
 from pype.modules.profiles import get_profiles
+from pype.modules.utils.pipelineitem import PipelineItem
 from pype.logger import PypeLogger
 
 
@@ -74,149 +75,54 @@ class Pipeline:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
                 setattr(self, key, pipeline[key])
+        self.pipelineitems = map(PipelineItem, self.items)
 
     def submit(self, parser, argv, queue, profile, log):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
         log.log.info('Prepare argument parser for pipeline')
-        snippet_group = PipelineItem(self.snippet)
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
                                            "description"], add_help=False)
         log.log.info(
             'Retrieve all arguments required in the pipeline snippets')
-        arguments = snippet_group.all_argumets()
-        unique_args = []
-        unique_comp_args = []
-        for argument in arguments:
-            arg = argument.values()[0]
-            if type(arg) is str:
-                if arg not in unique_args:
-                    unique_args.append(arg)
-            else:
-                if arg not in unique_comp_args:
-                    unique_comp_args.append(arg)
+        arguments = list()
+        composite_args = list()
+        for item in self.pipelineitems:
+            arguments_item = item.all_args()
+            for arg in arguments_item:
+                if type(arg) is str:
+                    if arg not in arguments:
+                        arguments.append(arg)
+                elif type(arg) is list:
+                    if arg not in composite_args:
+                        composite_args.append(arg)
+                else:
+                    raise Exception(
+                        'Unexpected type %s for argument %s' % (type(arg), arg))
+        for arg in composite_args:
+            '''
+            Arguments tags for composite arguments are located in a dictionary at index 2 of the list
+            [snippet_name, key_of_snippet_results, {arg1:{tag1}, artg2:{tag2}}]
+            '''
+            for sub_arg in arg[2].values():
+                if sub_arg not in arguments:
+                    raise AttributeError(
+                        'Composite attribute %s contains undefined tags' % arg)
         log.log.info(
-            'Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(unique_args))
-        for arg in unique_args:
+            'Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(arguments))
+        for arg in arguments:
+            print arg
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
             parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
                 arg, arg_type), type=locate(arg_type), required=True)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
-        for composite_arg in unique_comp_args:
-            for key in composite_arg[2]:
-                if composite_arg[2][key] in unique_args:
-                    pass
-                else:
-                    raise AttributeError(
-                        "Attribute %s contains tags not defined before" % composite_arg)
         args = vars(args)
         log.log.info('Run all snippets with arguments %s' % args)
-        self.__results__ = snippet_group.run(args, queue, profile, log)
-
-
-class PipelineItem:
-
-    def __init__(self, snippet):
-        self.name = snippet['name']
-        self.arguments = snippet['arguments']
-        self.jobs = []
-        try:
-            self.requirements = snippet['requirements']
-        except KeyError:
-            requirements = get_module_method(
-                PYPE_SNIPPETS, self.name, 'requirements')
-            if requirements:
-                self.requirements = requirements()
+        for item in self.pipelineitems:
+            if self.__results__ is not None:
+                self.__results__ = self.__results__ + \
+                    item.run(args, queue, profile, log)
             else:
-                self.requirements = {}
-        try:
-            self.deps = map(PipelineItem, snippet['dependencies']['snippets'])
-        except KeyError:
-            try:
-                self.parallel = map(PipelineItem, snippet['parallel']['snippets'])
-                self.deps = [dep for deps in [
-                    par.deps for par in self.parallel] for dep in deps]
-            except KeyError:
-                pass
-
-    def all_argumets(self):
-        arguments = self.arguments
-        try:
-            for parallel in self.parallel:
-                arguments = arguments + parallel.all_argumets()
-        except AttributeError:
-            pass
-        try:
-            for dep in self.deps:
-                arguments = arguments + dep.all_argumets()
-        except AttributeError:
-            pass
-        return arguments
-
-    def run(self, argv, queue, profile, log):
-        log.log.info('Snippet %s submitted arguments: %s' % (self.name, argv))
-        try:
-            for parallel in self.parallel:
-                self.jobs = parallel.jobs
-                parallel.run(argv, queue, profile, log)
-        except AttributeError:
-            try:
-                for deps in self.deps:
-                    res = deps.run(argv, queue, profile, log)
-                    if res:
-                        self.jobs.append(res)
-            except AttributeError:
-                pass
-        arg_str = []
-        arg_dict = {}
-        for argument in self.arguments:
-            key = argument.keys()[0]
-            try:
-                value = argument[key] % argv
-            except TypeError:
-                snippet, res_key, res_arguments = argument[key]
-                for res_arg_key in res_arguments:
-                    res_arguments[res_arg_key] = res_arguments[
-                        res_arg_key] % argv
-                value = get_module_method(
-                    PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
-            arg_dict[key] = value
-            arg_str.append(key)
-            arg_str.append(value)
-        log.log.info('Snippet %s relevant arguments: %s' %
-                     (self.name, arg_dict))
-        try:
-            results = get_module_method(
-                PYPE_SNIPPETS, self.name, 'results')(arg_dict)
-            results = results.values()
-            completed = sum(map(os.path.isfile, results)) == len(results)
-            log.log.info('Results file(s) for snippet %s: %s' %
-                         (self.name, ', '.join(results)))
-        # except AttributeError:
-        except AttributeError:
-            completed = False
-        if completed:
-            log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (
-                ', '.join(results), self.name))
-            pass
-        else:
-            log.log.info('Submit Snippet %s with queue : %s' %
-                         (self.name, queue))
-            print(completed)
-            print(results)
-            queue_name = '%s_%s_%s' % (generate_uid(), self.name, queue)
-            log.add_log(queue_name)
-            queuelog = log.programs_logs[queue_name]
-            log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (
-                self.name, ', '.join(results), queuelog.__path__))
-            queuelog.log.info(
-                'Execute snippet %s with queue %s' % (self.name, queue))
-            queue = get_module_method(PYPE_QUEUES, queue, 'submit')
-            if len(self.jobs) > 0:
-                log.log.info('Snippets %s on queue %s depends on jobs: %s' %
-                             (self.name, queuelog.__name__, ', '.join(self.jobs)))
-            res_queue = queue(
-                ' '.join(map(str, [self.name] + arg_str)), self.requirements, self.jobs, queuelog, profile)
-            log.log.info('Snippets %s returned %s' % (self.name, res_queue))
-            return(res_queue)
+                self.__results__ = item.run(
+                    args, queue, profile, log)
