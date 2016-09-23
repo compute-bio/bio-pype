@@ -224,4 +224,5 @@ def exec_pipeline(item, argv, queue, profile, log):
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
     this_pipeline.submit(subparsers, arg_str, queue, profile, log)
-    return '%s %s %s' % ('run_pipeline', item.type, item.name)
+    #return '%s %s %s' % ('run_pipeline', item.type, item.name)
+    return this_pipeline.__results__
