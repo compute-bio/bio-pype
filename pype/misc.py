@@ -38,7 +38,6 @@ def get_modules(parent, subparsers, progs):
             pass
     return progs
 
-
 def get_modules_names(parent):
     mods = package_modules(parent)
     modules = []

@@ -2,7 +2,10 @@ import unittest
 import sys
 import os
 import argparse
-from pype.modules import pipelines
+from pype import __config__
+from pype.utils.pipeline import get_pipelines
+from pype.modules.pipelines import pipelines
+
 
 try:
     from cStringIO import StringIO
@@ -21,7 +24,7 @@ class TestPipelinesi(unittest.TestCase):
         self.subparsers = self.parser.add_subparsers(dest='modules')
 
     def test_get_pipelines(self):
-        pip_dict = pipelines.get_pipelines({})
+        pip_dict = get_pipelines(self.subparsers, {})
         self.assertEqual(type(pip_dict), dict)
         self.assertEqual(pip_dict['rev_compl_low_fa'].info[
                          'description'], 'Reverse Complement Lower case a fasta')
@@ -31,10 +34,10 @@ class TestPipelinesi(unittest.TestCase):
         rev_fa = 'test/data/tmp/rev.fa'
         compl_fa = 'test/data/tmp/rev_comp.fa'
         out_fa = 'test/data/tmp/rev_comp_low.fa'
-        pipelines.pipelines(None, self.subparsers, None, [
-                            '--queue', 'none', '--log', 'test/data/tmp', 'rev_compl_low_fa',
-                            '--input_fa', input_fa, '--reverse_fa', rev_fa, '--complement_fa',
-                            compl_fa, '--output', out_fa], 'test')
+        pipelines(None, self.subparsers, None, [
+                  '--queue', 'none', '--log', 'test/data/tmp', 'rev_compl_low_fa',
+                  '--input_fa', input_fa, '--reverse_fa', rev_fa, '--complement_fa',
+                  compl_fa, '--output', out_fa], 'test')
         with open(input_fa, 'rt') as orig_fa, open(rev_fa, 'rt') as orig_rev_fa, \
                 open(compl_fa, 'rt') as orig_rev_compl_fa, open(out_fa, 'rt') as orig_rev_compl_low_fa:
             orig_entries = []
