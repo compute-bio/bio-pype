@@ -31,10 +31,13 @@ def pipelines_args(parser, subparsers, argv, profile):
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
         else:
-            if args.snippet == None:
+            try:
+                if args.snippet == None:
+                    return parser.print_help()
+                else:
+                    return parser.parse_args(args)
+            except AttributeError:
                 return parser.print_help()
-            else:
-                return parser.parse_args(args)
     except IndexError:
         return parser.print_help()
 

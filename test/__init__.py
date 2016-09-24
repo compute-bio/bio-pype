@@ -12,7 +12,6 @@ os.environ['PYPE_PROFILES'] = test_profiles_dir
 os.environ['PYPE_SNIPPETS'] = test_snippets_dir
 os.environ['PYPE_PIPELINES'] = test_pipelines_dir
 
-print test_pipelines_dir
 try:
     rmtree(tmp_dir)
     os.mkdir(tmp_dir)

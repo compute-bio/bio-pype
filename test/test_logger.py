@@ -21,10 +21,10 @@ class TestLogger(unittest.TestCase):
                 if test_str % (1, prog_1) in line.rstrip() or  test_str % (2, prog_1) in line.rstrip():
                     t1 +=1
         self.assertEqual(t1, 2)
-        self.assertEqual(test.programs_logs.keys(), [])
+        self.assertEqual(list(test.programs_logs.keys()), [])
         prog_x = generate_uid()
         test.add_log(prog_x)
-        self.assertEqual(test.programs_logs.keys()[0], prog_x)
+        self.assertEqual(list(test.programs_logs.keys())[0], prog_x)
         test.programs_logs[prog_x].log.info(test_str % (1, prog_x))
         t2 = 0
         with open(os.path.join(test.__path__, prog_x, '%s.log' % prog_x), 'rt') as log_x:

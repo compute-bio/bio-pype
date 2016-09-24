@@ -19,10 +19,13 @@ def profiles_args(parser, subparsers, argv):
         if used_profile in profiles.keys():
             profiles[used_profile].describe()
         else:
-            if args.snippet == None:
-                return parser.print_help()
-            else:
-                return parser.parse_args(args)
+            try:
+                if args.snippet == None:
+                    return parser.print_help()
+                else:
+                    return parser.parse_args(args)
+            except AttributeError:
+                return parser.print_help()            
     except IndexError:
         return parser.print_help()
 

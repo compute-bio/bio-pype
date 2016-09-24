@@ -41,12 +41,13 @@ class PipelineItem:
                 if requirements is not {}:
                     self.requirements = requirements()
         try:
-            self.deps = map(PipelineItem, item['dependencies']['items'])
+            #self.deps = map(PipelineItem, item['dependencies']['items'])
+            self.deps = [PipelineItem(x) for x in item['dependencies']['items']]
         except KeyError:
             pass
 
     def all_args(self):
-        arguments = self.arguments.values()
+        arguments = list(self.arguments.values())
         try:
             for dep in self.deps:
                 arguments = arguments + dep.all_args()
@@ -90,7 +91,8 @@ class Pipeline:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
                 setattr(self, key, pipeline[key])
-        self.pipelineitems = map(PipelineItem, self.items)
+        #self.pipelineitems = map(PipelineItem, self.items)
+        self.pipelineitems = [PipelineItem(x) for x in self.items]
 
     def submit(self, parser, argv, queue, profile, log):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
@@ -170,7 +172,8 @@ def exec_snippet(item, argv, queue, profile, log):
         results = get_module_method(
             PYPE_SNIPPETS, item.name, 'results')(arg_dict)
         results = results.values()
-        completed = sum(map(os.path.isfile, results)) == len(results)
+        #completed = sum(map(os.path.isfile, results)) == len(results)
+        completed = sum([os.path.isfile(x) for x in results]) == len(results)
         log.log.info('Results file(s) for snippet %s: %s' %
                      (item.name, ', '.join(results)))
     except AttributeError:
@@ -191,8 +194,9 @@ def exec_snippet(item, argv, queue, profile, log):
             'Execute snippet %s with queue %s' % (item.name, queue))
         queue = get_module_method(PYPE_QUEUES, queue, 'submit')
         if len(item.jobs) > 0:
+            print(item.name, queuelog.__name__, ', '.join(map(str,item.jobs)))
             log.log.info('Snippets %s on queue %s depends on jobs: %s' %
-                         (item.name, queuelog.__name__, ', '.join(item.jobs)))
+                         (item.name, queuelog.__name__, ', '.join(map(str,item.jobs))))
         res_queue = queue(
             ' '.join(map(str, [item.name] + arg_str)), item.requirements, item.jobs, queuelog, profile)
         log.log.info('Snippets %s returned %s' % (item.name, res_queue))

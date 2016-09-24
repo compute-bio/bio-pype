@@ -2,6 +2,7 @@ import os
 import unittest
 import sys
 import argparse
+from builtins import range
 from pype import misc, modules
 
 try:
@@ -22,7 +23,7 @@ class TestMisc(unittest.TestCase):
 
     def test_generate_uid(self):
         n = 10000
-        uid_list = [misc.generate_uid() for rnd in xrange(n)]
+        uid_list = [misc.generate_uid() for rnd in range(n)]
         self.assertEqual(len(set(uid_list)), n)
 
     def test_package_modules(self):
