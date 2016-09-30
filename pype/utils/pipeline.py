@@ -78,6 +78,8 @@ class PipelineItem:
                 item_run = exec_snippet(self, argv, queue, profile, log)
             elif self.type == 'pipeline':
                 item_run = exec_pipeline(self, argv, queue, profile, log)
+            elif self.type == 'batch_snippet':
+                item_run = exec_batch_snippet(self, argv, queue, profile, log)
             return item_run  # '%s_%s' % (self.type, self.name)
         else:
             raise Exception('Type %s is not in the possible types %s' %
@@ -141,6 +143,62 @@ class Pipeline:
             self.__results__ += item.run(args, queue, profile, log, jobs)
 
 
+def exec_batch_snippet(item, argv, queue, profile, log):
+    arg_dict = {}
+    results = []
+    arg_batch = item.arguments['--input_batch']
+    arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
+    with open(argv[arg_batch], 'rw') as input_list:
+        argument_keys = next(input_list).strip().split('\t')
+        for line in input_list:
+            tmp_argv = {}
+            line = line.strip().split('\t')
+            for index in range(len(argument_keys)):
+                tmp_argv[argument_keys[index]] = line[index]
+            results += exec_snippet_small(item, tmp_argv, queue, profile, log)
+    return(results)
+
+
+def exec_snippet_small(item, arg_dict, queue, profile, log):
+    arg_str = []
+    for key in arg_dict:
+        arg_str.append(key)
+        arg_str.append(arg_dict[key])
+    log.log.info('Snippet %s relevant item.arguments: %s' %
+                 (item.name, arg_dict))
+    try:
+        results = get_module_method(
+            PYPE_SNIPPETS, item.name, 'results')(arg_dict)
+        results = results.values()
+        completed = sum([os.path.isfile(x) for x in results]) == len(results)
+        log.log.info('Results file(s) for snippet %s: %s' %
+                     (item.name, ', '.join(results)))
+    except AttributeError:
+        completed = False
+    if completed:
+        log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (
+            ', '.join(results), item.name))
+        return([])
+    else:
+        log.log.info('Submit Snippet %s with queue : %s' %
+                     (item.name, queue))
+        queue_name = '%s_%s_%s' % (generate_uid(), item.name, queue)
+        log.add_log(queue_name)
+        queuelog = log.programs_logs[queue_name]
+        log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (
+            item.name, ', '.join(results), queuelog.__path__))
+        queuelog.log.info(
+            'Execute snippet %s with queue %s' % (item.name, queue))
+        queue = get_module_method(PYPE_QUEUES, queue, 'submit')
+        if len(item.jobs) > 0:
+            log.log.info('Snippets %s on queue %s depends on jobs: %s' %
+                         (item.name, queuelog.__name__, ', '.join(map(str, item.jobs))))
+        res_queue = queue(
+            ' '.join(map(str, [item.name] + arg_str)), item.requirements, item.jobs, queuelog, profile)
+        log.log.info('Snippets %s returned %s' % (item.name, res_queue))
+        return [res_queue]
+
+
 def exec_snippet(item, argv, queue, profile, log):
     arg_str = []
     arg_dict = {}
@@ -174,7 +232,7 @@ def exec_snippet(item, argv, queue, profile, log):
     if completed:
         log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (
             ', '.join(results), item.name))
-        pass
+        return([])
     else:
         log.log.info('Submit Snippet %s with queue : %s' %
                      (item.name, queue))
