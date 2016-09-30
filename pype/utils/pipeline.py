@@ -9,6 +9,7 @@ PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 PYPE_QUEUES = __config__.PYPE_QUEUES
 
+
 def get_pipelines(subparsers, pipes):
     pipelines = package_files(PYPE_PIPELINES, '.yaml')
     for pipeline in pipelines:
@@ -23,6 +24,7 @@ def get_pipelines(subparsers, pipes):
         except AttributeError:
             pass
     return pipes
+
 
 class PipelineItem:
 
@@ -41,8 +43,8 @@ class PipelineItem:
                 if requirements is not {}:
                     self.requirements = requirements()
         try:
-            #self.deps = map(PipelineItem, item['dependencies']['items'])
-            self.deps = [PipelineItem(x) for x in item['dependencies']['items']]
+            self.deps = [PipelineItem(x)
+                         for x in item['dependencies']['items']]
         except KeyError:
             pass
 
@@ -92,7 +94,6 @@ class Pipeline:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
                 setattr(self, key, pipeline[key])
-        #self.pipelineitems = map(PipelineItem, self.items)
         self.pipelineitems = [PipelineItem(x) for x in self.items]
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
@@ -165,7 +166,6 @@ def exec_snippet(item, argv, queue, profile, log):
         results = get_module_method(
             PYPE_SNIPPETS, item.name, 'results')(arg_dict)
         results = results.values()
-        #completed = sum(map(os.path.isfile, results)) == len(results)
         completed = sum([os.path.isfile(x) for x in results]) == len(results)
         log.log.info('Results file(s) for snippet %s: %s' %
                      (item.name, ', '.join(results)))
@@ -220,5 +220,4 @@ def exec_pipeline(item, argv, queue, profile, log):
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
     this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
-    #return '%s %s %s' % ('run_pipeline', item.type, item.name)
     return this_pipeline.__results__
