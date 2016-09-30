@@ -1,0 +1,22 @@
+info:
+   description: test parallele deps
+   date:        06/07/2016
+items:
+  - name: lower_fa
+    type: snippet
+    arguments:
+      -i: '%(input_fa)s'
+      -o: '%(lower_fa2)s'
+  - name: complement_fa
+    type: snippet
+    arguments:
+      -i: '%(lower_fa)s'
+      -o: '%(complement_fa2)s'
+    dependencies:
+        items:
+          - name: p1_test
+            type: pipeline
+            arguments:
+              --input_fa: '%(input_fa)s'
+              --lower_fa: '%(lower_fa)s'
+              --complement_fa: '%(complement_fa)s'
