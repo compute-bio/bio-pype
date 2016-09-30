@@ -59,15 +59,16 @@ class PipelineItem:
                 args.append(arg)
         return args
 
-    def run(self, argv, queue, profile, log):
+    def run(self, argv, queue, profile, log, jobs):
         self.jobs = []
         try:
             for deps in self.deps:
-                res = deps.run(argv, queue, profile, log)
+                res = deps.run(argv, queue, profile, log, jobs)
                 if res:
-                    self.jobs.append(res)
+                    self.jobs += res
         except AttributeError:
             pass
+        self.jobs += jobs
         possible_types = ('snippet', 'pipeline',
                           'batch_snippet', 'batch_pipeline')
         if self.type in possible_types:
@@ -86,7 +87,7 @@ class Pipeline:
     def __init__(self, path, name):
         self.__path__ = path
         self.__name__ = name
-        self.__results__ = None
+        self.__results__ = []
         with open(self.__path__, 'rb') as file:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
@@ -94,7 +95,7 @@ class Pipeline:
         #self.pipelineitems = map(PipelineItem, self.items)
         self.pipelineitems = [PipelineItem(x) for x in self.items]
 
-    def submit(self, parser, argv, queue, profile, log):
+    def submit(self, parser, argv, queue, profile, log, jobs=[]):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
         log.log.info('Prepare argument parser for pipeline')
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
@@ -136,16 +137,8 @@ class Pipeline:
         args = vars(args)
         log.log.info('Run all snippets with arguments %s' % args)
         for item in self.pipelineitems:
-            if self.__results__ is not None:
-                self.__results__ = self.__results__ + \
-                    item.run(args, queue, profile, log)
-            else:
-                self.__results__ = item.run(
-                    args, queue, profile, log)
+            self.__results__ += item.run(args, queue, profile, log, jobs)
 
-
-# def exec_snippet(item, argv, queue, profile, log):
-#    return  ('run_pipeline', item.type, item.name)
 
 def exec_snippet(item, argv, queue, profile, log):
     arg_str = []
@@ -194,13 +187,12 @@ def exec_snippet(item, argv, queue, profile, log):
             'Execute snippet %s with queue %s' % (item.name, queue))
         queue = get_module_method(PYPE_QUEUES, queue, 'submit')
         if len(item.jobs) > 0:
-            print(item.name, queuelog.__name__, ', '.join(map(str,item.jobs)))
             log.log.info('Snippets %s on queue %s depends on jobs: %s' %
-                         (item.name, queuelog.__name__, ', '.join(map(str,item.jobs))))
+                         (item.name, queuelog.__name__, ', '.join(map(str, item.jobs))))
         res_queue = queue(
             ' '.join(map(str, [item.name] + arg_str)), item.requirements, item.jobs, queuelog, profile)
         log.log.info('Snippets %s returned %s' % (item.name, res_queue))
-        return(res_queue)
+        return [res_queue]
 
 
 def exec_pipeline(item, argv, queue, profile, log):
@@ -227,6 +219,6 @@ def exec_pipeline(item, argv, queue, profile, log):
         arg_str.append(value)
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
-    this_pipeline.submit(subparsers, arg_str, queue, profile, log)
+    this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
     #return '%s %s %s' % ('run_pipeline', item.type, item.name)
     return this_pipeline.__results__
