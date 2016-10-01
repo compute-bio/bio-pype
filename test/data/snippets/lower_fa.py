@@ -11,7 +11,7 @@ def results(argv):
         file = argv['--out']
     except KeyError:
         file = argv['-o']
-    return([file])
+    return({'out': file})
 
 
 def add_parser(subparsers, module_name):
@@ -32,7 +32,7 @@ def lower_fa(parser, subparsers, module_name, argv, profile, log):
     with open(args.input, 'rt') as input, open(args.output, 'wt') as output:
         fasta_file = lower_fasta(input)
         for line in fasta_file:
-            output.write('%s\n' %  line)
+            output.write('%s\n' % line)
 
 
 def lower_fasta(file):

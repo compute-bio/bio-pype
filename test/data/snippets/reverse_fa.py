@@ -8,10 +8,10 @@ def requirements():
 
 def results(argv):
     try:
-        file = argv['--out']
+        file = argv['--output']
     except KeyError:
         file = argv['-o']
-    return([file])
+    return({'out': file})
 
 
 def add_parser(subparsers, module_name):
