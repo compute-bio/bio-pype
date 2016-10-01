@@ -1,0 +1,23 @@
+info:
+   description: test parallele deps
+   date:        06/07/2016
+items:
+  - name: complement_fa
+    type: snippet
+    arguments:
+      -i: '%(input_fa)s'
+      -o: '%(complement_fa)s'
+    dependencies:
+        items:
+          - name: reverse_fa
+            type: batch_snippet
+            arguments:
+              --input_batch: '%(input_file)s'
+              --result_list: [reverse_fa, out, {--input_batch: '%(input_file)s'}]
+            dependencies:
+              items:
+                - name: p6_test
+                  type: pipeline
+                  arguments:
+                    --input_batch: '%(input_batch)s'
+              

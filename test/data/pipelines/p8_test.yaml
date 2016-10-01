@@ -1,0 +1,16 @@
+info:
+   description: test parallele deps
+   date:        06/07/2016
+items:
+  - name: merge_fa
+    type: snippet
+    arguments:
+      -l: [reverse_fa, out, {--input_batch: '%(input_file)s'}]
+      -o: '%(output_file)s'
+    dependencies:
+        items:
+          - name: reverse_fa
+            type: batch_snippet
+            arguments:
+              --input_batch: '%(input_file)s'
+              
