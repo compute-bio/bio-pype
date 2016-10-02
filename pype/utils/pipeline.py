@@ -210,11 +210,23 @@ def exec_snippet(item, argv, queue, profile, log):
             Composite arguments, WARNING this format might change
             '''
             snippet, res_key, res_arguments = item.arguments[key]
-            for res_arg_key in res_arguments:
-                res_arguments[res_arg_key] = res_arguments[
-                    res_arg_key] % argv
-            value = get_module_method(
-                PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
+            if res_arguments.keys()[0] == '--input_batch':
+                value = ''
+                input_batch = res_arguments['--input_batch'] % argv
+                with open(input_batch, 'rt') as input_list:
+                    argument_keys = next(input_list).strip().split('\t')
+                    for line in input_list:
+                        tmp_argv = {}
+                        line = line.strip().split('\t')
+                        for index in range(len(argument_keys)):
+                            tmp_argv[argument_keys[index]] = line[index]
+                        value = '%s %s' % (value, get_module_method(PYPE_SNIPPETS, snippet, 'results')(tmp_argv)[res_key])
+            else:
+                for res_arg_key in res_arguments:
+                    res_arguments[res_arg_key] = res_arguments[
+                        res_arg_key] % argv
+                value = get_module_method(
+                    PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
         arg_dict[key] = value
         arg_str.append(key)
         arg_str.append(value)
