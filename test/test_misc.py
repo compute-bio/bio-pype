@@ -2,7 +2,10 @@ import os
 import unittest
 import sys
 import argparse
-from builtins import range
+try:
+    from builtins import range
+except ImportError:
+    range = xrange
 from pype import misc, modules
 
 try:
