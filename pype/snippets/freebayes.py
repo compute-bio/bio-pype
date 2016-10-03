@@ -47,7 +47,7 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Use genome reference %s' % genome)
 
     log.log.info('Preparing freebayes command line')
-    frebayes_cmd = ['freebayes,' '--min-repeat-entropy', 1, '--no-partial-observations', '--report-genotype-likelihood-max',
+    frebayes_cmd = ['freebayes', '--min-repeat-entropy', 1, '--no-partial-observations', '--report-genotype-likelihood-max',
                     '--min-alternate-fraction', '0.1', '--fasta-reference', genome,  args.input]
 
     frebayes_cmd = shlex.split(' '.join(map(str, frebayes_cmd)))
