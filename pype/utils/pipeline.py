@@ -151,11 +151,13 @@ def exec_batch_snippet(item, argv, queue, profile, log):
     with open(argv[arg_batch], 'rw') as input_list:
         argument_keys = next(input_list).strip().split('\t')
         for line in input_list:
-            tmp_argv = {}
-            line = line.strip().split('\t')
-            for index in range(len(argument_keys)):
-                tmp_argv[argument_keys[index]] = line[index]
-            results += exec_snippet_small(item, tmp_argv, queue, profile, log)
+            line = line.rstrip()
+            if line:
+                tmp_argv = {}
+                line = line.strip().split('\t')
+                for index in range(len(argument_keys)):
+                    tmp_argv[argument_keys[index]] = line[index]
+                results += exec_snippet_small(item, tmp_argv, queue, profile, log)
     return(results)
 
 
@@ -216,11 +218,13 @@ def exec_snippet(item, argv, queue, profile, log):
                 with open(input_batch, 'rt') as input_list:
                     argument_keys = next(input_list).strip().split('\t')
                     for line in input_list:
-                        tmp_argv = {}
-                        line = line.strip().split('\t')
-                        for index in range(len(argument_keys)):
-                            tmp_argv[argument_keys[index]] = line[index]
-                        value = '%s %s' % (value, get_module_method(PYPE_SNIPPETS, snippet, 'results')(tmp_argv)[res_key])
+                        line = line.rstrip()
+                        if line:
+                            tmp_argv = {}
+                            line = line.strip().split('\t')
+                            for index in range(len(argument_keys)):
+                                tmp_argv[argument_keys[index]] = line[index]
+                            value = '%s %s' % (value, get_module_method(PYPE_SNIPPETS, snippet, 'results')(tmp_argv)[res_key])
             else:
                 for res_arg_key in res_arguments:
                     res_arguments[res_arg_key] = res_arguments[
