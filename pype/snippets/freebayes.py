@@ -54,7 +54,8 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info(' '.join(map(str, frebayes_cmd)))
     log.log.info('Execute freebayes with python subprocess.Popen')
-    freebayes_proc = subprocess.Popen(frebayes_cmd)
+    with open(args.out, 'wt') as output_file:
+        freebayes_proc = subprocess.Popen(frebayes_cmd, stdout=output_file)
+        out0 = freebayes_proc.communicate()[0]
 
-    out0 = freebayes_proc.communicate()[0]
     log.log.info('Terminate freebayes')
