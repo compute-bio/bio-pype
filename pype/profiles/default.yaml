@@ -41,6 +41,10 @@ programs:
    oncotator:
       - oncotator
       - 1.8.0.0
-   seqstats:
-      - seqstats
-      - 0.5.6
+   delly:
+      - delly
+      - 0.7.5
+   freebayes:
+      - freebayes
+      - 1.0.2-33-gdbb6160
+
