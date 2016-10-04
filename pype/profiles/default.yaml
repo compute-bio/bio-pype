@@ -48,7 +48,7 @@ programs:
       - 1.8.0.0
    delly:
       - delly
-      - 0.7.5
+      - 0.7.2
    delly-filter:
       - delly-filter
       - 0.0.1
