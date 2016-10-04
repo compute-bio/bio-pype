@@ -1,0 +1,24 @@
+info:
+   description: Align with bwa mem and merge different lanes and performs QC stats
+   date:        04/10/2016
+items:
+  - name: seqstats
+    type: snippet
+    arguments:
+      --bam: '%(bam_out)s'
+      --out: '%(qc_out)s'
+      --tmp: '%(tmp_dir)s'
+    dependencies:
+      items:
+        - name: biobambam_merge
+          type: snippet
+          arguments:
+            --bam: [bwa_mem, bam, {--input_batch: '%(bwa_list)s'}]
+            --out: '%(bam_out)s'
+            --tmp: '%(tmp_dir)s'
+          dependencies:
+            items:
+              - name: bwa_mem
+                type: batch_snippet
+                arguments:
+                  --input_batch: '%(bwa_list)s'
