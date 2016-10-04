@@ -37,7 +37,7 @@ class PipelineItem:
         try:
             self.requirements = item['requirements']
         except KeyError:
-            if self.type == 'snippets':
+            if self.type == 'snippets' or self.type == 'batch_snippets':
                 requirements = get_module_method(
                     PYPE_SNIPPETS, self.name, 'requirements')
                 if requirements is not {}:
