@@ -53,8 +53,9 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     frebayes_cmd = shlex.split(' '.join(map(str, frebayes_cmd)))
 
     log.log.info(' '.join(map(str, frebayes_cmd)))
-    log.log.info('Execute freebayes with python subprocess.Popen')
+    log.log.info('Open file %s in writing mode' % args.out)
     with open(args.out, 'wt') as output_file:
+        log.log.info('Execute freebayes with python subprocess.Popen')
         freebayes_proc = subprocess.Popen(frebayes_cmd, stdout=output_file)
         out0 = freebayes_proc.communicate()[0]
 
