@@ -1,0 +1,74 @@
+import os
+import shlex
+import subprocess
+from pype.misc import generate_uid
+from pype.env_modules import get_module_cmd
+
+
+def requirements():
+    return({'ncpu': 2, 'time': '800:00:00', 'mem': '6gb'})
+
+
+def results(argv):
+    try:
+        output = argv['--out']
+    except KeyError:
+        output = argv['-o']
+    return({'out': output})
+
+
+def add_parser(subparsers, module_name):
+    return subparsers.add_parser(module_name, help='Structural variant discovery by integrated paired-end and split-read analysis', add_help=False)
+
+
+def delly_args(parser, subparsers, argv):
+    parser.add_argument('-n', '--normal', dest='normal',
+                        help='Normal sorted and indexed BAM file', required=True)
+    parser.add_argument('-t', '--tumor', dest='tumor',
+                        help='Tumor sorted and indexed BAM file', required=True)
+    parser.add_argument('-o', '--out', dest='out',
+                        help='Output BCF file', required=True)
+    parser.add_argument('--sv_type', dest='sv_type', action='store',
+                        choices=['DEL', 'DUP', 'INV', 'TRA', 'INS']
+                        help='SV type, default DEL', default='DEL')
+    return parser.parse_args(argv)
+
+
+def delly(parser, subparsers, module_name, argv, profile, log):
+
+    log.log.info('Process snippets arguments')
+    args = delly_args(add_parser(
+        subparsers, module_name), subparsers, argv)
+
+    log.log.info('Load env module modules')
+    module = get_module_cmd()
+    module('add', 'tools')
+    module('add', "/".join(map(str, profile.programs['tabix'])))
+    module('add', "/".join(map(str, profile.programs['samtools_1'])))
+    module('add', "/".join(map(str, profile.programs['delly'])))
+    module('add', "/".join(map(str, profile.programs['delly-filter'])))
+
+    build = profile.genome_build
+    log.log.info('Use genome build %s' % build)
+
+    genome = profile.files['genome_fa']
+    log.log.info('Use genome reference %s' % genome)
+
+    gencode = profile.files['gencode_bed']
+    log.log.info('Use gencode bed file %s' % gencode)
+
+    ref_exclude = profile.files['gencode_excl']
+    log.log.info('Use exclude regions file %s' % ref_exclude)
+
+    #$DELLY -t DUP -x ${REF_EXCLUDE} -g $REFGENOME -q 1 -p ${duplicationFilePeDump} -o $duplicationFile $mappingFileTumor $mappingFileGerm
+    log.log.info('Preparing delly command line')
+    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
+                 '-q', '1', '-o', args.output,  args.tumor, args.normal]
+    delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
+
+    log.log.info(' '.join(map(str, delly_cmd)))
+    log.log.info('Execute delly with python subprocess.Popen')
+    delly_proc = subprocess.Popen(delly_cmd)
+
+    out0 = delly_proc.communicate()[0]
+    log.log.info('Terminate delly')
