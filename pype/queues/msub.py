@@ -30,8 +30,8 @@ def submit(command, requirements, dependencies, log, profile):
         time = ['-l', 'walltime=%s' % requirements['time']]
         largs += time
     if 'mem' in requirements.keys():
-        time = ['-l', 'mem=%s' % requirements['mem']]
-        largs += time
+        mem = ['-l', 'mem=%s' % requirements['mem']]
+        largs += mem
     if 'ncpu' in requirements.keys():
         try:
             nodes = int(requirements['nodes'])
