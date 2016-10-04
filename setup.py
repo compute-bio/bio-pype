@@ -29,7 +29,8 @@ setup(
     url=WEBSITE,
     license='GPLv3',
     packages=['pype', 'pype.modules', 'pype.snippets',
-              'pype.profiles', 'pype.pipelines', 'pype.queues'],
+              'pype.profiles', 'pype.pipelines', 'pype.queues',
+              'pype.utils'],
     test_suite='test',
     package_data={'pype.profiles': ['*.yaml'], 'pype.pipelines': ['*.yaml']},
     entry_points={
