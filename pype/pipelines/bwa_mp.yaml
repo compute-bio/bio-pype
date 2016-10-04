@@ -1,70 +1,80 @@
 info:
-   description: Run bwa mem on 4 lanes and merge the results
-   date:        17/08/2016
-snippet:
-  name: seqstats
-  arguments:
-    - --bam: '%(bam_out)s'
-    - --out: '%(qc_out)s'
-    - --tmp: '%(tmp_dir)s'
-  dependencies:
-    snippets:
-      - name: biobambam_merge
-        arguments:
-          - --bam: '%(bam_list)s'
-          - --out: '%(bam_out)s'
-          - --tmp: '%(tmp_dir)s'
-        dependencies:
-          snippets:
-            - name: seqstats
-              arguments:
-                - --bam: '%(bam1)s'
-                - --out: '%(qc_out)s'
-                - --tmp: '%(tmp_dir)s'
-              dependencies:
-                snippets:
-                  - name: bwa_mem
-                    arguments:
-                      - -1: '%(1_f1)s'
-                      - -2: '%(1_f2)s'
-                      - -o: '%(bam1)s'
-                      - -h: '%(header1)s'
-            - name: seqstats
-              arguments:
-                - --bam: '%(bam2)s'
-                - --out: '%(qc_out)s'
-                - --tmp: '%(tmp_dir)s'
-              dependencies:
-                snippets:
-                  - name: bwa_mem
-                    arguments:
-                      - -1: '%(2_f1)s'
-                      - -2: '%(2_f2)s'
-                      - -o: '%(bam2)s'
-                      - -h: '%(header2)s'
-            - name: seqstats
-              arguments:
-                - --bam: '%(bam3)s'
-                - --out: '%(qc_out)s'
-                - --tmp: '%(tmp_dir)s'
-              dependencies:
-                snippets:
-                  - name: bwa_mem
-                    arguments:
-                      - -1: '%(3_f1)s'
-                      - -2: '%(3_f2)s'
-                      - -o: '%(bam3)s'
-                      - -h: '%(header3)s'
-            - name: seqstats
-              arguments:
-                - --bam: '%(bam4)s'
-                - --out: '%(qc_out)s'
-                - --tmp: '%(tmp_dir)s'
-              dependencies:
-                snippets:
-                  - name: bwa_mem
-                    arguments:
-                      - -1: '%(4_f1)s'
-                      - -2: '%(4_f2)s'
-                      - -o: '%(bam4)s'
-                      - -h: '%(header4)s'
+   description: BWA_mem merge and qc for 4 lanes, withouth batch 
+   date:        04/10/2016
+items:
+  - name: seqstats
+    type: snippet
+    arguments:
+      --bam: '%(bam_out)s'
+      --out: '%(qc_out)s'
+      --tmp: '%(tmp_dir)s'
+    dependencies:
+      items:
+        - name: biobambam_merge
+          type: snippet
+          arguments:
+            --bam: '%(bam_list)s'
+            --out: '%(bam_out)s'
+            --tmp: '%(tmp_dir)s'
+          dependencies:
+            items:
+              - name: bwa_mem
+                type: snippet
+                arguments:
+                  --bam: '%(bam1)s'
+                  --out: '%(qc_out)s'
+                  --tmp: '%(tmp_dir)s'
+                dependencies:
+                  items:
+                    - name: bwa_mem
+                      type: snippet
+                      arguments:
+                        -1: '%(1_f1)s'
+                        -2: '%(1_f2)s'
+                        -o: '%(bam1)s'
+                        -h: '%(header1)s'
+              - name: seqstats
+                type: snippet
+                arguments:
+                  --bam: '%(bam2)s'
+                  --out: '%(qc_out)s'
+                  --tmp: '%(tmp_dir)s'
+                dependencies:
+                  items:
+                    - name: bwa_mem
+                      type: snippet
+                      arguments:
+                        -1: '%(2_f1)s'
+                        -2: '%(2_f2)s'
+                        -o: '%(bam2)s'
+                        -h: '%(header2)s'
+              - name: seqstats
+                type: snippet
+                arguments:
+                  --bam: '%(bam3)s'
+                  --out: '%(qc_out)s'
+                  --tmp: '%(tmp_dir)s'
+                dependencies:
+                  items:
+                    - name: bwa_mem
+                      type: snippet
+                      arguments:
+                        -1: '%(3_f1)s'
+                        -2: '%(3_f2)s'
+                        -o: '%(bam3)s'
+                        -h: '%(header3)s'
+              - name: seqstats
+                type: snippet
+                arguments:
+                  --bam: '%(bam4)s'
+                  --out: '%(qc_out)s'
+                  --tmp: '%(tmp_dir)s'
+                dependencies:
+                  items:
+                    - name: bwa_mem
+                      type: snippet
+                      arguments:
+                        -1: '%(4_f1)s'
+                        -2: '%(4_f2)s'
+                        -o: '%(bam4)s'
+                        -h: '%(header4)s'
