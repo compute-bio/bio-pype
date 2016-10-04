@@ -4,9 +4,10 @@ import subprocess
 from pype.misc import generate_uid
 from pype.env_modules import get_module_cmd
 
+N_CPU = 2
 
 def requirements():
-    return({'ncpu': 2, 'time': '800:00:00', 'mem': '6gb'})
+    return({'ncpu': N_CPU, 'time': '800:00:00', 'mem': '6gb'})
 
 
 def results(argv):
@@ -14,7 +15,7 @@ def results(argv):
         output = argv['--out']
     except KeyError:
         output = argv['-o']
-    return({'out': output})
+    return({'vcf': '%s.gz' % output, 'tbi': '%s.gz.tbi' % output, 'pe': '%s.pe.dump.txt' % output})
 
 
 def add_parser(subparsers, module_name):
@@ -29,7 +30,7 @@ def delly_args(parser, subparsers, argv):
     parser.add_argument('-o', '--out', dest='out',
                         help='Output BCF file', required=True)
     parser.add_argument('--sv_type', dest='sv_type', action='store',
-                        choices=['DEL', 'DUP', 'INV', 'TRA', 'INS']
+                        choices=['DEL', 'DUP', 'INV', 'TRA', 'INS'],
                         help='SV type, default DEL', default='DEL')
     return parser.parse_args(argv)
 
@@ -60,15 +61,30 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     ref_exclude = profile.files['gencode_excl']
     log.log.info('Use exclude regions file %s' % ref_exclude)
 
+    log.log.info('Set environment variable OMP_NUM_THREADS=%s' % N_CPU)
+    os.environ['OMP_NUM_THREADS'] = '%s' % N_CPU
+
     #$DELLY -t DUP -x ${REF_EXCLUDE} -g $REFGENOME -q 1 -p ${duplicationFilePeDump} -o $duplicationFile $mappingFileTumor $mappingFileGerm
     log.log.info('Preparing delly command line')
-    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
-                 '-q', '1', '-o', args.output,  args.tumor, args.normal]
+    delly_cmd = ['delly', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
+                 '-q', '1', '-o', args.out, '-p', '%s.pe.dump.txt' % args.out, args.tumor, args.normal]
+    bgzip_cmd = ['bgzip', '-f', args.out]
+    tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.gz' % args.out]
+
     delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
+    bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
+    tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
 
     log.log.info(' '.join(map(str, delly_cmd)))
     log.log.info('Execute delly with python subprocess.Popen')
     delly_proc = subprocess.Popen(delly_cmd)
-
     out0 = delly_proc.communicate()[0]
+
+    log.log.info('Compress and index vcf output')
+    log.log.info(' '.join(map(str, bgzip_cmd)))
+    bgzip_proc = subprocess.Popen(bgzip_cmd)
+    out1 = bgzip_proc.communicate()[0]
+    log.log.info(' '.join(map(str, tabix_cmd)))
+    tabix_proc = subprocess.Popen(tabix_cmd)
+    out2 = tabix_proc.communicate()[0]
     log.log.info('Terminate delly')
