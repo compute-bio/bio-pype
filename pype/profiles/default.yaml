@@ -9,6 +9,8 @@ files:
    cosmic:       /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/b37_cosmic_v54_120711.vcf.gz
    dbSNP:        /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/dbsnp_132_b37.leftAligned.vcf.gz
    exons_lins:   /home/projects/cu_10027/data/genomes/broadinstitute/Broad.human.exome.b37.interval_list_coord.interval_list
+   gencode_bed:  /home/projects/cu_10027/data/genomes/gencode/gencode.v19.bed.gz
+   gencode_excl: /home/projects/cu_10027/data/genomes/gencode/human.hg19.excl.tsv
    oncotator_db: /home/databases/oncotator_v1_ds_Jan262014
 programs:
    samtools_0:
@@ -17,6 +19,9 @@ programs:
    samtools_1:
       - samtools
       - 1.2
+   tabix:
+      - tabix
+      - 1.2.1     
    biobambam:
       - biobambam
       - 0.0.191
@@ -44,6 +49,9 @@ programs:
    delly:
       - delly
       - 0.7.5
+   delly-filter:
+      - delly-filter
+      - 0.0.1
    freebayes:
       - freebayes
       - 1.0.2-33-gdbb6160
