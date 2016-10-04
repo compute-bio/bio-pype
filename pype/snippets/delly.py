@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 import subprocess
 from pype.misc import generate_uid
@@ -11,11 +12,13 @@ def requirements():
 
 
 def results(argv):
+    sv_type = argv['--sv_type']
     try:
         output = argv['--out']
     except KeyError:
         output = argv['-o']
-    return({'vcf': '%s.gz' % output, 'tbi': '%s.gz.tbi' % output, 'pe': '%s.pe.dump.txt' % output})
+    output = '%s_%s' % (re.sub('.vcf$', '', output), sv_type)
+    return({'vcf': '%s.vcf.gz' % output, 'tbi': '%s.vcf.gz.tbi' % output, 'pe': '%s.pe.dump.txt' % output})
 
 
 def add_parser(subparsers, module_name):
@@ -65,11 +68,19 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     os.environ['OMP_NUM_THREADS'] = '%s' % N_CPU
 
     #$DELLY -t DUP -x ${REF_EXCLUDE} -g $REFGENOME -q 1 -p ${duplicationFilePeDump} -o $duplicationFile $mappingFileTumor $mappingFileGerm
+
+    output = '%s_%s' % (re.sub('.vcf$', '', args.out), args.sv_type)
+
+    output_dir, output_file = os.path.split(os.path.abspath(output))
+    if not os.path.exists(output_dir):
+        log.log.info('Create output directory %s' % output_dir)
+        os.makedirs(output_dir)
+
     log.log.info('Preparing delly command line')
     delly_cmd = ['delly', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
-                 '-q', '1', '-o', args.out, '-p', '%s.pe.dump.txt' % args.out, args.tumor, args.normal]
-    bgzip_cmd = ['bgzip', '-f', args.out]
-    tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.gz' % args.out]
+                 '-q', '1', '-o', '%s.vcf' % output, '-p', '%s.pe.dump.txt' % output, args.tumor, args.normal]
+    bgzip_cmd = ['bgzip', '-f', '%s.vcf' % output]
+    tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.vcf.gz' % output]
 
     delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
     bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
