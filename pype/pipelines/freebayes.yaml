@@ -1,0 +1,19 @@
+info:
+   description: Freebayes pipeline from Fastq to VCF
+   date:        05/10/2016
+items:
+  - name: freebayes
+    type: snippet
+    arguments:
+      --input: '%(bam_out)s'
+      --out: '%(vcf_out)s'
+    dependencies:
+      items:
+        - name: bwa
+          type: pipeline
+          arguments:
+            --bwa_list: '%(bwa_list)s'
+            --bam_out: '%(bam_out)s'
+            --tmp_dir: '%(tmp_dir)s'
+            --qc_out: '%(qc_out)s'
+
