@@ -2,12 +2,13 @@ import os
 import shlex
 import subprocess
 from time import sleep
+from distutils.spawn import find_executable
 from pype.env_modules import get_module_cmd
 
-
 def submit(command, requirements, dependencies, log, profile):
-    command = 'pype --profile %s snippets --log %s %s' % (
-        profile, log.__path__, command)
+    pype_exec = find_executable('pype')
+    command = '%s --profile %s snippets --log %s %s' % (
+        pype_exec, profile, log.__path__, command)
     log.log.info('Command: %s' % command)
     log.log.info('Requirements: %s' % requirements)
     log.log.info('Dependencies: %s' % dependencies)
