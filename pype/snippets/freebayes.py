@@ -2,6 +2,7 @@ import os
 import re
 import shlex
 import subprocess
+from distutils.spawn import find_executable
 from pype.misc import generate_uid
 from pype.env_modules import get_module_cmd
 
@@ -42,6 +43,12 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     module('add', "/".join(map(str, profile.programs['freebayes'])))
     module('add', "/".join(map(str, profile.programs['tabix'])))
 
+    freebayes_exec = find_executable('freebayes')
+    freebayes_path, freebayes_file = os.path.split(
+        os.path.abspath(freebayes_exec))
+    freebayes_base, freebayes_bin_folder = os.path.split(freebayes_path)
+    '%s:%s' % (os.path.join(freebayes_base, 'scripts'),
+               os.environ['PATH'])
     build = profile.genome_build
     log.log.info('Use genome build %s' % build)
 
@@ -57,7 +64,9 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
         os.makedirs(output_dir)
 
     log.log.info('Preparing freebayes command line')
-    frebayes_cmd = ['freebayes', '--min-repeat-entropy', 1, '--no-partial-observations', '--report-genotype-likelihood-max',
+    #frebayes_cmd = ['freebayes', '--min-repeat-entropy', 1,
+    frebayes_cmd = ['freebayes-parallel', '<(fasta_generate_regions.py %s.fai 100000) 4' % genome,
+                    '--no-partial-observations', '--report-genotype-likelihood-max',
                     '--min-alternate-fraction', '0.1', '--fasta-reference', genome] + args.input
     bgzip_cmd = ['bgzip', '-c']
     tabix_cmd = ['tabix', '-p', 'vcf', '-f', output]
@@ -67,7 +76,7 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
 
     log.log.info(' '.join(map(str, frebayes_cmd)))
-    log.log.info('Open file %s in writing mode' % args.out)
+    log.log.info('Open file %s in writing mode' % output)
     with open(output, 'wt') as output_file:
         log.log.info('Execute freebayes with python subprocess.Popen')
         freebayes_proc = subprocess.Popen(frebayes_cmd, stdout=subprocess.PIPE)
