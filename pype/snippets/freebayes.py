@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 import subprocess
 from pype.misc import generate_uid
@@ -22,8 +23,8 @@ def add_parser(subparsers, module_name):
 
 
 def freebayes_args(parser, subparsers, argv):
-    parser.add_argument('-i', '--input', dest='input',
-                        help='input bam file', required=True)
+    parser.add_argument('-i', '--input', dest='input', nargs='*',
+                        help='input bam files', required=True)
     parser.add_argument('-o', '--out', dest='out',
                         help='Output vcf file', required=True)
     return parser.parse_args(argv)
@@ -39,6 +40,7 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     module = get_module_cmd()
     module('add', 'tools')
     module('add', "/".join(map(str, profile.programs['freebayes'])))
+    module('add', "/".join(map(str, profile.programs['tabix'])))
 
     build = profile.genome_build
     log.log.info('Use genome build %s' % build)
@@ -46,17 +48,36 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     genome = profile.files['genome_fa']
     log.log.info('Use genome reference %s' % genome)
 
+    output = '%s' % re.sub('.gz$', '', args.out)
+    output = '%s.vcf.gz' % re.sub('.vcf$', '', output)
+
+    output_dir, output_file = os.path.split(os.path.abspath(output))
+    if not os.path.exists(output_dir):
+        log.log.info('Create output directory %s' % output_dir)
+        os.makedirs(output_dir)
+
     log.log.info('Preparing freebayes command line')
     frebayes_cmd = ['freebayes', '--min-repeat-entropy', 1, '--no-partial-observations', '--report-genotype-likelihood-max',
-                    '--min-alternate-fraction', '0.1', '--fasta-reference', genome,  args.input]
+                    '--min-alternate-fraction', '0.1', '--fasta-reference', genome] + args.input
+    bgzip_cmd = ['bgzip', '-c']
+    tabix_cmd = ['tabix', '-p', 'vcf', '-f', output]
 
     frebayes_cmd = shlex.split(' '.join(map(str, frebayes_cmd)))
+    bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
+    tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
 
     log.log.info(' '.join(map(str, frebayes_cmd)))
     log.log.info('Open file %s in writing mode' % args.out)
-    with open(args.out, 'wt') as output_file:
+    with open(output, 'wt') as output_file:
         log.log.info('Execute freebayes with python subprocess.Popen')
-        freebayes_proc = subprocess.Popen(frebayes_cmd, stdout=output_file)
-        out0 = freebayes_proc.communicate()[0]
+        freebayes_proc = subprocess.Popen(frebayes_cmd, stdout=subprocess.PIPE)
+        bgzip_proc = subprocess.Popen(bgzip_cmd, stdin=freebayes_proc.stdout,
+                                      stdout=output_file)
+        freebayes_proc.stdout.close()
+        out0 = bgzip_proc.communicate()[0]
+    log.log.info('Index compressed VCF %s' % output)
+    log.log.info(' '.join(map(str, tabix_cmd)))
+    tabix_proc = subprocess.Popen(tabix_cmd)
+    out2 = tabix_proc.communicate()[0]
 
     log.log.info('Terminate freebayes')
