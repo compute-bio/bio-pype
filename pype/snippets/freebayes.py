@@ -22,11 +22,11 @@ def results(argv):
     except KeyError:
         region = None
     output = '%s' % re.sub('.gz$', '', args.out)
-    output = '%s.vcf.gz' % re.sub('.vcf$', '', output)
+    output = '%s' % re.sub('.vcf$', '', output)
     if region:
         readable_reg = re.sub(':', '_', region)
         readable_reg = re.sub('-', '_', readable_reg)
-        readable_reg = re.sub('..', '_', readable_reg)
+        readable_reg = re.sub('\.\.', '_', readable_reg)
         output = '%s_%s' % (output, readable_reg)
     return({'vcf': '%s.vcf.gz' % output, 'idx': '%s.vcf.gz.tbi' % output})
 
@@ -66,6 +66,7 @@ def freebayes(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Use genome reference %s' % genome)
 
     output = '%s' % re.sub('\.gz$', '', args.out)
+    output = '%s' % re.sub('\.vcf$', '', args.out)
     if args.region:
         readable_reg = re.sub(':', '_', args.region)
         readable_reg = re.sub('-', '_', readable_reg)
