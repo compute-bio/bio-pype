@@ -64,6 +64,9 @@ programs:
    freebayes:
       - freebayes
       - 1.0.2-33-gdbb6160
+   parallel:
+      - parallel
+      - 20160822
    seqstats:
       - seqstats
       - 0.5.6
