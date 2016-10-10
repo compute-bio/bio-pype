@@ -21,7 +21,7 @@ def results(argv):
         region = argv['-r']
     except KeyError:
         region = None
-    output = '%s' % re.sub('.gz$', '', args.out)
+    output = '%s' % re.sub('.gz$', '', output)
     output = '%s' % re.sub('.vcf$', '', output)
     if region:
         readable_reg = re.sub(':', '_', region)
