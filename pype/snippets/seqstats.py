@@ -12,10 +12,19 @@ def requirements():
 
 def results(argv):
     try:
-        file = argv['--out']
+        file = argv['--bam']
     except KeyError:
-        file = argv['-o']
-    return({'bam': file, 'bai': '%s.bai' % file})
+        file = argv['-b']
+    try:
+        path = argv['--out']
+    except KeyError:
+        path = argv['-o']
+
+    sample_dir, sample = os.path.split(file)
+    sample = os.path.splitext(sample)[0]
+    output = os.path.join(path, sample, sample)
+
+    return({'pdf': '%s.pdf' % output, 'stats': '%s.stats' % output})
 
 
 def add_parser(subparsers, module_name):
@@ -62,7 +71,7 @@ def seqstats(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Preparing seqstats  command line')
     random_str = generate_uid()
     seqstats_cmd = ['run_seqstats', '--bam', args.bam, '--out', output, '--gc_file', gc,
-                   '--fasta', genome, '--tmp', os.path.join(args.tmp, 'seqstats_%s' % random_str)]
+                    '--fasta', genome, '--tmp', os.path.join(args.tmp, 'seqstats_%s' % random_str)]
     log.log.info(' '.join(map(str, seqstats_cmd)))
     seqstats_cmd = shlex.split(' '.join(map(str, seqstats_cmd)))
     log.log.info('Execute run_seqstats with python subprocess.Popen')
