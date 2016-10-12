@@ -54,7 +54,7 @@ def mutect(parser, subparsers, module_name, argv, profile, log):
     genome = profile.files['genome_fa']
     cosmic = profile.files['cosmic']
     dbSNP = profile.files['dbSNP']
-    exons = profile.files['exons_lins']
+    exons = profile.files['exons_list']
     log.log.info('Use genome file %s' % genome)
     log.log.info('Use Cosmic DB at %s' % cosmic)
     log.log.info('Use dbSNP DB at %s' % dbSNP)
