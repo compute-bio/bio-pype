@@ -17,8 +17,11 @@ def results(argv):
         output = argv['--out']
     except KeyError:
         output = argv['-o']
-    output = '%s_%s' % (re.sub('.vcf$', '', output), sv_type)
-    return({'vcf': '%s.vcf.gz' % output, 'tbi': '%s.vcf.gz.tbi' % output, 'pe': '%s.pe.dump.txt' % output})
+    output = re.sub('.vcf$', '', output)
+    output = '%s_%s' % (re.sub('.bcf$', '', output), sv_type)
+    return({'bcf': '%s.bcf' % output, 'idx': '%s.bcf.csi' % output, 
+           'somatic': '%s.somatic.bcf' % output, 'somatic_idx': '%s.somatic.bcf.csi' % output,
+           'germline': '%s.germline.bcf' % output, 'germline_idx': '%s.germline.bcf.csi' % output})
 
 
 def add_parser(subparsers, module_name):
@@ -47,8 +50,6 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Load env module modules')
     module = get_module_cmd()
     module('add', 'tools')
-    module('add', "/".join(map(str, profile.programs['tabix'])))
-    module('add', "/".join(map(str, profile.programs['samtools_1'])))
     module('add', "/".join(map(str, profile.programs['delly'])))
     module('add', "/".join(map(str, profile.programs['delly-filter'])))
 
@@ -78,24 +79,59 @@ def delly(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Preparing delly command line')
     delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
-                 '-q', '1', '-o', '%s.bcf' % output, '-p', '%s.pe.dump.txt' % output, args.tumor, args.normal]
-    #bgzip_cmd = ['bgzip', '-f', '%s.vcf' % output]
-    #tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.vcf.gz' % output]
+                 '-q', '1', '-o', '%s.bcf' % output, args.tumor, args.normal]
+    #             '-q', '1', '-o', '%s.bcf' % output, '-p', '%s.pe.dump.txt' % output, args.tumor, args.normal]
+
+    delly_somatic_filter = ['delly', 'filter', '-t', args.sv_type, '-g', genome, '-f', 'somatic',
+                 '-o', '%s.somatic.bcf' % output, '-s', '%s.samples.tsv' % output, '%s.bcf' % output]
+    tumor_sample = get_sample_name(profile, args.tumor)
+    normal_sample = get_sample_name(profile, args.normal)
+
+    with open('%s.samples.tsv' % output, 'wt') as samples_tab:
+        samples_tab.write('%s\tcontrol\n' % normal_sample)
+        samples_tab.write('%s\ttumor\n' % tumor_sample)
+
+    delly_germline_filter = ['delly', 'filter', '-t', args.sv_type, '-g', genome, '-f', 'germline',
+                 '-o', '%s.germline.bcf' % output, '%s.bcf' % output]
 
     delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
-    #bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
-    #tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
+    somatic_cmd = shlex.split(' '.join(map(str, delly_somatic_filter)))
+    germline_cmd = shlex.split(' '.join(map(str, delly_germline_filter)))
+    
 
     log.log.info(' '.join(map(str, delly_cmd)))
     log.log.info('Execute delly with python subprocess.Popen')
     delly_proc = subprocess.Popen(delly_cmd)
     out0 = delly_proc.communicate()[0]
 
-    #log.log.info('Compress and index vcf output')
-    #log.log.info(' '.join(map(str, bgzip_cmd)))
-    #bgzip_proc = subprocess.Popen(bgzip_cmd)
-    #out1 = bgzip_proc.communicate()[0]
-    #log.log.info(' '.join(map(str, tabix_cmd)))
-    #tabix_proc = subprocess.Popen(tabix_cmd)
-    #out2 = tabix_proc.communicate()[0]
+
+    log.log.info('Apply delly somatic filter')
+    log.log.info(' '.join(map(str, somatic_cmd)))
+    somatic_proc = subprocess.Popen(somatic_cmd)
+    out1 = somatic_proc.communicate()[0]
+
+    log.log.info('Apply delly germline filter')
+    log.log.info(' '.join(map(str, germline_cmd)))
+    germline_proc = subprocess.Popen(germline_cmd)
+    out2 = germline_proc.communicate()[0]
     log.log.info('Terminate delly')
+
+
+def get_sample_name(profile, bam):
+    module = get_module_cmd()
+    module('add', 'tools')
+    module('add', "/".join(map(str, profile.programs['samtools_1'])))
+    get_headers = ['samtools', 'view', '-H']
+    get_headers.append(bam)
+    get_headers_cmd = shlex.split(' '.join(map(str, get_headers)))
+    get_header_proc = subprocess.Popen(get_headers_cmd, stdout=subprocess.PIPE,
+                       bufsize=4096)
+    for line in get_header_proc.stdout:
+        if line.startswith('@RG'):
+            line = line.strip().split('\t')
+            for item in line:
+                if item.startswith('SM:'):
+                    item = re.sub('^SM:', '', item)
+                    return(item)
+
+
