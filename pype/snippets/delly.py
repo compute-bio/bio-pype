@@ -77,25 +77,25 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         os.makedirs(output_dir)
 
     log.log.info('Preparing delly command line')
-    delly_cmd = ['delly', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
-                 '-q', '1', '-o', '%s.vcf' % output, '-p', '%s.pe.dump.txt' % output, args.tumor, args.normal]
-    bgzip_cmd = ['bgzip', '-f', '%s.vcf' % output]
-    tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.vcf.gz' % output]
+    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
+                 '-q', '1', '-o', '%s.bcf' % output, '-p', '%s.pe.dump.txt' % output, args.tumor, args.normal]
+    #bgzip_cmd = ['bgzip', '-f', '%s.vcf' % output]
+    #tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.vcf.gz' % output]
 
     delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
-    bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
-    tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
+    #bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
+    #tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
 
     log.log.info(' '.join(map(str, delly_cmd)))
     log.log.info('Execute delly with python subprocess.Popen')
     delly_proc = subprocess.Popen(delly_cmd)
     out0 = delly_proc.communicate()[0]
 
-    log.log.info('Compress and index vcf output')
-    log.log.info(' '.join(map(str, bgzip_cmd)))
-    bgzip_proc = subprocess.Popen(bgzip_cmd)
-    out1 = bgzip_proc.communicate()[0]
-    log.log.info(' '.join(map(str, tabix_cmd)))
-    tabix_proc = subprocess.Popen(tabix_cmd)
-    out2 = tabix_proc.communicate()[0]
+    #log.log.info('Compress and index vcf output')
+    #log.log.info(' '.join(map(str, bgzip_cmd)))
+    #bgzip_proc = subprocess.Popen(bgzip_cmd)
+    #out1 = bgzip_proc.communicate()[0]
+    #log.log.info(' '.join(map(str, tabix_cmd)))
+    #tabix_proc = subprocess.Popen(tabix_cmd)
+    #out2 = tabix_proc.communicate()[0]
     log.log.info('Terminate delly')
