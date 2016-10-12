@@ -9,7 +9,7 @@ files:
    cosmic:       /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/b37_cosmic_v54_120711.vcf.gz
    dbSNP:        /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/dbsnp_132_b37.leftAligned.vcf.gz
    exons_list:   /home/projects/cu_10027/data/genomes/broadinstitute/Broad.human.exome.b37.interval_list_coord.interval_list
-   gencode_bed:  /home/projects/cu_10027/data/genomes/gencode/gencode.v19.bed.gz
+   gencode_bed:  /home/projects/cu_10027/data/genomes/gencode/gencode_sort.v19.bed.gz
    gencode_excl: /home/projects/cu_10027/data/genomes/gencode/human.hg19.excl.tsv
    gwas_catalog: /home/projects/cu_10027/data/genomes/gwascatalog/gwascatalog.txt
    dbNSFP:       /home/projects/cu_10027/data/genomes/dbNSFP/GRCh37/dbNSFP2.9.1.tsv.gz
