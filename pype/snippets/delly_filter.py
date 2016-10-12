@@ -15,7 +15,9 @@ def results(argv):
         output = argv['--out']
     except KeyError:
         output = argv['-o']
-    output = '%s.gz' % output
+    output = re.sub('.bcf$', '', output)
+    output = re.sub('.gz$', '', output)
+    output = re.sub('.vcf$', '', output)
     return({'vcf': output, 'tbi': '%s.tbi' % output})
 
 
@@ -42,14 +44,17 @@ def delly_filter(parser, subparsers, module_name, argv, profile, log):
     module('add', 'tools')
     module('add', "/".join(map(str, profile.programs['tabix'])))
     module('add', "/".join(map(str, profile.programs['bcftools'])))
-    module('add', "/".join(map(str, profile.programs['vcftools'])))
+    module('add', "/".join(map(str, profile.programs['bedtools'])))
     module('add', "/".join(map(str, profile.programs['delly-filter'])))
+
+    gencode = profile.files['gencode_bed']
+    log.log.info('Use gencode bed file %s' % gencode)
 
     output = re.sub('.bcf$', '', args.out)
     output = re.sub('.gz$', '', output)
     output = re.sub('.vcf$', '', output)
-
-    output_merged = '%s_merged.vcf.gz' % output
+    output_merged = '%s.vcf.gz' % output
+    output_somatic = '%s.somatic.vcf.gz' % output
 
     output_dir, output_file = os.path.split(os.path.abspath(output))
     if not os.path.exists(output_dir):
@@ -57,28 +62,85 @@ def delly_filter(parser, subparsers, module_name, argv, profile, log):
         os.makedirs(output_dir)
 
     log.log.info('Preparing bcftools concat command line')
-    merge_cmd = ['bcftools', 'concat', '-O', 'v'] + args.vcfs
+    merge_cmd = ['bcftools', 'concat', '--allow-overlaps', '-O', 'v'] + args.vcfs
     bgzip_cmd = ['bgzip', '-c']
-    tabix_cmd = ['tabix', '-p', 'vcf', '-f', '%s.vcf.gz' % output]
+    tabix_cmd = ['tabix', '-p', 'vcf', '-f', output_merged]
+    filter_cmd = ['DellySomaticFreqFilter.py', '-v', output_merged]
+    vcf2tsv_cmd = ['dellyVcf2Tsv.py', '-v', output_merged,
+                   '-o', '%s.bedpe.txt' % output, '-g', gencode]
+    ziptsv_cmd = ['bgzip', '-f', '%s.bedpe.txt' % output]
+
+    filter_out = ['%s.somatic.vcf', '%s.somatic.highConf.vcf',
+                   '%s.germline.vcf','%s.germline.highConf.vcf']
+    filter_out	= [i % output for i in filter_out]
 
     merge_cmd = shlex.split(' '.join(map(str, merge_cmd)))
     bgzip_cmd = shlex.split(' '.join(map(str, bgzip_cmd)))
     tabix_cmd = shlex.split(' '.join(map(str, tabix_cmd)))
-    log.log.info('Open file %s to write merged vcf output' % output_merged)
-    with open(output_merged, 'rt') as merged_vcf:
+    filter_cmd = shlex.split(' '.join(map(str, filter_cmd)))
+    vcf2tsv_cmd = shlex.split(' '.join(map(str, vcf2tsv_cmd)))
+    ziptsv_cmd = shlex.split(' '.join(map(str, ziptsv_cmd)))
 
-        log.log.info(' '.join(map(str, merge_cmd)))
-        log.log.info('Execute vcf-merge with python subprocess.Popen')
+    log.log.info('Open file %s to write merged vcf output' % output_merged)
+    with open(output_merged, 'wt') as merged_vcf:
+        log.log.info('Execute bcftools concat with python subprocess.Popen')
+        log.log.info('%s | %s > %s' % (' '.join(map(str, merge_cmd)),
+                                      ' '.join(map(str, bgzip_cmd)),
+                                      output_merged))
         merge_proc = subprocess.Popen(merge_cmd, stdout=subprocess.PIPE)
-        bgzip_proc = subprocess.Popen(bgzip_cmd, stdout=merged_vcf)
+        bgzip_proc = subprocess.Popen(bgzip_cmd, stdin=merge_proc.stdout,
+                                      stdout=merged_vcf)
         merge_proc.stdout.close()
         out0 = bgzip_proc.communicate()[0]
 
-    #out0 = delly_filter_proc.communicate()[0]
-
-    log.log.info('Index the vcf output')
-
+    log.log.info('Index merged file %s' % output_merged)
     log.log.info(' '.join(map(str, tabix_cmd)))
     tabix_proc = subprocess.Popen(tabix_cmd)
     out2 = tabix_proc.communicate()[0]
+
+    log.log.info('Convert VCF to bedpe format %s' % output_merged)
+    log.log.info(' '.join(map(str, vcf2tsv_cmd)))
+    bedpe_proc = subprocess.Popen(vcf2tsv_cmd)
+    out3 = bedpe_proc.communicate()[0]
+
+    log.log.info('Compress bedpe format %s.bedpe.txt.gz' % output)
+    log.log.info(' '.join(map(str, ziptsv_cmd)))
+    ziptsv_proc = subprocess.Popen(ziptsv_cmd)
+    out4 = ziptsv_proc.communicate()[0]
+
+    log.log.info('Apply filter to %s' % output_merged)
+    log.log.info(' '.join(map(str, filter_cmd)))
+    filter_proc = subprocess.Popen(filter_cmd)
+    out5 = filter_proc.communicate()[0]
+
+    for file in filter_out:
+        bgzip_i_cmd = ['bgzip', '-f', file]
+        tabix_i_cmd = ['tabix', '-p', 'vcf', '-f', '%s.gz' % file]
+        file_prefix = re.sub('.vcf$', '', file)
+        vcf2tsv_i_cmd = ['dellyVcf2Tsv.py', '-v', file,
+                        '-o', '%s.bedpe.txt' % file_prefix, '-g', gencode]
+        ziptsv_i_cmd = ['bgzip', '-f', '%s.bedpe.txt' % file_prefix]
+
+        bgzip_i_cmd = shlex.split(' '.join(map(str, bgzip_i_cmd)))
+        tabix_i_cmd = shlex.split(' '.join(map(str, tabix_i_cmd)))
+        vcf2tsv_i_cmd = shlex.split(' '.join(map(str, vcf2tsv_i_cmd)))
+        ziptsv_i_cmd = shlex.split(' '.join(map(str, ziptsv_i_cmd)))
+
+        log.log.info('Convert %s to bedpe format' % file)
+        log.log.info(' '.join(map(str, vcf2tsv_i_cmd)))
+        vcf2tsv_i_proc = subprocess.Popen(vcf2tsv_i_cmd)
+        out_2i = vcf2tsv_i_proc.communicate()[0]
+        log.log.info(' '.join(map(str, ziptsv_i_cmd)))
+        ziptsv_i_proc = subprocess.Popen(ziptsv_i_cmd)
+        out_3i = ziptsv_i_proc.communicate()[0]
+
+        log.log.info('Compress and index %s' % file)
+        log.log.info(' '.join(map(str, bgzip_i_cmd)))
+        bgzip_i_proc = subprocess.Popen(bgzip_i_cmd)
+        out_0i = bgzip_i_proc.communicate()[0]
+        log.log.info(' '.join(map(str, tabix_i_cmd)))
+        tabix_i_proc = subprocess.Popen(tabix_i_cmd)
+        out_1i = tabix_i_proc.communicate()[0]
+
+
     log.log.info('Terminate delly_filter')

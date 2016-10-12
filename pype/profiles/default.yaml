@@ -21,6 +21,12 @@ programs:
    samtools_1:
       - samtools
       - 1.2
+   bcftools:
+      - bcftools
+      - 1.2
+   bedtools:
+      - bedtools
+      - 2.26.0
    tabix:
       - tabix
       - 1.2.1     
