@@ -145,8 +145,13 @@ class Pipeline:
         for arg in arguments:
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
-            parse_snippets.add_argument('--%s' % arg, dest=arg, help='%s type: %s' % (
-                arg, arg_type), type=locate(arg_type), required=True)
+            try:
+                description = '%s, type: %s' % (
+                    self.info['arguments'][arg], arg_type)
+            except KeyError:
+                description = '%s, type: %s' % (arg, arg_type)
+            parse_snippets.add_argument('--%s' % arg, dest=arg, help=description,
+                                        type=locate(arg_type), required=True)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
@@ -229,6 +234,7 @@ def exec_batch_snippet(item, argv, queue, profile, log):
     results = []
     arg_batch = item.arguments['--input_batch']
     arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
+
     with open(argv[arg_batch], 'rw') as input_list:
         for tmp_argv in batch_arguments(input_list):
             results += exec_snippet_unit(item, tmp_argv, queue, profile, log)
