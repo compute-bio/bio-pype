@@ -4,7 +4,7 @@ import argparse
 from pydoc import locate
 from pype import __config__
 from pype.misc import package_files, get_module_method, generate_uid
-from pype.utils.arguments import batch_arguments
+from pype.utils.arguments import batch_arguments, composite_argument
 
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
@@ -133,7 +133,8 @@ class Pipeline:
                         'Unexpected type %s for argument %s' % (type(arg), arg))
         for arg in composite_args:
             '''
-            Arguments tags for composite arguments are located in a dictionary at index 2 of the list
+            Arguments tags for composite arguments are located in a dictionary
+            at index 2 of the list
             [snippet_name, key_of_snippet_results, {arg1:{tag1}, artg2:{tag2}}]
             '''
             for sub_arg in arg[2].values():
@@ -141,7 +142,8 @@ class Pipeline:
                     raise AttributeError(
                         'Composite attribute %s contains undefined tags' % arg)
         log.log.info(
-            'Use unique tags %s with specified type to the pipeline argument parser' % ', '.join(arguments))
+            'Use unique tags %s with specified type to the pipeline argument \
+            parser' % ', '.join(arguments))
         for arg in arguments:
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
@@ -150,8 +152,10 @@ class Pipeline:
                     self.info['arguments'][arg], arg_type)
             except KeyError:
                 description = '%s, type: %s' % (arg, arg_type)
-            parse_snippets.add_argument('--%s' % arg, dest=arg, help=description,
-                                        type=locate(arg_type), required=True)
+            parse_snippets.add_argument('--%s' % arg, dest=arg,
+                                        help=description, type=locate(
+                                            arg_type),
+                                        required=True)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
@@ -177,8 +181,8 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     except AttributeError:
         completed = False
     if completed:
-        log.log.info('Found results file(s) %s: skipping execution of snippet %s' % (
-            ', '.join(results), item.name))
+        log.log.info('Found results file(s) %s: skipping execution of \
+            snippet %s' % (', '.join(results), item.name))
         return([])
     else:
         log.log.info('Submit Snippet %s with queue : %s' %
@@ -186,16 +190,18 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
         queue_name = '%s_%s_%s' % (generate_uid(), item.name, queue)
         log.add_log(queue_name)
         queuelog = log.programs_logs[queue_name]
-        log.log.info('Add log information for snippets %s (for results %s) to folder %s' % (
-            item.name, ', '.join(results), queuelog.__path__))
+        log.log.info('Add log information for snippets %s (for results %s) \
+            to folder %s' % (item.name, ', '.join(results), queuelog.__path__))
         queuelog.log.info(
             'Execute snippet %s with queue %s' % (item.name, queue))
         queue = get_module_method(PYPE_QUEUES, queue, 'submit')
         if len(item.jobs) > 0:
             log.log.info('Snippets %s on queue %s depends on jobs: %s' %
-                         (item.name, queuelog.__name__, ', '.join(map(str, item.jobs))))
+                         (item.name, queuelog.__name__,
+                          ', '.join(map(str, item.jobs))))
         res_queue = queue(
-            ' '.join(map(str, [item.name] + arg_str)), item.requirements, item.jobs, queuelog, profile)
+            ' '.join(map(str, [item.name] + arg_str)), item.requirements,
+            item.jobs, queuelog, profile)
         log.log.info('Snippets %s returned %s' % (item.name, res_queue))
         return [res_queue]
 
@@ -209,21 +215,7 @@ def exec_snippet(item, argv, queue, profile, log):
             '''
             Composite arguments, WARNING this format might change
             '''
-            snippet, res_key, res_arguments = item.arguments[key]
-            if res_arguments.keys()[0] == '--input_batch':
-                value = ''
-                input_batch = res_arguments['--input_batch'] % argv
-                with open(input_batch, 'rt') as input_list:
-                    argument_keys = next(input_list).strip().split('\t')
-                    for tmp_argv in batch_arguments(input_list):
-                        value = '%s %s' % (value, get_module_method(
-                            PYPE_SNIPPETS, snippet, 'results')(tmp_argv)[res_key])
-            else:
-                for res_arg_key in res_arguments:
-                    res_arguments[res_arg_key] = res_arguments[
-                        res_arg_key] % argv
-                value = get_module_method(
-                    PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
+            value = composite_argument(item.arguments[key], argv)
         arg_dict[key] = value
     results = exec_snippet_unit(item, arg_dict, queue, profile, log)
     return(results)
@@ -234,10 +226,8 @@ def exec_batch_snippet(item, argv, queue, profile, log):
     results = []
     arg_batch = item.arguments['--input_batch']
     arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
-
-    with open(argv[arg_batch], 'rw') as input_list:
-        for tmp_argv in batch_arguments(input_list):
-            results += exec_snippet_unit(item, tmp_argv, queue, profile, log)
+    for tmp_argv in batch_arguments(argv[arg_batch]):
+        results += exec_snippet_unit(item, tmp_argv, queue, profile, log)
     return(results)
 
 
@@ -254,12 +244,29 @@ def exec_pipeline(item, argv, queue, profile, log):
             '''
             Composite arguments, WARNING this format might change
             '''
-            snippet, res_key, res_arguments = item.arguments[key]
-            for res_arg_key in res_arguments:
-                res_arguments[res_arg_key] = res_arguments[
-                    res_arg_key] % argv
-            value = get_module_method(
-                PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
+            value = composite_argument(item.arguments[key], argv)
+        arg_dict[key] = value
+        arg_str.append(key)
+        arg_str.append(value)
+    log.log.info('Snippet %s relevant item.arguments: %s' %
+                 (item.name, arg_dict))
+    this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
+    return this_pipeline.__results__
+
+def exec_batch_pipeline(item, argv, queue, profile, log):
+    parser = argparse.ArgumentParser(prog='pype', description='exec_pipeline')
+    subparsers = parser.add_subparsers(dest='modules')
+    this_pipeline = get_pipelines(subparsers, {})[item.name]
+    arg_str = []
+    arg_dict = {}
+    for key in item.arguments:
+        try:
+            value = item.arguments[key] % argv
+        except TypeError:
+            '''
+            Composite arguments, WARNING this format might change
+            '''
+            value = composite_argument(item.arguments[key], argv)
         arg_dict[key] = value
         arg_str.append(key)
         arg_str.append(value)
