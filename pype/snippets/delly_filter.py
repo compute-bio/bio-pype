@@ -18,18 +18,16 @@ def results(argv):
     output = re.sub('.bcf$', '', output)
     output = re.sub('.gz$', '', output)
     output = re.sub('.vcf$', '', output)
-    return({'vcf': '$s.vcf.gz' % output, 'tbi': '%s.vcf.gz.tbi' % output,
-        'bedpe': '$s.bedpe.txt.gz' % output, 'bedpe_genes': '%s.bedpe.genes.txt.gz' % output,
-        'germline_vcf': '$s.germline.vcf.gz' % output, 'germline_tbi': '%s.germline.vcf.gz.tbi' % output,
-        'germline_bedpe': '$s.germline.bedpe.txt.gz' % output, 'germline_bedpe_genes': '%s.germline.bedpe.genes.txt.gz' % output,
-        'germline_highConf_vcf': '$s.germline.highConf.vcf.gz' % output, 'germline_highConf_tbi': '%s.germline.highConf.vcf.gz.tbi' % output,
-        'germline_highConf_bedpe': '$s.germline.highConf.bedpe.txt.gz' % output, 'germline_highConf_bedpe_genes': '%s.germline.highConf.bedpe.genes.txt.gz' % output,        
-        'somatic_vcf': '$s.somatic.vcf.gz' % output, 'somatic_tbi': '%s.somatic.vcf.gz.tbi' % output,
-        'somatic_bedpe': '$s.somatic.bedpe.txt.gz' % output, 'somatic_bedpe_genes': '%s.somatic.bedpe.genes.txt.gz' % output,
-        'somatic_highConf_vcf': '$s.somatic.highConf.vcf.gz' % output, 'somatic_highConf_tbi': '%s.somatic.highConf.vcf.gz.tbi' % output,
-        'somatic_highConf_bedpe': '$s.somatic.highConf.bedpe.txt.gz' % output, 'somatic_highConf_bedpe_genes': '%s.somatic.highConf.bedpe.genes.txt.gz' % output})
-
-
+    return({'vcf': '%s.vcf.gz' % output, 'tbi': '%s.vcf.gz.tbi' % output,
+            'bedpe': '%s.bedpe.txt.gz' % output, 'bedpe_genes': '%s.bedpe.genes.txt.gz' % output,
+            'germline_vcf': '%s.germline.vcf.gz' % output, 'germline_tbi': '%s.germline.vcf.gz.tbi' % output,
+            'germline_bedpe': '%s.germline.bedpe.txt.gz' % output, 'germline_bedpe_genes': '%s.germline.bedpe.genes.txt.gz' % output,
+            'germline_highConf_vcf': '%s.germline.highConf.vcf.gz' % output, 'germline_highConf_tbi': '%s.germline.highConf.vcf.gz.tbi' % output,
+            'germline_highConf_bedpe': '%s.germline.highConf.bedpe.txt.gz' % output, 'germline_highConf_bedpe_genes': '%s.germline.highConf.bedpe.genes.txt.gz' % output,
+            'somatic_vcf': '%s.somatic.vcf.gz' % output, 'somatic_tbi': '%s.somatic.vcf.gz.tbi' % output,
+            'somatic_bedpe': '%s.somatic.bedpe.txt.gz' % output, 'somatic_bedpe_genes': '%s.somatic.bedpe.genes.txt.gz' % output,
+            'somatic_highConf_vcf': '%s.somatic.highConf.vcf.gz' % output, 'somatic_highConf_tbi': '%s.somatic.highConf.vcf.gz.tbi' % output,
+            'somatic_highConf_bedpe': '%s.somatic.highConf.bedpe.txt.gz' % output, 'somatic_highConf_bedpe_genes': '%s.somatic.highConf.bedpe.genes.txt.gz' % output})
 
 
 def add_parser(subparsers, module_name):

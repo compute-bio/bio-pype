@@ -59,8 +59,6 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     genome = profile.files['genome_fa']
     log.log.info('Use genome reference %s' % genome)
 
-    gencode = profile.files['gencode_bed']
-    log.log.info('Use gencode bed file %s' % gencode)
 
     ref_exclude = profile.files['gencode_excl']
     log.log.info('Use exclude regions file %s' % ref_exclude)
