@@ -4,7 +4,8 @@ import argparse
 from pydoc import locate
 from pype import __config__
 from pype.misc import package_files, get_module_method, generate_uid
-from pype.utils.arguments import batch_arguments, composite_argument
+from pype.utils.arguments import batch_arguments, composite_argument, \
+    is_composite_argument
 
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
@@ -126,8 +127,11 @@ class Pipeline:
                     if arg not in arguments:
                         arguments.append(arg)
                 elif type(arg) is list:
-                    if arg not in composite_args:
-                        composite_args.append(arg)
+                    if is_composite_argument(arg):
+                        if arg not in composite_args:
+                            composite_args.append(arg)
+                    else:
+                        pass
                 else:
                     raise Exception(
                         'Unexpected type %s for argument %s' % (type(arg), arg))
@@ -137,10 +141,13 @@ class Pipeline:
             at index 2 of the list
             [snippet_name, key_of_snippet_results, {arg1:{tag1}, artg2:{tag2}}]
             '''
-            for sub_arg in arg[2].values():
-                if sub_arg not in arguments:
-                    raise AttributeError(
-                        'Composite attribute %s contains undefined tags' % arg)
+            for sub_key in arg[2]:
+                if sub_key != '--input_batch':
+                    sub_arg = arg[2][sub_key]
+                    if sub_arg not in arguments:
+                        raise AttributeError(
+                            'Composite attribute %s \
+                             contains undefined tags' % arg)
         log.log.info(
             'Use unique tags %s with specified type to the pipeline argument \
             parser' % ', '.join(arguments))
@@ -225,8 +232,26 @@ def exec_batch_snippet(item, argv, queue, profile, log):
     arg_dict = {}
     results = []
     arg_batch = item.arguments['--input_batch']
-    arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
-    for tmp_argv in batch_arguments(argv[arg_batch]):
+    if type(arg_batch) is str:
+        arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
+        arg_batch = argv[arg_batch]
+    elif type(arg_batch) is list:
+        pass
+    for key in item.arguments:
+        if key != '--input_batch':
+            try:
+                value = item.arguments[key] % argv
+            except TypeError:
+                '''
+                Composite arguments, WARNING this format might change
+                '''
+                if is_composite_argument(item.arguments[key]):
+                    value = composite_argument(item.arguments[key], argv)
+                else:
+                    value = item.arguments[key]
+            arg_dict[key] = value
+    for tmp_argv in batch_arguments(arg_batch):
+        tmp_argv.update(arg_dict)
         results += exec_snippet_unit(item, tmp_argv, queue, profile, log)
     return(results)
 
@@ -252,6 +277,7 @@ def exec_pipeline(item, argv, queue, profile, log):
                  (item.name, arg_dict))
     this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
     return this_pipeline.__results__
+
 
 def exec_batch_pipeline(item, argv, queue, profile, log):
     parser = argparse.ArgumentParser(prog='pype', description='exec_pipeline')
