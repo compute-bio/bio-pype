@@ -25,7 +25,7 @@ def is_composite_argument(argument):
     try:
         snippet, res_key, res_arguments = argument
         if type(snippet) is str and type(res_key) is str \
-            and type(res_arguments) is dict:
+                and type(res_arguments) is dict:
             return True
         else:
             return False

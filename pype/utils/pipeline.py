@@ -134,7 +134,8 @@ class Pipeline:
                         pass
                 else:
                     raise Exception(
-                        'Unexpected type %s for argument %s' % (type(arg), arg))
+                        'Unexpected type %s for argument %s'
+                        % (type(arg), arg))
         for arg in composite_args:
             '''
             Arguments tags for composite arguments are located in a dictionary
@@ -146,11 +147,12 @@ class Pipeline:
                     sub_arg = arg[2][sub_key]
                     if sub_arg not in arguments:
                         raise AttributeError(
-                            'Composite attribute %s \
-                             contains undefined tags' % arg)
+                            ('Composite attribute %s '
+                             'contains undefined tags') % arg)
         log.log.info(
-            'Use unique tags %s with specified type to the pipeline argument \
-            parser' % ', '.join(arguments))
+            ('Use unique tags %s with specified '
+             'type to the pipeline argument parser')
+            % ', '.join(arguments))
         for arg in arguments:
             arg_type = types_dict[arg[arg.find(")") + 1]]
             arg = arg[arg.find("%(") + 2:arg.find(")")]
@@ -188,8 +190,9 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     except AttributeError:
         completed = False
     if completed:
-        log.log.info('Found results file(s) %s: skipping execution of \
-            snippet %s' % (', '.join(results), item.name))
+        log.log.info(('Found results file(s) %s: '
+                      'skipping execution of snippet %s')
+                     % (', '.join(results), item.name))
         return([])
     else:
         log.log.info('Submit Snippet %s with queue : %s' %
@@ -197,8 +200,9 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
         queue_name = '%s_%s_%s' % (generate_uid(), item.name, queue)
         log.add_log(queue_name)
         queuelog = log.programs_logs[queue_name]
-        log.log.info('Add log information for snippets %s (for results %s) \
-            to folder %s' % (item.name, ', '.join(results), queuelog.__path__))
+        log.log.info(('Add log information for snippets %s '
+                      '(for results %s) to folder %s')
+                     % (item.name, ', '.join(results), queuelog.__path__))
         queuelog.log.info(
             'Execute snippet %s with queue %s' % (item.name, queue))
         queue = get_module_method(PYPE_QUEUES, queue, 'submit')
