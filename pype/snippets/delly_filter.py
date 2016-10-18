@@ -2,7 +2,6 @@ import os
 import re
 import shlex
 import subprocess
-from pype.misc import generate_uid
 from pype.env_modules import get_module_cmd
 
 
@@ -19,24 +18,42 @@ def results(argv):
     output = re.sub('.gz$', '', output)
     output = re.sub('.vcf$', '', output)
     return({'vcf': '%s.vcf.gz' % output, 'tbi': '%s.vcf.gz.tbi' % output,
-            'bedpe': '%s.bedpe.txt.gz' % output, 'bedpe_genes': '%s.bedpe.genes.txt.gz' % output,
-            'germline_vcf': '%s.germline.vcf.gz' % output, 'germline_tbi': '%s.germline.vcf.gz.tbi' % output,
-            'germline_bedpe': '%s.germline.bedpe.txt.gz' % output, 'germline_bedpe_genes': '%s.germline.bedpe.genes.txt.gz' % output,
-            'germline_highConf_vcf': '%s.germline.highConf.vcf.gz' % output, 'germline_highConf_tbi': '%s.germline.highConf.vcf.gz.tbi' % output,
-            'germline_highConf_bedpe': '%s.germline.highConf.bedpe.txt.gz' % output, 'germline_highConf_bedpe_genes': '%s.germline.highConf.bedpe.genes.txt.gz' % output,
-            'somatic_vcf': '%s.somatic.vcf.gz' % output, 'somatic_tbi': '%s.somatic.vcf.gz.tbi' % output,
-            'somatic_bedpe': '%s.somatic.bedpe.txt.gz' % output, 'somatic_bedpe_genes': '%s.somatic.bedpe.genes.txt.gz' % output,
-            'somatic_highConf_vcf': '%s.somatic.highConf.vcf.gz' % output, 'somatic_highConf_tbi': '%s.somatic.highConf.vcf.gz.tbi' % output,
-            'somatic_highConf_bedpe': '%s.somatic.highConf.bedpe.txt.gz' % output, 'somatic_highConf_bedpe_genes': '%s.somatic.highConf.bedpe.genes.txt.gz' % output})
+            'bedpe': '%s.bedpe.txt.gz' % output,
+            'bedpe_genes': '%s.bedpe.genes.txt.gz' % output,
+            'germline_vcf': '%s.germline.vcf.gz' % output,
+            'germline_tbi': '%s.germline.vcf.gz.tbi' % output,
+            'germline_bedpe': '%s.germline.bedpe.txt.gz' % output,
+            'germline_bedpe_genes': '%s.germline.bedpe.genes.txt.gz' % output,
+            'germline_highConf_vcf': '%s.germline.highConf.vcf.gz' % output,
+            'germline_highConf_tbi':
+                '%s.germline.highConf.vcf.gz.tbi' % output,
+            'germline_highConf_bedpe':
+                '%s.germline.highConf.bedpe.txt.gz' % output,
+            'germline_highConf_bedpe_genes':
+                '%s.germline.highConf.bedpe.genes.txt.gz' % output,
+            'somatic_vcf': '%s.somatic.vcf.gz' % output,
+            'somatic_tbi': '%s.somatic.vcf.gz.tbi' % output,
+            'somatic_bedpe': '%s.somatic.bedpe.txt.gz' % output,
+            'somatic_bedpe_genes': '%s.somatic.bedpe.genes.txt.gz' % output,
+            'somatic_highConf_vcf': '%s.somatic.highConf.vcf.gz' % output,
+            'somatic_highConf_tbi': '%s.somatic.highConf.vcf.gz.tbi' % output,
+            'somatic_highConf_bedpe':
+                '%s.somatic.highConf.bedpe.txt.gz' % output,
+            'somatic_highConf_bedpe_genes':
+                '%s.somatic.highConf.bedpe.genes.txt.gz' % output})
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='Combine and filter delly structural variants results', add_help=False)
+    return subparsers.add_parser(module_name,
+                                 help=('Combine and filter delly '
+                                       'structural variants results'),
+                                 add_help=False)
 
 
 def delly_filter_args(parser, subparsers, argv):
     parser.add_argument('-i', '--input', dest='vcfs', nargs='*',
-                        help='List of VCF/BCF files to merge and filter', required=True)
+                        help='List of VCF/BCF files to merge and filter',
+                        required=True)
     parser.add_argument('-o', '--out', dest='out',
                         help='Output VCF file', required=True)
     return parser.parse_args(argv)
@@ -63,7 +80,6 @@ def delly_filter(parser, subparsers, module_name, argv, profile, log):
     output = re.sub('.gz$', '', output)
     output = re.sub('.vcf$', '', output)
     output_merged = '%s.vcf.gz' % output
-    output_somatic = '%s.somatic.vcf.gz' % output
 
     output_dir, output_file = os.path.split(os.path.abspath(output))
     if not os.path.exists(output_dir):
