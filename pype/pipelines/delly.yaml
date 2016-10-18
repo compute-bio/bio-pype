@@ -15,7 +15,7 @@ items:
   - name: delly_filter
     type: snippet
     arguments:
-      --vcfs: [delly, bcf, {'--input_batch': [{'--sv_type':'DEL'},
+      --input: [delly, bcf, {'--input_batch': [{'--sv_type':'DEL'},
                                               {'--sv_type':'DUP'},
                                               {'--sv_type':'INV'},
                                               {'--sv_type':'TRA'},
