@@ -2,16 +2,17 @@ import os
 import re
 import shlex
 import subprocess
-from pype.misc import generate_uid
 from pype.env_modules import get_module_cmd
 
 N_CPU = 2
+
 
 def requirements():
     return({'ncpu': N_CPU, 'time': '800:00:00', 'mem': '6gb'})
 
 
 def results(argv):
+    print(argv)
     sv_type = argv['--sv_type']
     try:
         output = argv['--out']
@@ -19,20 +20,28 @@ def results(argv):
         output = argv['-o']
     output = re.sub('.vcf$', '', output)
     output = '%s_%s' % (re.sub('.bcf$', '', output), sv_type)
-    return({'bcf': '%s.bcf' % output, 'idx': '%s.bcf.csi' % output, 
-           'somatic': '%s.somatic.bcf' % output, 'somatic_idx': '%s.somatic.bcf.csi' % output,
-           'germline': '%s.germline.bcf' % output, 'germline_idx': '%s.germline.bcf.csi' % output})
+    return({'bcf': '%s.bcf' % output, 'idx': '%s.bcf.csi' % output,
+            'somatic': '%s.somatic.bcf' % output,
+            'somatic_idx': '%s.somatic.bcf.csi' % output,
+            'germline': '%s.germline.bcf' % output,
+            'germline_idx': '%s.germline.bcf.csi' % output})
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='Structural variant discovery by integrated paired-end and split-read analysis', add_help=False)
+    return subparsers.add_parser(module_name,
+                                 help=('Structural variant '
+                                       'discovery by integrated paired-end'
+                                       'and split-read analysis'),
+                                 add_help=False)
 
 
 def delly_args(parser, subparsers, argv):
     parser.add_argument('-n', '--normal', dest='normal',
-                        help='Normal sorted and indexed BAM file', required=True)
+                        help='Normal sorted and indexed BAM file',
+                        required=True)
     parser.add_argument('-t', '--tumor', dest='tumor',
-                        help='Tumor sorted and indexed BAM file', required=True)
+                        help='Tumor sorted and indexed BAM file',
+                        required=True)
     parser.add_argument('-o', '--out', dest='out',
                         help='Output BCF file', required=True)
     parser.add_argument('--sv_type', dest='sv_type', action='store',
@@ -59,14 +68,11 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     genome = profile.files['genome_fa']
     log.log.info('Use genome reference %s' % genome)
 
-
     ref_exclude = profile.files['gencode_excl']
     log.log.info('Use exclude regions file %s' % ref_exclude)
 
     log.log.info('Set environment variable OMP_NUM_THREADS=%s' % N_CPU)
     os.environ['OMP_NUM_THREADS'] = '%s' % N_CPU
-
-    #$DELLY -t DUP -x ${REF_EXCLUDE} -g $REFGENOME -q 1 -p ${duplicationFilePeDump} -o $duplicationFile $mappingFileTumor $mappingFileGerm
 
     output = '%s_%s' % (re.sub('.vcf$', '', args.out), args.sv_type)
 
@@ -76,12 +82,15 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         os.makedirs(output_dir)
 
     log.log.info('Preparing delly command line')
-    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x', ref_exclude, '-g', genome,
-                 '-q', '1', '-o', '%s.bcf' % output, args.tumor, args.normal]
-    #             '-q', '1', '-o', '%s.bcf' % output, '-p', '%s.pe.dump.txt' % output, args.tumor, args.normal]
+    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x',
+                 ref_exclude, '-g', genome, '-q', '1', '-o',
+                 '%s.bcf' % output, args.tumor, args.normal]
 
-    delly_somatic_filter = ['delly', 'filter', '-t', args.sv_type, '-g', genome, '-f', 'somatic',
-                 '-o', '%s.somatic.bcf' % output, '-s', '%s.samples.tsv' % output, '%s.bcf' % output]
+    delly_somatic_filter = ['delly', 'filter', '-t', args.sv_type,
+                            '-g', genome, '-f', 'somatic',
+                            '-o', '%s.somatic.bcf' % output,
+                            '-s', '%s.samples.tsv' % output,
+                            '%s.bcf' % output]
     tumor_sample = get_sample_name(profile, args.tumor)
     normal_sample = get_sample_name(profile, args.normal)
 
@@ -89,19 +98,19 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         samples_tab.write('%s\tcontrol\n' % normal_sample)
         samples_tab.write('%s\ttumor\n' % tumor_sample)
 
-    delly_germline_filter = ['delly', 'filter', '-t', args.sv_type, '-g', genome, '-f', 'germline',
-                 '-o', '%s.germline.bcf' % output, '%s.bcf' % output]
+    delly_germline_filter = ['delly', 'filter', '-t', args.sv_type,
+                             '-g', genome, '-f', 'germline',
+                             '-o', '%s.germline.bcf' % output,
+                             '%s.bcf' % output]
 
     delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
     somatic_cmd = shlex.split(' '.join(map(str, delly_somatic_filter)))
     germline_cmd = shlex.split(' '.join(map(str, delly_germline_filter)))
-    
 
     log.log.info(' '.join(map(str, delly_cmd)))
     log.log.info('Execute delly with python subprocess.Popen')
     delly_proc = subprocess.Popen(delly_cmd)
     out0 = delly_proc.communicate()[0]
-
 
     log.log.info('Apply delly somatic filter')
     log.log.info(' '.join(map(str, somatic_cmd)))
@@ -123,7 +132,7 @@ def get_sample_name(profile, bam):
     get_headers.append(bam)
     get_headers_cmd = shlex.split(' '.join(map(str, get_headers)))
     get_header_proc = subprocess.Popen(get_headers_cmd, stdout=subprocess.PIPE,
-                       bufsize=4096)
+                                       bufsize=4096)
     for line in get_header_proc.stdout:
         if line.startswith('@RG'):
             line = line.strip().split('\t')
@@ -131,5 +140,3 @@ def get_sample_name(profile, bam):
                 if item.startswith('SM:'):
                     item = re.sub('^SM:', '', item)
                     return(item)
-
-
