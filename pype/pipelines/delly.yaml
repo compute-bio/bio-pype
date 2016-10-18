@@ -1,0 +1,40 @@
+info:
+  description: Delly SV calling pipeline
+  date:        17/10/2016
+  arguments:
+    normal_bam:
+      Input Bam file of the normal/control phenotype
+    tumor_bam:
+      Input Bam file of the tumor phenotype
+    out_vcf:
+      Output prefix for Delly output
+    out_filter:
+      Output prefix for the filtered results
+
+items:
+  - name: delly_filter
+    type: snippet
+    arguments:
+      --vcfs: [delly, bcf, {'--input_batch': [{'--sv_type':'DEL'},
+                                              {'--sv_type':'DUP'},
+                                              {'--sv_type':'INV'},
+                                              {'--sv_type':'TRA'},
+                                              {'--sv_type':'INS'}],
+                            '--normal': '%(normal_bam)s',
+                            '--tumor': '%(tumor_bam)s',
+                            '--out': '%(out_vcf)s'}]
+      --out: '%(out_filter)s'
+    dependencies:
+      items:
+        - name: delly
+          type: batch_snippet
+          arguments:
+            --input_batch:
+              - {'--sv_type':'DEL'}
+              - {'--sv_type':'DUP'}
+              - {'--sv_type':'INV'}
+              - {'--sv_type':'TRA'}
+              - {'--sv_type':'INS'}
+            --normal: '%(normal_bam)s'
+            --tumor: '%(tumor_bam)s'
+            --out: '%(out_vcf)s'
