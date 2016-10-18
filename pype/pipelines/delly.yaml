@@ -7,7 +7,9 @@ info:
     tumor_bam:
       Input Bam file of the tumor phenotype
     out_vcf:
-      Output file name prefix
+      Output file name prefix for the delly run
+    out_filter:
+      Output file name prefix for the filters
 
 items:
   - name: delly_filter
@@ -21,7 +23,7 @@ items:
                             '--normal': '%(normal_bam)s',
                             '--tumor': '%(tumor_bam)s',
                             '--out': '%(out_vcf)s'}]
-      --out: '%(out_vcf)s'
+      --out: '%(out_filter)s'
     dependencies:
       items:
         - name: delly
