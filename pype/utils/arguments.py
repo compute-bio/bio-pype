@@ -35,6 +35,11 @@ def is_composite_argument(argument):
 
 def composite_argument(argument, argv):
     snippet, res_key, res_arguments = argument
+    res_args_tmp = {}
+    for res_arg_key in res_arguments:
+        if res_arg_key != '--input_batch':
+            res_args_tmp[res_arg_key] = res_arguments[
+                res_arg_key] % argv
     if '--input_batch' in res_arguments.keys():
         values = []
         input_batch = res_arguments['--input_batch']
@@ -43,14 +48,12 @@ def composite_argument(argument, argv):
         elif type(input_batch) is list:
             pass
         for tmp_argv in batch_arguments(input_batch):
+            tmp_argv.update(res_args_tmp)
             values.append(get_module_method(
                 PYPE_SNIPPETS, snippet,
                 'results')(tmp_argv)[res_key])
         value = ' '.join(map(str, values))
     else:
-        for res_arg_key in res_arguments:
-            res_arguments[res_arg_key] = res_arguments[
-                res_arg_key] % argv
         value = get_module_method(
-            PYPE_SNIPPETS, snippet, 'results')(res_arguments)[res_key]
+            PYPE_SNIPPETS, snippet, 'results')(res_args_tmp)[res_key]
     return(value)
