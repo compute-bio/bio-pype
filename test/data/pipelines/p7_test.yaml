@@ -1,6 +1,11 @@
 info:
    description: test parallele deps
    date:        06/07/2016
+   arguments:
+    input_file:
+      List of files
+    input_batch:
+      Second list
 items:
   - name: complement_fa
     type: snippet
@@ -12,12 +17,12 @@ items:
           - name: reverse_fa
             type: batch_snippet
             arguments:
-              --input_batch: '%(input_file)s'
-              --result_list: [reverse_fa, out, {--input_batch: '%(input_file)s'}]
+              --input_batch: [{'-o':'b'}, {'-o':'c'}]
+              --result_list: [reverse_fa, out, {--input_batch: [{'-o':'b'}, {'-o':'c'}]}]
             dependencies:
               items:
                 - name: p6_test
                   type: pipeline
+                  mute: 1                  
                   arguments:
                     --input_batch: '%(input_batch)s'
-              
