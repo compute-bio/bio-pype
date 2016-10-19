@@ -197,10 +197,6 @@ Possible `PipelineItem` attributes:
 More details on [read the docs][6] (slowly documenting the various features/changes).
 
 
-**PipelineItem Definition:**
-
-
-
 
 [1]: https://docs.python.org/2/library/argparse.html
 [2]: http://www.adaptivecomputing.com/
