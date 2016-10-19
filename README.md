@@ -185,13 +185,13 @@ optional arguments:
 Possible `PipelineItem` attributes:
 
 * Required:
-  * `type`: possible values: `snippets`, `pipeline`, `batch_snippets` or `batch_pipeline`
-  * `name`: name of the item to look for in the specified `type` category.
-  * `arguments`: specific arguments for the selected `type`/`name` function
+    * `type`: possible values: `snippets`, `pipeline`, `batch_snippets` or `batch_pipeline`
+    * `name`: name of the item to look for in the specified `type` category.
+    * `arguments`: specific arguments for the selected `type`/`name` function
 * Optional:
-  * `mute`: if `True` the PipelineItem will not return any results, hence it will not be listed as a dependencies of parents processes
-  * `dependencies`: a list of other `PipelineItem`
-  * `requirements`: dictionary to alter the default in-snippets requirements (apply only for `snippets` and `batch_snippets`)
+    * `mute`: if `True` the PipelineItem will not return any results, hence it will not be listed as a dependencies of parents processes
+    * `dependencies`: a list of other `PipelineItem`
+    * `requirements`: dictionary to alter the default in-snippets requirements (apply only for `snippets` and `batch_snippets`)
 
 
 More details on [read the docs][6] (slowly documenting the various features/changes).
