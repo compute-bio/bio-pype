@@ -89,7 +89,11 @@ class PipelineItem:
             elif self.type == 'pipeline':
                 item_run = exec_pipeline(self, argv, queue, profile, log)
             elif self.type == 'batch_snippet':
-                item_run = exec_batch_snippet(self, argv, queue, profile, log)
+                item_run = batch_exec_unit(self, argv, queue, profile,
+                                           log, exec_snippet_unit)
+            elif self.type == 'batch_pipeline':
+                item_run = batch_exec_unit(self, argv, queue, profile,
+                                           log, exec_pipeline_unit)
             if self.mute is True:
                 return []
             else:
@@ -217,6 +221,20 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
         return [res_queue]
 
 
+def exec_pipeline_unit(item, arg_dict, queue, profile, log):
+    parser = argparse.ArgumentParser(prog='pype', description='exec_pipeline')
+    subparsers = parser.add_subparsers(dest='modules')
+    this_pipeline = get_pipelines(subparsers, {})[item.name]
+    arg_str = []
+    for key in arg_dict:
+        arg_str.append(key)
+        arg_str.append(arg_dict[key])
+    log.log.info('Pipeline %s relevant item.arguments: %s' %
+                 (item.name, arg_dict))
+    this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
+    return this_pipeline.__results__
+
+
 def exec_snippet(item, argv, queue, profile, log):
     arg_dict = {}
     for key in item.arguments:
@@ -232,7 +250,23 @@ def exec_snippet(item, argv, queue, profile, log):
     return(results)
 
 
-def exec_batch_snippet(item, argv, queue, profile, log):
+def exec_pipeline(item, argv, queue, profile, log):
+    arg_dict = {}
+    for key in item.arguments:
+        try:
+            value = item.arguments[key] % argv
+        except TypeError:
+            '''
+            Composite arguments, WARNING this format might change
+            '''
+            value = composite_argument(item.arguments[key], argv)
+        arg_dict[key] = value
+    results = exec_pipeline_unit(item, arg_dict, queue,
+                                 profile, log)
+    return results
+
+
+def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
     arg_dict = {}
     results = []
     arg_batch = item.arguments['--input_batch']
@@ -256,51 +290,5 @@ def exec_batch_snippet(item, argv, queue, profile, log):
             arg_dict[key] = value
     for tmp_argv in batch_arguments(arg_batch):
         tmp_argv.update(arg_dict)
-        results += exec_snippet_unit(item, tmp_argv, queue, profile, log)
+        results += exec_unit(item, tmp_argv, queue, profile, log)
     return(results)
-
-
-def exec_pipeline(item, argv, queue, profile, log):
-    parser = argparse.ArgumentParser(prog='pype', description='exec_pipeline')
-    subparsers = parser.add_subparsers(dest='modules')
-    this_pipeline = get_pipelines(subparsers, {})[item.name]
-    arg_str = []
-    arg_dict = {}
-    for key in item.arguments:
-        try:
-            value = item.arguments[key] % argv
-        except TypeError:
-            '''
-            Composite arguments, WARNING this format might change
-            '''
-            value = composite_argument(item.arguments[key], argv)
-        arg_dict[key] = value
-        arg_str.append(key)
-        arg_str.append(value)
-    log.log.info('Snippet %s relevant item.arguments: %s' %
-                 (item.name, arg_dict))
-    this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
-    return this_pipeline.__results__
-
-
-def exec_batch_pipeline(item, argv, queue, profile, log):
-    parser = argparse.ArgumentParser(prog='pype', description='exec_pipeline')
-    subparsers = parser.add_subparsers(dest='modules')
-    this_pipeline = get_pipelines(subparsers, {})[item.name]
-    arg_str = []
-    arg_dict = {}
-    for key in item.arguments:
-        try:
-            value = item.arguments[key] % argv
-        except TypeError:
-            '''
-            Composite arguments, WARNING this format might change
-            '''
-            value = composite_argument(item.arguments[key], argv)
-        arg_dict[key] = value
-        arg_str.append(key)
-        arg_str.append(value)
-    log.log.info('Snippet %s relevant item.arguments: %s' %
-                 (item.name, arg_dict))
-    this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
-    return this_pipeline.__results__
