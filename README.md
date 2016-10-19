@@ -24,12 +24,12 @@ python setup.py install
 (Or in system where virtualenv is not installed at system level)
 ```
 mkdir ~/venv_files
- 
+
 # Download virtualenv files (not installed in the python version used in computerome)
 curl -L -o ~/venv_files/setuptools-20.2.2-py2.py3-none-any.whl https://github.com/pypa/virtualenv/raw/develop/virtualenv_support/setuptools-20.2.2-py2.py3-none-any.whl
 curl -L -o ~/venv_files/pip-8.1.0-py2.py3-none-any.whl https://github.com/pypa/virtualenv/raw/develop/virtualenv_support/pip-8.1.0-py2.py3-none-any.whl
 curl -L -o ~/venv_files/virtualenv.py https://github.com/pypa/virtualenv/raw/develop/virtualenv.py
- 
+
 # Create a virtual environment
 python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files ~/venv_cpm_pypeline
 # Activate the environment
@@ -70,7 +70,7 @@ optional arguments:
 
 More  Details
 -------------
-It is possible to pass local modules for snippets and profiles via environment variables, An example with the package test modules: 
+It is possible to pass local modules for snippets and profiles via environment variables, An example with the package test modules:
 
 ```
 $ PYPE_SNIPPETS=test/data/snippets pype snippets
@@ -108,7 +108,7 @@ Cheers mate
 ```
 **Pipeline:**
 
-The pipelines are a group of snippets, executable with a specif dependency order.
+The pipelines are a group of snippets/pipelines, executable with a specific dependency order.
 
 ```
 $ PYPE_SNIPPETS=test/data/snippets PYPE_PIPELINES=test/data/pipelines pype pipelines
@@ -120,32 +120,38 @@ positional arguments:
     rev_compl_low_fa   Reverse Complement Lower case a fasta
 
 optional arguments:
-  --queue {echo,none}  Select the queuing system to run the pipeline
+  --queue {msub,echo,none}
+                        Select the queuing system to run the pipeline
+  --log LOG             Path used to write the pipeline logs. Default working
+                        directory.
 ```
 
-The command line interface for a pipeline is constructed on the fly from a pipeline specific YAML template, which also defines the dependency of the execution:
+The arguments for a pipeline are parsed on the fly from a YAML file, which defines the tools and the flow of the execution:
 
 ```
 info:
    description: Reverse Complement Lower case a fasta
    date:        06/07/2016
-snippet:
-  name: lower_fa
-  arguments:
-    - -i: '%(complement_fa)s'
-    - -o: '%(output)s'
-  dependencies:
-    snippets:
-      - name: complement_fa
-        arguments:
-          - -i: '%(reverse_fa)s'
-          - -o: '%(complement_fa)s'
-        dependencies:
-          snippets:
-            - name: reverse_fa
-              arguments:
-                - -i: '%(input_fa)s'
-                - -o: '%(reverse_fa)s'
+items:
+  - name: lower_fa
+    type: snippet
+    arguments:
+      -i: '%(complement_fa)s'
+      -o: '%(output)s'
+    dependencies:
+      items:
+        - name: complement_fa
+          type: snippet
+          arguments:
+            -i: '%(reverse_fa)s'
+            -o: '%(complement_fa)s'
+          dependencies:
+            items:
+              - name: reverse_fa
+                type: snippet
+                arguments:
+                  -i: '%(input_fa)s'
+                  -o: '%(reverse_fa)s'
 
 ```
 
@@ -167,36 +173,33 @@ optional arguments:
   --input_fa INPUT_FA   input_fa type: str
 ```
 
-More details on [read the docs][6] (slowly documenting the various features/changes).
+Some notions regarding the `PipelineItem`:
 
+- The `PipelineItem` are block of information constituting a pipeline.
+- A PipelineItem can wrap a snippet, another pipeline or the batch execution of a snippets or pipeline
+- The input of a batch snippet/pipeline is defined by the argument '--input_batch'. And consists in in \
+  a list of predefined arguments or tab separated file in which each line defines a run of the \
+  snippet/pipeline and each column refers to an argument of the snippet/pipeline (column names \
+  defines the specific argument).
 
-TODO:
------
-- Cleanup/refactoring of the code for Pipeline/Snippet classes
-- Cleanup the pipeline structure to use the cleanest YAML syntax
-- Enable to use also pipelines in the pipeline YAML definition
-
-Future developments/implementation ideas:
----------------------------
-
-**PipelineItem Definition:**
-
-Short description for the future plan about pipeline development:
-
-- The PipelineItem are block of information constituting a pipeline.
-- A PipelineItem can be a snippet, another pipeline or the batch execution of a snippets or a pipeline
-- The input of a batch snippet/pipeline consists in a tab separated file in which each line defines a run of the snippet/pipeline and each column refers to an argument of the snippet/pipeline (column names defines the specific argument).
-- It would be nice to design a simple way to gather the results files of batches and insert them in a tag defined in the yaml file, to avoid manually cross checking entries from the batch input files and arguments in the pype commmand line
- 
-Possible `PipelineItem` attribute:
+Possible `PipelineItem` attributes:
 
 - Required:
-  - `type`: possible values: `snippets`, `pipeline`, `batch_snippets`, `batch_pipeline`
+  - `type`: possible values: `snippets`, `pipeline`, `batch_snippets` or `batch_pipeline`
   - `name`: name of the item to look for in the specified `type` category.
   - `arguments`: specific arguments for the selected `type`/`name` function
 - Optional:
+  - `mute`: if `True` the PipelineItem will not return any results, hence it will not be listed as a dependencies of parents processes
   - `dependencies`: a list of other `PipelineItem`
   - `requirements`: dictionary to alter the default in-snippets requirements (apply only for `snippets` and `batch_snippets`)
+
+
+More details on [read the docs][6] (slowly documenting the various features/changes).
+
+
+**PipelineItem Definition:**
+
+
 
 
 [1]: https://docs.python.org/2/library/argparse.html
