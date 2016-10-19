@@ -173,14 +173,14 @@ optional arguments:
   --input_fa INPUT_FA   input_fa type: str
 ```
 
-Some notions regarding the `PipelineItem`:
+***PipelineItem***
 
 - The `PipelineItem` are block of information constituting a pipeline.
 - A PipelineItem can wrap a snippet, another pipeline or the batch execution of a snippets or pipeline
-- The input of a batch snippet/pipeline is defined by the argument '--input_batch'. And consists in in \
-  a list of predefined arguments or tab separated file in which each line defines a run of the \
-  snippet/pipeline and each column refers to an argument of the snippet/pipeline (column names \
-  defines the specific argument).
+- The input of a batch snippet/pipeline is defined by the argument '--input_batch'.
+  And consists in in a list of predefined arguments or tab separated file in which
+  each line defines a run of the snippet/pipeline and each column refers to an argument
+  of the snippet/pipeline (column names defines the specific argument).
 
 Possible `PipelineItem` attributes:
 
