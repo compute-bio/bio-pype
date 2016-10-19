@@ -264,9 +264,6 @@ def exec_pipeline(item, argv, queue, profile, log):
     results = exec_pipeline_unit(item, arg_dict, queue,
                                  profile, log)
     return results
-    doakfpojas[
-        diajfo
-    ]
 
 
 def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
