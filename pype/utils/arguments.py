@@ -4,10 +4,14 @@ from pype.misc import get_module_method
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 
-def batch_arguments(batch_info):
+def batch_arguments(batch_info, keys_dict={}):
     if type(batch_info) is str:
         with open(batch_info, 'rt') as input_list:
             argument_keys = next(input_list).strip().split('\t')
+            for key in keys_dict:
+                if key in argument_keys:
+                    pos_k = argument_keys.index(key)
+                    argument_keys[pos_k] = keys_dict[key]
             for line in input_list:
                 line = line.rstrip()
                 if line:
@@ -34,7 +38,11 @@ def is_composite_argument(argument):
 
 
 def composite_argument(argument, argv):
-    snippet, res_key, res_arguments = argument
+    if len(argument) == 3:
+        snippet, res_key, res_arguments = argument
+        keys_dict = {}
+    elif len(argument) == 4:
+        snippet, res_key, res_arguments, keys_dict = argument
     res_args_tmp = {}
     for res_arg_key in res_arguments:
         if res_arg_key != '--input_batch':
@@ -47,7 +55,7 @@ def composite_argument(argument, argv):
             input_batch = input_batch % argv
         elif type(input_batch) is list:
             pass
-        for tmp_argv in batch_arguments(input_batch):
+        for tmp_argv in batch_arguments(input_batch, keys_dict):
             tmp_argv.update(res_args_tmp)
             values.append(get_module_method(
                 PYPE_SNIPPETS, snippet,
