@@ -18,12 +18,16 @@ def results(argv):
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='Align fastQ file with the BWA mem algorithm', add_help=False)
+    return subparsers.add_parser(module_name,
+                                 help=('Align fastQ file with the '
+                                       'BWA mem algorithm'),
+                                 add_help=False)
 
 
 def bwa_mem_args(parser, subparsers, argv):
     parser.add_argument('-h', dest='header',
-                        help='Header file containing the @RG groups, or the comma separated header line',
+                        help=('Header file containing the @RG groups, or '
+                              'the comma separated header line'),
                         required=True)
     parser.add_argument('-1', dest='f1',
                         help='First mate fastQ file',
@@ -79,14 +83,13 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
     log.log.info(' '.join(map(str, bwa_cmd)))
     log.log.info('Preparing bam sorting command line')
     random_str = generate_uid()
-    # bamsort_cmd = ['bamsort', 'inputformat=sam', 'level=1', 'inputthreads=1', 'outputthreads=1',
-    #               'calmdnm=1', 'calmdnmrecompindetonly=1', 'calmdnmreference=%s' % genome,
-    #               'tmpfile=%s' % os.path.join(args.tmp, 'bamsort_%s' % datetime.datetime.now().strftime("%y%m%d%H%M%S"))]
+
     bamsort_cmd = ['samtools', 'sort', '-l', '1', '-@', '2', '-O', 'bam',
-                   '-T', '%s' % os.path.join(args.tmp, 'bamsort_%s' % random_str)]
+                   '-T', '%s' % os.path.join(args.tmp,
+                                             'bamsort_%s' % random_str)]
 
     if args.out:
-        #bamsort_cmd.append('O=%s' % args.out)
+        # bamsort_cmd.append('O=%s' % args.out)
         bamsort_cmd = bamsort_cmd + ['-o', '%s' % args.out]
 
     log.log.info(' '.join(map(str, bamsort_cmd)))
