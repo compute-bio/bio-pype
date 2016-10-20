@@ -95,7 +95,7 @@ class PipelineItem:
                 item_run = batch_exec_unit(self, argv, queue, profile,
                                            log, exec_pipeline_unit)
             if self.mute is True:
-                return []
+                return self.jobs
             else:
                 return item_run  # '%s_%s' % (self.type, self.name)
         else:
