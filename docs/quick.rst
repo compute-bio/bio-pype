@@ -1,68 +1,158 @@
 In a nutshell:
 ==============
 
-This tool uses the xmsub wrapper (a perl script that wrap around the msub command to allow arguments on programs submitted in queue) from `CBS`_.
+The framework is havily based on the python :py:mod:`argparse` module
+aiming for a self explenatory use of the main command line
+interface: **pype**.
 
-An example use of this package: align two NGS samples and compare them to find somatic mutations. In the command line this task require for each sample a command for the alignment, a command for sorting and a command for indexing. After the two samples are precessed the results need to be compared by a *mutation caller*, usually specifying some database such as `COSMIC`_ or `dbSNP`_.
+The management of tools version and sources (assembly/organisms)
+is organized in *profiles* files.
 
-To perform the same operations in this framework, first we need to state the tools and sources in a profile file, then we need to write the small python *snippets* that correspond to each task (or pipe some tasks together when possible using, for instance, the python :py:mod:`subprocess` module). This enable to perform the same operation, without worrying of genomes paths or software version. The snippets can be executed in an interactive shell (msub -I in moab.), or we can use another category of scripts, the *pipelines*, aimed to handle multiple jobs involving series of snippets and able to manage job dependencies in the queuing system.
+.. code-block:: bash
 
-As an illustrative example, let's take the relevant lines from a profile, saved in a file names hg37.yaml:
+   $ pype profiles
+        default:          Default profile
+        hg37:             Profile for the hg37 genome
+        hg38:             Profile with the new assembly hg38
 
-   .. code-block:: yaml
+Which are basically YAML files, an extract:
 
-        files:
-           genome_fa:    /path/to/b37/genome.fa
-           genome_fa_gz: /path/to/b37//genome.fa.gz
-           exons_list:   /path/to/Broad.human.exome.b37.interval_list_coord.interval_list
-           db_snp:       /path/to/dbSNP/dbsnp_138.b37.vcf.gz
-           cosmic:       /path/to/cosmic/CosmicCodingMuts.vcf.gz
+.. code-block:: yaml
 
-        programs:
-           samtools_1:
-              - samtools
-              - 1.2
-           bwa:
-              - bwa
-              - 0.7.10
-           mutect:
-              - mutect
-              - 1.1.7              
+    info:
+        description: HG19 default profile
+        date:        10/03/2016
+    genome_build: 'hg19'
+     files:
+        genome_fa:    /path/to/b37/genome.fa
+        genome_fa_gz: /path/to/b37//genome.fa.gz
+        exons_list:   /path/to/exome_hg37_interval_list.txt
+        db_snp:       /path/to/dbSNP/dbsnp_138.b37.vcf.gz
+        cosmic:       /path/to/cosmic/CosmicCodingMuts.vcf.gz
 
-And let's assume we have the *snippets* and the *pipelines* that handle the above mentioned tasks. The available options are accessible by the main command line interface: **pype**.
+     programs:
+        samtools_1:
+           - samtools
+           - 1.2
+        bwa:
+           - bwa
+           - 0.7.10
+        mutect:
+           - mutect
+           - 1.1.7
 
-   .. code-block:: bash
+Each tools is wrapped into a python function (*snippets*), which
+is designed to load progrm specified in the selected profile, and
+usually execute the tools using the :py:mod:`subprocess` module.
 
-      $ pype profiles
-           default:          Default profile
-           hg37:             Profile for the hg37 genome
-           hg38:             Profile with the new assembly hg38
-  
-      $ pype snippets
-           bwa_mem:          Align paired end fastQ files with the
-                             bwa mem algorithm
-           bam_sort:         Sort and index bam files with samtools
-           mutect:           Call somatic mutation with mutect
+.. code-block:: bash
 
-      $ pype pipelines
-           fastq_to_mutect:  Align and call mutations with mutect in
-                             the queuing system
+    $ pype snippets
+    error: too few arguments
+    usage: pype snippets [--log LOG]
+                    {biobambam_merge,mutect,bwa_mem,freebayes}
+                    ...
 
-      $ pype -p hg37 snippets bwa_mem
-           too few arguments:
-
-           -1:               First mate fastQ
-           -2:               Second mate fastQ
-           -O:               Output BAM file (- for STDOUT)
+    positional arguments:
+    {biobambam_merge,mutect,bwa_mem,freebayes}
+    biobambam_merge     Mark duplicates and merge BAMs with biobambam
+    mutect              Call germline and somatic variants with mutect
+    bwa_mem             Align fastQ file with the BWA mem algorithm
+    freebayes           A haplotype-based variant detector
 
 
-      
+
+The tools can be chained and combined together via YAML files
+(*pipelines*)
+
+.. code-block:: bash
+
+    $ pype pipelines
+    error: too few arguments
+    usage: pype pipelines [--queue {msub,echo,none}] [--log LOG]
+                     {bwa,freebayes,mutect,bwa_mem}
+                     ...
+
+    positional arguments:
+    {bwa,delly,freebayes,mutect,bwa_mem}
+    bwa                 Align with bwa mem, merge different lanes and
+                        performs various QC stats
+    freebayes           Freebayes pipeline from Fastq to VCF
+    mutect              Mutect from fastq files
+    bwa_mem             Align with bwa mem and performs QC stats
+
+    optional arguments:
+    --queue {msub,echo,none}
+                       Select the queuing system to run the pipeline
+    --log LOG          Path used to write the pipeline logs. Default
+                       working directory.
+
+
+
+A typical case study for demostrate the advantages offered by this
+package is to align two NGS samples and compare them to find somatic
+mutations. In the command line this task require
+for each sample a command for the alignment, a command for sorting and
+a command for indexing. After the two samples are precessed
+the results need to be compared by a *mutation caller*, usually
+specifying some database such as `COSMIC`_ or `dbSNP`_.
+
+The easiest and fastest way to implement the tasks is by wrapping
+the command  line into bash script and submit them to a queing
+sytstem, or run it directly in a shell.
+However bash scripts, in the long run, are difficult to manage.
+
+with the package each step can be launched separately, example of
+usage of the alignment snippet:
+
+.. code-block:: bash
+
+    pype snippets bwa_mem
+    usage:
+    pype snippets bwa_mem -h HEADER -1 F1 -2 F2 [-t TMP] [-o OUT]
+
+    optional arguments:
+      -h HEADER          Header file containing the @RG groups,
+                         or the comma separated header line
+      -1 F1              First mate fastQ file
+      -2 F2              Second mate fastQ file
+      -t TMP, --tmp TMP  Temporary folder
+      -o OUT, --out OUT  Output name for the bam file
+
+or use the pypeline:
+
+.. code-block:: bash
+
+    pype pipelines mutect
+    usage: pype pipelines mutect --tumor_bam TUMOR_BAM --out_dir OUT_DIR
+                             --sample_name SAMPLE_NAME --normal_bam NORMAL_BAM
+                             --normal_f1 NORMAL_F1 --normal_f2 NORMAL_F2
+                             --header_normal HEADER_NORMAL --tumor_f1 TUMOR_F1
+                             --tumor_f2 TUMOR_F2 --header_tumor HEADER_TUMOR
+
+    optional arguments:
+    --tumor_bam TUMOR_BAM
+                        tumor_bam, type: str
+    --out_dir OUT_DIR     out_dir, type: str
+    --sample_name SAMPLE_NAME
+                        sample_name, type: str
+    --normal_bam NORMAL_BAM
+                        normal_bam, type: str
+    --normal_f1 NORMAL_F1
+                        normal_f1, type: str
+    --normal_f2 NORMAL_F2
+                        normal_f2, type: str
+    --header_normal HEADER_NORMAL
+                        header_normal, type: str
+    --tumor_f1 TUMOR_F1   tumor_f1, type: str
+    --tumor_f2 TUMOR_F2   tumor_f2, type: str
+    --header_tumor HEADER_TUMOR
+                        header_tumor, type: str
+
+
 
 Few more details:
 _________________
-
-The package is taking advantage of the :py:mod:`argparse` module capability to hierarchically parse arguments offering a convenient listing of the available programs and profiles, meanwhile document all the options of each executables. The system is meant to be easily extendibles by adding files (python scripts or yaml files for the profiles) to specific folders.
-
 
 example of loading the hg37 profile in the python prompt:
    .. code-block:: python
@@ -81,4 +171,3 @@ example of loading the hg37 profile in the python prompt:
 .. _CBS : http://cbs.dtu.dk
 .. _COSMIC: http://cancer.sanger.ac.uk
 .. _dbSNP: http://www.ncbi.nlm.nih.gov/SNP
-
