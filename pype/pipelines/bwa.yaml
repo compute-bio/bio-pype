@@ -1,5 +1,5 @@
 info:
-  description: Align with bwa mem and merge different lanes and performs QC stats
+  description: Align with bwa mem, merge different lanes and performs various QC stats
   date:        04/10/2016
   arguments:
     bam_out:
