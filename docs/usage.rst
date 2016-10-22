@@ -11,7 +11,8 @@ Access first level modules:
    error: too few arguments
    usage: pype [-p PROFILE] {snippets,profiles} ...
 
-   Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC
+   Slim and simple framework to ease the managements of data, tools and
+   pipelines in the computerome HPC
 
    positional arguments:
        snippets        Snippets
@@ -60,11 +61,14 @@ Execute or access submodule:
 	Cheers mate
 
 
-It is possible to pass local folders where to pick custom snippets and profiles via environment variables:
+It is possible to pass local folders where to pick custom snippets and
+profiles via environment variables:
 
 .. code-block:: bash
 
-   $ PYPE_SNIPPETS="/path/to/custom_snippets" PYPE_PROFILES="/path/to/custom_profiles" pype
+   $ PYPE_SNIPPETS="/path/to/custom_snippets" \
+     PYPE_PROFILES="/path/to/custom_profiles" pype
 
 
-Or alternatively it is possible to set custom **PYPE_SNIPPETS** and **PYPE_PROFILES** in the *~/.bashrc* (or alternatives) file.
+Or alternatively it is possible to set custom **PYPE_SNIPPETS** and
+**PYPE_PROFILES** in the *~/.bashrc* (or alternatives) file.

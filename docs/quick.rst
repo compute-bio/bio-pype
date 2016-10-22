@@ -3,8 +3,8 @@
 In a nutshell:
 ==============
 
-The framework is havily based on the python :py:mod:`argparse` module
-aiming for a self explenatory use of the main command line
+The framework is heavily based on the python :py:mod:`argparse` module
+aiming for a self explanatory use of the main command line
 interface: **pype**.
 
 The management of tools version and sources (assembly/organisms)
@@ -44,7 +44,7 @@ Which are basically YAML files, an extract:
            - 1.1.7
 
 Each tools is wrapped into a python function (*snippets*), which
-is designed to load progrm specified in the selected profile, and
+is designed to load program specified in the selected profile, and
 usually execute the tools using the :py:mod:`subprocess` module.
 
 .. code-block:: bash
@@ -91,7 +91,7 @@ The tools can be chained and combined together via YAML files
 
 
 
-A typical case study for demostrate the advantages offered by this
+A typical case study for demonstrate the advantages offered by this
 package is to align two NGS samples and compare them to find somatic
 mutations. In the command line this task require
 for each sample a command for the alignment, a command for sorting and
@@ -100,8 +100,8 @@ the results need to be compared by a *mutation caller*, usually
 specifying some database such as `COSMIC`_ or `dbSNP`_.
 
 The easiest and fastest way to implement the tasks is by wrapping
-the command  line into bash script and submit them to a queing
-sytstem, or run it directly in a shell.
+the command  line into bash script and submit them to a queuing
+system, or run it directly in a shell.
 However bash scripts, in the long run, are difficult to manage.
 
 with the package each step can be launched separately, example of
@@ -121,7 +121,7 @@ usage of the alignment snippet:
       -t TMP, --tmp TMP  Temporary folder
       -o OUT, --out OUT  Output name for the bam file
 
-or use the pypeline:
+or use the pipeline:
 
 .. code-block:: bash
 

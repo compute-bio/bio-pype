@@ -8,8 +8,8 @@ Pipelines
 Writing new Pipelines:
 ----------------------
 
-The pipeniles are YAML files located in a python module (mind the __init__.py
-in the folder containing the pipeniles).
+The pipelines are YAML files located in a python module (mind the __init__.py
+in the folder containing the pipelines).
 The location of the module containing the pipelines can be controlled
 by the environment variable `PYPE_PIPELINES`.
 
@@ -18,7 +18,7 @@ field *items* with the execution information.
 
 The *info* field expect the following keys:
 
-   1. description: whith a brief description of the pipelines
+   1. description: with a brief description of the pipelines
    2. date: with a string for tracking recent modification of the pipeline
    3. arguments: which is not a required key, but it can be used to add
       information and description of the argument required in the pipeline
@@ -54,7 +54,7 @@ Possible attributes in a `PipelineItem`:
       (apply only for `snippets` and `batch_snippets`)
 
 
-An example of pipelines using the Enviroment modules and the profile
+An example of pipelines using the Environment modules and the profile
 object:
 
 .. literalinclude:: ../pype/pipelines/bwa_mem.yaml
@@ -65,7 +65,7 @@ This will results in the command line interface:
 .. code-block:: bash
 
    pype pipelines bwa_mem
-   
+
    error: argument --qc_out is required
    usage: pype pipelines bwa_mem --qc_out QC_OUT --tmp_dir TMP_DIR --bam_out
                                  BAM_OUT --fq1 FQ1 --fq2 FQ2 --header HEADER
@@ -81,7 +81,7 @@ This will results in the command line interface:
 Programmatic pipelines access:
 -----------------------------
 
-It is also possible to programmatically launch a pipeline, whithin
+It is also possible to programmatically launch a pipeline, within
 python console or within other python programs.
 
 As for the snippets, the interface it is not well documented yet.

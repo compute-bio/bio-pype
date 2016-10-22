@@ -4,7 +4,7 @@ Pypeline
 A simple and lightweight python framework to organize bioinformatics
 analyses.
 
-The framework is designed to run in the on the `Computerome HPC`_,
+The framework is designed to run in the `Computerome HPC`_ system,
 so it is build to use the `Environment Modules`_ and the
 `moab/torque`_ queuing system, but it is not limited to that.
 
@@ -14,16 +14,16 @@ ___________
 Bioinformatics tasks require a long list of parameters, genome files,
 indexes, database, results of previous analyses...
 Many options are generally fixed constants depending on the genome
-assemly version or organism, other parameters (eg variants
+assembly version or organism, other parameters (eg variants
 databases and annotations) may depend on the selected build/organism,
 and on top of this the software is updated and replaced very rapidly.
 All in all it is not trivial to keep records of version of tools and
-databases to guarantee repetibility of analysis, or easily update
+databases to guarantee repeatability of analysis, or easily update
 the resources.
 
 This framework try to facilitate the management of sources and
 programs by offering the organization of sets of programs and files
-in various profiles (in a very minimalistic yaml files), a simple
+in various profiles (in a very minimalistic YAML files), a simple
 way to wrap bioinformatics tools in python scripts and run them in
 a coordinate manner, managing results and dependencies.
 
