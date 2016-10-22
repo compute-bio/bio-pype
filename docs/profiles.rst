@@ -6,7 +6,7 @@ Profiles
 Extending profiles:
 -------------------
 
-Similarly to the profiles, the profiles are YAML files in a python
+Similarly to the pipelines, the profiles are YAML files in a python
 module (it is requires a __init__.py file in the folder containing
 the files).
 In order to be parsed correctly, the profile YAML file needs to
