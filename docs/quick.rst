@@ -11,9 +11,9 @@ is organized in *profiles* files.
 .. code-block:: bash
 
    $ pype profiles
-        default:          Default profile
-        hg37:             Profile for the hg37 genome
-        hg38:             Profile with the new assembly hg38
+        default:          Default profile b37 from 1kg project
+        hg19:             Profile for the UCSC hg19 assembly
+        hg38:             Profile for the hg38 assembly human genome
 
 Which are basically YAML files, an extract:
 

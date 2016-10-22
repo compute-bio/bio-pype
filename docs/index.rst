@@ -9,7 +9,7 @@ so it is build to use the `Environment Modules`_ and the
 `moab/torque`_ queuing system, but it is not limited to that.
 
 Motivation:
-_____
+___________
 
 Bioinformatics tasks require a long list of parameters, genome files,
 indexes, database, results of previous analyses...
@@ -29,7 +29,7 @@ a coordinate manner, managing results and dependencies.
 
 
 Quick Intro
--------------
+___________
 
 .. toctree::
    :maxdepth: 2
@@ -37,7 +37,7 @@ Quick Intro
    quick
 
 Installation
--------------
+___________
 
 .. toctree::
    :maxdepth: 2
@@ -45,20 +45,23 @@ Installation
    install
 
 Usage
--------------
+___________
 
 .. toctree::
    :maxdepth: 2
 
    usage
 
+
 API reference
--------------
+___________
 
 .. toctree::
    :maxdepth: 2
 
-   api
+   snippets
+   pipelines
+   profiles
 
 
 Indexes and tables
