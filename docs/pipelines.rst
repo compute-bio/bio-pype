@@ -60,6 +60,23 @@ object:
 .. literalinclude:: ../pype/pipelines/bwa_mem.yaml
    :language: python
 
+This will results in the command line interface:
+
+.. code-block:: bash
+
+   pype pipelines bwa_mem
+   
+   error: argument --qc_out is required
+   usage: pype pipelines bwa_mem --qc_out QC_OUT --tmp_dir TMP_DIR --bam_out
+                                 BAM_OUT --fq1 FQ1 --fq2 FQ2 --header HEADER
+
+   optional arguments:
+     --qc_out QC_OUT    Path to store the QC output, type: str
+     --tmp_dir TMP_DIR  Temporary directory, type: str
+     --bam_out BAM_OUT  Resulting bam file, type: str
+     --fq1 FQ1          First mate of fastq pairs, type: str
+     --fq2 FQ2          Second mate of fastq pairs, type: str
+     --header HEADER    @RG group header, comma separated, type: str
 
 Programmatic pipelines access:
 -----------------------------

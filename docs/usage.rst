@@ -1,3 +1,5 @@
+.. index:: Help
+
 Basic usage
 -----------
 
@@ -59,7 +61,7 @@ Execute or access submodule:
 
 
 It is possible to pass local folders where to pick custom snippets and profiles via environment variables:
- 
+
 .. code-block:: bash
 
    $ PYPE_SNIPPETS="/path/to/custom_snippets" PYPE_PROFILES="/path/to/custom_profiles" pype

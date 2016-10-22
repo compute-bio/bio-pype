@@ -1,3 +1,5 @@
+.. index:: Overview
+
 In a nutshell:
 ==============
 
