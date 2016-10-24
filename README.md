@@ -1,4 +1,4 @@
-CPM pypeline
+BIO pype
 ============
 
 Simple and slim python framework to build, organize and standardize bioinformatics analyses.
@@ -13,8 +13,8 @@ Install
 It is strongly advised to use [virtualenv][4] to install the module locally.
 
 ```
-git clone https://bitbucket.org/ffavero/cpm_pypeline
-cd cpm_pypeline
+git clone https://bitbucket.org/ffavero/bio_pype
+cd bio_pype
 python setup.py test
 python setup.py install
 ```
@@ -31,15 +31,15 @@ curl -L -o ~/venv_files/pip-8.1.0-py2.py3-none-any.whl https://github.com/pypa/v
 curl -L -o ~/venv_files/virtualenv.py https://github.com/pypa/virtualenv/raw/develop/virtualenv.py
 
 # Create a virtual environment
-python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files ~/venv_cpm_pypeline
+python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files ~/venv_bio_pype
 # Activate the environment
-source ~/venv_cpm_pypeline/bin/activate
+source ~/venv_bio_pype/bin/activate
 
-# Install cpm_pipeline as instructed above
+# Install bio_pype as instructed above
 
 # The pype command line utility will be available upon the "activation" of the environment or by specifying the full path, in this case:
 
-# ~/venv_cpm_pypeline/bin/pype
+# ~/venv_bio_pype/bin/pype
 
 # To deactivate the virtual env:
 deactivate
@@ -203,4 +203,4 @@ More details on [read the docs][6] (slowly documenting the various features/chan
 [3]: http://modules.sourceforge.net
 [4]: https://virtualenv.pypa.io
 [5]: https://computerome.dtu.dk
-[6]: http://cpm-pypeline.readthedocs.io
+[6]: http://bio-pype.readthedocs.io
