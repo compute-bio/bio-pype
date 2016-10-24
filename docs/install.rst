@@ -8,8 +8,8 @@ Installation from git:
 
 .. code-block:: bash
 
-   git clone https://bitbucket.org/ffavero/cpm_pypeline
-   cd cpm_pypeline
+   git clone https://bitbucket.org/ffavero/bio_pype
+   cd bio_pype
    python setup.py test
    python setup.py install
 
@@ -33,16 +33,16 @@ python installation does not include the virtualenv module.
 
    # Create a virtual environment
    python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files \
-      ~/venv_cpm_pypeline
+      ~/venv_bio_pype
    # Activate the environment
-   source ~/venv_cpm_pypeline/bin/activate
+   source ~/venv_bio_pype/bin/activate
 
-   # Install cpm_pipeline as instructed above from git
+   # Install bio_pype as instructed above from git
 
    # The pype command line utility will be available upon the "activation"
    # of the environment or by specifying the full path, in this case:
 
-   # ~/venv_cpm_pypeline/bin/pype
+   # ~/venv_bio_pype/bin/pype
 
    # To deactivate the virtual env:
    deactivate

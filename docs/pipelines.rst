@@ -79,7 +79,7 @@ This will results in the command line interface:
      --header HEADER    @RG group header, comma separated, type: str
 
 Programmatic pipelines access:
------------------------------
+------------------------------
 
 It is also possible to programmatically launch a pipeline, within
 python console or within other python programs.

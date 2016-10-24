@@ -1,4 +1,4 @@
-Pypeline
+BIO Pype
 ============
 
 A simple and lightweight python framework to organize bioinformatics
@@ -37,7 +37,7 @@ ___________
    quick
 
 Installation
-___________
+____________
 
 .. toctree::
    :maxdepth: 2
@@ -54,7 +54,7 @@ ___________
 
 
 API reference
-___________
+_____________
 
 .. toctree::
    :maxdepth: 2

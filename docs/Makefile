@@ -94,9 +94,9 @@ qthelp:
 	@echo
 	@echo "Build finished; now you can run "qcollectiongenerator" with the" \
 	      ".qhcp project file in $(BUILDDIR)/qthelp, like this:"
-	@echo "# qcollectiongenerator $(BUILDDIR)/qthelp/cpm_pypeline.qhcp"
+	@echo "# qcollectiongenerator $(BUILDDIR)/qthelp/bio_pype.qhcp"
 	@echo "To view the help file:"
-	@echo "# assistant -collectionFile $(BUILDDIR)/qthelp/cpm_pypeline.qhc"
+	@echo "# assistant -collectionFile $(BUILDDIR)/qthelp/bio_pype.qhc"
 
 .PHONY: applehelp
 applehelp:
@@ -113,8 +113,8 @@ devhelp:
 	@echo
 	@echo "Build finished."
 	@echo "To view the help file:"
-	@echo "# mkdir -p $$HOME/.local/share/devhelp/cpm_pypeline"
-	@echo "# ln -s $(BUILDDIR)/devhelp $$HOME/.local/share/devhelp/cpm_pypeline"
+	@echo "# mkdir -p $$HOME/.local/share/devhelp/bio_pype"
+	@echo "# ln -s $(BUILDDIR)/devhelp $$HOME/.local/share/devhelp/bio_pype"
 	@echo "# devhelp"
 
 .PHONY: epub

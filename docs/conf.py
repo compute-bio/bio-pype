@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-# cpm_pypeline documentation build configuration file, created by
+# bio_pype documentation build configuration file, created by
 # sphinx-quickstart on Mon Mar 14 16:38:43 2016.
 #
 # This file is execfile()d with the current directory set to its
@@ -55,7 +55,7 @@ source_suffix = '.rst'
 master_doc = 'index'
 
 # General information about the project.
-project = u'cpm_pypeline'
+project = u'bio_pype'
 copyright = u'2016, Francesco Favero'
 author = u'Francesco Favero'
 
@@ -218,7 +218,7 @@ html_static_path = ['_static']
 #html_search_scorer = 'scorer.js'
 
 # Output file base name for HTML help builder.
-htmlhelp_basename = 'cpm_pypelinedoc'
+htmlhelp_basename = 'bio_pypedoc'
 
 # -- Options for LaTeX output ---------------------------------------------
 
@@ -240,7 +240,7 @@ latex_elements = {
 # (source start file, target name, title,
 #  author, documentclass [howto, manual, or own class]).
 latex_documents = [
-    (master_doc, 'cpm_pypeline.tex', u'cpm\\_pypeline Documentation',
+    (master_doc, 'bio_pype.tex', u'cpm\\_pypeline Documentation',
      u'Francesco Favero', 'manual'),
 ]
 
@@ -270,7 +270,7 @@ latex_documents = [
 # One entry per manual page. List of tuples
 # (source start file, name, description, authors, manual section).
 man_pages = [
-    (master_doc, 'cpm_pypeline', u'cpm_pypeline Documentation',
+    (master_doc, 'bio_pype', u'bio_pype Documentation',
      [author], 1)
 ]
 
@@ -284,8 +284,8 @@ man_pages = [
 # (source start file, target name, title, author,
 #  dir menu entry, description, category)
 texinfo_documents = [
-    (master_doc, 'cpm_pypeline', u'cpm_pypeline Documentation',
-     author, 'cpm_pypeline', 'One line description of project.',
+    (master_doc, 'bio_pype', u'bio_pype Documentation',
+     author, 'bio_pype', 'One line description of project.',
      'Miscellaneous'),
 ]
 
