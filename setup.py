@@ -12,7 +12,7 @@ WEBSITE = __version__.WEBSITE
 install_requires = ['PyYAML']
 
 if sys.version_info < (2, 7):
-    raise Exception('cpm_pypeline requires Python 2.7 or higher.')
+    raise Exception('bio_pype requires Python 2.7 or higher.')
 
 try:
     import argparse
@@ -20,7 +20,7 @@ except ImportError:
     install_requires.append('argparse')
 
 setup(
-    name='cpm_pypeline',
+    name='bio_pype',
     version=VERSION,
     description='Managements of tools and easy creation of pipelines in the computerome nodes.',
     long_description=open('README.md').read(),
