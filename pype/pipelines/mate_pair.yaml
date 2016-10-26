@@ -1,0 +1,44 @@
+info:
+  description: Align with bwa mem, merge lanes, rmdups, QC stats, SNV, SCNA and SV calling, plots
+  date:        26/10/2016
+  arguments:
+    delly_out:
+        Output file name prefix for the delly suite run
+    tumor_bam:
+        Output file name for tumor BAM file
+    normal_bam:
+        Output file name for normal/control BAM file
+    delly_combined_out:
+        Output file name prefix for combined and filtered delly results
+    tmp_dir:
+        Temporary directory path
+    tumor_bwa_list:
+        Batch file to run the bwa_mem pipeline on different lanes of the tumor
+    qc_out:
+        BAM file QC output directory path
+    normal_bwa_list:
+        Batch file to run the bwa_mem pipeline on different lanes of the normal/control
+items:
+    - name: delly
+      type: pipeline
+      arguments:
+        --normal_bam: '%(normal_bam)s'
+        --tumor_bam: '%(tumor_bam)s'
+        --out_vcf: '%(delly_out)s'
+        --out_filter: '%(delly_combined_out)s'
+      dependencies:
+        items:
+          - name: bwa
+            type: pipeline
+            arguments:
+              --bam_out: '%(tumor_bam)s'
+              --qc_out: '%(qc_out)s'
+              --tmp_dir: '%(tmp_dir)s'
+              --bwa_list: '%(tumor_bwa_list)s'
+          - name: bwa
+            type: pipeline
+            arguments:
+              --bam_out: '%(normal_bam)s'
+              --qc_out: '%(qc_out)s'
+              --tmp_dir: '%(tmp_dir)s'
+              --bwa_list: '%(normal_bwa_list)s'
