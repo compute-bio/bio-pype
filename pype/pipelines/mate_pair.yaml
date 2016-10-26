@@ -14,8 +14,10 @@ info:
         Temporary directory path
     tumor_bwa_list:
         Batch file to run the bwa_mem pipeline on different lanes of the tumor
-    qc_out:
-        BAM file QC output directory path
+    qc_bam_tumor:
+        Tumor BAM files QC output directory path
+    qc_bam_normal:
+        Normal/control BAM files QC output directory path
     normal_bwa_list:
         Batch file to run the bwa_mem pipeline on different lanes of the normal/control
 items:
@@ -32,13 +34,13 @@ items:
             type: pipeline
             arguments:
               --bam_out: '%(tumor_bam)s'
-              --qc_out: '%(qc_out)s'
+              --qc_out: '%(qc_bam_tumor)s'
               --tmp_dir: '%(tmp_dir)s'
               --bwa_list: '%(tumor_bwa_list)s'
           - name: bwa
             type: pipeline
             arguments:
               --bam_out: '%(normal_bam)s'
-              --qc_out: '%(qc_out)s'
+              --qc_out: '%(qc_bam_normal)s'
               --tmp_dir: '%(tmp_dir)s'
               --bwa_list: '%(normal_bwa_list)s'
