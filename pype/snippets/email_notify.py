@@ -5,6 +5,7 @@ from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 
+
 def requirements():
     return({'ncpu': 1, 'time': '00:30:00'})
 
@@ -24,7 +25,8 @@ def email_notify_args(parser, subparsers, argv):
     parser.add_argument('-f', '--from', dest='origin', type=str,
                         help='Sender email address', required=True)
     parser.add_argument('-t', '--to', dest='to', nargs='*',
-                        help='Email recipients to send the message', required=True)
+                        help='Email recipients to send the message',
+                        required=True)
     parser.add_argument('-s', '--subject', dest='subject',
                         help='Message subject', type=str, required=True)
     parser.add_argument('-b', '--body', dest='body',
@@ -50,15 +52,16 @@ def email_notify(parser, subparsers, module_name, argv, profile, log):
     msg = MIMEMultipart()
     msg.preamble = 'This is a multi-part message in MIME format.\n'
     msg.epilogue = ''
-    body = MIMEMultipart('alternative')    
+    body = MIMEMultipart('alternative')
     body.attach(MIMEText(args.body))
     msg.attach(body)
 
     for filename in args.attachments:
         part = MIMEBase('application', "octet-stream")
-        part.set_payload( open(filename, 'rt').read() )
+        part.set_payload(open(filename, 'rt').read())
         Encoders.encode_base64(part)
-        part.add_header('Content-Disposition', 'attachment; filename="%s"' % os.path.basename(filename))
+        part.add_header('Content-Disposition', 'attachment; filename="%s"' %
+                        os.path.basename(filename))
         msg.attach(part)
 
     msg['Subject'] = args.subject
@@ -71,4 +74,3 @@ def email_notify(parser, subparsers, module_name, argv, profile, log):
     s.sendmail(pype_address, args.to, msg.as_string())
     s.quit()
     log.log.info('Terminate email_notify')
-
