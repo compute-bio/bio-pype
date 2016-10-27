@@ -1,8 +1,7 @@
-import os
+import re
 import shlex
 import subprocess
 
-from pype.misc import generate_uid
 from pype.env_modules import get_module_cmd
 
 
@@ -12,10 +11,12 @@ def requirements():
 
 def results(argv):
     try:
-        file = argv['--out']
+        output = argv['--out']
     except KeyError:
-        file = argv['-o']
-    return({'cov': file})
+        output = argv['-o']
+    output = re.sub('.gz$', '', output)
+    output = re.sub('.cov$', '', output)
+    return({'cov': '%s.cov.gz' % output})
 
 
 def add_parser(subparsers, module_name):
@@ -48,11 +49,14 @@ def cov_tool(parser, subparsers, module_name, argv, profile, log):
     module('add', 'tools', 'ngs')
     module('add', "/".join(map(str, profile.programs['cov_tool'])))
 
+    output = results(args)
+
     log.log.info('Preparing cov command line')
-    cov_cmd = ['cov', '-s', args.window, '-o', args.window, '-f', args.out]
+    cov_cmd = ['cov', '-s', args.window, '-o', args.window,
+               '-f', output['cov']]
     cov_cmd += args.bams
 
-    log_out = '%s.log' % args.out
+    log_out = '%s.log' % re.sub('.gz$', '', output['cov'])
 
     log.log.info(' '.join(map(str, cov_cmd)))
     cov_cmd = shlex.split(' '.join(map(str, cov_cmd)))
@@ -60,5 +64,5 @@ def cov_tool(parser, subparsers, module_name, argv, profile, log):
     with open(log_out, 'wt') as log_cov:
         log.log.info('Execute cov with python subprocess.Popen')
         cov_proc = subprocess.Popen(cov_cmd, stderr=log_cov)
-        out0 = cov_proc.communicate()[0]
+        cov_proc.communicate()[0]
     log.log.info('Terminate cov_tool')
