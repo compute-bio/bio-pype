@@ -18,7 +18,9 @@ def results(argv):
         window = argv['--window']
     except KeyError:
         window = argv['-w']
-    w_size = human_format(window)
+    except KeyError:
+        window = 1000
+    w_size = human_format(int(window))
     output = re.sub('.gz$', '', output)
     output = re.sub('.cov$', '', output)
     return({'cov': '%s_%s.cov.gz' % (output, w_size),
@@ -45,6 +47,7 @@ def cov_tool_args(parser, subparsers, argv):
 
 
 def human_format(num):
+    prefix_index = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
     magnitude = 0
     orig = num
     dec = 0
@@ -60,7 +63,7 @@ def human_format(num):
     except IndexError:
         dec = ''
     try:
-        return '%i%s%s' % (num, ['', 'K', 'M', 'G', 'T', 'P'][magnitude], dec)
+        return '%i%s%s' % (num, prefix_index[magnitude], dec)
     except IndexError:
         return '%i' % orig
 
