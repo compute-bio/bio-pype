@@ -7,7 +7,8 @@ PYPE_PROFILES = __config__.PYPE_PROFILES
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='List of profiles', add_help=False)
+    return subparsers.add_parser(module_name, help='List of profiles',
+                                 add_help=False)
 
 
 def profiles_args(parser, subparsers, argv):
@@ -20,18 +21,20 @@ def profiles_args(parser, subparsers, argv):
             profiles[used_profile].describe()
         else:
             try:
-                if args.snippet == None:
+                if args.snippet is None:
                     return parser.print_help()
                 else:
                     return parser.parse_args(args)
             except AttributeError:
-                return parser.print_help()            
+                return parser.print_help()
     except IndexError:
         return parser.print_help()
 
 
 def profiles(parser, subparsers, module_name, argv, profile):
-    args = profiles_args(add_parser(subparsers, module_name), subparsers, argv)
+    args = profiles_args(add_parser(subparsers, module_name),
+                         subparsers, argv)
+    return args
 
 
 def get_profiles(profs, subparsers=None):
