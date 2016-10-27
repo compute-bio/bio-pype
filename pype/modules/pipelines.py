@@ -1,24 +1,28 @@
 import os
 from pype import __config__
-from pype.misc import package_files, get_modules_names, generate_uid
+from pype.misc import get_modules_names, generate_uid
 from pype.modules.profiles import get_profiles
-from pype.utils.pipeline import Pipeline, get_pipelines
+from pype.utils.pipeline import get_pipelines
 from pype.logger import PypeLogger
 
 PYPE_QUEUES = __config__.PYPE_QUEUES
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='List the available pipelines', add_help=False)
+    return subparsers.add_parser(module_name,
+                                 help='List the available pipelines',
+                                 add_help=False)
 
 
 def pipelines_args(parser, subparsers, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     lastparsers = parser.add_subparsers(dest='pipeline')
-    parser.add_argument('--queue', dest='queue', action='store', choices=queues, default=queues[0],
+    parser.add_argument('--queue', dest='queue', action='store',
+                        choices=queues, default=queues[0],
                         help='Select the queuing system to run the pipeline')
     parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
-                        help='Path used to write the pipeline logs. Default  working directory.')
+                        help=('Path used to write the pipeline logs. '
+                              'Default  working directory.'))
     pipelines = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
@@ -26,13 +30,14 @@ def pipelines_args(parser, subparsers, argv, profile):
         if used_pipeline in pipelines.keys():
             profile = get_profiles({})[profile]
             log = PypeLogger('%s_%s' %
-                             (generate_uid(), used_pipeline), args.log, profile)
+                             (generate_uid(), used_pipeline),
+                             args.log, profile)
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
         else:
             try:
-                if args.snippet == None:
+                if args.snippet is None:
                     return parser.print_help()
                 else:
                     return parser.parse_args(args)
@@ -45,3 +50,4 @@ def pipelines_args(parser, subparsers, argv, profile):
 def pipelines(parser, subparsers, module_name, argv, profile):
     args = pipelines_args(add_parser(
         subparsers, module_name), subparsers, argv, profile)
+    return args

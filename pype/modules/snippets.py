@@ -9,13 +9,15 @@ PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='Snippets', add_help=False)
+    return subparsers.add_parser(module_name, help='Snippets',
+                                 add_help=False)
 
 
 def snippets_args(parser, subparsers, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
     parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
-                        help='Path used to write the snippet logs. Default  working directory.')
+                        help=('Path used to write the snippet logs. '
+                              'Default  working directory.'))
     snippets = get_modules(PYPE_SNIPPETS, lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
@@ -30,7 +32,7 @@ def snippets_args(parser, subparsers, argv, profile):
             log.log.info('Snippet %s executed' % used_snippet)
 
         else:
-            if args.snippet == None:
+            if args.snippet is None:
                 return parser.print_help()
             else:
                 return parser.parse_args(args)
@@ -41,3 +43,4 @@ def snippets_args(parser, subparsers, argv, profile):
 def snippets(parser, subparsers, module_name, argv, profile):
     args = snippets_args(add_parser(subparsers, module_name),
                          subparsers, argv, profile)
+    return args

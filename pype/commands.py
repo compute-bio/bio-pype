@@ -1,9 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-
-import sys
-import argparse
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
 import pype.modules
 from pype import __version__
@@ -18,11 +15,19 @@ def main():
     '''
     Execute the function with args
     '''
-    parser = DefaultHelpParser(prog='pype', formatter_class=lambda prog: SubcommandHelpFormatter(prog, max_help_position=20, width=75),
-                               description='Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC', add_help=False,
-                               epilog='This is version {0} - Francesco Favero - {1}'.format(VERSION, DATE))
-    parser.add_argument('-p', '--profile', dest='profile', type=str, default='default',
-                        help='Select the profile. This will define things like databases, reference genomes paths, specific version of programs to loads and other similar configurations')
+    parser = DefaultHelpParser(
+        prog='pype', formatter_class=lambda prog:
+        SubcommandHelpFormatter(prog, max_help_position=20, width=75),
+        description=('Slim and simple framework to ease the managements '
+                     'of data, tools and pipelines in the computerome HPC'),
+        add_help=False,
+        epilog='This is version %s - Francesco Favero - %s' % (VERSION, DATE))
+    parser.add_argument('-p', '--profile', dest='profile',
+                        type=str, default='default',
+                        help=('Select the profile. This will define things '
+                              'like databases, reference genomes paths,'
+                              'specific version of programs to loads and '
+                              'other similar configurations'))
     subparsers = parser.add_subparsers(dest='module')
 
     modules = get_modules(pype.modules, subparsers, {})
@@ -34,7 +39,7 @@ def main():
             modules[use_module](parser, subparsers,
                                 use_module, extra, use_profile)
         else:
-            if args.module == None:
+            if args.module is None:
                 return parser.print_help()
             else:
                 return parser.parse_args(args)

@@ -5,6 +5,7 @@ from time import sleep
 from distutils.spawn import find_executable
 from pype.env_modules import get_module_cmd
 
+
 def submit(command, requirements, dependencies, log, profile):
     pype_exec = find_executable('pype')
     command = '%s --profile %s snippets --log %s %s' % (
@@ -42,7 +43,8 @@ def submit(command, requirements, dependencies, log, profile):
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
     echo = "echo '%s'" % command
-    msub = ['msub', '-V', '-o', '/dev/null', '-e', '/dev/null', '-d', os.getcwd()] + \
+    msub = ['msub', '-V', '-o', '/dev/null', '-e',
+            '/dev/null', '-d', os.getcwd()] + \
         largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
