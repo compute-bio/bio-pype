@@ -25,7 +25,8 @@ def submit(command, requirements, dependencies, log, profile):
     exec %s ''' % (stdout, stderr, command)
     largs = []
     if len(dependencies) > 0:
-        depend = ['-l', 'depend="%s"' % ' '.join(dependencies)]
+        #dependencies = ['afterany:%s' %i  for i in dependencies]
+        depend = ['-l', 'depend="afterany:%s"' % ':'.join(dependencies)]
         largs += depend
     if 'time' in requirements.keys():
         time = ['-l', 'walltime=%s' % requirements['time']]
