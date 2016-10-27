@@ -74,7 +74,8 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Set environment variable OMP_NUM_THREADS=%s' % N_CPU)
     os.environ['OMP_NUM_THREADS'] = '%s' % N_CPU
 
-    output = '%s_%s' % (re.sub('.vcf$', '', args.out), args.sv_type)
+    output = re.sub('.vcf$', '', args.out)
+    output = '%s_%s' % (re.sub('.vcf$', '', output), args.sv_type)
 
     output_dir, output_file = os.path.split(os.path.abspath(output))
     if not os.path.exists(output_dir):
