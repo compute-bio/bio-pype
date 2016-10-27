@@ -14,9 +14,15 @@ def results(argv):
         output = argv['--out']
     except KeyError:
         output = argv['-o']
+    try:
+        window = argv['--window']
+    except KeyError:
+        window = argv['-w']
+    w_size = human_format(window)
     output = re.sub('.gz$', '', output)
     output = re.sub('.cov$', '', output)
-    return({'cov': '%s.cov.gz' % output, 'log': '%s.cov.log' % output})
+    return({'cov': '%s_%s.cov.gz' % (output, w_size),
+            'log': '%s_%s.cov.log' % (output, w_size)})
 
 
 def add_parser(subparsers, module_name):
@@ -38,6 +44,27 @@ def cov_tool_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
+def human_format(num):
+    magnitude = 0
+    orig = num
+    dec = 0
+    while abs(num) >= 1000:
+        magnitude += 1
+        num /= 1000.0
+    try:
+        dec = str(num).split('.')[1]
+        dec = float('0.%s' % dec) * 1000**magnitude
+        dec = human_format(int(dec))
+        if dec == '0':
+            dec = ''
+    except IndexError:
+        dec = ''
+    try:
+        return '%i%s%s' % (num, ['', 'K', 'M', 'G', 'T', 'P'][magnitude], dec)
+    except IndexError:
+        return '%i' % orig
+
+
 def cov_tool(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Process snippets arguments')
@@ -50,7 +77,8 @@ def cov_tool(parser, subparsers, module_name, argv, profile, log):
 
     output = re.sub('.gz$', '', args.out)
     output = re.sub('.cov$', '', output)
-    output = '%s.cov.gz' % output
+    w_size = human_format(args.window)
+    output = '%s_%s.cov.gz' % (output, w_size)
 
     log.log.info('Preparing cov command line')
     cov_cmd = ['cov', '-s', args.window, '-o', args.window,
