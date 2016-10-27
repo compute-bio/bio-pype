@@ -1,4 +1,5 @@
 import os
+import re
 import yaml
 import argparse
 from pydoc import locate
@@ -97,7 +98,7 @@ class PipelineItem:
             if self.mute is True:
                 return self.jobs
             else:
-                return item_run  # '%s_%s' % (self.type, self.name)
+                return item_run
         else:
             raise Exception('Type %s is not in the possible types %s' %
                             (self.type, possible_types))
@@ -117,9 +118,10 @@ class Pipeline:
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
+        arg_tag_regex = re.compile('\%\(.+\)[s,i,f]$')
         log.log.info('Prepare argument parser for pipeline')
         parse_snippets = parser.add_parser(self.__name__, help=self.info[
-                                           "description"], add_help=False)
+            "description"], add_help=False)
         log.log.info(
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
@@ -149,26 +151,28 @@ class Pipeline:
             for sub_key in arg[2]:
                 if sub_key != '--input_batch':
                     sub_arg = arg[2][sub_key]
-                    if sub_arg not in arguments:
-                        raise AttributeError(
-                            ('Composite attribute %s '
-                             'contains undefined tags') % arg)
+                    if re.match(arg_tag_regex, sub_arg):
+                        if sub_arg not in arguments:
+                            raise AttributeError(
+                                ('Composite attribute %s '
+                                 'contains undefined tags') % arg)
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
             % ', '.join(arguments))
         for arg in arguments:
-            arg_type = types_dict[arg[arg.find(")") + 1]]
-            arg = arg[arg.find("%(") + 2:arg.find(")")]
-            try:
-                description = '%s, type: %s' % (
-                    self.info['arguments'][arg], arg_type)
-            except KeyError:
-                description = '%s, type: %s' % (arg, arg_type)
-            parse_snippets.add_argument('--%s' % arg, dest=arg,
-                                        help=description, type=locate(
-                                            arg_type),
-                                        required=True)
+            if re.match(arg_tag_regex, arg):
+                arg_type = types_dict[arg[arg.find(")") + 1]]
+                arg = arg[arg.find("%(") + 2:arg.find(")")]
+                try:
+                    description = '%s, type: %s' % (
+                        self.info['arguments'][arg], arg_type)
+                except KeyError:
+                    description = '%s, type: %s' % (arg, arg_type)
+                parse_snippets.add_argument('--%s' % arg, dest=arg,
+                                            help=description, type=locate(
+                                                arg_type),
+                                            required=True)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
