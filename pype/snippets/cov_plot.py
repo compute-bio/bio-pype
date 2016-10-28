@@ -10,7 +10,21 @@ def requirements():
 
 
 def results(argv):
-    return({})
+    try:
+        out_folder = argv['--out']
+    except KeyError:
+        out_folder = argv['-o']
+    try:
+        tumor_cov = argv['--tumor']
+    except KeyError:
+        tumor_cov = argv['-t']
+    tumor_cov_path, tumor_sample_name = os.path.split(tumor_cov)
+    tumor_sample_name = re.sub('.gz$', '', tumor_sample_name)
+    tumor_sample_name = re.sub('.out$', '', tumor_sample_name)
+    tumor_sample_name = re.sub('.cov$', '', tumor_sample_name)
+    scaled_tumor_cov = os.path.join(out_folder,
+                                    '%s.scaled.cov.gz' % tumor_sample_name)
+    return({'scaled_cov': scaled_tumor_cov})
 
 
 def add_parser(subparsers, module_name):
