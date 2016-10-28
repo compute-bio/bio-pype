@@ -45,27 +45,31 @@ def cov_plot(parser, subparsers, module_name, argv, profile, log):
     module('add', "/".join(map(str, profile.programs['R3'])))
     module('add', "/".join(map(str, profile.programs['cov_plot'])))
     r_script = os.environ['R_COV_PLOT']
+    # Transform relative paths (if any) into full paths
+    out_folder = os.path.abspath(args.out)
+    normal_full_path = os.path.abspath(args.normal)
+    tumor_full_path = os.path.abspath(args.tumor)
 
-    normal_cov_path, normal_sample_name = os.path.split(args.normal)
+    normal_cov_path, normal_sample_name = os.path.split(normal_full_path)
     normal_sample_name = re.sub('.gz$', '', normal_sample_name)
     normal_sample_name = re.sub('.out$', '', normal_sample_name)
     normal_sample_name = re.sub('.cov$', '', normal_sample_name)
     normal_sample_name = re.sub('.gcnorm$', '', normal_sample_name)
-    tumor_cov_path, tumor_sample_name = os.path.split(args.tumor)
+    tumor_cov_path, tumor_sample_name = os.path.split(tumor_full_path)
     tumor_sample_name = re.sub('.gz$', '', tumor_sample_name)
     tumor_sample_name = re.sub('.out$', '', tumor_sample_name)
     tumor_sample_name = re.sub('.cov$', '', tumor_sample_name)
-    scaled_tumor_cov = os.path.join(args.out,
+    scaled_tumor_cov = os.path.join(out_folder,
                                     '%s.scaled.cov.gz' % tumor_sample_name)
     tumor_sample_name = re.sub('.gcnorm$', '', tumor_sample_name)
-
-    if not os.path.exists(args.out):
-        log.log.info('Create output directory %s' % args.out)
-        os.makedirs(args.out)
-    os.chdir(args.out)
+    
+    if not os.path.exists(out_folder):
+        log.log.info('Create output directory %s' % out_folder)
+        os.makedirs(out_folder)
+    os.chdir(out_folder)
     log.log.info('Preparing scale_cov command line')
-    scale_cmd = ['scale_cov', '--reference', args.normal,
-                 '--coverages', args.tumor, '--output', scaled_tumor_cov]
+    scale_cmd = ['scale_cov', '--reference', normal_full_path,
+                 '--coverages', tumor_full_path, '--output', scaled_tumor_cov]
     scale_cmd = shlex.split(' '.join(map(str, scale_cmd)))
     log.log.info(' '.join(map(str, scale_cmd)))
     scale_proc = subprocess.Popen(scale_cmd)
@@ -75,12 +79,12 @@ def cov_plot(parser, subparsers, module_name, argv, profile, log):
     if args.sv_file is None:
         echo_cmd = ("echo dataFile=c(\\'%s\\',\\'%s\\');"
                     "sampleNames=c(\\'%s\\',\\'%s\\')") % (
-            args.tumor, args.normal, tumor_sample_name, normal_sample_name)
+            scaled_tumor_cov, normal_full_path, tumor_sample_name, normal_sample_name)
     else:
         echo_cmd = ("echo dataFile=c(\\'%s\\',\\'%s\\');"
                     "svFile=\\'%s\\';"
                     "sampleNames=c(\\'%s\\',\\'%s\\')") % (
-            args.tumor, args.normal, args.sv_file,
+            scaled_tumor_cov, normal_full_path, args.sv_file,
             tumor_sample_name, normal_sample_name)
 
     Rscr_cmd = "cat - %s" % r_script
