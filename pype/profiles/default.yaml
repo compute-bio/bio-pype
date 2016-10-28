@@ -81,3 +81,6 @@ programs:
    cov_tool:
       - cov_tool
       - 0.5.6
+   cov_plot:
+      - cov_plot
+      - 0.0.1
