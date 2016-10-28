@@ -62,24 +62,30 @@ def cov_plot(parser, subparsers, module_name, argv, profile, log):
     scaled_tumor_cov = os.path.join(out_folder,
                                     '%s.scaled.cov.gz' % tumor_sample_name)
     tumor_sample_name = re.sub('.gcnorm$', '', tumor_sample_name)
-    
+
     if not os.path.exists(out_folder):
         log.log.info('Create output directory %s' % out_folder)
         os.makedirs(out_folder)
     os.chdir(out_folder)
-    log.log.info('Preparing scale_cov command line')
+    log.log.info('Prepare scale_cov command line')
     scale_cmd = ['scale_cov', '--reference', normal_full_path,
                  '--coverages', tumor_full_path, '--output', scaled_tumor_cov]
     scale_cmd = shlex.split(' '.join(map(str, scale_cmd)))
     log.log.info(' '.join(map(str, scale_cmd)))
     scale_proc = subprocess.Popen(scale_cmd)
-    log.log.info('Preparing cov_plot command line')
     out0 = scale_proc.communicate()[0]
+    if scale_proc.returncode != 0:
+        msg = 'Error in command %s' % ' '.join(map(str, scale_cmd))
+        log.log.error(msg)
+        raise Exception(msg)
+
+    log.log.info('Prepare cov_plot command line')
 
     if args.sv_file is None:
         echo_cmd = ("echo dataFile=c(\\'%s\\',\\'%s\\');"
                     "sampleNames=c(\\'%s\\',\\'%s\\')") % (
-            scaled_tumor_cov, normal_full_path, tumor_sample_name, normal_sample_name)
+            scaled_tumor_cov, normal_full_path,
+            tumor_sample_name, normal_sample_name)
     else:
         echo_cmd = ("echo dataFile=c(\\'%s\\',\\'%s\\');"
                     "svFile=\\'%s\\';"
