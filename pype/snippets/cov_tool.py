@@ -23,8 +23,13 @@ def results(argv):
     w_size = human_format(int(window))
     output = re.sub('.gz$', '', output)
     output = re.sub('.cov$', '', output)
-    return({'cov': '%s_%s.cov.gz' % (output, w_size),
-            'log': '%s_%s.cov.log' % (output, w_size)})
+    if int(window) == 10000:
+        return({'cov': '%s_%s.cov.gz' % (output, w_size),
+                'log': '%s_%s.cov.log' % (output, w_size),
+                'gcnorm': '%s_%s.gcnorm.cov.gz' % (output, w_size)})
+    else:
+        return({'cov': '%s_%s.cov.gz' % (output, w_size),
+                'log': '%s_%s.cov.log' % (output, w_size)})
 
 
 def add_parser(subparsers, module_name):
