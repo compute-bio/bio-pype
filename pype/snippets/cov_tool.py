@@ -75,26 +75,42 @@ def cov_tool(parser, subparsers, module_name, argv, profile, log):
                          subparsers, argv)
     log.log.info('Load env module modules')
     module = get_module_cmd()
-    module('add', 'tools', 'ngs')
+    module('add', 'tools')
+    module('add', "/".join(map(str, profile.programs['R3'])))
     module('add', "/".join(map(str, profile.programs['cov_tool'])))
+
+    build = profile.genome_build
+    log.log.info('Use genome build %s' % build)
+    gc_bed = profile.files['gc_10000_bed']
+    log.log.info('Use GC file %s' % gc_bed)
 
     output = re.sub('.gz$', '', args.out)
     output = re.sub('.cov$', '', output)
     w_size = human_format(args.window)
     output = '%s_%s.cov.gz' % (output, w_size)
 
-    log.log.info('Preparing cov command line')
+    log.log.info('Prepare cov command line')
     cov_cmd = ['cov', '-s', args.window, '-o', args.window,
                '-f', output]
     cov_cmd += args.bams
 
     log_out = '%s.log' % re.sub('.gz$', '', output)
 
-    log.log.info(' '.join(map(str, cov_cmd)))
     cov_cmd = shlex.split(' '.join(map(str, cov_cmd)))
+    log.log.info(' '.join(map(str, cov_cmd)))
+
     log.log.info('Open file %s to store log information' % log_out)
     with open(log_out, 'wt') as log_cov:
         log.log.info('Execute cov with python subprocess.Popen')
         cov_proc = subprocess.Popen(cov_cmd, stdout=log_cov)
-        out = cov_proc.communicate()[0]
+        out0 = cov_proc.communicate()[0]
+    if args.window == 10000:
+        log.log.info('Prepare gc_norm command line')
+        gc_out = '%s.gcnorm.cov.gz' % re.sub('.cov.gz', '', output)
+        gc_cmd = ['gc_norm_cov', output, gc_bed, gc_out]
+        gc_cmd = shlex.split(' '.join(map(str, gc_cmd)))
+        log.log.info(' '.join(map(str, gc_cmd)))
+        log.log.info('Execute gc_norm_cov with python subprocess.Popen')
+        gc_proc = subprocess.Popen(gc_cmd)
+        out1 = gc_proc.communicate()[0]
     log.log.info('Terminate cov_tool')
