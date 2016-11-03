@@ -76,6 +76,9 @@ def delly_filter(parser, subparsers, module_name, argv, profile, log):
     gencode = profile.files['gencode_bed']
     log.log.info('Use gencode bed file %s' % gencode)
 
+    gen_len = profile.files['genome_len']
+    log.log.info('Use genome lengths file %s' % gen_len)
+
     output = re.sub('.bcf$', '', args.out)
     output = re.sub('.gz$', '', output)
     output = re.sub('.vcf$', '', output)
@@ -93,7 +96,7 @@ def delly_filter(parser, subparsers, module_name, argv, profile, log):
     tabix_cmd = ['tabix', '-p', 'vcf', '-f', output_merged]
     filter_cmd = ['DellySomaticFreqFilter.py', '-v', output_merged]
     vcf2tsv_cmd = ['dellyVcf2Tsv.py', '-v', output_merged,
-                   '-o', '%s.bedpe.txt' % output, '-g', gencode]
+                   '-o', '%s.bedpe.txt' % output, '-g', gencode, gen_len]
     ziptsv_cmd = ['bgzip', '-f', '%s.bedpe.txt' % output]
     ziptsvg_cmd = ['bgzip', '-f', '%s.bedpe.genes.txt' % output]
 
@@ -150,7 +153,7 @@ def delly_filter(parser, subparsers, module_name, argv, profile, log):
         tabix_i_cmd = ['tabix', '-p', 'vcf', '-f', '%s.gz' % file]
         file_prefix = re.sub('.vcf$', '', file)
         vcf2tsv_i_cmd = ['dellyVcf2Tsv.py', '-v', file,
-                         '-o', '%s.bedpe.txt' % file_prefix, '-g', gencode]
+                         '-o', '%s.bedpe.txt' % file_prefix, '-g', gencode, gen_len]
         ziptsv_i_cmd = ['bgzip', '-f', '%s.bedpe.txt' % file_prefix]
         ziptsvg_i_cmd = ['bgzip', '-f', '%s.bedpe.genes.txt' % file_prefix]
 

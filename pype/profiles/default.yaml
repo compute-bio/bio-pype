@@ -6,6 +6,7 @@ files:
    genome_fa:    /home/databases/sanger/PanCancer/hs37d5/genome.fa
    genome_fa_gz: /home/databases/sanger/PanCancer/hs37d5/genome.fa.gz
    gc_10000_bed: /home/databases/sanger/PanCancer/hs37d5/genome.gc
+   genome_len:   /home/projects/cu_10027/data/genomes/UCSC/hg19/hg19.len
    cosmic:       /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/b37_cosmic_v54_120711.vcf.gz
    dbSNP:        /home/projects/cu_10027/data/genomes/broadinstitute/mutect-data/dbsnp_132_b37.leftAligned.vcf.gz
    exons_list:   /home/projects/cu_10027/data/genomes/broadinstitute/Broad.human.exome.b37.interval_list_coord.interval_list
