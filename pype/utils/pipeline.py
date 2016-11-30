@@ -15,7 +15,7 @@ PYPE_QUEUES = __config__.PYPE_QUEUES
 
 def get_pipelines(subparsers, pipes):
     pipelines = package_files(PYPE_PIPELINES, '.yaml')
-    for pipeline in pipelines:
+    for pipeline in sorted(pipelines):
         try:
             with open(pipeline, 'rb') as pipe:
                 pipe_dict = yaml.load(pipe)

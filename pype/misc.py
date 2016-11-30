@@ -27,7 +27,7 @@ def package_files(package, extension):
 
 def get_modules(parent, subparsers, progs):
     mods = package_modules(parent)
-    for mod in mods:
+    for mod in sorted(mods):
         try:
             __import__(mod)
             mod_name = mod.split('.')[-1]
