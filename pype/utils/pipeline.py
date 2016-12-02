@@ -160,6 +160,10 @@ class Pipeline:
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
             % ', '.join(arguments))
+        parser_req = parse_snippets.add_argument_group(
+            title='Required', description='Required pipeline arguments')
+        parser_opt = parse_snippets.add_argument_group(
+            title='Optional', description='Optional pipeline arguments')
         for arg in arguments:
             if re.match(arg_tag_regex, arg):
                 arg_type = types_dict[arg[arg.find(")") + 1]]
@@ -169,10 +173,22 @@ class Pipeline:
                         self.info['arguments'][arg], arg_type)
                 except KeyError:
                     description = '%s, type: %s' % (arg, arg_type)
-                parse_snippets.add_argument('--%s' % arg, dest=arg,
+                try:
+                    default_val = self.info['defaults'][arg]
+                    description = '%s. Default: %s' % (
+                        description, default_val)
+                except KeyError:
+                    default_val = None
+                if default_val is None:
+                    parser_req.add_argument('--%s' % arg, dest=arg,
                                             help=description, type=locate(
                                                 arg_type),
                                             required=True)
+                else:
+                    parser_opt.add_argument('--%s' % arg, dest=arg,
+                                            help=description, type=locate(
+                                                arg_type),
+                                            default=default_val)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
