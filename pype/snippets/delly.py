@@ -30,7 +30,7 @@ def results(argv):
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
                                  help=('Structural variant '
-                                       'discovery by integrated paired-end'
+                                       'discovery by integrated paired-end '
                                        'and split-read analysis'),
                                  add_help=False)
 

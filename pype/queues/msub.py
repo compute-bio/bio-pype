@@ -26,7 +26,8 @@ def submit(command, requirements, dependencies, log, profile):
     exec %s ''' % (stdout, stderr, command)
     largs = []
     if len(dependencies) > 0:
-        depend = ['-l', 'depend=afterany:%s' % ':'.join(dependencies)]
+        dependencies = ['afterany:%s' % dep for dep in dependencies]
+        depend = ['-W', 'depend=%s' % ','.join(dependencies)]
         largs += depend
     if 'time' in requirements.keys():
         time = ['-l', 'walltime=%s' % requirements['time']]
@@ -43,8 +44,7 @@ def submit(command, requirements, dependencies, log, profile):
         largs += cpus
     echo = "echo '%s'" % command
     msub = ['msub', '-V', '-o', '/dev/null', '-e',
-            '/dev/null', '-d', os.getcwd()] + \
-        largs
+            '/dev/null', '-d', os.getcwd()] + largs
     echo = shlex.split(echo)
     msub = shlex.split(' '.join(msub))
     log.log.info('Process command line with subprocess.Popen: %s | %s' %

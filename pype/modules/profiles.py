@@ -39,7 +39,7 @@ def profiles(parser, subparsers, module_name, argv, profile):
 
 def get_profiles(profs, subparsers=None):
     profiles = package_files(PYPE_PROFILES, '.yaml')
-    for profile in profiles:
+    for profile in sorted(profiles):
         try:
             with open(profile, 'rb') as prof:
                 prof_dict = yaml.load(prof)
