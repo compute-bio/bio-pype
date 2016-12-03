@@ -14,7 +14,7 @@ def submit(command, requirements, dependencies, log, profile):
     log.log.info('Requirements: %s' % requirements)
     log.log.info('Dependencies: %s' % dependencies)
     module = get_module_cmd()
-    log.log.info('Load enviroment module moab')
+    log.log.info('Load environment module moab')
     module('add', 'moab')
     stdout = os.path.join(log.__path__, 'stdout')
     stderr = os.path.join(log.__path__, 'stderr')
@@ -26,7 +26,7 @@ def submit(command, requirements, dependencies, log, profile):
     exec %s ''' % (stdout, stderr, command)
     largs = []
     if len(dependencies) > 0:
-        depend = ['-l', 'depend="afterany:%s"' % ':'.join(dependencies)]
+        depend = ['-l', 'depend=afterany:%s' % ':'.join(dependencies)]
         largs += depend
     if 'time' in requirements.keys():
         time = ['-l', 'walltime=%s' % requirements['time']]
