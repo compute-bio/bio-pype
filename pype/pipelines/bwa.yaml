@@ -10,6 +10,9 @@ info:
       Temporary directory
     bwa_list:
       Batch file to run the bwa_mem pipeline on different lanes
+  defaults:
+    tmp_dir:
+      /scratch
 items:
   - name: seqstats
     type: snippet
