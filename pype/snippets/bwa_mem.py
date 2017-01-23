@@ -33,8 +33,9 @@ def bwa_mem_args(parser, subparsers, argv):
                         help='First mate fastQ file',
                         required=True)
     parser.add_argument('-2', dest='f2',
-                        help='Second mate fastQ file',
-                        required=True)
+                        help=('Second mate fastQ file. '
+                              'Not required if single end'),
+                        required=False)
     parser.add_argument('-t', '--tmp', dest='tmp',
                         help='Temporary folder',
                         default='/scratch')
@@ -76,12 +77,18 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
             raise e
     if not header:
         log.log.error('No read group available')
-    log.log.info('Preparing bwa mem command line')
+    if args.fs is None:
+        log.log.info('Prepare single end alignemnt')
+        fastq_files = [args.f1]
+    else:
+        log.log.info('Prepare paired end alignemnt')
+        fastq_files = [args.f1, args.f2]
+    log.log.info('Prepare bwa mem command line')
     header = "\'%s\'" % header.replace('\t', '\\t')
     bwa_cmd = ['bwa', 'mem', '-t', '8', '-T', '0',
-               '-R', header, genome, args.f1, args.f2]
+               '-R', header, genome] + fastq_files
     log.log.info(' '.join(map(str, bwa_cmd)))
-    log.log.info('Preparing bam sorting command line')
+    log.log.info('Prepare bam sorting command line')
     random_str = generate_uid()
 
     bamsort_cmd = ['samtools', 'sort', '-l', '1', '-@', '2', '-O', 'bam',
