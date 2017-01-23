@@ -162,8 +162,14 @@ class Pipeline:
             % ', '.join(arguments))
         parser_req = parse_snippets.add_argument_group(
             title='Required', description='Required pipeline arguments')
-        parser_opt = parse_snippets.add_argument_group(
-            title='Optional', description='Optional pipeline arguments')
+        try:
+            default_args = len(self.info['defaults'].keys())
+            if default_args >= 1:
+                parser_opt = parse_snippets.add_argument_group(
+                    title='Optional', description=('Optional pipeline '
+                                                   'arguments'))
+        except KeyError:
+            pass
         for arg in arguments:
             if re.match(arg_tag_regex, arg):
                 arg_type = types_dict[arg[arg.find(")") + 1]]
@@ -178,8 +184,8 @@ class Pipeline:
                     description = '%s. Default: %s' % (
                         description, default_val)
                 except KeyError:
-                    default_val = None
-                if default_val is None:
+                    default_val = False
+                if default_val is False:
                     parser_req.add_argument('--%s' % arg, dest=arg,
                                             help=description, type=locate(
                                                 arg_type),
