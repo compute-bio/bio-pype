@@ -14,6 +14,8 @@ info:
       Second mate of fastq pairs
     header:
       "@RG group header, comma separated"
+  defaults:
+    fq2: ~
 items:
   - name: seqstats
     type: snippet
