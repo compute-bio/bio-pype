@@ -1,9 +1,6 @@
 import os
-import sys
 import logging
-import yaml
 from shutil import copyfile
-from pype.misc import generate_uid
 
 
 class ExtLog:
