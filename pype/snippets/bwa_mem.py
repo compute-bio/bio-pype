@@ -77,7 +77,7 @@ def bwa_mem(parser, subparsers, module_name, argv, profile, log):
             raise e
     if not header:
         log.log.error('No read group available')
-    if args.fs is None:
+    if args.f2 is None:
         log.log.info('Prepare single end alignemnt')
         fastq_files = [args.f1]
     else:
