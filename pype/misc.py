@@ -65,6 +65,27 @@ def get_module_method(parent, module, method):
             pass
 
 
+def check_exit_code(process, sting, results_dict, log):
+    log.log.info('Checking exit code for process %s' % string)
+    code = process.returncode
+    info = 'Process terminated, exit code: %s' % code
+    if code == 0:
+        log.log.info(info)
+    else:
+        log.log.error(info)
+        log.log.warning('Removing results:')
+        for result in results_dict:
+            for res in results_dict[result]:
+                try:
+                    log.log.warning('Attempt to remove results: %s' % res)
+                    os.remove(res)
+                except OSError as e:
+                    log.log.warning('Failed to remove results: %s; %s'
+                                    % (res, e))
+        log.log.warning('Terminate the process')
+        raise Exception('Process %s exited with code %s' % (string, code))
+
+
 class Tee(object):
 
     def __init__(self, f1, f2):
