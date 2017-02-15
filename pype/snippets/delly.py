@@ -12,7 +12,6 @@ def requirements():
 
 
 def results(argv):
-    print(argv)
     sv_type = argv['--sv_type']
     try:
         output = argv['--out']
