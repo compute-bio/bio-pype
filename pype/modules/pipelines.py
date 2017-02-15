@@ -1,6 +1,6 @@
 import os
 from pype import __config__
-from pype.misc import get_modules_names, generate_uid
+from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines
 from pype.logger import PypeLogger
@@ -36,6 +36,11 @@ def pipelines_args(parser, subparsers, argv, profile):
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
+            log.log.info(
+                'Execute post run processes of queue %s, if any' % args.queue)
+            post_run = get_module_method(PYPE_QUEUES, args.queue, 'post_run')
+            if post_run is not None:
+                post_run(log)
         else:
             try:
                 if args.snippet is None:
