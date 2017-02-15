@@ -10,7 +10,8 @@ PYPE_QUEUES = __config__.PYPE_QUEUES
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
-                                 help='List the available pipelines',
+                                 help=('Complex workflows built '
+                                       'assembling pipelines and snippets'),
                                  add_help=False)
 
 
@@ -35,6 +36,7 @@ def pipelines_args(parser, subparsers, argv, profile):
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
+            print(log.__path__)
         else:
             try:
                 if args.snippet is None:

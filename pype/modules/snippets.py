@@ -9,7 +9,9 @@ PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='Snippets',
+    return subparsers.add_parser(module_name,
+                                 help=('Wrappers around '
+                                       'a specific tool'),
                                  add_help=False)
 
 
