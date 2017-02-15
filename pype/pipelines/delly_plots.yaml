@@ -1,6 +1,7 @@
 info:
   description: Delly SV calling pipeline and coverage plots with arches
   date:        15/02/2017
+  arguments:
     out_cov_plot:
         Output folder for the SV/cov plots
     delly_out:
@@ -15,7 +16,7 @@ info:
         Coverage output file for the tumor sample
     delly_combined_out:
         Output file name prefix for combined and filtered delly results
-        
+
 items:
     - name: cov_plot
       type: snippet
