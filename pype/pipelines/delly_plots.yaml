@@ -1,0 +1,37 @@
+info:
+  description: Delly SV calling pipeline and coverage plots with arches
+  date:        15/02/2017
+    out_cov_plot:
+        Output folder for the SV/cov plots
+    delly_out:
+        Output file name prefix for the delly suite run
+    tumor_bam:
+        Output file name for tumor BAM file
+    normal_bam:
+        Output file name for normal/control BAM file
+    normal_cov:
+        Coverage output file for the normal/control sample
+    tumor_cov:
+        Coverage output file for the tumor sample
+    delly_combined_out:
+        Output file name prefix for combined and filtered delly results
+        
+items:
+    - name: cov_plot
+      type: snippet
+      arguments:
+        --normal: [cov_tool, gcnorm, {--out: '%(normal_cov)s', --window: '10000'}]
+        --tumor: [cov_tool, gcnorm, {--out: '%(tumor_cov)s', --window: '10000'}]
+        --sv: [delly_filter, somatic_highConf_bedpe, {--out: '%(delly_combined_out)s'}]
+        --out: '%(out_cov_plot)s'
+      dependencies:
+        items:
+            - name: delly
+              type: pipeline
+              arguments:
+                  --normal_bam: '%(normal_bam)s'
+                  --tumor_bam: '%(tumor_bam)s'
+                  --normal_cov: '%(normal_cov)s'
+                  --tumor_cov: '%(tumor_cov)s'
+                  --out_vcf: '%(delly_out)s'
+                  --out_filter: '%(delly_combined_out)s'
