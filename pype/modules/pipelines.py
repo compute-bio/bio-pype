@@ -36,7 +36,6 @@ def pipelines_args(parser, subparsers, argv, profile):
             pipelines[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
-            print(log.__path__)
         else:
             try:
                 if args.snippet is None:
