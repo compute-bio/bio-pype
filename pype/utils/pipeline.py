@@ -208,7 +208,8 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     for key in arg_dict:
         if arg_dict[key] != 'None':
             arg_str.append(key)
-            arg_str.append(arg_dict[key])
+            if arg_dict[key] != 'True':
+                arg_str.append(arg_dict[key])
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
     try:
