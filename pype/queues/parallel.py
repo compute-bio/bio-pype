@@ -4,10 +4,15 @@ import datetime
 import time
 import shlex
 import subprocess
-from multiprocessing import Queue, Pool
+from multiprocessing import cpu_count, Queue, Pool
 from pype.queues import yaml_dump
+from pype.__config__ import PYPE_NCPU
 
-MAX_CPU = 16
+if PYPE_NCPU:
+    MAX_CPU = int(PYPE_NCPU)
+else:
+    MAX_CPU = cpu_count()
+
 MEM = 32000000
 
 
@@ -43,8 +48,9 @@ def post_run(log):
         task = tasks[task_index]
         task_data = runtime[task]
         queuelog.log.info('Poll job %s' % task)
-        queuelog.log.info('%i job(s) running, %i jobs(s) left, %i cpu(s) used' %
-                          (len(tasks_running), len(tasks), used_cpus))
+        queuelog.log.info(('%i job(s) running, %i jobs(s) left, '
+                           '%i cpu(s) of %i used') %
+                          (len(tasks_running), len(tasks), used_cpus, MAX_CPU))
         task_status = record_read(task, db_dir)
         task_cpus = int(task_data['requirements']['ncpu'])
         if task_status is None:
@@ -90,10 +96,8 @@ def post_run(log):
 
 
 def mp_worker(queue):
-    print os.getpid(), 'working'
     while True:
         task, db_dir, data = queue.get(True)
-        print os.getpid(), 'got', task
         record_start(task, db_dir)
         command = shlex.split(data['command'])
         log_index = command.index('--log')
@@ -103,7 +107,7 @@ def mp_worker(queue):
         with open(stdout, 'wt') as std_out, open(stderr, 'wt') as std_err:
             command_proc = subprocess.Popen(command,  stdout=std_out,
                                             stderr=std_err)
-            out = command_proc.communicate()[0]
+            command_proc.communicate()[0]
         time.sleep(1)
         record_end(task, db_dir)
 
