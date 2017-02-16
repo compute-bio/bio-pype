@@ -7,11 +7,9 @@ from distutils.spawn import find_executable
 
 
 def submit(command, requirements, dependencies, log, profile):
-    # command = 'python -m pype.commands --profile %s snippets --log %s %s' % (
-    #    profile, log.__path__, command)
     pype_exec = find_executable('pype')
     if pype_exec is None:
-        pype_exec = " %s -m pype.commands" % sys.executable
+        pype_exec = '%s -m pype.commands' % sys.executable
     command = '%s --profile %s snippets --log %s %s' % (
         pype_exec, profile, log.__path__, command)
     run_id = generate_uid(10)[-10:]
@@ -20,7 +18,7 @@ def submit(command, requirements, dependencies, log, profile):
     log.log.info('Queue yaml_dump, dependencies: %s' % dependencies)
     log.log.info('Queue yaml_dump, run ID: %s' % run_id)
     root_dir, base_name = os.path.split(log.__path__)
-    yaml_file = os.path.join(root_dir, "pipeline_runtime.yaml")
+    yaml_file = os.path.join(root_dir, 'pipeline_runtime.yaml')
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as pipeline_runtime:
             runtime = yaml.load(pipeline_runtime)
@@ -34,3 +32,7 @@ def submit(command, requirements, dependencies, log, profile):
         yaml.dump(runtime, pipeline_runtime, default_flow_style=False)
     sleep(1)
     return(run_id)
+
+
+def post_run(log):
+    print(log.__path__)
