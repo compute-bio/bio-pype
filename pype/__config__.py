@@ -5,6 +5,8 @@ PYPE_SNIPPETS = os.environ.get('PYPE_SNIPPETS')
 PYPE_PROFILES = os.environ.get('PYPE_PROFILES')
 PYPE_PIPELINES = os.environ.get('PYPE_PIPELINES')
 PYPE_QUEUES = os.environ.get('PYPE_QUEUES')
+PYPE_NCPU = os.environ.get('PYPE_NCPU')
+PYPE_MEM = os.environ.get('PYPE_MEM')
 
 if PYPE_SNIPPETS:
     base, name = os.path.split(os.path.normpath(PYPE_SNIPPETS))
