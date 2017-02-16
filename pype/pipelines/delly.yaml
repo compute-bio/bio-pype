@@ -14,6 +14,8 @@ info:
       Output file name prefix for the delly run
     out_filter:
       Output file name prefix for the filters
+  defaults:
+    no_exclude_regions: ~
 
 items:
   - name: delly_filter
@@ -42,6 +44,7 @@ items:
             --normal: '%(normal_bam)s'
             --tumor: '%(tumor_bam)s'
             --out: '%(out_vcf)s'
+            --no-exclude: '%(no_exclude_regions)s'
         - name: cov_tool
           type: batch_snippet
           arguments:
