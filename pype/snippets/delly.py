@@ -46,6 +46,8 @@ def delly_args(parser, subparsers, argv):
     parser.add_argument('--sv_type', dest='sv_type', action='store',
                         choices=['DEL', 'DUP', 'INV', 'TRA', 'INS'],
                         help='SV type, default DEL', default='DEL')
+    parser.add_argument('--no-exclude', dest='no_exclude',
+                        help='Do not exclude regions', action='store_true')
     return parser.parse_args(argv)
 
 
@@ -67,12 +69,14 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     genome = profile.files['genome_fa']
     log.log.info('Use genome reference %s' % genome)
 
-    ref_exclude = profile.files['gencode_excl']
-    log.log.info('Use exclude regions file %s' % ref_exclude)
+    if args.no_exclude is False:
+        ref_exclude = profile.files['gencode_excl']
+        log.log.info('Use exclude regions file %s' % ref_exclude)
 
     log.log.info('Set environment variable OMP_NUM_THREADS=%s' % N_CPU)
     os.environ['OMP_NUM_THREADS'] = '%s' % N_CPU
 
+    output = re.sub('.gz$', '', args.out)
     output = re.sub('.vcf$', '', args.out)
     output = '%s_%s' % (re.sub('.bcf$', '', output), args.sv_type)
 
@@ -82,10 +86,12 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         os.makedirs(output_dir)
 
     log.log.info('Preparing delly command line')
-    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-x',
-                 ref_exclude, '-g', genome, '-q', '1', '-o',
-                 '%s.bcf' % output, args.tumor, args.normal]
-
+    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-g', genome,
+                 '-q', '1', '-o', '%s.bcf' % output]
+    if args.no_exclude is False:
+        delly_cmd += ['-x', ref_exclude]
+    delly_cmd += [args.tumor, args.normal]
+    log.log.info('%s' % ' '.join(delly_cmd))
     delly_somatic_filter = ['delly', 'filter', '-t', args.sv_type,
                             '-g', genome, '-f', 'somatic',
                             '-o', '%s.somatic.bcf' % output,
