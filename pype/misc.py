@@ -86,6 +86,49 @@ def check_exit_code(process, sting, results_dict, log):
         raise Exception('Process %s exited with code %s' % (string, code))
 
 
+def human_format(num, base=1000):
+    prefix_index = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
+    magnitude = 0
+    orig = num
+    dec = 0
+    while abs(num) >= base:
+        magnitude += 1
+        num /= float(base)
+    try:
+        dec = str(num).split('.')[1]
+        dec = float('0.%s' % dec) * base**magnitude
+        dec = human_format(int(dec))
+        if dec == '0':
+            dec = ''
+    except IndexError:
+        dec = ''
+    try:
+        return '%i%s%s' % (num, prefix_index[magnitude], dec)
+    except IndexError:
+        return '%i' % orig
+
+
+def bases_format(string, base=1000):
+    symbols = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
+    symbolsB = ['%sB' % x for x in symbols]
+    num = ''
+    while string and string[0:1].isdigit() or string[0:1] == '.':
+        num += string[0]
+        string = string[1:]
+    letter = string.strip().upper()
+    assert num.isdigit() and letter in symbols + symbolsB
+    num = float(num)
+    if len(letter) <= 1 and letter != "B":
+        prefix = {symbols[0]: 1}
+        for i, string in enumerate(symbols[1:]):
+            prefix[string] = base**(i + 1)
+    else:
+        prefix = {symbolsB[0]: 1}
+        for i, string in enumerate(symbolsB[1:]):
+            prefix[string] = base**(i + 1)
+    return int(num * prefix[letter])
+
+
 class Tee(object):
 
     def __init__(self, f1, f2):
