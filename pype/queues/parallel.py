@@ -4,16 +4,21 @@ import datetime
 import time
 import shlex
 import subprocess
-from multiprocessing import cpu_count, Queue, Pool
+from multiprocessing import Queue, Pool
+from psutil import cpu_count, virtual_memory
 from pype.queues import yaml_dump
-from pype.__config__ import PYPE_NCPU
+from pype.misc import bases_format
+from pype.__config__ import PYPE_NCPU, PYPE_MEM
 
 if PYPE_NCPU:
     MAX_CPU = int(PYPE_NCPU)
 else:
     MAX_CPU = cpu_count()
 
-MEM = 32000000
+if PYPE_MEM:
+    MAX_MEM = bases_format(PYPE_MEM, 1024)
+else:
+    MAX_MEM = virtual_memory()[1]
 
 
 def submit(command, requirements, dependencies, log, profile):
@@ -49,10 +54,18 @@ def post_run(log):
         task_data = runtime[task]
         queuelog.log.info('Poll job %s' % task)
         queuelog.log.info(('%i job(s) running, %i jobs(s) left, '
-                           '%i cpu(s) of %i used') %
-                          (len(tasks_running), len(tasks), used_cpus, MAX_CPU))
+                           '%i cpu(s) of %i used, %.1f%% memory used') %
+                          (len(tasks_running), len(tasks), used_cpus,
+                           MAX_CPU, float(used_mem) / MAX_MEM * 100))
         task_status = record_read(task, db_dir)
-        task_cpus = int(task_data['requirements']['ncpu'])
+        try:
+            task_cpus = int(task_data['requirements']['ncpu'])
+        except KeyError:
+            task_cpus = 1
+        try:
+            task_mem = bases_format(task_data['requirements']['mem'], 1024)
+        except KeyError:
+            task_mem = 1024 ** 3
         if task_status is None:
             run_task = True
             for dep in task_data['dependencies']:
@@ -67,6 +80,15 @@ def post_run(log):
                                        '(%i processes), re-queue %s') %
                                       (used_cpus, len(tasks_running), task))
                     run_task = False
+                if task_mem + used_mem > MAX_MEM:
+                    queuelog.log.info(('Process requires % i Bytes,'
+                                       ' available memory %i of '
+                                       '%i total (%.1f%% Free, '
+                                       '%.1f%% Needed), re-queue %s') %
+                                      (task_mem, MAX_MEM - used_mem, MAX_MEM,
+                                       (1 - (float(used_mem) / MAX_MEM)) * 100,
+                                       float(task_mem) / MAX_MEM * 100, task))
+                    run_task = False
             if run_task:
                 if task in tasks_running:
                     queuelog.log.warning('Job %s sholud be already running' %
@@ -74,6 +96,7 @@ def post_run(log):
                 else:
                     queuelog.log.info('Add job %s to the queue pool' % task)
                     used_cpus += task_cpus
+                    used_mem += task_mem
                     tasks_running.append(task)
                     queue.put((task, db_dir, task_data))
         else:
@@ -81,6 +104,7 @@ def post_run(log):
                 end_time = task_status['end']
                 queuelog.log.info("%s eneded at %s" % (task, end_time))
                 used_cpus -= task_cpus
+                used_mem -= task_mem
                 tasks.remove(task)
                 tasks_running.remove(task)
             except KeyError:
