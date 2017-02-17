@@ -1,7 +1,7 @@
 import re
 import shlex
 import subprocess
-
+from pype.misc import human_format
 from pype.env_modules import get_module_cmd
 
 
@@ -49,28 +49,6 @@ def cov_tool_args(parser, subparsers, argv):
                         help='Wiondow size in nt', type=int,
                         default=10000)
     return parser.parse_args(argv)
-
-
-def human_format(num):
-    prefix_index = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
-    magnitude = 0
-    orig = num
-    dec = 0
-    while abs(num) >= 1000:
-        magnitude += 1
-        num /= 1000.0
-    try:
-        dec = str(num).split('.')[1]
-        dec = float('0.%s' % dec) * 1000**magnitude
-        dec = human_format(int(dec))
-        if dec == '0':
-            dec = ''
-    except IndexError:
-        dec = ''
-    try:
-        return '%i%s%s' % (num, prefix_index[magnitude], dec)
-    except IndexError:
-        return '%i' % orig
 
 
 def cov_tool(parser, subparsers, module_name, argv, profile, log):
