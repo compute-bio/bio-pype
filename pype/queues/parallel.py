@@ -81,6 +81,12 @@ def post_run(log):
                                       (used_cpus, len(tasks_running), task))
                     run_task = False
                 if task_mem + used_mem > MAX_MEM:
+                    if task_mem > MAX_MEM:
+                        queuelog.log.error(('Not enough memory for the job: '
+                                            '%i needed, %i total, %1.f%%') %
+                                           (task_mem, MAX_MEM,
+                                            float(task_mem) / MAX_MEM * 100))
+                        break
                     queuelog.log.info(('Process requires % i Bytes,'
                                        ' available memory %i of '
                                        '%i total (%.1f%% Free, '
@@ -115,8 +121,6 @@ def post_run(log):
         else:
             task_index += 1
         time.sleep(1)
-    queuelog.log.info('%i job(s) running, %i jobs(s) left, %i cpu(s) used' %
-                      (len(tasks_running), len(tasks), used_cpus))
 
 
 def mp_worker(queue):
