@@ -9,7 +9,7 @@ AUTHOR = __version__.AUTHOR
 MAIL = __version__.MAIL
 WEBSITE = __version__.WEBSITE
 
-install_requires = ['PyYAML']
+install_requires = ['PyYAML', 'psutil']
 
 if sys.version_info < (2, 7):
     raise Exception('bio_pype requires Python 2.7 or higher.')
