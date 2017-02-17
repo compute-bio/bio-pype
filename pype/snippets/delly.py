@@ -61,7 +61,6 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     module = get_module_cmd()
     module('add', 'tools')
     module('add', "/".join(map(str, profile.programs['delly'])))
-    module('add', "/".join(map(str, profile.programs['delly-filter'])))
 
     build = profile.genome_build
     log.log.info('Use genome build %s' % build)
