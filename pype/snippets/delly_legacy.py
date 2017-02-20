@@ -30,7 +30,7 @@ def add_parser(subparsers, module_name):
                                  add_help=False)
 
 
-def delly_args(parser, subparsers, argv):
+def delly_legacy_args(parser, subparsers, argv):
     parser.add_argument('-n', '--normal', dest='normal',
                         help='Normal sorted and indexed BAM file',
                         required=True)
@@ -47,10 +47,10 @@ def delly_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def delly(parser, subparsers, module_name, argv, profile, log):
+def delly_legacy(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Process snippets arguments')
-    args = delly_args(add_parser(
+    args = delly_legacy_args(add_parser(
         subparsers, module_name), subparsers, argv)
 
     log.log.info('Load env module modules')
