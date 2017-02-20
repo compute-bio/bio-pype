@@ -19,7 +19,7 @@ def results(argv):
         output = argv['-o']
     output = re.sub('.vcf$', '', output)
     output = '%s_%s' % (re.sub('.bcf$', '', output), sv_type)
-    return({'vcf': '%s.vcf.gz' % output, 'idx': '%s.vcf.csi' % output})
+    return({'vcf': '%s.vcf.gz' % output, 'idx': '%s.vcf.gz.csi' % output})
 
 
 def add_parser(subparsers, module_name):
