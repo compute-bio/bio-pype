@@ -121,7 +121,8 @@ def post_run(log):
         else:
             task_index += 1
         time.sleep(1)
-
+    pool.close()
+    pool.terminate()
 
 def mp_worker(queue):
     while True:
