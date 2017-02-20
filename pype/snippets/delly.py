@@ -86,7 +86,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Preparing delly command line')
     delly_cmd = ['delly', 'call', '-t', args.sv_type, '-g', genome,
-                 '-q', '1', '-o', '%s.bcf' % output]
+                 '-s', '9', '-q', '1', '-o', '%s.bcf' % output]
     if args.no_exclude is False:
         delly_cmd += ['-x', ref_exclude]
     delly_cmd += [args.tumor, args.normal]
