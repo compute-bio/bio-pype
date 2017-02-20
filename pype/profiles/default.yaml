@@ -63,7 +63,7 @@ programs:
       - 0.7.6
    delly_legacy:
       - delly
-      - 0.7.2
+      - 0.6.6
    delly-filter:
       - delly-filter
       - 0.0.1
