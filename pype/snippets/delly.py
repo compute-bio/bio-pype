@@ -92,7 +92,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     delly_cmd += [args.tumor, args.normal]
     log.log.info('%s' % ' '.join(delly_cmd))
     delly_somatic_filter = ['delly', 'filter', '-t', args.sv_type,
-                            '-g', genome, '-f', 'somatic',
+                            '-f', 'somatic',
                             '-o', '%s.somatic.bcf' % output,
                             '-s', '%s.samples.tsv' % output,
                             '%s.bcf' % output]
@@ -104,7 +104,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         samples_tab.write('%s\ttumor\n' % tumor_sample)
 
     delly_germline_filter = ['delly', 'filter', '-t', args.sv_type,
-                             '-g', genome, '-f', 'germline',
+                             '-f', 'germline',
                              '-o', '%s.germline.bcf' % output,
                              '%s.bcf' % output]
 
