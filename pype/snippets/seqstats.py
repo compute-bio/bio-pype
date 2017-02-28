@@ -54,6 +54,7 @@ def seqstats(parser, subparsers, module_name, argv, profile, log):
     module('add', 'tools', 'ngs')
     module('add', "/".join(map(str, profile.programs['samtools_1'])))
     module('add', "/".join(map(str, profile.programs['R3'])))
+    module('add', "/".join(map(str, profile.programs['cov_tool'])))
     module('add', "/".join(map(str, profile.programs['seqstats'])))
 
     genome = profile.files['genome_fa']
