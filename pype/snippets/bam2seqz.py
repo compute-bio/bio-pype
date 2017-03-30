@@ -72,7 +72,7 @@ def bam2seqz(parser, subparsers, module_name, argv, profile, log):
     genome = profile.files['genome_fa']
     log.log.info('Use genome reference %s' % genome)
     gc_wig = profile.files['genome_gc_wig']
-    log.log.info('Use genome GC wiggle file %s' % genome_gc_wig)
+    log.log.info('Use genome GC wiggle file %s' % gc_wig)
 
     output = re.sub('.gz$', '', args.out)
     output = re.sub('.seqz$', '', output)
@@ -82,7 +82,7 @@ def bam2seqz(parser, subparsers, module_name, argv, profile, log):
     
     log.log.info('Preparing bam2seqz command line')
     seqz_cmd = ['sequenza-utils', 'bam2seqz', '-t', args.tumor, 
-                 '-n', args.normal, '-F', genome, '-gc', genome_gc_wig]
+                 '-n', args.normal, '-F', genome, '-gc', gc_wig]
     if args.chromosome is not None:
         output_file = '%s_%s' % (output_file, args.chromosome)
         output = os.path.join(output_dir, output_file)

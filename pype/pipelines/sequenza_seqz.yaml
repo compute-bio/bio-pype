@@ -1,0 +1,80 @@
+info:
+  description: Parse BAM file to write seqz files used by sequenza
+  date:        30/03/2017
+  arguments:
+    normal_bam:
+      Input Bam file of the normal/control sample
+    tumor_bam:
+      Input Bam file of the tumor sample
+    seqz_out:
+      Output name for the seqz file
+    bin_size:
+      Binning size of the final seqz file
+  defaults:
+    bin_size: 50
+items:
+  - name: merge_seqz
+    type: snippet
+    arguments:
+      --input: [bam2seqz, seqz, {'--input_batch': [{'--chromosome':'1'},
+                                              {'--chromosome':'2'},
+                                              {'--chromosome':'3'},
+                                              {'--chromosome':'4'},
+                                              {'--chromosome':'5'},
+                                              {'--chromosome':'6'},
+                                              {'--chromosome':'7'},
+                                              {'--chromosome':'8'},
+                                              {'--chromosome':'9'},
+                                              {'--chromosome':'10'},
+                                              {'--chromosome':'11'},
+                                              {'--chromosome':'12'},
+                                              {'--chromosome':'13'},
+                                              {'--chromosome':'14'},
+                                              {'--chromosome':'15'},
+                                              {'--chromosome':'16'},
+                                              {'--chromosome':'17'},
+                                              {'--chromosome':'18'},
+                                              {'--chromosome':'19'},
+                                              {'--chromosome':'20'},
+                                              {'--chromosome':'21'},
+                                              {'--chromosome':'22'},
+                                              {'--chromosome':'X'},
+                                              {'--chromosome':'Y'}],
+                            '--normal': '%(normal_bam)s',
+                            '--tumor': '%(tumor_bam)s',
+                            '--out': '%(seqz_out)s',
+                            '--bin': '%(bin_size)s'}]
+      '--out': '%(seqz_out)s'
+    dependencies:
+      items:
+        - name: bam2seqz
+          type: batch_snippet
+          arguments:
+            --input_batch:
+              - {'--chromosome':'1'}
+              - {'--chromosome':'2'}
+              - {'--chromosome':'3'}
+              - {'--chromosome':'4'}
+              - {'--chromosome':'5'}
+              - {'--chromosome':'6'}
+              - {'--chromosome':'7'}
+              - {'--chromosome':'8'}
+              - {'--chromosome':'9'}
+              - {'--chromosome':'10'}
+              - {'--chromosome':'11'}
+              - {'--chromosome':'12'}
+              - {'--chromosome':'13'}
+              - {'--chromosome':'14'}
+              - {'--chromosome':'15'}
+              - {'--chromosome':'16'}
+              - {'--chromosome':'17'}
+              - {'--chromosome':'18'}
+              - {'--chromosome':'19'}
+              - {'--chromosome':'20'}
+              - {'--chromosome':'21'}
+              - {'--chromosome':'22'}
+              - {'--chromosome':'X'}
+              - {'--chromosome':'Y'}
+            --normal: '%(normal_bam)s'
+            --tumor: '%(tumor_bam)s'
+            --out: '%(seqz_out)s'
