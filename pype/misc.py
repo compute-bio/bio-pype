@@ -1,4 +1,6 @@
 import os
+import sys
+import gzip
 import argparse
 import datetime
 import random
@@ -17,12 +19,15 @@ def package_modules(package):
     pathname = package.__path__[0]
     return set(['.'.join([package.__name__, os.path.splitext(module)[0]])
                 for module in os.listdir(pathname)
-                if module.endswith('.py') and not module.startswith('__init__')])
+                if module.endswith('.py')
+                and not module.startswith('__init__')])
 
 
 def package_files(package, extension):
     pathname = package.__path__[0]
-    return set([os.path.abspath(os.path.join(pathname, file)) for file in os.listdir(pathname) if file.endswith(extension)])
+    return set([os.path.abspath(os.path.join(pathname, file))
+                for file in os.listdir(pathname)
+                if file.endswith(extension)])
 
 
 def get_modules(parent, subparsers, progs):
@@ -63,6 +68,23 @@ def get_module_method(parent, module, method):
                 return getattr(m, method)
         except AttributeError:
             pass
+
+
+def xopen(filename, mode='r'):
+    '''
+    Replacement for the "open" function that can also open
+    files that have been compressed with gzip. If the filename ends with .gz,
+    the file is opened with gzip.open(). If it doesn't, the regular open()
+    is used. If the filename is '-', standard output (mode 'w') or input
+    (mode 'r') is returned.
+    '''
+    assert isinstance(filename, str)
+    if filename == '-':
+        return sys.stdin if 'r' in mode else sys.stdout
+    if filename.endswith('.gz'):
+        return gzip.open(filename, mode)
+    else:
+        return open(filename, mode)
 
 
 def check_exit_code(process, sting, results_dict, log):
