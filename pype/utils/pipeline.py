@@ -155,7 +155,8 @@ class Pipeline:
                         if sub_arg not in arguments:
                             raise AttributeError(
                                 ('Composite attribute %s '
-                                 'contains undefined tags') % arg)
+                                 'contains undefined tag: %s') % (
+                                    arg, sub_arg))
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
