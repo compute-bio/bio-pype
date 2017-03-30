@@ -56,8 +56,7 @@ def merge_seqz(parser, subparsers, module_name, argv, profile, log):
     output = re.sub('.gz$', '', args.out)
     output = re.sub('.seqz$', '', output)
     output = re.sub('.sqz$', '', output)
-
-    output_dir, output_file = os.path.split(os.path.abspath(output))
+    log.log.info('Adjust output file from %s to %s' % (args.out, output))
 
     log.log.info('Preparing merge_seqz command line')
     seqz_cmd = ['sequenza-utils', 'seqz_binning', '--seqx', '-',
@@ -68,11 +67,18 @@ def merge_seqz(parser, subparsers, module_name, argv, profile, log):
     log.log.info(' '.join(map(str, seqz_cmd)))
     log.log.info('Execute sequenza-utils with python subprocess.Popen')
     sequenza_proc = subprocess.Popen(seqz_cmd, stdin=subprocess.PIPE)
+    log.log.info('Open first file (%s) in input to read the seqz header'
+                 % args.input[0])
+    with xopen(args.input[0], 'rt') as seqz:
+        sequenza_proc.stdin.write(next(seqz))
+
     for seqz_file in args.input:
+        log.log.info('Pipe file %s content into the stream' % seqz_file)
         with xopen(seqz_file, 'rt') as seqz:
             header = next(seqz)
             for line in seqz:
                 sequenza_proc.stdin.write(line)
+    log.log.info('Close input pipe')
     sequenza_proc.stdin.close()
     out0 = sequenza_proc.communicate()[0]
 
