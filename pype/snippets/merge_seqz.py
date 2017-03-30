@@ -3,7 +3,7 @@ import re
 import shlex
 import subprocess
 from pype.env_modules import get_module_cmd
-from pype.mics import xopen
+from pype.misc import xopen
 
 
 def requirements():
