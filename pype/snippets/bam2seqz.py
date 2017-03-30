@@ -24,6 +24,7 @@ def results(argv):
     output = re.sub('.seqz$', '', output)
     output = re.sub('.sqz$', '', output)
     if chr is not None:
+        output_dir, output_file = os.path.split(os.path.abspath(output))
         output_file = '%s_%s' % (output_file, chr)
         output = os.path.join(output_dir, output_file)
     return({'seqz': '%s.seqz.gz' % output,
