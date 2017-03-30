@@ -42,8 +42,8 @@ items:
                                               {'--chromosome':'Y'}],
                             '--normal': '%(normal_bam)s',
                             '--tumor': '%(tumor_bam)s',
-                            '--out': '%(seqz_out)s',
-                            '--bin': '%(bin_size)s'}]
+                            '--out': '%(seqz_out)s'}]
+      '--bin': '%(bin_size)s'
       '--out': '%(seqz_out)s'
     dependencies:
       items:
