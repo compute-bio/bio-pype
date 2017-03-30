@@ -4,11 +4,9 @@ import shlex
 import subprocess
 from pype.env_modules import get_module_cmd
 
-N_CPU = 2
-
 
 def requirements():
-    return({'ncpu': N_CPU, 'time': '800:00:00', 'mem': '6gb'})
+    return({'ncpu': 1, 'time': '800:00:00', 'mem': '1gb'})
 
 
 def results(argv):
@@ -79,10 +77,10 @@ def bam2seqz(parser, subparsers, module_name, argv, profile, log):
     output = re.sub('.sqz$', '', output)
 
     output_dir, output_file = os.path.split(os.path.abspath(output))
-    
+
     log.log.info('Preparing bam2seqz command line')
-    seqz_cmd = ['sequenza-utils', 'bam2seqz', '-t', args.tumor, 
-                 '-n', args.normal, '-F', genome, '-gc', gc_wig]
+    seqz_cmd = ['sequenza-utils', 'bam2seqz', '-t', args.tumor,
+                '-n', args.normal, '-F', genome, '-gc', gc_wig]
     if args.chromosome is not None:
         output_file = '%s_%s' % (output_file, args.chromosome)
         output = os.path.join(output_dir, output_file)
