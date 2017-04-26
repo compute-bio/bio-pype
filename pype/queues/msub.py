@@ -24,7 +24,15 @@ def submit(command, requirements, dependencies, log, profile):
     exec 1>%s
     exec 2>%s
     exec %s ''' % (stdout, stderr, command)
-    largs = []
+    log.log.info('Retrive custom group environment variable')
+    msub_group = os.environ.get('PYPE_QUEUE_GROUP')
+    if msub_group:
+        log.log.info('Custom msub group set to %s' % msub_group)
+        largs = ['-W', 'group_list=%s' % msub_group, '-A', msub_group]
+    else:
+        log.log.info('Custom msub group not set')
+        largs = []
+
     if len(dependencies) > 0:
         dependencies = ['afterany:%s' % dep for dep in dependencies]
         depend = ['-W', 'depend=%s' % ','.join(dependencies)]
