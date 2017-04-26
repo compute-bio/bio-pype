@@ -60,7 +60,7 @@ def merge_seqz(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Preparing merge_seqz command line')
     seqz_cmd = ['sequenza-utils', 'seqz_binning', '--seqz', '-',
-                '--bin', args.bin, '-o', '%s.seqz.gz' % output]
+                '--window', args.bin, '-o', '%s.seqz.gz' % output]
 
     seqz_cmd = shlex.split(' '.join(map(str, seqz_cmd)))
 
