@@ -35,8 +35,8 @@ def merge_seqz_args(parser, subparsers, argv):
                         required=True)
     parser.add_argument('-o', '--out', dest='out',
                         help='Output seqz file', required=True)
-    parser.add_argument('-w', '--window', dest='win', default=50, type=int,
-                        help='Select a specific chromosome or coordinate')
+    parser.add_argument('-w', '--bin', dest='bin', default=50, type=int,
+                        help='Size of binned windows')
     return parser.parse_args(argv)
 
 
@@ -60,7 +60,7 @@ def merge_seqz(parser, subparsers, module_name, argv, profile, log):
 
     log.log.info('Preparing merge_seqz command line')
     seqz_cmd = ['sequenza-utils', 'seqz_binning', '--seqx', '-',
-                '--window', args.win, '-o', '%s.seqz.gz' % output]
+                '--bin', args.bin, '-o', '%s.seqz.gz' % output]
 
     seqz_cmd = shlex.split(' '.join(map(str, seqz_cmd)))
 
