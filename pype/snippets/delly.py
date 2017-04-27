@@ -84,7 +84,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         log.log.info('Create output directory %s' % output_dir)
         os.makedirs(output_dir)
     delly_version = program_version('delly')
-    log.log.info('Delly version %s' % '.'.join(delly_version))
+    log.log.info('Delly version %s' % '.'.join(map(str, delly_version)))
     sv_type = args.sv_type
     if delly_version[1] == 7 and delly_version[2] > 6:
         if sv_type == 'TRA':
