@@ -28,15 +28,16 @@ def submit(command, requirements, dependencies, log, profile):
     msub_group = os.environ.get('PYPE_QUEUE_GROUP')
     if msub_group:
         log.log.info('Custom msub group set to %s' % msub_group)
-        largs = ['-W', 'group_list=%s' % msub_group, '-A', msub_group]
+        largs = ['-A', msub_group]
+        Wargs = ['group_list=%s' % msub_group]
     else:
         log.log.info('Custom msub group not set')
         largs = []
+        Wargs = []
 
     if len(dependencies) > 0:
         dependencies = ['afterany:%s' % dep for dep in dependencies]
-        depend = ['-W', 'depend=%s' % ','.join(dependencies)]
-        largs += depend
+        Wargs += ['depend=%s' % ','.join(dependencies)]
     if 'time' in requirements.keys():
         time = ['-l', 'walltime=%s' % requirements['time']]
         largs += time
@@ -51,6 +52,8 @@ def submit(command, requirements, dependencies, log, profile):
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
     echo = "echo '%s'" % command
+    if len(Wargs) > 0:
+        largs += ['-W', ','.join(Wargs)]
     msub = ['msub', '-V', '-o', '/dev/null', '-e',
             '/dev/null', '-d', os.getcwd()] + largs
     echo = shlex.split(echo)
