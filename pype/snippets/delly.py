@@ -83,15 +83,22 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     if not os.path.exists(output_dir):
         log.log.info('Create output directory %s' % output_dir)
         os.makedirs(output_dir)
+    delly_version = program_version('delly')
+    log.log.info('Delly version %s' % '.'.join(delly_version))
+    sv_type = args.sv_type
+    if delly_version[1] == 7 and delly_version[2] > 6:
+        if sv_type == 'TRA':
+            sv_type = 'BND'
+            log.log.info('Rename sv_type %s to %s' % (args.sv_type, sv_type))
 
     log.log.info('Preparing delly command line')
-    delly_cmd = ['delly', 'call', '-t', args.sv_type, '-g', genome,
-                 '-s', '9', '-q', '1', '-o', '%s.bcf' % output]
+    delly_cmd += ['delly', 'call', '-t', sv_type, '-g', genome,
+                  '-s', '9', '-q', '1', '-o', '%s.bcf' % output]
     if args.no_exclude is False:
         delly_cmd += ['-x', ref_exclude]
     delly_cmd += [args.tumor, args.normal]
     log.log.info('%s' % ' '.join(delly_cmd))
-    delly_somatic_filter = ['delly', 'filter', '-t', args.sv_type,
+    delly_somatic_filter = ['delly', 'filter', '-t', sv_type,
                             '-f', 'somatic',
                             '-o', '%s.somatic.bcf' % output,
                             '-s', '%s.samples.tsv' % output,
@@ -103,7 +110,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         samples_tab.write('%s\tcontrol\n' % normal_sample)
         samples_tab.write('%s\ttumor\n' % tumor_sample)
 
-    delly_germline_filter = ['delly', 'filter', '-t', args.sv_type,
+    delly_germline_filter = ['delly', 'filter', '-t', sv_type,
                              '-f', 'germline',
                              '-o', '%s.germline.bcf' % output,
                              '%s.bcf' % output]
@@ -145,3 +152,16 @@ def get_sample_name(profile, bam):
                 if item.startswith('SM:'):
                     item = re.sub('^SM:', '', item)
                     return(item)
+
+
+def program_version(program):
+    '''
+    Parse the delly help message in attempt to
+    return the software version in a list
+    ß[major, minor, *]
+    '''
+    proc1 = subprocess.Popen([program], stdout=subprocess.PIPE)
+    for line in proc1.stdout:
+        if b'Version:' in line:
+            version_text = line[line.find('(') + 1:line.find(')')]
+            return map(int, version_text.rstrip().split(b' ')[1].split(b'.'))
