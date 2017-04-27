@@ -64,7 +64,7 @@ programs:
       - 1.8.0.0
    delly:
       - delly
-      - 0.7.6
+      - 0.7.7
    delly_legacy:
       - delly
       - 0.6.6

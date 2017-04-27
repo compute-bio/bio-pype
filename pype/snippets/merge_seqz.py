@@ -15,9 +15,16 @@ def results(argv):
         output = argv['--out']
     except KeyError:
         output = argv['-o']
+    try:
+        win = argv['--bin']
+    except KeyError:
+        win = argv['-w']
+    except KeyError:
+        win = 50
     output = re.sub('.gz$', '', output)
     output = re.sub('.seqz$', '', output)
     output = re.sub('.sqz$', '', output)
+    output = '%s_%i' % (output, win)
     return({'seqz': '%s.seqz.gz' % output,
             'idx': '%s.seqz.gz.tbi' % output})
 
@@ -34,7 +41,7 @@ def merge_seqz_args(parser, subparsers, argv):
                         help='Normal sorted and indexed BAM file',
                         required=True)
     parser.add_argument('-o', '--out', dest='out',
-                        help='Output seqz file', required=True)
+                        help='Output seqz file prefix', required=True)
     parser.add_argument('-w', '--bin', dest='bin', default=50, type=int,
                         help='Size of binned windows')
     return parser.parse_args(argv)
@@ -56,6 +63,7 @@ def merge_seqz(parser, subparsers, module_name, argv, profile, log):
     output = re.sub('.gz$', '', args.out)
     output = re.sub('.seqz$', '', output)
     output = re.sub('.sqz$', '', output)
+    output = '%s_%i' % (output, args.bin)
     log.log.info('Adjust output file from %s to %s' % (args.out, output))
 
     log.log.info('Preparing merge_seqz command line')
@@ -73,7 +81,7 @@ def merge_seqz(parser, subparsers, module_name, argv, profile, log):
         sequenza_proc.stdin.write(next(seqz))
 
     for seqz_file in args.input:
-        log.log.info('Pipe file %s content into the stream' % seqz_file)
+        log.log.info('Pipe file %s content' % seqz_file)
         with xopen(seqz_file, 'rt') as seqz:
             header = next(seqz)
             for line in seqz:

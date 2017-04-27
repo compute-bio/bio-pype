@@ -1,7 +1,6 @@
 import os
-import sys
 from pype import __config__
-from pype.misc import get_modules, Tee
+from pype.misc import get_modules
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 
