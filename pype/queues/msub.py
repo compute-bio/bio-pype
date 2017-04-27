@@ -25,19 +25,12 @@ def submit(command, requirements, dependencies, log, profile):
     exec 2>%s
     exec %s ''' % (stdout, stderr, command)
     log.log.info('Retrive custom group environment variable')
-    msub_group = os.environ.get('PYPE_QUEUE_GROUP')
-    if msub_group:
-        log.log.info('Custom msub group set to %s' % msub_group)
-        largs = ['-A', msub_group]
-        Wargs = ['group_list=%s' % msub_group]
-    else:
-        log.log.info('Custom msub group not set')
-        largs = []
-        Wargs = []
+    largs = []
 
     if len(dependencies) > 0:
         dependencies = ['afterany:%s' % dep for dep in dependencies]
-        Wargs += ['depend=%s' % ','.join(dependencies)]
+        depend = ['-W', 'depend=%s' % ','.join(dependencies)]
+        largs += depend
     if 'time' in requirements.keys():
         time = ['-l', 'walltime=%s' % requirements['time']]
         largs += time
@@ -51,9 +44,13 @@ def submit(command, requirements, dependencies, log, profile):
             nodes = 1
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
+    msub_group = os.environ.get('PYPE_QUEUE_GROUP')
+    if msub_group:
+        log.log.info('Custom msub group set to %s' % msub_group)
+        largs += ['-W', 'group_list=%s' % msub_group, '-A', msub_group]
+    else:
+        log.log.info('Custom msub group not set')
     echo = "echo '%s'" % command
-    if len(Wargs) > 0:
-        largs += ['-W', ','.join(Wargs)]
     msub = ['msub', '-V', '-o', '/dev/null', '-e',
             '/dev/null', '-d', os.getcwd()] + largs
     echo = shlex.split(echo)
