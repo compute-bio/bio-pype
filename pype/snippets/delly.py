@@ -109,7 +109,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
         delly_cmd += ['-x', ref_exclude]
     if pe_dump is True:
         log.log.info('Add pe_dump argument')
-        delly_cmd += ['-p', '%s.pe_dump.txt']
+        delly_cmd += ['-p', '%s.pe_dump.txt' % output]
     delly_cmd += [args.tumor, args.normal]
     log.log.info('%s' % ' '.join(delly_cmd))
     delly_somatic_filter = ['delly', 'filter', '-t', sv_type,
