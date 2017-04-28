@@ -86,16 +86,30 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     delly_version = program_version('delly')
     log.log.info('Delly version %s' % '.'.join(map(str, delly_version)))
     sv_type = args.sv_type
-    if delly_version[1] == 7 and delly_version[2] > 6:
+    pe_dump = False
+
+    if delly_version[1] == 7:
+        if delly_version[2] > 6:
+            pe_dump = True
+            if sv_type == 'TRA':
+                sv_type = 'BND'
+                log.log.info('Rename sv_type %s to %s' % (args.sv_type,
+                                                          sv_type))
+    elif delly_version[1] > 7:
+        pe_dump = True
         if sv_type == 'TRA':
             sv_type = 'BND'
             log.log.info('Rename sv_type %s to %s' % (args.sv_type, sv_type))
 
     log.log.info('Preparing delly command line')
-    delly_cmd += ['delly', 'call', '-t', sv_type, '-g', genome,
-                  '-s', '9', '-q', '1', '-o', '%s.bcf' % output]
+    delly_cmd = ['delly', 'call', '-t', sv_type, '-g', genome,
+                 '-s', '9', '-q', '1', '-o', '%s.bcf' % output]
     if args.no_exclude is False:
+        log.log.info('Add exclude regions argument')
         delly_cmd += ['-x', ref_exclude]
+    if pe_dump is True:
+        log.log.info('Add pe_dump argument')
+        delly_cmd += ['-p', '%s.pe_dump.txt']
     delly_cmd += [args.tumor, args.normal]
     log.log.info('%s' % ' '.join(delly_cmd))
     delly_somatic_filter = ['delly', 'filter', '-t', sv_type,
