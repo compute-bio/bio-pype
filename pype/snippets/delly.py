@@ -61,7 +61,8 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     module = get_module_cmd()
     module('add', 'tools')
     module('add', "/".join(map(str, profile.programs['delly'])))
-    # delly-fitler for the sv_add_rn.py command
+    # delly-fitler for the sv_add_rn.py command (depends on bedtools)
+    module('add', "/".join(map(str, profile.programs['bedtools'])))
     module('add', "/".join(map(str, profile.programs['delly-filter'])))
     # bcftools to index the final bcf file
     module('add', "/".join(map(str, profile.programs['bcftools'])))
