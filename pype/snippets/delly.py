@@ -61,6 +61,10 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     module = get_module_cmd()
     module('add', 'tools')
     module('add', "/".join(map(str, profile.programs['delly'])))
+    # delly-fitler for the sv_add_rn.py command
+    module('add', "/".join(map(str, profile.programs['delly-filter'])))
+    # bcftools to index the final bcf file
+    module('add', "/".join(map(str, profile.programs['bcftools'])))
 
     build = profile.genome_build
     log.log.info('Use genome build %s' % build)
@@ -101,17 +105,26 @@ def delly(parser, subparsers, module_name, argv, profile, log):
             sv_type = 'BND'
             log.log.info('Rename sv_type %s to %s' % (args.sv_type, sv_type))
 
+    if pe_dump is True:
+        output_tmp = '%s_tmp' % output
+    else:
+        output_tmp = output
     log.log.info('Preparing delly command line')
     delly_cmd = ['delly', 'call', '-t', sv_type, '-g', genome,
-                 '-s', '9', '-q', '1', '-o', '%s.bcf' % output]
+                 '-s', '9', '-q', '1', '-o', '%s.bcf' % output_tmp]
     if args.no_exclude is False:
         log.log.info('Add exclude regions argument')
         delly_cmd += ['-x', ref_exclude]
     if pe_dump is True:
         log.log.info('Add pe_dump argument')
-        delly_cmd += ['-p', '%s.pe_dump.txt' % output]
+        delly_cmd += ['-p', '%s_pe_dump.txt.gz' % output]
     delly_cmd += [args.tumor, args.normal]
     log.log.info('%s' % ' '.join(delly_cmd))
+    vcf_rn_cmd = ['sv_add_rn.py', '-v', '%s.bcf' % output_tmp,
+                  '-p', '%s_pe_dump.txt.gz' % output,
+                  '-o', '%s.bcf' % output]
+    bcf_idx_cmd = ['bcftools', 'index', '%s.bcf' % output
+
     delly_somatic_filter = ['delly', 'filter', '-t', sv_type,
                             '-f', 'somatic',
                             '-o', '%s.somatic.bcf' % output,
@@ -130,6 +143,8 @@ def delly(parser, subparsers, module_name, argv, profile, log):
                              '%s.bcf' % output]
 
     delly_cmd = shlex.split(' '.join(map(str, delly_cmd)))
+    vcf_rn_cmd = shlex.split(' '.join(map(str, vcf_rn_cmd)))
+    bcf_idx_cmd = shlex.split(' '.join(map(str, bcf_idx_cmd)))
     somatic_cmd = shlex.split(' '.join(map(str, delly_somatic_filter)))
     germline_cmd = shlex.split(' '.join(map(str, delly_germline_filter)))
 
@@ -137,7 +152,15 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     log.log.info('Execute delly with python subprocess.Popen')
     delly_proc = subprocess.Popen(delly_cmd)
     out0 = delly_proc.communicate()[0]
-
+    if pe_dump is True:
+        log.log.info('Add readname information to BCF/VCF')
+        log.log.info(' '.join(map(str, vcf_rn_cmd)))
+        vcf_rn_proc = subprocess.Popen(vcf_rn_cmd)
+        out_rn = vcf_rn_proc.communicate()[0]
+        log.log.info('Index the BCF/VCF containing the readname')
+        log.log.info(' '.join(map(str, bcf_idx_cmd)))
+        bcf_idx_proc = subprocess.Popen(bcf_idx_cmd)
+        out_idx = bcf_idx_proc.communicate()[0]
     log.log.info('Apply delly somatic filter')
     log.log.info(' '.join(map(str, somatic_cmd)))
     somatic_proc = subprocess.Popen(somatic_cmd)
