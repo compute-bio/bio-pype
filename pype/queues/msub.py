@@ -24,9 +24,7 @@ def submit(command, requirements, dependencies, log, profile):
     exec 1>%s
     exec 2>%s
     exec %s ''' % (stdout, stderr, command)
-    log.log.info('Retrive custom group environment variable')
     largs = []
-
     if len(dependencies) > 0:
         dependencies = ['afterany:%s' % dep for dep in dependencies]
         depend = ['-W', 'depend=%s' % ','.join(dependencies)]
@@ -44,12 +42,6 @@ def submit(command, requirements, dependencies, log, profile):
             nodes = 1
         cpus = ['-l', 'nodes=%i:ppn=%i' % (nodes, int(requirements['ncpu']))]
         largs += cpus
-    msub_group = os.environ.get('PYPE_QUEUE_GROUP')
-    if msub_group:
-        log.log.info('Custom msub group set to %s' % msub_group)
-        largs += ['-W', 'group_list=%s' % msub_group, '-A', msub_group]
-    else:
-        log.log.info('Custom msub group not set')
     echo = "echo '%s'" % command
     msub = ['msub', '-V', '-o', '/dev/null', '-e',
             '/dev/null', '-d', os.getcwd()] + largs
@@ -64,3 +56,4 @@ def submit(command, requirements, dependencies, log, profile):
     log.log.info('Results job id: %s' % out.strip())
     sleep(1)
     return(out.strip())
+
