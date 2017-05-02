@@ -123,7 +123,7 @@ def delly(parser, subparsers, module_name, argv, profile, log):
     vcf_rn_cmd = ['sv_add_rn.py', '-v', '%s.bcf' % output_tmp,
                   '-p', '%s_pe_dump.txt.gz' % output,
                   '-o', '%s.bcf' % output]
-    bcf_idx_cmd = ['bcftools', 'index', '%s.bcf' % output
+    bcf_idx_cmd = ['bcftools', 'index', '%s.bcf' % output]
 
     delly_somatic_filter = ['delly', 'filter', '-t', sv_type,
                             '-f', 'somatic',
