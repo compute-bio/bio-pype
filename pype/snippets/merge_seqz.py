@@ -24,7 +24,7 @@ def results(argv):
     output = re.sub('.gz$', '', output)
     output = re.sub('.seqz$', '', output)
     output = re.sub('.sqz$', '', output)
-    output = '%s_%i' % (output, win)
+    output = '%s_%i' % (output, int(win))
     return({'seqz': '%s.seqz.gz' % output,
             'idx': '%s.seqz.gz.tbi' % output})
 
