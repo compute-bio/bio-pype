@@ -85,7 +85,14 @@ def bam2seqz(parser, subparsers, module_name, argv, profile, log):
     if args.chromosome is not None:
         output_file = '%s_%s' % (output_file, args.chromosome)
         output = os.path.join(output_dir, output_file)
-        seqz_cmd += ['-C', args.chromosome]
+        prefix = chromosome_prefix(args.chromosome, '%s.fai' % genome)
+        if prefix is 'chr':
+            chromosome = 'chr%s' % args.chromosome
+        elif prefix is 'stripchr':
+            chromosome = args.chromosome[:3]
+        else:
+            chromosome = args.chromosome
+        seqz_cmd += ['-C', chromosome]
 
     seqz_cmd += ['-o', '%s.seqz.gz' % output]
 
@@ -97,3 +104,23 @@ def bam2seqz(parser, subparsers, module_name, argv, profile, log):
     out0 = sequenza_proc.communicate()[0]
 
     log.log.info('Terminate bam2seqz')
+
+
+def chromosome_prefix(chromosome, faidx_file):
+    prefix = None
+    chromosome = str(chromosome)
+    with open(faidx_file, 'rt') as faidx:
+        for line in faidx:
+            if line.startswith(chromosome):
+                prefix = ''
+            elif line.startswith('chr%s' % chromosome):
+                prefix = 'chr'
+            else:
+                if chromosome.startswith('chr'):
+                    if line.startswith(chromosome[3:]):
+                        prefix = 'stripchr'
+    if prefix is not None:
+        return prefix
+    else:
+        raise Exception(('Chromosome %s is not present '
+                         'in the fasta reference' % chromosome))
