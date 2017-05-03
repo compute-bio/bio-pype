@@ -27,7 +27,7 @@ def submit(command, requirements, dependencies, log, profile):
     largs = []
     if len(dependencies) > 0:
         dependencies = ['afterany:%s' % dep for dep in dependencies]
-        depend = ['-W', 'depend=%s' % ','.join(dependencies)]
+        depend = ['-W', 'x=depend=%s' % ','.join(dependencies)]
         largs += depend
     if 'time' in requirements.keys():
         time = ['-l', 'walltime=%s' % requirements['time']]
@@ -56,4 +56,3 @@ def submit(command, requirements, dependencies, log, profile):
     log.log.info('Results job id: %s' % out.strip())
     sleep(1)
     return(out.strip())
-
