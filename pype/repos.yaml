@@ -1,0 +1,20 @@
+####
+# YAML list of repository of pype modules
+# (snippets, pipelines, profiles, queues)
+####
+
+repositories:
+  - name: computerome
+    description: Pype modules for the computerome Danish HPC system
+    homepage: https://bitbucket.org/ffavero/bio_pype
+    owner:
+      email: francesco.favero@bric.ku.dk
+      name: Francesco Favero
+    source: https://ffavero@bitbucket.org/ffavero/bio_pype.git
+  - name: weischenfeldt
+    description: Pype modules for the Weischenfeldt group tools in computerome
+    homepage: https://bitbucket.org/ffavero/pype_weischenfeldt_computerome
+    owner:
+      email: francesco.favero@bric.ku.dk
+      name: Francesco Favero
+    source: https://bitbucket.org/ffavero/pype_weischenfeldt_computerome/get/master.tar.gz
