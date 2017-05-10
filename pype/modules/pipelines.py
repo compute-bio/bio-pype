@@ -10,17 +10,22 @@ PYPE_QUEUES = __config__.PYPE_QUEUES
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
-                                 help=('Complex workflows built '
-                                       'assembling pipelines and snippets'),
+                                 help=('Workflows built by assembling '
+                                       'pipelines and snippets'),
                                  add_help=False)
 
 
 def pipelines_args(parser, subparsers, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     lastparsers = parser.add_subparsers(dest='pipeline')
-    parser.add_argument('--queue', dest='queue', action='store',
-                        choices=queues, default=queues[0],
-                        help='Select the queuing system to run the pipeline')
+    if len(queues) > 0:
+        parser.add_argument('--queue', dest='queue', action='store',
+                            choices=queues, default=queues[0],
+                            help=('Select the queuing system '
+                                  'to run the pipeline'))
+    else:
+        raise Exception(('There are no queues in %s '
+                         'to run a pipeline!!') % PYPE_QUEUES.__path__[0])
     parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
                         help=('Path used to write the pipeline logs. '
                               'Default  working directory.'))
