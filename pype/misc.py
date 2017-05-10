@@ -30,6 +30,24 @@ def package_files(package, extension):
                 if file.endswith(extension)])
 
 
+def try_import(path, module_name):
+    sys.path.append(path)
+    try:
+        mod = __import__(module_name)
+    except ImportError:
+        init_path = os.path.join(path, module_name, '__init__.py')
+        try:
+            with open(init_path, 'a'):
+                os.utime(init_path, None)
+            mod = __import__(module_name)
+        except IOError:
+            raise Exception(('There is no directory in the path %s. '
+                             'Check your configuration or create '
+                             'the directory in the desired path.') %
+                            os.path.join(path, module_name))
+    return mod
+
+
 def get_modules(parent, subparsers, progs):
     mods = package_modules(parent)
     for mod in sorted(mods):
