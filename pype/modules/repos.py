@@ -6,8 +6,6 @@ from cStringIO import StringIO
 import tarfile
 import urllib2
 
-PYPE_PROFILES = __config__.PYPE_PROFILES
-
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
