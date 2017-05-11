@@ -196,7 +196,7 @@ def program_version(program):
     '''
     Parse the delly help message in attempt to
     return the software version in a list
-    ß[major, minor, *]
+    [major, minor, *]
     '''
     proc1 = subprocess.Popen([program], stdout=subprocess.PIPE)
     for line in proc1.stdout:
