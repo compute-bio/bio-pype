@@ -31,13 +31,13 @@ class TestMisc(unittest.TestCase):
 
     def test_package_modules(self):
         mods = misc.package_modules(modules)
-        self.assertEqual(len(mods), 3)
+        self.assertEqual(len(mods), 4)
         self.assertEqual(type(mods), set)
         self.assertTrue('pype.modules.snippets' in mods)
 
     def test_package_files(self):
         files = misc.package_files(modules, '.py')
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 5)
         self.assertEqual(type(files), set)
         init_file = '%s/pype/modules/__init__.py' % os.getcwd()
         self.assertTrue(init_file in files)
@@ -52,7 +52,7 @@ class TestMisc(unittest.TestCase):
 
     def test_get_modules_names(self):
         names = misc.get_modules_names(modules)
-        self.assertEqual(len(names), 3)
+        self.assertEqual(len(names), 4)
         self.assertEqual(type(names), list)
         self.assertTrue('profiles' in names)
         self.assertTrue('snippets' in names)
