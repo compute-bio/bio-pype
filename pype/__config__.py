@@ -15,32 +15,36 @@ if PYPE_SNIPPETS:
     pype_snippets = try_import(base, name)
     PYPE_SNIPPETS = pype_snippets
 else:
-    import pype.snippets
-    PYPE_SNIPPETS = pype.snippets
+    base, name = os.path.split(os.path.abspath(__file__))
+    pype_snippets = try_import(base, 'snippets')
+    PYPE_SNIPPETS = pype_snippets
 
 if PYPE_PROFILES:
     base, name = os.path.split(os.path.abspath(PYPE_PROFILES))
     pype_profiles = try_import(base, name)
     PYPE_PROFILES = pype_profiles
 else:
-    import pype.profiles
-    PYPE_PROFILES = pype.profiles
+    base, name = os.path.split(os.path.abspath(__file__))
+    pype_profiles = try_import(base, 'profiles')
+    PYPE_PROFILES = pype_profiles
 
 if PYPE_PIPELINES:
     base, name = os.path.split(os.path.abspath(PYPE_PIPELINES))
     pype_pipelines = try_import(base, name)
     PYPE_PIPELINES = pype_pipelines
 else:
-    import pype.pipelines
-    PYPE_PIPELINES = pype.pipelines
+    base, name = os.path.split(os.path.abspath(__file__))
+    pype_pipelines = try_import(base, 'pipelines')
+    PYPE_PIPELINES = pype_pipelines
 
 if PYPE_QUEUES:
     base, name = os.path.split(os.path.abspath(PYPE_QUEUES))
     pype_queues = try_import(base, name)
     PYPE_QUEUES = pype_queues
 else:
-    import pype.queues
-    PYPE_QUEUES = pype.queues
+    base, name = os.path.split(os.path.abspath(__file__))
+    pype_queues = try_import(base, 'queues')
+    PYPE_QUEUES = pype_queues
 
 if PYPE_REPOS:
     if not os.path.isfile(PYPE_REPOS):
