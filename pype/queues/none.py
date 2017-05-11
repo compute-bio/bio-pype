@@ -1,12 +1,13 @@
 import os
+import sys
 import shlex
 import subprocess
 from time import sleep
 
 
 def submit(command, requirements, dependencies, log, profile):
-    command = 'python -m pype.commands --profile %s snippets --log %s %s' % (
-        profile, log.__path__, command)
+    command = '%s -m pype.commands --profile %s snippets --log %s %s' % (
+        sys.executable, profile, log.__path__, command)
     log.log.info('Command: %s' % command)
     log.log.info('Requirements: %s' % requirements)
     log.log.info('Dependencies: %s' % dependencies)
