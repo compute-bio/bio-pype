@@ -29,6 +29,8 @@ def repos_args(parser, subparsers, argv):
     # lastparsers.add_parser('sync', add_help=False,
     #                        help=('Update the installed modules to the '
     #                              'latest version in the repo'))
+    lastparsers.add_parser('clean', add_help=False,
+                           help=('Cleanup all module folders'))
     lastparsers.add_parser('info', add_help=False,
                            help=('Print location of the modules '
                                  'currently in use'))
@@ -39,6 +41,8 @@ def repos_args(parser, subparsers, argv):
         install(lastparsers, extra, args.repo_list, __config__)
     elif args.repos == 'info':
         info(__config__)
+    elif args.repos == 'clean':
+        cleanup_dirs(__config__)
 
 
 def repos(parser, subparsers, module_name, argv, profile):
@@ -92,6 +96,8 @@ def config_paths(config):
 def install(parser, extra, repo_list, config):
     subparser = parser.add_parser('install', add_help=False)
     subparser.add_argument('name', help='Repository name to be installed')
+    subparser.add_argument('-f', '--force', dest='force', action='store_true',
+                           help='Overwrite files if present')
     args = subparser.parse_args(extra)
     repo_meta = None
     repo = load_repos(repo_list)
@@ -103,7 +109,7 @@ def install(parser, extra, repo_list, config):
         sys.exit()
     modules_paths = config_paths(config)
     source = download_tar_archive(repo_meta['source'])
-    install_tar_archive(source, modules_paths)
+    install_tar_archive(source, modules_paths, args.force)
 
 
 def download_tar_archive(url):
@@ -114,15 +120,52 @@ def download_tar_archive(url):
     return results
 
 
-def install_tar_archive(tar, paths):
+def install_tar_archive(tar, paths, force):
     for element in tar.getmembers():
         base, file_source = os.path.split(element.name)
         root, module = os.path.split(base)
         if module in paths.keys():
             outfile = os.path.join(paths[module], file_source)
-            with open(outfile, 'wt') as install_file:
-                print('Installing source %s into file %s' % (
-                    element.name, outfile))
-                for content in tar.extractfile(element):
-                    install_file.write(content)
+            if force is True:
+                write = True
+            else:
+                if os.path.isfile(outfile):
+                    write = False
+                else:
+                    write = True
+            if write is True:
+                with open(outfile, 'wt') as install_file:
+                    print('Installing source %s into file %s' % (
+                        element.name, outfile))
+                    for content in tar.extractfile(element):
+                        install_file.write(content)
+            else:
+                print(('Skip installation of %s, '
+                       'file already exists') % element.name)
     print('Installation completed')
+
+
+def cleanup_dirs(config):
+    paths = config_paths(config)
+    question = ('Do you really want to delete '
+                'all files %s? (Y/N)') % ', '.join(paths.values())
+    answered = False
+    while answered is False:
+        print(question)
+        answer = raw_input('--> ')
+        if answer == 'Y':
+            answered = True
+        elif answer == 'N':
+            answered = True
+            print('Stop cleaning process')
+            sys.exit()
+    for module in paths.keys():
+        print('Deleting file in folder %s' % paths[module])
+        path = paths[module]
+        for file_name in os.listdir(path):
+            file_path = os.path.join(path, file_name)
+            try:
+                if os.path.isfile(file_path):
+                    os.unlink(file_path)
+            except Exception as e:
+                print(e)
