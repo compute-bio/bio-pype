@@ -124,6 +124,7 @@ def post_run(log):
     pool.close()
     pool.terminate()
 
+
 def mp_worker(queue):
     while True:
         task, db_dir, data = queue.get(True)
