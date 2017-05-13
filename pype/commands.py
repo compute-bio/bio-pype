@@ -3,7 +3,7 @@
 
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
 import pype.modules
-from pype import __version__
+from pype import __version__, __config__
 
 VERSION = __version__.VERSION
 DATE = __version__.DATE
@@ -15,6 +15,11 @@ def main():
     '''
     Execute the function with args
     '''
+    PYPE_PROFILES = __config__.PYPE_PROFILES
+    try:
+        default_p = PYPE_PROFILES.default
+    except AttributeError:
+        default_p = 'default'
     parser = DefaultHelpParser(
         prog='pype', formatter_class=lambda prog:
         SubcommandHelpFormatter(prog, max_help_position=20, width=75),
@@ -23,11 +28,12 @@ def main():
         add_help=False,
         epilog='This is version %s - Francesco Favero - %s' % (VERSION, DATE))
     parser.add_argument('-p', '--profile', dest='profile',
-                        type=str, default='default',
+                        type=str, default=default_p,
                         help=('Select the profile. This will define things '
                               'like databases, reference genomes paths,'
                               'specific version of programs to loads and '
-                              'other similar configurations'))
+                              'other similar configurations. '
+                              'Default: %s') % default_p)
     subparsers = parser.add_subparsers(dest='module')
 
     modules = get_modules(pype.modules, subparsers, {})
