@@ -1,5 +1,6 @@
 import os
 import sys
+import imp
 import gzip
 import argparse
 import datetime
@@ -31,15 +32,18 @@ def package_files(package, extension):
 
 
 def try_import(path, module_name):
-    sys.path.append(path)
     try:
-        mod = __import__(module_name)
+        mod = imp.load_module(module_name, None,
+                              os.path.join(path, module_name),
+                              ('', '', 5))
     except ImportError:
         init_path = os.path.join(path, module_name, '__init__.py')
         try:
             with open(init_path, 'a'):
                 os.utime(init_path, None)
-            mod = __import__(module_name)
+            mod = imp.load_module(module_name, None,
+                                  os.pathh.join(path, module_name),
+                                  ('', '', 5))
         except IOError:
             raise Exception(('There is no directory in the path %s. '
                              'Check your configuration or create '
