@@ -1,9 +1,4 @@
-from pype import __config__
-from pype.misc import package_files
-import os
-import yaml
-
-PYPE_PROFILES = __config__.PYPE_PROFILES
+from pype.utils.profiles import get_profiles, check_profile_files
 
 
 def add_parser(subparsers, module_name):
@@ -15,22 +10,16 @@ def add_parser(subparsers, module_name):
 
 def profiles_args(parser, subparsers, argv):
     lastparsers = parser.add_subparsers(dest='profile')
-    profiles = get_profiles({}, lastparsers)
+    lastparsers.add_parser('info', add_help=False,
+                           help='Retrieve details from available profiles')
+    lastparsers.add_parser('check', add_help=False,
+                           help='Check if a profile is valid')
     args, extra = parser.parse_known_args(argv)
-    try:
-        used_profile = args.profile
-        if used_profile in profiles.keys():
-            profiles[used_profile].describe()
-        else:
-            try:
-                if args.snippet is None:
-                    return parser.print_help()
-                else:
-                    return parser.parse_args(args)
-            except AttributeError:
-                return parser.print_help()
-    except IndexError:
-        return parser.print_help()
+    profiles = get_profiles({})
+    if args.profile == 'info':
+        info_profiles(lastparsers, profiles, extra)
+    elif args.profile == 'check':
+        check_profiles(lastparsers, profiles, extra)
 
 
 def profiles(parser, subparsers, module_name, argv, profile):
@@ -39,43 +28,40 @@ def profiles(parser, subparsers, module_name, argv, profile):
     return args
 
 
-def get_profiles(profs, subparsers=None):
-    profiles = package_files(PYPE_PROFILES, '.yaml')
-    for profile in sorted(profiles):
-        try:
-            with open(profile, 'rb') as prof:
-                prof_dict = yaml.load(prof)
-                prof_name = os.path.basename(os.path.splitext(profile)[0])
-                if subparsers:
-                    subparsers.add_parser(prof_name, help=prof_dict['info'][
-                                          'description'], add_help=False)
-                profs[prof_name] = Profile(profile, prof_name)
-        except AttributeError:
-            pass
-    return profs
+def check_profiles(parser, profiles, argv):
+    subparser = parser.add_parser('check', add_help=False)
+    subparser.add_argument('name', action='store', choices=profiles.keys(),
+                           help='Name of profile to check')
+    subparser.add_argument('-f', '--files', dest='files',
+                           action='store_true',
+                           help='Check only the Profile files')
+    subparser.add_argument('-p', '--programs', dest='programs',
+                           action='store_true',
+                           help='Check only the Profile programs')
+    args = subparser.parse_args(argv)
+    if args.files == args.programs:
+        print('all')
+    elif args.files is True:
+        files_check = check_profile_files(profiles[args.name])
+        print files_check
+    elif args.programs is True:
+        print('programs')
 
 
-class Profile:
-
-    def __init__(self, path, name):
-        self.__path__ = path
-        self.__name__ = name
-        with open(self.__path__, 'rb') as file:
-            profile = yaml.safe_load(file)
-            for key in profile:
-                setattr(self, key, profile[key])
-
-    def describe(self):
-        print("Name       : %s" % self.__name__)
-        print("Description: %s" % self.info["description"])
-        print("Date       : %s" % self.info["date"])
-        print("Files      :")
-        for file in self.files:
-            print("\tID: %s" % file)
-            print("\t\tpath: %s" % self.files[file])
-        print("Programs   :")
-        for program in self.programs:
-            print("\tID: %s" % program)
-            print("\t\tname: %s" % self.programs[program][0])
-            print("\t\tversion: %s" % self.programs[program][1])
-        print("File Path  : %s" % self.__path__)
+def info_profiles(parser, profiles, argv):
+    subparser = parser.add_parser('info', add_help=False)
+    subparser.add_argument('-p', '--profile', dest='profile',
+                           action='store', choices=profiles.keys(),
+                           help='Print details of a seleced profile')
+    subparser.add_argument('-a', '--all', dest='all', action='store_true',
+                           help='List all profiles')
+    args, extra = subparser.parse_known_args(argv)
+    if args.all:
+        for profile in profiles:
+            print('%s:\t%s' % (profile, profiles[profile].info['description']))
+    elif args.profile:
+        used_profile = args.profile
+        if used_profile in profiles.keys():
+            profiles[used_profile].describe()
+    else:
+        return subparser.print_help()
