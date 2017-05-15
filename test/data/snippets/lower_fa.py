@@ -1,6 +1,3 @@
-import os
-from pype.modules.profiles import get_profiles
-
 
 def requirements():
     return({'ncpu': 1, 'time': '00:01:00'})

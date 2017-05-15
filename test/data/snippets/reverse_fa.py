@@ -1,5 +1,3 @@
-import os
-from pype.modules.profiles import get_profiles
 
 
 def requirements():
