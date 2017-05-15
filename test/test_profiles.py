@@ -3,6 +3,7 @@ import sys
 import os
 import argparse
 from pype.modules import profiles
+from pype.utils.profiles import Profile, get_profiles
 
 try:
     from cStringIO import StringIO
@@ -21,13 +22,13 @@ class TestProfiles(unittest.TestCase):
         self.subparsers = self.parser.add_subparsers(dest='modules')
 
     def test_get_profiles(self):
-        profs = profiles.get_profiles({})
+        profs = get_profiles({})
         self.assertEqual(profs['test'].info['description'], 'Test Profile')
         self.assertEqual(profs['test'].__name__, "test")
-        self.assertTrue(isinstance(profs['test'], profiles.Profile))
+        self.assertTrue(isinstance(profs['test'], Profile))
 
     def test_profiles(self):
-        profiles.profiles(None, self.subparsers, None, ['test'], None)
+        profiles.profiles(None, self.subparsers, None, ['info', '-p', 'test'], None)
         self.assertEqual(sys.stdout.getvalue()[0:17], "Name       : test")
 
     def tearDown(self):
