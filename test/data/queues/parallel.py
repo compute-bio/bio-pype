@@ -6,7 +6,7 @@ import shlex
 import subprocess
 from multiprocessing import Queue, Pool
 from psutil import cpu_count, virtual_memory
-from pype.queues import yaml_dump
+from pype.utils.queues import yaml_dump
 from pype.misc import bases_format
 from pype.__config__ import PYPE_NCPU, PYPE_MEM
 
@@ -22,8 +22,8 @@ else:
 
 
 def submit(command, requirements, dependencies, log, profile):
-    run_id = yaml_dump.submit(command, requirements,
-                              dependencies, log, profile)
+    run_id = yaml_dump(command, requirements,
+                       dependencies, log, profile)
     return(run_id)
 
 
@@ -123,6 +123,7 @@ def post_run(log):
         time.sleep(1)
     pool.close()
     pool.terminate()
+
 
 def mp_worker(queue):
     while True:

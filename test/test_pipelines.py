@@ -6,7 +6,6 @@ from pype import __config__
 from pype.utils.pipeline import get_pipelines
 from pype.modules.pipelines import pipelines
 
-
 try:
     from cStringIO import StringIO
 except:
