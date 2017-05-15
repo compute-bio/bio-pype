@@ -1,5 +1,5 @@
-VERSION = "0.1.0"
-DATE = "4 October 2016"
+VERSION = "0.9.0"
+DATE = "15 May 2017"
 AUTHOR = "Favero Francesco"
 MAIL = "francesco.favero@bric.ku.dk"
 WEBSITE = "http://bio-pype.readthedocs.io"
