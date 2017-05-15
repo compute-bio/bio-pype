@@ -1,4 +1,5 @@
 import os
+import subprocess
 
 
 def get_module_cmd():
@@ -20,6 +21,26 @@ def get_module_cmd():
                 "No MODULESHOME variable found in the environment")
     except EnvModulesError as e:
         raise
+
+
+def module_avail(module=None, preload=[]):
+    preload_cmd = 'module add %s' % ' '.join(preload)
+    command = 'module avail'
+    if module:
+        command = '%s %s' % (command, module)
+    if len(preload) > 0:
+        command = '%s && %s' % (preload_cmd, command)
+    call_proc = subprocess.Popen(command, shell=True,
+                                 stderr=subprocess.PIPE)
+    while True:
+        try:
+            yield next(call_proc.stderr).decode('utf-8')
+        except StopIteration:
+            break
+
+
+def program_string(program_dict):
+    return '%s/%s' % (program_dict['path'], program_dict['version'])
 
 
 class EnvModulesError(Exception):
