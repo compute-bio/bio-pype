@@ -25,7 +25,10 @@ def check_programs_env_module(profile):
     for key in profile.programs:
         resource = profile.programs[key]
         mod_string = program_string(resource)
-        modulepath = resource['modulepath']
+        try:
+            modulepath = resource['modulepath']
+        except KeyError:
+            modulepath = None
         res_avail = module_avail(resource['path'], modulepath)
         check_dict[key] = False
         for line in res_avail:
