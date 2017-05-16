@@ -1,4 +1,5 @@
-from pype.utils.profiles import get_profiles, check_profile_files
+from pype.utils.profiles import get_profiles, check_profile_files, \
+    check_programs_env_module
 
 
 def add_parser(subparsers, module_name):
@@ -45,7 +46,10 @@ def check_profiles(parser, profiles, argv):
         files_check = check_profile_files(profiles[args.name])
         print files_check
     elif args.programs is True:
-        print('programs')
+        profile = profiles[args.name]
+        if profile.programs_load == 'env_modules':
+            programs_check = check_programs_env_module(profile)
+            print(programs_check)
 
 
 def info_profiles(parser, profiles, argv):
