@@ -25,8 +25,8 @@ def check_programs_env_module(profile):
     for key in profile.programs:
         resource = profile.programs[key]
         mod_string = program_string(resource)
-        prereq_modules = resource['modulepath']
-        res_avail = module_avail(resource['path'], prereq_modules)
+        modulepath = resource['modulepath']
+        res_avail = module_avail(resource['path'], modulepath)
         check_dict[key] = False
         for line in res_avail:
             if mod_string in line:

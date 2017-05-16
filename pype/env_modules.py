@@ -23,13 +23,14 @@ def get_module_cmd():
         raise
 
 
-def module_avail(module=None, preload=[]):
-    preload_cmd = 'module add %s' % ' '.join(preload)
+def module_avail(module=None, modulepath=None):
+    modulepath_cmd = 'module use %s' % modulepath
     command = 'module avail'
     if module:
         command = '%s %s' % (command, module)
-    if len(preload) > 0:
-        command = '%s && %s' % (preload_cmd, command)
+    if modulepath is not None:
+        modulepath_cmd = 'module use %s' % modulepath
+        command = '%s && %s' % (modulepath_cmd, command)
     call_proc = subprocess.Popen(command, shell=True,
                                  stderr=subprocess.PIPE)
     while True:
