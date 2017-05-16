@@ -41,13 +41,21 @@ def check_profiles(parser, profiles, argv):
                            help='Check only the Profile programs')
     args = subparser.parse_args(argv)
     if args.files == args.programs:
-        print('all')
-    elif args.files is True:
+        files = True
+        programs = True
+    else:
+        files = args.files
+        programs = args.programs
+    if files is True:
         files_check = check_profile_files(profiles[args.name])
         print files_check
-    elif args.programs is True:
+    if programs is True:
         profile = profiles[args.name]
-        if profile.programs_load == 'env_modules':
+        try:
+            programs_load = profile.programs_load
+        except AttributeError:
+            programs_load = 'path'
+        if programs_load == 'env_modules':
             programs_check = check_programs_env_module(profile)
             print(programs_check)
 
