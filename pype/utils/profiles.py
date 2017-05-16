@@ -37,6 +37,35 @@ def check_programs_env_module(profile):
     return check_dict
 
 
+def check_programs_path(profile):
+    check_dict = dict()
+    for key in profile.programs:
+        resource = profile.programs[key]
+        res = check_program(resource['path'])
+        check_dict[key] = res['is_file']
+    return check_dict
+
+
+def check_program(path):
+    is_file = False
+    is_exec = False
+    fpath, fname = os.path.split(path)
+    if fpath:
+        if os.path.isfile(path):
+            is_file = True
+            if os.access(path, os.X_OK):
+                is_exec = True
+    else:
+        for basedir in os.environ["PATH"].split(os.pathsep):
+            basedir = basedir.strip('"')
+            exe_file = os.path.join(basedir, path)
+            if os.path.isfile(exe_file):
+                is_file = True
+                if os.access(exe_file, os.X_OK):
+                    is_exec = True
+    return {'is_file': is_file, 'is_exec': is_exec}
+
+
 def get_profiles(profs):
     profiles = package_files(PYPE_PROFILES, '.yaml')
     for profile in sorted(profiles):
