@@ -57,10 +57,10 @@ def check_profiles(parser, profiles, argv):
             programs_load = 'path'
         if programs_load == 'env_modules':
             programs_check = check_programs_env_module(profile)
-            print_checks(programs_check, profile.programs)
+            print_checks(programs_check, profile.programs, True)
         else:
             programs_check = check_programs_path(profile)
-            print_checks(programs_check, profile.programs)
+            print_checks(programs_check, profile.programs, False)
 
 
 def info_profiles(parser, profiles, argv):

@@ -66,14 +66,17 @@ def check_program(path):
     return {'is_file': is_file, 'is_exec': is_exec}
 
 
-def print_checks(check, profile_dict):
+def print_checks(check, profile_dict, env_module=False):
     greencol = '\033[92m'
     redcol = '\033[91m'
     endcol = '\033[0m'
     failed = dict()
     for key in check:
         try:
-            path = profile_dict[key]['path']
+            if env_module:
+                path = program_string(profile_dict[key])
+            else:
+                path = profile_dict[key]['path']
             type_check = 'Program'
         except TypeError:
             path = profile_dict[key]
