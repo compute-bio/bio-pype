@@ -1,5 +1,5 @@
 from pype.utils.profiles import get_profiles, check_profile_files, \
-    check_programs_env_module, check_programs_path
+    check_programs_env_module, check_programs_path, print_checks
 
 
 def add_parser(subparsers, module_name):
@@ -40,6 +40,7 @@ def check_profiles(parser, profiles, argv):
                            action='store_true',
                            help='Check only the Profile programs')
     args = subparser.parse_args(argv)
+    profile = profiles[args.name]
     if args.files == args.programs:
         files = True
         programs = True
@@ -48,19 +49,18 @@ def check_profiles(parser, profiles, argv):
         programs = args.programs
     if files is True:
         files_check = check_profile_files(profiles[args.name])
-        print files_check
+        print_checks(files_check, profile.files)
     if programs is True:
-        profile = profiles[args.name]
         try:
             programs_load = profile.programs_load
         except AttributeError:
             programs_load = 'path'
         if programs_load == 'env_modules':
             programs_check = check_programs_env_module(profile)
-            print(programs_check)
+            print_checks(programs_check, profile.programs)
         else:
             programs_check = check_programs_path(profile)
-            print(programs_check)
+            print_checks(programs_check, profile.programs)
 
 
 def info_profiles(parser, profiles, argv):

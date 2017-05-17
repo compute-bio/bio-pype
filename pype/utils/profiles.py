@@ -66,6 +66,29 @@ def check_program(path):
     return {'is_file': is_file, 'is_exec': is_exec}
 
 
+def print_checks(check, profile_dict):
+    greencol = '\033[92m'
+    redcol = '\033[91m'
+    endcol = '\033[0m'
+    failed = dict()
+    for key in check:
+        try:
+            path = profile_dict[key]['path']
+            type_check = 'Program'
+        except TypeError:
+            path = profile_dict[key]
+            type_check = 'File'
+        if check[key] is True:
+            print('%s%s OK%s - %s path: %s' % (greencol, type_check,
+                                               endcol, key, path))
+        else:
+            failed[key] = {'path': path, 'type': type_check}
+    for key in failed:
+        print('%s%s ERROR%s - %s path: %s' % (redcol, failed[key]['type'],
+                                              endcol, key,
+                                              failed[key]['path']))
+
+
 def get_profiles(profs):
     profiles = package_files(PYPE_PROFILES, '.yaml')
     for profile in sorted(profiles):
