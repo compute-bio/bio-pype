@@ -19,7 +19,7 @@ except ImportError:
 setup(
     name='bio_pype',
     version=VERSION,
-    description='Managements of tools and easy creation of pipelines in the computerome nodes.',
+    description='Management and development framework for bioinformatics pipelines',
     long_description=open('README.rst').read(),
     author=AUTHOR,
     author_email=MAIL,
