@@ -10,7 +10,13 @@ Simple and slim python framework to build, organize and standardize bioinformati
 Install
 -------
 
-It is strongly advised to use [virtualenv][4] to install the module locally.
+**From Pypi**
+
+```
+pip install bio_pype
+```
+
+**The development version from git**
 
 ```
 git clone https://bitbucket.org/ffavero/bio_pype
@@ -21,7 +27,7 @@ python setup.py install
 
 **Installation with virtualenv in the [computerome HPC][5] system:**
 
-(Or in system where virtualenv is not installed at system level)
+(Or in any system where virtualenv is not installed at system level)
 ```
 mkdir ~/venv_files
 
@@ -51,22 +57,43 @@ Basic usage
 Access first level modules:
 ```
 $ pype
-error: too few arguments
-usage: pype [-p PROFILE] {snippets,pipelines,profiles} ...
+usage: pype [-p PROFILE] {pipelines,profiles,repos,snippets} ...
 
 Slim and simple framework to ease the managements of data, tools and pipelines in the computerome HPC
 
 positional arguments:
-    snippets        Snippets
-    pipelines       List the available pipelines
-    profiles        List of profiles
+    pipelines       Workflows built by assembling pipelines and snippets
+    profiles        Set of databases softwares and meta information
+    repos           Management of pype modules
+    snippets        Single tasks implementations
 
 optional arguments:
   -p PROFILE, --profile PROFILE
                     Select the profile. This will define things like
-                    databases, reference genomes paths, specific version of
-                    programs to loads and other similar configurations
+                    databases, reference genomes paths,specific version of
+                    programs to loads and other similar configurations.
+                    Default: default
+
+This is version 0.9.0 - Francesco Favero - 15 May 2017
 ```
+
+Install Repos:
+-------------
+
+By default the repository of modules is empty.
+
+To install a desired repository, list the available repository:
+
+```
+$ pype repos list -a
+```
+
+Install a selected repository:
+
+```
+$ pype repos install -f sequenza
+```
+
 
 More  Details
 -------------
@@ -87,7 +114,7 @@ positional arguments:
 
 **Snippets**
 
-The snippets are python programs that perform a specific task:
+The snippets are python modules that perform a given task:
 
 ```
 $ PYPE_SNIPPETS=test/data/snippets pype snippets test
@@ -98,6 +125,7 @@ optional arguments:
   --test TEST  Test metavar
   -o OPT       test option
 ```
+
 ```
 $ PYPE_SNIPPETS=test/data/snippets pype snippets test --test World
 Hello World
@@ -108,7 +136,7 @@ Cheers mate
 ```
 **Pipeline:**
 
-The pipelines are a group of snippets/pipelines, executable with a specific dependency order.
+The pipelines are yaml files tbat group any snippets or other pipelines, with the desired dependency order.
 
 ```
 $ PYPE_SNIPPETS=test/data/snippets PYPE_PIPELINES=test/data/pipelines pype pipelines
@@ -172,27 +200,6 @@ optional arguments:
                         reverse_fa type: str
   --input_fa INPUT_FA   input_fa type: str
 ```
-
-***PipelineItem***
-
-- The `PipelineItem` are block of information constituting a pipeline.
-- A PipelineItem can wrap a snippet, another pipeline or the batch execution of a snippets or pipeline
-- The input of a batch snippet/pipeline is defined by the argument '--input_batch'.
-  And consists in in a list of predefined arguments or tab separated file in which
-  each line defines a run of the snippet/pipeline and each column refers to an argument
-  of the snippet/pipeline (column names defines the specific argument).
-
-Possible `PipelineItem` attributes:
-
-* Required:
-    * `type`: possible values: `snippets`, `pipeline`, `batch_snippets` or `batch_pipeline`
-    * `name`: name of the item to look for in the specified `type` category.
-    * `arguments`: specific arguments for the selected `type`/`name` function
-* Optional:
-    * `mute`: if `True` the PipelineItem will not return any results, hence it will not be listed as a dependencies of parents processes
-    * `dependencies`: a list of other `PipelineItem`
-    * `requirements`: dictionary to alter the default in-snippets requirements (apply only for `snippets` and `batch_snippets`)
-
 
 More details on [read the docs][6] (slowly documenting the various features/changes).
 
