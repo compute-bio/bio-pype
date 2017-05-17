@@ -11,9 +11,6 @@ WEBSITE = __version__.WEBSITE
 
 install_requires = ['PyYAML', 'psutil']
 
-if sys.version_info < (2, 7):
-    raise Exception('bio_pype requires Python 2.7 or higher.')
-
 try:
     import argparse
 except ImportError:
@@ -23,7 +20,7 @@ setup(
     name='bio_pype',
     version=VERSION,
     description='Managements of tools and easy creation of pipelines in the computerome nodes.',
-    long_description=open('README.md').read(),
+    long_description=open('README.rst').read(),
     author=AUTHOR,
     author_email=MAIL,
     url=WEBSITE,
