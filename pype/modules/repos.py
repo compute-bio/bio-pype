@@ -9,7 +9,7 @@ import urllib2
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
-                                 help=('Tools for the management '
+                                 help=('Management '
                                        'of pype modules'),
                                  add_help=False)
 
@@ -18,7 +18,7 @@ def repos_args(parser, subparsers, argv):
     lastparsers = parser.add_subparsers(dest='repos')
     parser.add_argument('-r', '--repo', dest='repo_list',
                         default=__config__.PYPE_REPOS,
-                        help='Repository list to use. Default: %s' %
+                        help='Repository list. Default: %s' %
                         __config__.PYPE_REPOS)
     lastparsers.add_parser('list', add_help=False,
                            help='List the available repositories')
@@ -40,7 +40,7 @@ def repos_args(parser, subparsers, argv):
     elif args.repos == 'info':
         info(__config__)
     elif args.repos == 'clean':
-        cleanup_dirs(__config__)
+        cleanup_dirs(lastparsers, extra, __config__)
 
 
 def repos(parser, subparsers, module_name, argv, profile):
@@ -143,11 +143,16 @@ def install_tar_archive(tar, paths, force):
     print('Installation completed')
 
 
-def cleanup_dirs(config):
+def cleanup_dirs(parser, extra, config):
+    subparser = parser.add_parser('clean', add_help=False)
+    subparser.add_argument('-y', '--yes', dest='yes', action='store_true',
+                           help=('Imply yes, avoiding all '
+                                 'interactive questions'))
+    args = subparser.parse_args(extra)
+    answered = args.yes
     paths = config_paths(config)
     question = ('Do you really want to delete '
                 'all files %s? (Y/N)') % ', '.join(paths.values())
-    answered = False
     while answered is False:
         print(question)
         answer = raw_input('--> ')
