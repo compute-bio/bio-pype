@@ -9,15 +9,14 @@ PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
-                                 help=('Wrappers around '
-                                       'a specific tool'),
+                                 help=('Single tasks implementations'),
                                  add_help=False)
 
 
 def snippets_args(parser, subparsers, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
     parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
-                        help=('Path used to write the snippet logs. '
+                        help=('Path used for the snippet logs. '
                               'Default  working directory.'))
     snippets = get_modules(PYPE_SNIPPETS, lastparsers, {})
     args, extra = parser.parse_known_args(argv)

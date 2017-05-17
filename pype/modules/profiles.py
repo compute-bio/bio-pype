@@ -4,8 +4,8 @@ from pype.utils.profiles import get_profiles, check_profile_files, \
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
-                                 help=('Defined set of databases '
-                                       'softwares and meta information'),
+                                 help=('Set of databases softwares '
+                                       'and meta information'),
                                  add_help=False)
 
 
