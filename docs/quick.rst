@@ -3,6 +3,34 @@
 In a nutshell:
 ==============
 
+Available presets
+_________________
+
+There are available preset, you can access the list of repository and
+manage the ionstalled modules by the interface `pype repos`
+
+.. code-block:: bash
+    $ pype repos
+    usage: pype repos [-r REPO_LIST] {list,install,clean,info} ...
+
+    positional arguments:
+      {list,install,clean,info}
+      list                List the available repositories
+      install             Install modules from selected repository
+      clean               Cleanup all module folders
+      info                Print location of the modules currently in use
+
+    optional arguments:
+      -r REPO_LIST, --repo REPO_LIST
+                        Repository list. Default:
+                        /Users/francesco/src/dev/venv/lib/python2.7/site-
+                        packages/pype/repos.yaml
+
+
+
+Overview on the framework
+_________________________
+
 The framework is heavily based on the python :py:mod:`argparse` module
 aiming for a self explanatory use of the main command line
 interface: **pype**.
@@ -11,13 +39,20 @@ The management of tools version and sources (assembly/organisms)
 is organized in *profiles* files.
 
 .. code-block:: bash
+    $ pype profiles
+    usage: pype profiles {info,check}
 
-   $ pype profiles
-        default:          Default profile b37 from 1kg project
+    positional arguments:
+    {info,check}
+    info        Retrieve details from available profiles
+    check       Check if a profile is valid
+
+   $ pype profiles info --all
+        default:          Default profile b37 from 1k genome project
         hg19:             Profile for the UCSC hg19 assembly
         hg38:             Profile for the hg38 assembly human genome
 
-Which are basically YAML files, an extract:
+Each profile is defined by a YAML file, an example:
 
 .. code-block:: yaml
 
@@ -33,15 +68,12 @@ Which are basically YAML files, an extract:
         cosmic:       /path/to/cosmic/CosmicCodingMuts.vcf.gz
 
      programs:
+        samtools_0:
+            path: samtools
+            version: 0.1.18
         samtools_1:
-           - samtools
-           - 1.2
-        bwa:
-           - bwa
-           - 0.7.10
-        mutect:
-           - mutect
-           - 1.1.7
+            path: samtools
+            version: 1.2
 
 Each tools is wrapped into a python function (*snippets*), which
 is designed to load program specified in the selected profile, and
@@ -59,6 +91,7 @@ usually execute the tools using the :py:mod:`subprocess` module.
     {biobambam_merge,mutect,bwa_mem,freebayes}
     biobambam_merge     Mark duplicates and merge BAMs with biobambam
     mutect              Call germline and somatic variants with mutect
+    oncotator           Annotate various file format with Oncotator
     bwa_mem             Align fastQ file with the BWA mem algorithm
     freebayes           A haplotype-based variant detector
 
@@ -91,20 +124,28 @@ The tools can be chained and combined together via YAML files
 
 
 
-A typical case study for demonstrate the advantages offered by this
-package is to align two NGS samples and compare them to find somatic
-mutations. In the command line this task require
-for each sample a command for the alignment, a command for sorting and
-a command for indexing. After the two samples are precessed
-the results need to be compared by a *mutation caller*, usually
-specifying some database such as `COSMIC`_ or `dbSNP`_.
+A typical scenario that demonstrate the advantages offered by this
+package is the alignment of two DNA sequencing (NGS) samples, a normal
+and a tumor samples, and perform a comparison between two samples to
+find somatic mutations.
+In the command line this task require for each sample a command for
+the alignment, a command for sorting and a command for indexing.
+After the two samples are processed the results need to be compared
+by a *mutation caller*, usually specifying some database such as
+`COSMIC`_ or `dbSNP`_.
 
 The easiest and fastest way to implement the tasks is by wrapping
 the command  line into bash script and submit them to a queuing
-system, or run it directly in a shell.
-However bash scripts, in the long run, are difficult to manage.
+system, or run it directly in a shell. This would impose a self
+organization of logs and scripts, and still possibli results in a
+lot of maintenance to keep the scripts up to date.
 
-with the package each step can be launched separately, example of
+Other pipeline systems can solve the problem, but they may not be executable
+on the fly by command line interface (eg, need to configure file previous
+execution) or they may not allows to change genome build or database
+version easily.
+
+with the `bio_pype` framework each step can be launched separately, example of
 usage of the alignment snippet:
 
 .. code-block:: bash
@@ -127,49 +168,64 @@ or use the pipeline:
 
     pype pipelines mutect
     usage: pype pipelines mutect --tumor_bam TUMOR_BAM --out_dir OUT_DIR
-                             --sample_name SAMPLE_NAME --normal_bam NORMAL_BAM
-                             --normal_f1 NORMAL_F1 --normal_f2 NORMAL_F2
-                             --header_normal HEADER_NORMAL --tumor_f1 TUMOR_F1
-                             --tumor_f2 TUMOR_F2 --header_tumor HEADER_TUMOR
+                                 --sample_name SAMPLE_NAME --normal_bam NORMAL_BAM
+                                 [--tmp_dir TMP_DIR] --tumor_bwa_list
+                                 TUMOR_BWA_LIST --qc_bam_tumor QC_BAM_TUMOR
+                                 --normal_bwa_list NORMAL_BWA_LIST --qc_bam_normal
+                                 QC_BAM_NORMAL
 
-    optional arguments:
-    --tumor_bam TUMOR_BAM
-                        tumor_bam, type: str
-    --out_dir OUT_DIR     out_dir, type: str
-    --sample_name SAMPLE_NAME
-                        sample_name, type: str
-    --normal_bam NORMAL_BAM
-                        normal_bam, type: str
-    --normal_f1 NORMAL_F1
-                        normal_f1, type: str
-    --normal_f2 NORMAL_F2
-                        normal_f2, type: str
-    --header_normal HEADER_NORMAL
-                        header_normal, type: str
-    --tumor_f1 TUMOR_F1   tumor_f1, type: str
-    --tumor_f2 TUMOR_F2   tumor_f2, type: str
-    --header_tumor HEADER_TUMOR
-                        header_tumor, type: str
+    Required:
+      Required pipeline arguments
+
+      --tumor_bam TUMOR_BAM
+                            Input Bam file of the tumor sample, type: str
+      --out_dir OUT_DIR     Output file name prefix for the analysis, type: str
+      --sample_name SAMPLE_NAME
+                            Sample name or identifier of the run, type: str
+      --normal_bam NORMAL_BAM
+                            Input Bam file of the normal/control sample, type: str
+      --tumor_bwa_list TUMOR_BWA_LIST
+                            Batch file to run the bwa_mem pipeline on different
+                            lanes of the tumor, type: str
+      --qc_bam_tumor QC_BAM_TUMOR
+                            Tumor BAM files QC directory output path, type: str
+      --normal_bwa_list NORMAL_BWA_LIST
+                            Batch file to run the bwa_mem pipeline on different
+                            lanes of the normal/control, type: str
+      --qc_bam_normal QC_BAM_NORMAL
+                            Normal/Control BAM files QC directory output path,
+                            type: str
+
+    Optional:
+      Optional pipeline arguments
+
+      --tmp_dir TMP_DIR     temporary folder, type: str. Default: /scatch
 
 
 
-Few more details:
-_________________
+Environment Modules and more details:
+_____________________________________
 
 example of loading the hg37 profile in the python prompt:
-   .. code-block:: python
-      :emphasize-lines: 4,6,7
+.. code-block:: python
 
-      from pype.modules.profiles import get_profiles
-      from pype.env_modules import get_module_cmd
+    from pype.modules.profiles import get_profiles
 
-      profile       = get_profiles({})['hg37']
-      module = get_module_cmd()
-      module('add', '/'.join(map(str, profile.programs['samtools_1'])))
-      genome = profile.files['genome_fa_gz']
+    profiles = get_profiles({})
+    profile = profiles['hg37']
+    genome = profile.files['genome_fa_gz']
+
+The framework also supports `Environment Modules`_:
+.. code-block:: python
+
+    from pype.modules.profiles import get_profiles
+    from pype.env_modules import get_module_cmd, program_string
+
+    profiles = get_profiles({})
+    module('add', program_string(profile.programs['samtools_1']))
 
 
 
-.. _CBS : http://cbs.dtu.dk
 .. _COSMIC: http://cancer.sanger.ac.uk
 .. _dbSNP: http://www.ncbi.nlm.nih.gov/SNP
+.. _Environment Modules: http://modules.sourceforge.net
