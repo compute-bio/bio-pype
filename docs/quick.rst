@@ -99,8 +99,9 @@ usually execute the tools using the :py:mod:`subprocess` module.
 
 
 
-The tools can be chained and combined together via YAML files
-(*pipelines*)
+The tools can be chained and combined one-another within a YAML files
+(*pipelines*), which specify dependencies and input files. The `profile`
+is parsed to provide command line option by the `argparse` interface
 
 .. code-block:: bash
 
@@ -209,6 +210,7 @@ Environment Modules and more details:
 _____________________________________
 
 example of loading the hg37 profile in the python prompt:
+
 .. code-block:: python
 
     from pype.modules.profiles import get_profiles
@@ -218,6 +220,7 @@ example of loading the hg37 profile in the python prompt:
     genome = profile.files['genome_fa_gz']
 
 The framework also supports `Environment Modules`_:
+
 .. code-block:: python
 
     from pype.modules.profiles import get_profiles
