@@ -25,8 +25,7 @@ subcommand
     optional arguments:
       -r REPO_LIST, --repo REPO_LIST
                         Repository list. Default:
-                        /Users/francesco/src/dev/venv/lib/python2.7/site-
-                        packages/pype/repos.yaml
+                        /usr/lib/python2.7/site-packages/pype/repos.yaml
 
 
 
