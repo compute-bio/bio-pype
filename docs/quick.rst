@@ -10,6 +10,7 @@ There are available preset, you can access the list of repository and
 manage the ionstalled modules by the interface `pype repos`
 
 .. code-block:: bash
+
     $ pype repos
     usage: pype repos [-r REPO_LIST] {list,install,clean,info} ...
 
@@ -28,7 +29,7 @@ manage the ionstalled modules by the interface `pype repos`
 
 
 
-Overview on the framework
+Overview of the framework
 _________________________
 
 The framework is heavily based on the python :py:mod:`argparse` module
@@ -39,6 +40,7 @@ The management of tools version and sources (assembly/organisms)
 is organized in *profiles* files.
 
 .. code-block:: bash
+
     $ pype profiles
     usage: pype profiles {info,check}
 
