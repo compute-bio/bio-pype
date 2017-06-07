@@ -206,7 +206,7 @@ or use the pipeline:
 
 
 
-Environment Modules and more details:
+Python and Environment Modules:
 _____________________________________
 
 example of loading the hg37 profile in the python prompt:
