@@ -6,8 +6,9 @@ In a nutshell:
 Available presets
 _________________
 
-There are available preset, you can access the list of repository and
-manage the ionstalled modules by the interface `pype repos`
+There are available preset of snippets and pipelines. You can access the
+list of repository and manage the installed modules with the `repos`
+subcommand
 
 .. code-block:: bash
 
