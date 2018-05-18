@@ -27,22 +27,26 @@ def batch_arguments(batch_info, keys_dict={}):
 
 def is_composite_argument(argument):
     try:
-        snippet, res_key, res_arguments = argument
+        snippet = argument['snippet_name']
+        res_key = argument['result_key']
+        res_arguments = argument['result_arguments']
         if type(snippet) is str and type(res_key) is str \
                 and type(res_arguments) is dict:
             return True
         else:
             return False
-    except ValueError:
+    except KeyError:
         return False
 
 
 def composite_argument(argument, argv):
-    if len(argument) == 3:
-        snippet, res_key, res_arguments = argument
+    snippet = argument['snippet_name']
+    res_key = argument['result_key']
+    res_arguments = argument['result_arguments']
+    try:
+        keys_dict = argument['args_synonims']
+    except KeyError:
         keys_dict = {}
-    elif len(argument) == 4:
-        snippet, res_key, res_arguments, keys_dict = argument
     res_args_tmp = {}
     for res_arg_key in res_arguments:
         if res_arg_key != '--input_batch':
