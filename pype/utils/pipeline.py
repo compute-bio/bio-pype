@@ -132,7 +132,7 @@ class Pipeline:
                 if type(arg) is str:
                     if arg not in arguments:
                         arguments.append(arg)
-                elif type(arg) is list:
+                elif type(arg) is dict:
                     if is_composite_argument(arg):
                         if arg not in composite_args:
                             composite_args.append(arg)
@@ -145,12 +145,15 @@ class Pipeline:
         for arg in composite_args:
             '''
             Arguments tags for composite arguments are located in a dictionary
-            at index 2 of the list
-            [snippet_name, key_of_snippet_results, {arg1:{tag1}, artg2:{tag2}}]
+            in the result_arguments key.
+            composite args is a dictionary with structure:
+            {'snippet_name': snippet_name,
+             'result_key': key_of_snippet_results,
+             'result_arguments':{ '--arg1': tag1, '--arg2': tag2}}
             '''
-            for sub_key in arg[2]:
+            for sub_key in arg['result_arguments']:
                 if sub_key != '--input_batch':
-                    sub_arg = arg[2][sub_key]
+                    sub_arg = arg['result_arguments'][sub_key]
                     if re.match(arg_tag_regex, sub_arg):
                         if sub_arg not in arguments:
                             raise AttributeError(
