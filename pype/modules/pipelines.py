@@ -39,7 +39,11 @@ def pipelines_args(parser, subparsers, argv, profile):
     try:
         used_pipeline = args.pipeline
         if used_pipeline in pipelines.keys():
-            profile = get_profiles({})[profile]
+            profile_dict = get_profiles({})
+            try:
+                profile = profile_dict[profile]
+            except KeyError:
+                profile = profile_dict[profile_dict.keys()[0]]
             log = PypeLogger('%s_%s' %
                              (generate_uid(), used_pipeline),
                              args.log, profile)
