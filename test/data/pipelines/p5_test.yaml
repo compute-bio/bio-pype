@@ -1,6 +1,7 @@
 info:
    description: test parallele deps
    date:        06/07/2016
+   api: 1.0.0
 items:
   - name: complement_fa
     type: snippet
@@ -12,8 +13,12 @@ items:
           - name: reverse_fa
             type: batch_snippet
             arguments:
-              --input_file: '%(input_batch)s'
-              --result_list: [reverse_fa, out, {--input_file: '%(input_batch)s'}]
+              --input_batch: '%(input_batch)s'
+              --result_list:
+                snippet_name: reverse_fa
+                result_key: out
+                result_arguments:
+                  --input_batch: '%(input_batch)s'
             dependencies:
               items:
                 - name: complement_fa
@@ -21,4 +26,3 @@ items:
                   arguments:
                     -i: '%(input_fa)s'
                     -o: '%(complement_fa)s'
-              

@@ -1,6 +1,7 @@
 info:
    description: test parallele deps
    date:        06/07/2016
+   api: 1.0.0
    arguments:
     input_file:
       List of files
@@ -18,7 +19,11 @@ items:
             type: batch_snippet
             arguments:
               --input_batch: [{'-o':'b'}, {'-o':'c'}]
-              --result_list: [reverse_fa, out, {--input_batch: [{'-o':'b'}, {'-o':'c'}]}]
+              --result_list:
+                snippet_name: reverse_fa
+                result_key: out
+                result_arguments:
+                  --input_batch: [{'-o':'b'}, {'-o':'c'}]
             dependencies:
               items:
                 - name: p6_test

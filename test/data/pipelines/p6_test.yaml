@@ -1,10 +1,15 @@
 info:
    description: test snippets batch
    date:        30/09/2016
+   api: 1.0.0
 items:
   - name: reverse_fa
     type: batch_snippet
     arguments:
       --input_batch: '%(input_batch)s'
-      --result_list: [reverse_fa, out, {--input_batch: '%(input_batch)s'}]
+      --result_list:
+        snippet_name: reverse_fa
+        result_key: out
+        result_arguments:
+          --input_batch: '%(input_batch)s'
               

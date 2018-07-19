@@ -1,6 +1,7 @@
 info:
    description: Reverse Complement Lower case a fasta
    date:        06/07/2016
+   api: 1.0.0
 items:
   - name: lower_fa
     type: snippet
