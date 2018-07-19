@@ -10,7 +10,7 @@ PYPE_QUEUES = __config__.PYPE_QUEUES
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
-                                 help=('Workflows built by assembling '
+                                 help=('Workflows built by chaining '
                                        'pipelines and snippets'),
                                  add_help=False)
 
