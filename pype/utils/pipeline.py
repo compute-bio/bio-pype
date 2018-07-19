@@ -3,7 +3,7 @@ import re
 import yaml
 import argparse
 from pydoc import locate
-from pype import __config__
+from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import batch_arguments, composite_argument, \
     is_composite_argument
@@ -11,7 +11,7 @@ from pype.utils.arguments import batch_arguments, composite_argument, \
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 PYPE_QUEUES = __config__.PYPE_QUEUES
-
+PIPELINES_API = __version__.PIPELINES_API
 
 def get_pipelines(subparsers, pipes):
     pipelines = package_files(PYPE_PIPELINES, '.yaml')
@@ -28,6 +28,11 @@ def get_pipelines(subparsers, pipes):
             pass
     return pipes
 
+
+def compare_version(version1, version2):
+    def normalize(v):
+        return [int(x) for x in re.sub(r'(\.0+)*$','', v).split(".")]
+    return cmp(normalize(version1), normalize(version2))
 
 class PipelineItem:
 
@@ -115,6 +120,14 @@ class Pipeline:
             for key in pipeline:
                 setattr(self, key, pipeline[key])
         self.pipelineitems = [PipelineItem(x) for x in self.items]
+        try:
+            api_version = self.info['api']
+        except KeyError:
+            raise Exception ('Can\'t find the pipeline API version for pipeline %s' % self.__name__)
+        version_diff = compare_version(api_version, PIPELINES_API)
+        if version_diff != 0:
+            raise Exception ('%s pipeline API version - %s - differs from '
+                             'the supported API version - %s -' % (self.__name__, api_version, PIPELINES_API))
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
