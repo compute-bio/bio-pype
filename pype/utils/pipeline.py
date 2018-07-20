@@ -123,11 +123,13 @@ class Pipeline:
         try:
             api_version = self.info['api']
         except KeyError:
-            raise Exception ('Can\'t find the pipeline API version for pipeline %s' % self.__name__)
+            raise Exception (('Can\'t find the pipeline API '
+                             'version for pipeline %s' % self.__name__))
         version_diff = compare_version(api_version, PIPELINES_API)
         if version_diff != 0:
-            raise Exception ('%s pipeline API version - %s - differs from '
-                             'the supported API version - %s -' % (self.__name__, api_version, PIPELINES_API))
+            raise Exception (('%s pipeline API version - %s - differs from '
+                              'the supported API version - %s -') %
+                              (self.__name__, api_version, PIPELINES_API))
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
@@ -150,11 +152,24 @@ class Pipeline:
                         if arg not in composite_args:
                             composite_args.append(arg)
                     else:
-                        pass
+                        log.log.error(('Composite argument in '
+                                       'a wrong formta'))
+                        raise Exception(('Composite argument in '
+                                         'a wrong formta'))
+                elif type(arg) is list:
+                    for a in arg:
+                        if type(a) is dict:
+                            pass
+                        else:
+                            log.log.error(('Batch list does not contains '
+                                           'arguments in a dictionary'))
+                            raise Exception(('Batch list does not contains '
+                                             'arguments in a dictionary'))
                 else:
                     raise Exception(
                         'Unexpected type %s for argument %s'
                         % (type(arg), arg))
+
         for arg in composite_args:
             '''
             Arguments tags for composite arguments are located in a dictionary
