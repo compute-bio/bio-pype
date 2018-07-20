@@ -39,13 +39,16 @@ def fastq_header_regex(regex_list_file=None):
         with xopen(regex_list_file,'rt') as f:
             i = 0
             for line in f:
-                platform, expression = line.split("\t")                
+                platform, expression = line.strip().split('\t')                
                 header['ID%i' % i] = {'regex': re.compile(expression), 'platform': platform}
+                i += 1
     return header
 
 
 def read_fastq_tag(fastq_file, header_regex, nlines=50000):
-    headers = []
+    headers = {'platform': dict(),
+               'machine': dict(), 'flowcell': dict(),
+               'lane': dict(), 'index': dict()}
     #Read and store first n headers, n=nlines
     with xopen(fastq_file,'rt') as f:
         fastq_iter = fastq(f, nlines)
@@ -56,7 +59,18 @@ def read_fastq_tag(fastq_file, header_regex, nlines=50000):
                 m = regex_i['regex'].match(read_name)
                 if m:
                     machine, flowcell, lane, index = m.groups()
-                    headers.append({'platform': regex_i['platform'],
-                                    'machine': machine, 'flowcell': flowcell,
-                                    'lane': lane, 'index': index})
+                    headers = pair_tag_keys(headers, 'machine', machine)
+                    headers = pair_tag_keys(headers, 'flowcell', flowcell)
+                    headers = pair_tag_keys(headers, 'lane', lane)
+                    headers = pair_tag_keys(headers, 'index', index)
+                    headers = pair_tag_keys(headers, 'platform', regex_i['platform'])
+                    break
     return headers
+
+
+def pair_tag_keys(x, key, value):
+    if value in x[key].keys():
+        x[key][value] += 1
+    else:
+        x[key][value] = 1
+    return x
