@@ -13,11 +13,11 @@ repositories:
     source: https://ffavero@bitbucket.org/ffavero/bio_pype.git
   - name: sequenza
     description: Pype modules to run sequenza
-    homepage: https://bitbucket.org/sequenza_tools/sequenza_pype_modules
+    homepage: https://bitbucket.org/sequenzatools/sequenza_pype_modules
     owner:
       email: francesco.favero@bric.ku.dk
       name: Francesco Favero
-    source: https://bitbucket.org/sequenza_tools/sequenza_pype_modules/get/master.tar.gz
+    source: https://bitbucket.org/sequenzatools/sequenza_pype_modules/get/master.tar.gz
   - name: weischenfeldt
     description: Pype modules for the Weischenfeldt group tools in computerome
     homepage: https://bitbucket.org/weischenfeldt/pype_weischenfeldt_computerome
