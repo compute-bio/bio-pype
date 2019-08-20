@@ -38,8 +38,8 @@ def post_run(log):
     yaml_file = os.path.join(root_dir, 'pipeline_runtime.yaml')
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as pipeline_runtime:
-            runtime = yaml.load(pipeline_runtime)
-    tasks = runtime.keys()
+            runtime = yaml.safe_load(pipeline_runtime)
+    tasks = list(runtime.keys())
     tasks_running = list()
 
     queue = Queue()
@@ -146,7 +146,7 @@ def record_read(task, db_dir):
     yaml_file = os.path.join(db_dir, '%s_db.yaml' % task)
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as task_file:
-            record = yaml.load(task_file)
+            record = yaml.safe_load(task_file)
         return record
     else:
         return None
@@ -170,7 +170,7 @@ def record_end(task, db_dir):
     yaml_file = os.path.join(db_dir, '%s_db.yaml' % task)
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as task_file:
-            record = yaml.load(task_file)
+            record = yaml.safe_load(task_file)
     else:
         raise Exception('File %s doens\'t exists' % yaml_file)
     record['end'] = end_time

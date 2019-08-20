@@ -2,10 +2,12 @@ from pype import __config__
 import yaml
 import os
 import sys
-from cStringIO import StringIO
+from io import StringIO
 import tarfile
-import urllib2
-
+try:
+    from urllib.request import urlopen
+except ImportError:
+    from urllib2 import urlopen
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
@@ -112,7 +114,7 @@ def install(parser, extra, repo_list, config):
 
 def download_tar_archive(url):
     print('Downloading source at %s' % url)
-    response = urllib2.urlopen(url)
+    response = urlopen(url)
     results = tarfile.open(fileobj=StringIO(response.read()))
     print('Source downloaded')
     return results

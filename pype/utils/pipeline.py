@@ -28,6 +28,8 @@ def get_pipelines(subparsers, pipes):
             pass
     return pipes
 
+def cmp(a, b):
+    return (a > b) - (a < b) 
 
 def compare_version(version1, version2):
     def normalize(v):
