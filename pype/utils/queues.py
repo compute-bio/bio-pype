@@ -21,7 +21,7 @@ def yaml_dump(command, requirements, dependencies, log, profile):
     yaml_file = os.path.join(root_dir, 'pipeline_runtime.yaml')
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as pipeline_runtime:
-            runtime = yaml.load(pipeline_runtime)
+            runtime = yaml.safe_load(pipeline_runtime)
     else:
         runtime = dict()
     runtime[run_id] = dict()

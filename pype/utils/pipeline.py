@@ -18,7 +18,7 @@ def get_pipelines(subparsers, pipes):
     for pipeline in sorted(pipelines):
         try:
             with open(pipeline, 'rb') as pipe:
-                pipe_dict = yaml.load(pipe)
+                pipe_dict = yaml.safe_load(pipe)
                 pipe_name = os.path.basename(os.path.splitext(pipeline)[0])
                 if subparsers:
                     subparsers.add_parser(pipe_name, help=pipe_dict['info'][
