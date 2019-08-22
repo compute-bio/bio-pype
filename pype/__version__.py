@@ -1,6 +1,6 @@
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 PIPELINES_API = "1.0.0"
-DATE = "20 August 2019"
+DATE = "22 August 2019"
 AUTHOR = "Favero Francesco"
 MAIL = "favero.francesco@gmail.com"
 WEBSITE = "http://bio-pype.readthedocs.io"
