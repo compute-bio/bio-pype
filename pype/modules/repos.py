@@ -2,7 +2,7 @@ from pype import __config__
 import yaml
 import os
 import sys
-from io import StringIO
+from io import BytesIO, StringIO
 import tarfile
 try:
     from urllib.request import urlopen
@@ -115,7 +115,7 @@ def install(parser, extra, repo_list, config):
 def download_tar_archive(url):
     print('Downloading source at %s' % url)
     response = urlopen(url)
-    results = tarfile.open(fileobj=StringIO(response.read()))
+    results = tarfile.open(fileobj=BytesIO(response.read()))
     print('Source downloaded')
     return results
 
@@ -134,7 +134,7 @@ def install_tar_archive(tar, paths, force):
                 else:
                     write = True
             if write is True:
-                with open(outfile, 'wt') as install_file:
+                with open(outfile, 'wb') as install_file:
                     print('Installing source %s into file %s' % (
                         element.name, outfile))
                     for content in tar.extractfile(element):
