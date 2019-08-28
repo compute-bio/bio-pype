@@ -161,7 +161,11 @@ class Pipeline:
                 elif type(arg) is list:
                     for a in arg:
                         if type(a) is dict:
-                            pass
+                            for k in a:
+                                if type(a[k]) is str:
+                                    if a[k] not in arguments:
+                                        arguments.append(a[k])
+                            # pass
                         else:
                             log.log.error(('Batch list does not contains '
                                            'arguments in a dictionary'))
@@ -336,7 +340,13 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
         arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
         arg_batch = argv[arg_batch]
     elif type(arg_batch) is list:
-        pass
+        for i in xrange(len(arg_batch)):
+            for k in arg_batch[i]:
+                try:
+                    value = arg_batch[i][k] % argv
+                    arg_batch[i][k] = value
+                except TypeError:
+                    pass
     for key in item.arguments:
         if key != '--input_batch':
             try:
