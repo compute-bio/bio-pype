@@ -37,6 +37,8 @@ def is_composite_argument(argument):
             return False
     except KeyError:
         return False
+    except TypeError:
+        return False
 
 
 def composite_argument(argument, argv):
@@ -49,6 +51,9 @@ def composite_argument(argument, argv):
         keys_dict = {}
     res_args_tmp = {}
     for res_arg_key in res_arguments:
+        if is_composite_argument(res_arguments[res_arg_key]):
+            res_arguments[res_arg_key] = composite_argument(
+                res_arguments[res_arg_key], argv)
         if res_arg_key != '--input_batch':
             res_args_tmp[res_arg_key] = res_arguments[
                 res_arg_key] % argv

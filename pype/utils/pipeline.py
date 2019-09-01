@@ -188,12 +188,13 @@ class Pipeline:
             for sub_key in arg['result_arguments']:
                 if sub_key != '--input_batch':
                     sub_arg = arg['result_arguments'][sub_key]
-                    if re.match(arg_tag_regex, sub_arg):
-                        if sub_arg not in arguments:
-                            raise AttributeError(
-                                ('Composite attribute %s '
-                                 'contains undefined tag: %s') % (
-                                    arg, sub_arg))
+                    if type(sub_arg) is str:
+                        if re.match(arg_tag_regex, sub_arg):
+                            if sub_arg not in arguments:
+                                raise AttributeError(
+                                    ('Composite attribute %s '
+                                     'contains undefined tag: %s') % (
+                                         arg, sub_arg))
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
@@ -344,9 +345,16 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
             for k in arg_batch[i]:
                 try:
                     value = arg_batch[i][k] % argv
-                    arg_batch[i][k] = value
                 except TypeError:
                     pass
+                    '''
+                    Composite arguments, WARNING this format might change
+                    '''
+                    if is_composite_argument(arg_batch[i][k]):
+                        value = composite_argument(arg_batch[i][k], argv)
+                    else:
+                        value = item.arguments[key]
+                arg_batch[i][k] = value
     for key in item.arguments:
         if key != '--input_batch':
             try:
