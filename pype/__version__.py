@@ -1,4 +1,4 @@
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 PIPELINES_API = "1.0.0"
 DATE = "30 August 2019"
 AUTHOR = "Favero Francesco"

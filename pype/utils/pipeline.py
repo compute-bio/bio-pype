@@ -155,9 +155,9 @@ class Pipeline:
                             composite_args.append(arg)
                     else:
                         log.log.error(('Composite argument in '
-                                       'a wrong formta'))
+                                       'a wrong format'))
                         raise Exception(('Composite argument in '
-                                         'a wrong formta'))
+                                         'a wrong format'))
                 elif type(arg) is list:
                     for a in arg:
                         if type(a) is dict:
@@ -165,7 +165,7 @@ class Pipeline:
                                 if type(a[k]) is str:
                                     if a[k] not in arguments:
                                         arguments.append(a[k])
-                            # pass
+                            # Maybe fix here for cases in comosite args in batch?
                         else:
                             log.log.error(('Batch list does not contains '
                                            'arguments in a dictionary'))
@@ -186,15 +186,21 @@ class Pipeline:
              'result_arguments':{ '--arg1': tag1, '--arg2': tag2}}
             '''
             for sub_key in arg['result_arguments']:
-                if sub_key != '--input_batch':
+                arguments_from_comps = composite_arguments_args(
+                    arg, arg_tag_regex, [])
+                for argument_from_comps in arguments_from_comps:
+                    if argument_from_comps not in arguments:
+                        arguments.append(argument_from_comps)
+                '''if sub_key != '--input_batch':
                     sub_arg = arg['result_arguments'][sub_key]
                     if type(sub_arg) is str:
                         if re.match(arg_tag_regex, sub_arg):
                             if sub_arg not in arguments:
-                                raise AttributeError(
-                                    ('Composite attribute %s '
-                                     'contains undefined tag: %s') % (
-                                         arg, sub_arg))
+                                arguments.append(sub_arg)
+                                # raise AttributeError(
+                                #    ('Composite attribute %s '
+                                #     'contains undefined tag: %s') % (
+                                #         arg, sub_arg))'''
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
@@ -372,3 +378,15 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
         tmp_argv.update(arg_dict)
         results += exec_unit(item, tmp_argv, queue, profile, log)
     return(results)
+
+def composite_arguments_args(arg, arg_tag_regex, arguments):
+    for sub_key in arg['result_arguments']:
+        if sub_key != '--input_batch':
+            sub_arg = arg['result_arguments'][sub_key]
+            if type(sub_arg) is str:
+                if re.match(arg_tag_regex, sub_arg):
+                    if sub_arg not in arguments:
+                        arguments.append(sub_arg)
+            elif is_composite_argument(sub_arg):
+                arguments = composite_arguments_args(sub_arg, arg_tag_regex, arguments)
+    return(arguments)
