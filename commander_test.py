@@ -201,6 +201,7 @@ class Docker(Command):
                 self.cmd2[i] = f['bind_file']
 
     def docker(self, docker='docker', tmp='/tmp'):
+        volumes_files = list()
         data = {
             'user': self.uid(),
             'group': self.gid(),
@@ -211,30 +212,46 @@ class Docker(Command):
              '--user=%(user)i:%(group)i '
              '--workdir=/var/spool/pype') % data)
         self.docker_cwd = tempfile.mkdtemp(dir=tmp)
-
-    def run(self):
-        volumes_files = list()
-        self.docker()
         self.cmd2 = copy(self.cmd)
-        for volume in self.volumes_bind:
-            self.check_file_cmd(volume)
-            volumes_files.append(
-                '--volume=%(host_file)s:%(docker_file)s:%(mode)s' % {
-                    'host_file': volume['file'],
-                    'docker_file': volume['bind_volume'],
-                    'mode': volume['mode']
-                }
-            )
+        if os.path.basename(docker) == 'udocker':
+            for volume in self.volumes_bind:
+                self.check_file_cmd(volume)
+                volumes_files.append(
+                    '--volume=%(host_file)s:%(docker_file)s' % {
+                        'host_file': volume['file'],
+                        'docker_file': volume['bind_volume']
+                    }
+                )
+            main_volume = shlex.split(
+                '--volume=%s:/var/spool/pype' % self.docker_cwd)
+        else:
+            for volume in self.volumes_bind:
+                self.check_file_cmd(volume)
+                volumes_files.append(
+                    '--volume=%(host_file)s:%(docker_file)s:%(mode)s' % {
+                        'host_file': volume['file'],
+                        'docker_file': volume['bind_volume'],
+                        'mode': volume['mode']
+                    }
+                )
+            main_volume = shlex.split(
+                '--volume=%s:/var/spool/pype:rw' % self.docker_cwd)            
         volumes_files = shlex.split(' '.join(volumes_files))
-        main_volume = shlex.split(
-            '--volume=%s:/var/spool/pype:rw' % self.docker_cwd)
         self.docker_cmd += main_volume
         self.docker_cmd += volumes_files
         self.docker_cmd += shlex.split(self.conatainer)
         self.docker_cmd += self.cmd2
         print(' '.join(self.docker_cmd))
+        self.cmd = self.docker_cmd
+
+    def run(self):
+        try:
+            docker = os.environ['PYPE_DOCKER']
+        except KeyError:
+            docker = 'docker'
+        self.docker(docker)
         self.proc = subprocess.Popen(
-            self.docker_cmd, stdin=self.stdin, stdout=self.stdout)
+            self.cmd, stdin=self.stdin, stdout=self.stdout)
         self.stdout = self.proc.stdout
 
     def close(self):
