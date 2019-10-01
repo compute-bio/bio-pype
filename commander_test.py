@@ -214,7 +214,6 @@ class Docker(Command):
         self.docker_cwd = tempfile.mkdtemp(dir=tmp)
         self.cmd2 = copy(self.cmd)
         if os.path.basename(docker) == 'udocker':
-            self.docker_cmd += shlex.split('--quiet')
             for volume in self.volumes_bind:
                 self.check_file_cmd(volume)
                 volumes_files.append(
@@ -258,11 +257,15 @@ class Docker(Command):
     def close(self):
         try:
             self.procin.stdout.close()
-            shutil.rmtree(self.procin.docker_cwd)
         except AttributeError:
             pass
         comm = self.proc.communicate()
         shutil.rmtree(self.docker_cwd)
+        try:
+            shutil.rmtree(self.procin.docker_cwd)
+        except AttributeError:
+            pass
+
 
 
 def in_directory(path_a, path_b):
