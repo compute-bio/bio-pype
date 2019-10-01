@@ -214,6 +214,7 @@ class Docker(Command):
         self.docker_cwd = tempfile.mkdtemp(dir=tmp)
         self.cmd2 = copy(self.cmd)
         if os.path.basename(docker) == 'udocker':
+            self.docker_cmd += shlex.split('--quiet')
             for volume in self.volumes_bind:
                 self.check_file_cmd(volume)
                 volumes_files.append(
