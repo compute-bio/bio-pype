@@ -56,7 +56,10 @@ from datetime import datetime
 from glob import glob
 from hashlib import sha256
 import os
-
+try:
+    from pype.env_modules import get_module_cmd
+except:
+    pass
 
 class Command:
 
@@ -214,7 +217,6 @@ class Docker(Command):
         self.docker_cwd = tempfile.mkdtemp(dir=tmp)
         self.cmd2 = copy(self.cmd)
         if os.path.basename(docker) == 'udocker':
-            self.docker_cmd += shlex.split('--quiet')
             for volume in self.volumes_bind:
                 self.check_file_cmd(volume)
                 volumes_files.append(
@@ -258,7 +260,7 @@ class Docker(Command):
     def close(self):
         try:
             self.procin.stdout.close()
-            shutil.rmtree(self.procin.docker_cwd)
+            #shutil.rmtree(self.procin.docker_cwd)
         except AttributeError:
             pass
         comm = self.proc.communicate()
@@ -280,7 +282,7 @@ bwa_cmd = 'bwa mem %s %s %s' % (fasta, fastq1, fastq2)
 sort_cmd = 'samtools sort -@ 2 -O bam -o %s' % bam_out
 index_cmd = 'samtools index %s' % bam_out
 
-
+'''
 bwa = Docker(bwa_cmd)
 index = Docker(index_cmd)
 sort = Docker(sort_cmd)
@@ -297,6 +299,49 @@ sort.add_container('biocontainers/samtools:v1.7.0_cv4')
 index.add_container('biocontainers/samtools:v1.7.0_cv4')
 
 
+sort.pipe_in(bwa)
+sort.run()
+sort.close()
+index.run()
+index.close()
+'''
+
+# Env modules
+
+class EnvCommand(Command):
+
+    def __init__(self, cmd, runtime=None, log=None):
+        self.cmd = shlex.split(cmd)
+        self.runtype = runtime
+        self.stdin = subprocess.PIPE
+        self.stdout = subprocess.PIPE
+        self.procin = None
+        self.namespaces = list()
+
+    def add_namespace(self, nm):
+        self.namespaces.append(nm)
+
+
+    def run(self):
+        print(self.cmd)
+        module = get_module_cmd()
+        for nm in self.namespaces:
+            module('add', nm)
+        self.proc = subprocess.Popen(
+            self.cmd, stdin=self.stdin, stdout=self.stdout)
+        self.stdout = self.proc.stdout
+
+
+bwa = EnvCommand(bwa_cmd)
+index = EnvCommand(index_cmd)
+sort = EnvCommand(sort_cmd)
+
+bwa.add_namespace('tools')
+bwa.add_namespace('bwa/0.7.15')
+sort.add_namespace('tools')
+sort.add_namespace('samtools/1.9')
+index.add_namespace('tools')
+index.add_namespace('samtools/1.9')
 sort.pipe_in(bwa)
 sort.run()
 sort.close()
