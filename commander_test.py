@@ -260,11 +260,15 @@ class Docker(Command):
     def close(self):
         try:
             self.procin.stdout.close()
-            #shutil.rmtree(self.procin.docker_cwd)
         except AttributeError:
             pass
         comm = self.proc.communicate()
         shutil.rmtree(self.docker_cwd)
+        try:
+            shutil.rmtree(self.procin.docker_cwd)
+        except AttributeError:
+            pass
+
 
 
 def in_directory(path_a, path_b):
