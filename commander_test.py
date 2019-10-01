@@ -253,30 +253,27 @@ def in_directory(path_a, path_b):
     return os.path.commonprefix([path_a, path_b]) == path_b
 
 
-bwa_cmd = ('bwa mem '
-           '/Users/lgq442/src/bio_pype/test/data/files/fasta/subset.fa.gz'
-           ' /Users/lgq442/src/bio_pype/test/data/files/fastq/testt_1.fq.gz'
-           ' /Users/lgq442/src/bio_pype/test/data/files/fastq/testt_2.fq.gz')
-sort_cmd = ('samtools sort -@ 2 -O bam -o '
-            '/Users/lgq442/src/bio_pype/test/data/files/bam/testt.bam')
-index_cmd = ('samtools index '
-             '/Users/lgq442/src/bio_pype/test/data/files/bam/testt.bam')
+fasta = os.path.realpath('test/data/files/fasta/subset.fa.gz')
+fastq1 = os.path.realpath('test/data/files/fastq/testt_1.fq.gz')
+fastq2 = os.path.realpath('test/data/files/fastq/testt_2.fq.gz')
+bam_out = os.path.realpath('test/data/files/bam/testt.bam')
+
+bwa_cmd = 'bwa mem %s %s %s' % (fasta, fastq1, fastq2)
+sort_cmd = 'samtools sort -@ 2 -O bam -o %s' % bam_out
+index_cmd = 'samtools index %s' % bam_out
 
 
 bwa = Docker(bwa_cmd)
 index = Docker(index_cmd)
 sort = Docker(sort_cmd)
 
-bwa.add_input('/Users/lgq442/src/bio_pype/test/data/files/fastq/testt_1.fq.gz')
-bwa.add_input('/Users/lgq442/src/bio_pype/test/data/files/fastq/testt_2.fq.gz')
-bwa.add_input(
-    '/Users/lgq442/src/bio_pype/test/data/files/fasta/subset.fa.gz',
-    'recursive')
-sort.add_output('/Users/lgq442/src/bio_pype/test/data/files/bam/testt.bam')
-index.add_input(
-    '/Users/lgq442/src/bio_pype/test/data/files/bam/testt.bam')
-index.add_output(
-    '/Users/lgq442/src/bio_pype/test/data/files/bam/testt.bam.bai')
+bwa.add_input(fastq1)
+bwa.add_input(fastq2)
+bwa.add_input(fasta, 'recursive')
+sort.add_output(bam_out)
+index.add_input(bam_out)
+index.add_output('%s.bai' % bam_out)
+
 bwa.add_container('biocontainers/bwa:v0.7.15_cv4')
 sort.add_container('biocontainers/samtools:v1.7.0_cv4')
 index.add_container('biocontainers/samtools:v1.7.0_cv4')
