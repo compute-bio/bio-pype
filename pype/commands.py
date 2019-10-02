@@ -26,7 +26,7 @@ def main():
         description=('Slim and simple framework to ease the managements '
                      'of data, tools and pipelines in the computerome HPC'),
         add_help=False,
-        epilog='This is version %s - Francesco Favero - %s' % (VERSION, DATE))
+        epilog='This is version %s - %s - %s' % (VERSION, AUTHOR, DATE))
     parser.add_argument('-p', '--profile', dest='profile',
                         type=str, default=default_p,
                         help=('Select the profile. This will define things '
