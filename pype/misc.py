@@ -6,6 +6,14 @@ import argparse
 import datetime
 import random
 import string
+import subprocess
+import shlex
+import shutil
+import tempfile
+from copy import copy
+from glob import glob
+from hashlib import sha256
+from pype.env_modules import get_module_cmd
 
 
 def generate_uid(n=4):
@@ -20,8 +28,8 @@ def package_modules(package):
     pathname = package.__path__[0]
     return set(['.'.join([package.__name__, os.path.splitext(module)[0]])
                 for module in os.listdir(pathname)
-                if module.endswith('.py')
-                and not module.startswith('__init__')])
+                if module.endswith(
+                    '.py') and not module.startswith('__init__')])
 
 
 def package_files(package, extension):
@@ -200,3 +208,40 @@ class DefaultHelpParser(argparse.ArgumentParser):
         sys.stderr.write('error: %s\n' % message)
         self.print_help()
         sys.exit(2)
+
+
+class Command:
+
+    def __init__(self, cmd, name, runtime=None, log=None):
+        self.cmd = shlex.split(cmd)
+        self.name = name
+        self.runtype = runtime
+        self.stdin = subprocess.PIPE
+        self.stdout = subprocess.PIPE
+        self.procin = None
+
+    def run(self):
+        log.log.info('Prepare %s command line' % self.name)
+        log.log.info(' '.join(map(str, self.cmd)))
+        log.log.info(
+            'Execute %s with python subprocess.Popen' % self.name)
+        self.proc = subprocess.Popen(
+            self.cmd, stdin=self.stdin, stdout=self.stdout)
+        self.stdout = self.proc.stdout
+
+    def pipe_in(self, command):
+        log.log.info('Pipe in %s  in %s command' % (
+            command.name, self.name))
+        self.procin = command
+        self.procin.run()
+        self.stdin = self.procin.stdout
+
+    def close(self):
+        try:
+            self.procin.stdout.close()
+            log.log.info(
+                'Close  %s stdout stream' % self.procin.name)
+        except AttributeError:
+            pass
+        log.log.info('Terminate %s' % self.name)
+        return self.proc.communicate()

@@ -41,7 +41,12 @@ def module_avail(module=None, modulepath=None):
 
 
 def program_string(program_dict):
-    return '%s/%s' % (program_dict['path'], program_dict['version'])
+    try:
+        return '%s/%s' % (
+            program_dict['path'], program_dict['version'])
+    except KeyError:
+        return '%s/%s' % (
+            program_dict['namespace'], program_dict['version'])
 
 
 class EnvModulesError(Exception):
