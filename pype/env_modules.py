@@ -2,6 +2,13 @@ import os
 import subprocess
 
 
+'''
+Legacy env_modules left for retro compatibility with older
+snippets. Env_modules and other related implementations will
+be available in pype.exec
+'''
+
+
 def get_module_cmd():
     try:
         modules_home = os.environ.get('MODULESHOME')
