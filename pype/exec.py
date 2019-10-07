@@ -64,41 +64,12 @@ class EnvModulesError(Exception):
         return repr(self.message)
 
 
-class Command:
-
-    def __init__(self, cmd, name, runtime=None, log=None):
-        self.cmd = shlex.split(cmd)
-        self.name = name
-        self.runtype = runtime
-        self.stdin = subprocess.PIPE
-        self.stdout = subprocess.PIPE
-        self.procin = None
-
-    def run(self):
-        log.log.info('Prepare %s command line' % self.name)
-        log.log.info(' '.join(map(str, self.cmd)))
-        log.log.info(
-            'Execute %s with python subprocess.Popen' % self.name)
-        self.proc = subprocess.Popen(
-            self.cmd, stdin=self.stdin, stdout=self.stdout)
-        self.stdout = self.proc.stdout
-
-    def pipe_in(self, command):
-        log.log.info('Pipe in %s  in %s command' % (
-            command.name, self.name))
-        self.procin = command
-        self.procin.run()
-        self.stdin = self.procin.stdout
-
-    def close(self):
-        try:
-            self.procin.stdout.close()
-            log.log.info(
-                'Close  %s stdout stream' % self.procin.name)
-        except AttributeError:
-            pass
-        log.log.info('Terminate %s' % self.name)
-        return self.proc.communicate()
+def is_in_directory(x, y):
+    path_b = os.path.join(
+        os.path.realpath(y), '')
+    path_a = os.path.realpath(x)
+    return os.path.commonprefix(
+        [path_a, path_b]) == path_b
 
 
 class Namespace:
@@ -106,13 +77,14 @@ class Namespace:
     def __init__(self, program_dict, log):
         self.type = None
         self.list = list()
+        self.log = log.log
         namespace_list = program_dict['namespace'].split('@')
         if len(namespace_list) == 2:
             self.type = namespace_list[0]
         elif len(namespace_list) == 1:
             self.type == 'path'
         else:
-            log.log.error('Wrong Namespace format')
+            self.log.error('Wrong Namespace format')
             raise Exception('Wrong Namespace format')
         supported_namespaces = (
             'path',
@@ -120,7 +92,7 @@ class Namespace:
             'docker'
         )
         if self.type not in supported_namespaces:
-            log.log.error('Not supported namespace')
+            self.log.error('Not supported namespace')
             raise Exception('Not supported namespace')
         if self.type == 'env_module':
             deps_list = program_dict['dependencies']
@@ -128,7 +100,7 @@ class Namespace:
                 dep_dict = profile.program[dep]
                 dep_nm = Namespace(dep_dict)
                 if dep_nm.type != 'env_module':
-                    log.log.error(
+                    self.log.error(
                         'All dependencies must be type env_module')
                     raise Exception(
                         'All dependencies must be type env_module')
@@ -146,3 +118,180 @@ class Namespace:
 
     def first(self):
         return self.list[0]
+
+
+class Volume:
+
+    def __init__(self, path, output=False, bind_prefix='/var/lib/pype'):
+        self.mode = 'ro'
+        self.volume_str = '--volume=%(host_file)s:%(docker_file)s:%(mode)s'
+        self.path = path
+        self.to_bind = path
+        if output is True:
+            self.mode = 'rw'
+            self.to_bind = os.path.basename(path)
+        now = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        uid = '%s%s' % (now, path)
+        random = sha256(uid.encode('utf-8')).hexdigest()
+        self.bind_volume = os.path.join(
+            bind_prefix, random, os.path.basename(self.to_bind))
+        self.bind_file = os.path.join(
+            self.bind_volume os.path.basename(self.path))
+
+    def remove_mode(self):
+        self.mode = ''
+        self.volume_str = '--volume=%(host_file)s:%(docker_file)s'
+
+    def replace_bind_volume(self, bind_path):
+        bind_file_i = os.path.join(
+            bind_path,
+            os.path.basename(self.bind_file))
+        self.bind_file = bind_file_i
+        self.bind_volume = bind_file_i
+
+    def to_str(self):
+        return self.volume_str % {
+            'host_file': self.to_bind,
+            'docker_file': self.bind_volume,
+            'mode': self.mode
+        }
+
+
+class Command:
+
+    def __init__(self, cmd, name='', log):
+        self.cmd = shlex.split(cmd)
+        self.name = name
+        self.stdin = subprocess.PIPE
+        self.stdout = subprocess.PIPE
+        self.procin = None
+        self.inputs = list()
+        self.outputs = list()
+        self.uid = os.geteuid
+        self.gid = os.getegid
+        self.log = log.log
+        self.tmp = '/tmp'
+        if self.name == '':
+            self.log.warning('Proceeding with unnamed Command')
+
+    def add_output(self, out_file):
+        if out_file not in self.outputs:
+            self.outputs.append(out_file)
+
+    def add_input(self, in_file):
+        if in_file not in self.inputs:
+            self.inputs.append(in_file)
+
+    def add_volume(self, path, output=False):
+        try:
+            n_volumes = len(self.volumes)
+        except AttributeError:
+            self.volumes = list()
+            n_volumes = 0
+        volume = Volume(path, output=output)
+        for i in range(n_volumes):
+            path_i = self.volumes[i].to_bind
+            if (in_directory(path_i, path)):
+                self.volumes_bind[i].replace_bind_volume(
+                    volume.bind_volume)
+            elif (in_directory(path, path_i)):
+                volume.replace_bind_volume(
+                    self.volumes[i].bind_volume)
+        self.volumes.append(volume)
+
+    def add_namespace(self, namespace):
+        self.namespace = Namespace(namespace, self.log)
+
+    def docker(self):
+        try:
+            docker = os.environ['PYPE_DOCKER']
+        except KeyError:
+            docker = 'docker'
+        docker_cwd = tempfile.mkdtemp(dir=self.tmp)
+        docker_data = {
+            'user': self.uid(),
+            'group': self.gid(),
+            'docker': bin,
+            'cwd': docker_cwd,
+        }
+        cmd = copy(self.cmd)
+        if os.path.basename(docker) == 'udocker':
+            docker_cmd = (
+                '%(docker)s run -i --rm '
+                '--user=%(user)i:%(group)i '
+                '--workdir=/var/spool/pype '
+                '--volume=%(cwd)s:/var/spool/pype') % docker_data
+        else:
+            docker_cmd = (
+                '%(docker)s run -i --rm '
+                '--user=%(user)i:%(group)i '
+                '--workdir=/var/spool/pype '
+                '--volume=%(cwd)s:/var/spool/pype:rw') % docker_data
+        for in_file in self.inputs:
+            self.add_volume(in_file)
+        for out_file in self.outputs:
+            self.add_volume(out_file, output=True)
+        volumes_files = list()
+        for volume in self.volumes:
+            for i in range(len(cmd)):
+                if volume.path == self.cmd[i]:
+                    cmd[i] = volume.bind_file
+            if os.path.basename(docker) == 'udocker':
+                volume.remove_mode()
+            volumes_files.append(volume.to_str())
+        try:
+            docker_image = self.namespace.first()
+        except AttributeError:
+            self.log.error('A namespace is required before '
+                           'executing a Docker command')
+            raise Exception('A namespace is required before '
+                            'executing a Docker command')
+
+        volumes_files = ' '.join(volumes_files)
+        docker_cmd = '%s %s' % (docker_cmd, volumes_files)
+        docker_cmd = '%s %s' % (docker_cmd, docker_image)
+        docker_cmd = '%s %s' % (docker_cmd, cmd2)
+
+        self.log.info('Prepare Docker command %s' % docker_cmd)
+        self.log.info('Replace %s with Docker command' % self.cmd)
+        self.cmd = docker_cmd
+
+    def run(self):
+        try:
+            namespace = self.namespace.type
+        except AttributeError:
+            self.log.warning('A namespace is required before '
+                             'executing a command, continuiing '
+                             'with namespace="path"')
+            namespace = 'path'
+        if namespace == 'docker':
+            self.docker()
+        elif namespace == 'env_module':
+            module = get_module_cmd()
+            for nm in self.namespace.list:
+                self.log.info('Add env_module %s' % nm)
+                module('add', nm)
+        self.log.info('Prepare %s command line' % self.name)
+        self.log.info(' '.join(map(str, self.cmd)))
+        self.log.info(
+            'Execute %s with python subprocess.Popen' % self.name)
+        self.proc = subprocess.Popen(
+            self.cmd, stdin=self.stdin, stdout=self.stdout)
+        self.stdout = self.proc.stdout
+
+    def pipe_in(self, command):
+        self.log.info('Pipe in %s  in %s command' % (
+            command.name, self.name))
+        self.procin = command
+        self.procin.run()
+        self.stdin = self.procin.stdout
+
+    def close(self):
+        try:
+            self.procin.stdout.close()
+            self.log.info(
+                'Close  %s stdout stream' % self.procin.name)
+        except AttributeError:
+            pass
+        self.log.info('Terminate %s' % self.name)
+        return self.proc.communicate()
