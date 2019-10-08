@@ -4,6 +4,7 @@ import shlex
 import shutil
 import tempfile
 from copy import copy
+from datetime import datetime
 from glob import glob
 from hashlib import sha256
 
@@ -72,17 +73,29 @@ def is_in_directory(x, y):
         [path_a, path_b]) == path_b
 
 
+def has_same_basedir(x, y):
+    path_a = os.path.dirname(
+        os.path.realpath(x))
+    path_b = os.path.dirname(
+        os.path.realpath(y))
+    return path_a == path_b
+
+
 class Namespace:
 
     def __init__(self, program_dict, log):
         self.type = None
         self.list = list()
-        self.log = log.log
+        self.log = log
         namespace_list = program_dict['namespace'].split('@')
         if len(namespace_list) == 2:
             self.type = namespace_list[0]
+            self.log.info('Set namespace to %s' % self.type)
+            namespace_item = namespace_list[1]
         elif len(namespace_list) == 1:
             self.type == 'path'
+            self.log.info('Set namespace to %s' % self.type)
+            namespace_item = namespace_list[0]
         else:
             self.log.error('Wrong Namespace format')
             raise Exception('Wrong Namespace format')
@@ -92,10 +105,15 @@ class Namespace:
             'docker'
         )
         if self.type not in supported_namespaces:
-            self.log.error('Not supported namespace')
-            raise Exception('Not supported namespace')
+            self.log.error(
+                'Not supported namespace names %s' % self.type)
+            raise Exception(
+                'Not supported namespace %s' % self.type)
         if self.type == 'env_module':
-            deps_list = program_dict['dependencies']
+            try:
+                deps_list = program_dict['dependencies']
+            except KeyError:
+                deps_list = list()
             for dep in deps_list:
                 dep_dict = profile.program[dep]
                 dep_nm = Namespace(dep_dict)
@@ -106,15 +124,20 @@ class Namespace:
                         'All dependencies must be type env_module')
                 self.list += dep_nm.list
             self.list.append(
-                program_string(program_dict))
+                program_string(
+                    {
+                        'namespace': namespace_item,
+                        'version': program_dict['version']
+                    }
+                ))
         elif self.type == 'docker':
             nm = '%s:%s' % (
-                program_dict['namespace'],
+                namespace_item,
                 program_dict['version']
             )
             self.list.append(nm)
         elif self.type == 'path':
-            self.list.append(program_dict['namespace'])
+            self.list.append(namespace_item)
 
     def first(self):
         return self.list[0]
@@ -129,14 +152,17 @@ class Volume:
         self.to_bind = path
         if output is True:
             self.mode = 'rw'
-            self.to_bind = os.path.basename(path)
+            self.to_bind = os.path.dirname(path)
         now = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
         uid = '%s%s' % (now, path)
         random = sha256(uid.encode('utf-8')).hexdigest()
         self.bind_volume = os.path.join(
             bind_prefix, random, os.path.basename(self.to_bind))
-        self.bind_file = os.path.join(
-            self.bind_volume os.path.basename(self.path))
+        if output is True:
+            self.bind_file = os.path.join(
+                self.bind_volume, os.path.basename(self.path))
+        else:
+            self.bind_file = self.bind_volume 
 
     def remove_mode(self):
         self.mode = ''
@@ -145,6 +171,13 @@ class Volume:
     def replace_bind_volume(self, bind_path):
         bind_file_i = os.path.join(
             bind_path,
+            os.path.basename(self.bind_file))
+        self.bind_file = bind_file_i
+        self.bind_volume = bind_file_i
+
+    def replace_bind_dirname(self, bind_path):
+        bind_file_i = os.path.join(
+            os.path.dirname(bind_path),
             os.path.basename(self.bind_file))
         self.bind_file = bind_file_i
         self.bind_volume = bind_file_i
@@ -159,7 +192,7 @@ class Volume:
 
 class Command:
 
-    def __init__(self, cmd, name='', log):
+    def __init__(self, cmd, log, name=''):
         self.cmd = shlex.split(cmd)
         self.name = name
         self.stdin = subprocess.PIPE
@@ -167,6 +200,7 @@ class Command:
         self.procin = None
         self.inputs = list()
         self.outputs = list()
+        self.volumes = list()
         self.uid = os.geteuid
         self.gid = os.getegid
         self.log = log.log
@@ -178,25 +212,31 @@ class Command:
         if out_file not in self.outputs:
             self.outputs.append(out_file)
 
-    def add_input(self, in_file):
-        if in_file not in self.inputs:
+    def add_input(self, in_file, match='exact'):
+        if match == 'recursive':
+            inputs = glob('%s*' % in_file)
+            for in_file in inputs:
+                self.add_input(in_file, 'exact')
+        elif in_file not in self.inputs:
             self.inputs.append(in_file)
 
     def add_volume(self, path, output=False):
-        try:
-            n_volumes = len(self.volumes)
-        except AttributeError:
-            self.volumes = list()
-            n_volumes = 0
+        n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
+        if output is True:
+            path = os.path.dirname(path)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
-            if (in_directory(path_i, path)):
-                self.volumes_bind[i].replace_bind_volume(
+            if (is_in_directory(path_i, path)):
+                self.volumes[i].replace_bind_volume(
                     volume.bind_volume)
-            elif (in_directory(path, path_i)):
+            elif (is_in_directory(path, path_i)):
                 volume.replace_bind_volume(
                     self.volumes[i].bind_volume)
+            elif has_same_basedir(path, path_i):
+                volume.replace_bind_dirname(
+                    self.volumes[i].bind_volume)
+
         self.volumes.append(volume)
 
     def add_namespace(self, namespace):
@@ -211,7 +251,7 @@ class Command:
         docker_data = {
             'user': self.uid(),
             'group': self.gid(),
-            'docker': bin,
+            'docker': docker,
             'cwd': docker_cwd,
         }
         cmd = copy(self.cmd)
@@ -250,11 +290,11 @@ class Command:
         volumes_files = ' '.join(volumes_files)
         docker_cmd = '%s %s' % (docker_cmd, volumes_files)
         docker_cmd = '%s %s' % (docker_cmd, docker_image)
-        docker_cmd = '%s %s' % (docker_cmd, cmd2)
+        docker_cmd = '%s %s' % (docker_cmd, ' '.join(cmd))
 
         self.log.info('Prepare Docker command %s' % docker_cmd)
         self.log.info('Replace %s with Docker command' % self.cmd)
-        self.cmd = docker_cmd
+        self.cmd = shlex.split(docker_cmd)
 
     def run(self):
         try:
