@@ -193,9 +193,10 @@ class Volume:
 
 class Command:
 
-    def __init__(self, cmd, log, name=''):
+    def __init__(self, cmd, log, profile, name=''):
         self.cmd = shlex.split(cmd)
         self.name = name
+        self.profile = profile
         self.stdin = subprocess.PIPE
         self.stdout = subprocess.PIPE
         self.procin = None
@@ -241,7 +242,7 @@ class Command:
         self.volumes.append(volume)
 
     def add_namespace(self, namespace):
-        self.namespace = Namespace(namespace, self.log)
+        self.namespace = Namespace(namespace, self.log, self.profile)
 
     def docker(self):
         try:
