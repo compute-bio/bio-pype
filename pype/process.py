@@ -94,7 +94,7 @@ class Namespace:
             self.log.info('Set namespace to %s' % self.type)
             namespace_item = namespace_list[1]
         elif len(namespace_list) == 1:
-            self.type == 'path'
+            self.type = 'path'
             self.log.info('Set namespace to %s' % self.type)
             namespace_item = namespace_list[0]
         else:
@@ -323,7 +323,7 @@ class Command:
         self.stdout = self.proc.stdout
 
     def pipe_in(self, command):
-        self.log.info('Pipe in %s  in %s command' % (
+        self.log.info('Pipe in %s in %s command' % (
             command.name, self.name))
         self.procin = command
         self.procin.run()
