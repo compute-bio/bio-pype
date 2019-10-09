@@ -24,7 +24,8 @@ def main():
         prog='pype', formatter_class=lambda prog:
         SubcommandHelpFormatter(prog, max_help_position=20, width=75),
         description=('Slim and simple framework to ease the managements '
-                     'of data, tools and pipelines in the computerome HPC'),
+                     'of data, tools and pipelines anywhere, in '
+                     'conteinerized, cloud or HPC systems'),
         add_help=False,
         epilog='This is version %s - %s - %s' % (VERSION, AUTHOR, DATE))
     parser.add_argument('-p', '--profile', dest='profile',

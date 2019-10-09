@@ -83,7 +83,7 @@ def has_same_basedir(x, y):
 
 class Namespace:
 
-    def __init__(self, program_dict, log):
+    def __init__(self, program_dict, log, profile):
         self.type = None
         self.list = list()
         self.log = log
@@ -258,7 +258,7 @@ class Command:
         cmd = copy(self.cmd)
         if os.path.basename(docker) == 'udocker':
             docker_cmd = (
-                '%(docker)s run -i --rm '
+                '%(docker)s --quiet run -i --rm '
                 '--user=%(user)i:%(group)i '
                 '--workdir=/var/spool/pype '
                 '--volume=%(cwd)s:/var/spool/pype') % docker_data
@@ -294,7 +294,7 @@ class Command:
         docker_cmd = '%s %s' % (docker_cmd, ' '.join(cmd))
 
         self.log.info('Prepare Docker command %s' % docker_cmd)
-        self.log.info('Replace %s with Docker command' % self.cmd)
+        self.log.info('Replace %s with Docker command' % ' '.join(self.cmd))
         self.cmd = shlex.split(docker_cmd)
 
     def run(self):
