@@ -115,7 +115,7 @@ class Namespace:
             except KeyError:
                 deps_list = list()
             for dep in deps_list:
-                dep_dict = profile.program[dep]
+                dep_dict = profile.programs[dep]
                 dep_nm = Namespace(dep_dict)
                 if dep_nm.type != 'env_module':
                     self.log.error(
