@@ -116,7 +116,7 @@ class Namespace:
                 deps_list = list()
             for dep in deps_list:
                 dep_dict = profile.programs[dep]
-                dep_nm = Namespace(dep_dict)
+                dep_nm = Namespace(dep_dict, self.log, self.profile)
                 if dep_nm.type != 'env_module':
                     self.log.error(
                         'All dependencies must be type env_module')
