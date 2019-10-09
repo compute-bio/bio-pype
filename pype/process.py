@@ -16,7 +16,8 @@ def get_module_cmd():
             modules_path = os.path.join(modules_home, 'init/python.py')
             if os.path.exists(modules_path):
                 modules = {}
-                execfile(modules_path, modules)
+                with open(modules_path, 'rb') as env_modules:
+                    exec(env_modules.read(), modules)
                 try:
                     return modules['module']
                 except KeyError as e:
