@@ -9,6 +9,7 @@ try:
 except ImportError:
     from urllib2 import urlopen
 
+
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name,
                                  help=('Management '
@@ -43,6 +44,8 @@ def repos_args(parser, subparsers, argv):
         info(__config__)
     elif args.repos == 'clean':
         cleanup_dirs(lastparsers, extra, __config__)
+    else:
+        return parser.print_help()
 
 
 def repos(parser, subparsers, module_name, argv, profile):
@@ -105,7 +108,7 @@ def install(parser, extra, repo_list, config):
         if rec['name'] == args.name:
             repo_meta = rec
     if repo_meta is None:
-        print ('The repository %s is not in the repository list' % args.name)
+        print('The repository %s is not in the repository list' % args.name)
         sys.exit()
     modules_paths = config_paths(config)
     source = download_tar_archive(repo_meta['source'])
@@ -154,10 +157,13 @@ def cleanup_dirs(parser, extra, config):
     answered = args.yes
     paths = config_paths(config)
     question = ('Do you really want to delete '
-                'all files %s? (Y/N)') % ', '.join(paths.values())
+                'all files in %s? (Y/N)') % ', '.join(paths.values())
     while answered is False:
         print(question)
-        answer = raw_input('--> ')
+        try:
+            answer = raw_input('--> ')
+        except NameError:
+            answer = input('--> ')
         if answer == 'Y':
             answered = True
         elif answer == 'N':
@@ -174,3 +180,10 @@ def cleanup_dirs(parser, extra, config):
                     os.unlink(file_path)
             except Exception as e:
                 print(e)
+        init_file = os.path.join(path, '__init__.py')
+        if os.path.isfile(init_file):
+            pass
+        else:
+            print('Creating __init__.py in %s' % init_file)
+            with open(init_file, 'wb') as module_init:
+                pass

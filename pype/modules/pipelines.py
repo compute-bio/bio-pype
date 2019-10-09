@@ -57,7 +57,7 @@ def pipelines_args(parser, subparsers, argv, profile):
                 post_run(log)
         else:
             try:
-                if args.snippet is None:
+                if args.pipeline is None:
                     return parser.print_help()
                 else:
                     return parser.parse_args(args)

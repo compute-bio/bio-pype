@@ -21,6 +21,8 @@ def profiles_args(parser, subparsers, argv):
         info_profiles(lastparsers, profiles, extra)
     elif args.profile == 'check':
         check_profiles(lastparsers, profiles, extra)
+    else:
+        return parser.print_help()
 
 
 def profiles(parser, subparsers, module_name, argv, profile):
