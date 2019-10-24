@@ -27,9 +27,6 @@ def repos_args(parser, subparsers, argv):
                            help='List the available repositories')
     lastparsers.add_parser('install', add_help=False,
                            help='Install modules from selected repository')
-    # lastparsers.add_parser('sync', add_help=False,
-    #                        help=('Update the installed modules to the '
-    #                              'latest version in the repo'))
     lastparsers.add_parser('clean', add_help=False,
                            help=('Cleanup all module folders'))
     lastparsers.add_parser('info', add_help=False,
@@ -98,7 +95,10 @@ def config_paths(config):
 
 def install(parser, extra, repo_list, config):
     subparser = parser.add_parser('install', add_help=False)
-    subparser.add_argument('name', help='Repository name to be installed')
+    subparser.add_argument(
+        'name', help=(
+            'Repository name to be installed, see repos '
+            'list for repository names'))
     subparser.add_argument('-f', '--force', dest='force', action='store_true',
                            help='Overwrite files if present')
     args = subparser.parse_args(extra)
@@ -110,9 +110,13 @@ def install(parser, extra, repo_list, config):
     if repo_meta is None:
         print('The repository %s is not in the repository list' % args.name)
         sys.exit()
+    try:
+        subproject = repo_meta['subproject']
+    except KeyError:
+        subproject = None
     modules_paths = config_paths(config)
     source = download_tar_archive(repo_meta['source'])
-    install_tar_archive(source, modules_paths, args.force)
+    install_tar_archive(source, modules_paths, args.force, subproject)
 
 
 def download_tar_archive(url):
@@ -123,10 +127,17 @@ def download_tar_archive(url):
     return results
 
 
-def install_tar_archive(tar, paths, force):
+def install_tar_archive(tar, paths, force, subproject):
     for element in tar.getmembers():
+        write = False
         base, file_source = os.path.split(element.name)
         root, module = os.path.split(base)
+        if subproject is None:
+            pass
+        else:
+            other, sub = os.path.split(root)
+            if sub != subproject:
+                continue
         if module in paths.keys():
             outfile = os.path.join(paths[module], file_source)
             if force is True:
