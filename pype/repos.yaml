@@ -25,3 +25,4 @@ repositories:
       email: francesco.favero@bric.ku.dk
       name: Francesco Favero
     source: https://bitbucket.org/weischenfeldt/pype_weischenfeldt_computerome/get/master.tar.gz
+    subproject: ~
