@@ -4,6 +4,7 @@
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
 import pype.modules
 from pype import __version__, __config__
+from pype.utils.profiles import get_profiles
 
 VERSION = __version__.VERSION
 DATE = __version__.DATE
@@ -19,7 +20,17 @@ def main():
     try:
         default_p = PYPE_PROFILES.default
     except AttributeError:
-        default_p = 'default'
+        profiles = get_profiles({})
+        try:
+            default_profile = profiles['default']
+            default_p = 'default'
+        except KeyError:
+            if len(profiles) > 1:
+                raise Exception(
+                    'no "default" profile set in profiles/__init__.py '
+                    'nor a profile named default.yaml was found')
+            else:
+                default_p = profiles.keys()[0]
     parser = DefaultHelpParser(
         prog='pype', formatter_class=lambda prog:
         SubcommandHelpFormatter(prog, max_help_position=20, width=75),

@@ -60,7 +60,10 @@ def load_repos(repo_list):
     if len(repo_list.split('://')) < 2:
         repo_list = 'file://%s' % repo_list
     with contextlib.closing(urlopen(repo_list)) as repo_yaml:
-        repo = yaml.safe_load(repo_yaml.read())        
+        try:
+            repo = yaml.safe_load(repo_yaml.read())
+        except yaml.scanner.ScannerError:
+            raise Exception('No repo file available or not in YAML format')
     return repo
 
 
