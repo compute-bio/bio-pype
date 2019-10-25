@@ -1,4 +1,5 @@
 from pype import __config__
+import contextlib
 import yaml
 import os
 import sys
@@ -27,6 +28,8 @@ def repos_args(parser, subparsers, argv):
                            help='List the available repositories')
     lastparsers.add_parser('install', add_help=False,
                            help='Install modules from selected repository')
+    lastparsers.add_parser('init', add_help=False,
+                           help='Initiate an empty repository')
     lastparsers.add_parser('clean', add_help=False,
                            help=('Cleanup all module folders'))
     lastparsers.add_parser('info', add_help=False,
@@ -39,6 +42,8 @@ def repos_args(parser, subparsers, argv):
         install(lastparsers, extra, args.repo_list, __config__)
     elif args.repos == 'info':
         info(__config__)
+    elif args.repos == 'init':
+        init(lastparsers, extra)
     elif args.repos == 'clean':
         cleanup_dirs(lastparsers, extra, __config__)
     else:
@@ -51,9 +56,11 @@ def repos(parser, subparsers, module_name, argv, profile):
     return args
 
 
-def load_repos(repo_list):
-    with open(repo_list, 'rt') as repo_yaml:
-        repo = yaml.safe_load(repo_yaml)
+def load_repos(repo_list):  
+    if len(repo_list.split('://')) < 2:
+        repo_list = 'file://%s' % repo_list
+    with contextlib.closing(urlopen(repo_list)) as repo_yaml:
+        repo = yaml.safe_load(repo_yaml.read())        
     return repo
 
 
@@ -117,6 +124,29 @@ def install(parser, extra, repo_list, config):
     modules_paths = config_paths(config)
     source = download_tar_archive(repo_meta['source'])
     install_tar_archive(source, modules_paths, args.force, subproject)
+
+
+def init(parser, extra):
+    subparser = parser.add_parser('init repository', add_help=False)
+    subparser.add_argument(
+        'path', help=(
+            'path of the repository to init. '
+            'This will create snippets/pipelines/profiles/queue '
+            'modules in the specified path'))
+    args = subparser.parse_args(extra)
+    module_path = os.path.realpath(args.path)
+    if not os.path.isdir(module_path):
+        if os.path.exists(module_path):
+            raise Exception('%s is not a folder' % module_path)
+        else:
+            os.makedirs(module_path)
+    for module in ('profiles', 'pipelines', 'snippets', 'queues'):
+        module_dir = os.path.join(module_path, module)
+        module_init_file = os.path.join(module_dir, '__init__.py')
+        os.mkdir(module_dir)
+        print('Creating __init__.py in %s' % module_init_file)
+        with open(module_init_file, 'wb') as module_init:
+            pass
 
 
 def download_tar_archive(url):
