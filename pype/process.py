@@ -314,6 +314,13 @@ class Command:
             for nm in self.namespace.list:
                 self.log.info('Add env_module %s' % nm)
                 module('add', nm)
+        try:
+            # Attempt to close the pipe if
+            # the proces was piped in earlier:
+            # Ensure comunication of broken pipes
+            self.procin.child_close()
+        except AttributeError:
+            pass
         self.log.info('Prepare %s command line' % self.name)
         self.log.info(' '.join(map(str, self.cmd)))
         self.log.info(
@@ -329,12 +336,15 @@ class Command:
         self.procin.run()
         self.stdin = self.procin.stdout
 
-    def close(self):
+    def child_close(self):
         try:
             self.procin.stdout.close()
             self.log.info(
                 'Close  %s stdout stream' % self.procin.name)
         except AttributeError:
             pass
-        self.log.info('Terminate %s' % self.name)
+
+    def close(self):
+        self.child_close()
         return self.proc.communicate()
+        self.log.info('Terminate %s' % self.name)
