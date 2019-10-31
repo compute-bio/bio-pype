@@ -1,5 +1,5 @@
 VERSION = "1.1.0"
-PIPELINES_API = "1.1.0"
+PIPELINES_API = "1.0.0"
 DATE = "9 October 2019"
 AUTHOR = "Favero Francesco"
 MAIL = "favero.francesco@gmail.com"
