@@ -346,5 +346,6 @@ class Command:
 
     def close(self):
         self.child_close()
-        return self.proc.communicate()
+        res = self.proc.communicate()
         self.log.info('Terminate %s' % self.name)
+        return res
