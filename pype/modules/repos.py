@@ -56,7 +56,7 @@ def repos(parser, subparsers, module_name, argv, profile):
     return args
 
 
-def load_repos(repo_list):  
+def load_repos(repo_list):
     if len(repo_list.split('://')) < 2:
         repo_list = 'file://%s' % repo_list
     with contextlib.closing(urlopen(repo_list)) as repo_yaml:

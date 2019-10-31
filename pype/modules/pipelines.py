@@ -17,6 +17,9 @@ def add_parser(subparsers, module_name):
 
 def pipelines_args(parser, subparsers, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
+    if len(queues) < 1:
+        raise Exception('You need at least a queue '
+                        'implementation to run pipelines')
     try:
         default_q = PYPE_QUEUES.default
     except AttributeError:
