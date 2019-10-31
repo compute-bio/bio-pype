@@ -2,8 +2,14 @@ import re
 from itertools import count
 from pype.misc import xopen
 
-def fastq(f, n = -1):
-    for i in  count():
+try:
+    range = xrange
+except NameError:
+    pass
+
+
+def fastq(f, n=-1):
+    for i in count():
         if i == n:
             break
         else:
@@ -17,60 +23,66 @@ def fastq(f, n = -1):
             except EOFError:
                 break
 
-def fastq_header_regex(regex_list_file=None):
-    header = dict()
-    if regex_list_file is None:        
-        ##Default regexs##
-        #standard illumina
-        machine = '^@([A-Za-z0-9]+:[A-Za-z0-9]+)'
-        flowcell = '([A-Za-z0-9-]+)'
-        index = '([A-Z0-9+]+)$'
-        lane = '([1-2])'
-        sep = '.*?'
-        any = '\\w+'
-        alphanum = '[A-Z0-9]+'
-        regex = []
-        regex = (machine, sep, flowcell, sep, any, sep, any, sep, any, sep,
-                 any, sep, lane, sep, alphanum, sep, any, sep, index)
-        regex = re.compile(''.join(map(str, regex)))
-        header['Illumina1'] = {'regex': regex, 'platform': 'Illumina'}
+
+def parse_fastq_name_illumina_1_8(line):
+    line = line.split(' ')
+    line = [item.split(':') for item in line]
+    machine_id = line[0][0]
+    if machine_id.startswith('@'):
+        machine_id = machine_id[1:]
+    flowcell_id = line[0][2]
+    lane_nr = line[0][3]
+    mate_nr = line[1][0]
+    index_id = line[1][3]
+    return {
+        'machine_id': machine_id,
+        'flowcell_id': flowcell_id,
+        'lane': lane_nr,
+        'mate': mate_nr,
+        'index': index_id
+    }
+
+
+def parse_fastq_name_illumina_1_4(line):
+    line = line.split('#')
+    line = [item.split(':') for item in line]
+    machine_id = line[0][0]
+    if machine_id.startswith('@'):
+        machine_id = machine_id[1:]
+    flowcell_id = None
+    lane_nr = line[0][1]
+    index_id, mate_nr = line[1][0].split('/')
+
+    return {
+        'machine_id': machine_id,
+        'flowcell_id': flowcell_id,
+        'lane': lane_nr,
+        'mate': mate_nr,
+        'index': index_id
+    }
+
+
+def fastq_name_info(fastq_file, n=50000, strict=False):
+    reads_info = []
+    with xopen(fastq_file, 'rt') as fq:
+        fastq_iter = fastq(fq, n)
+        for item in fastq_iter:
+            try:
+                reads_info.append(
+                    parse_fastq_name_illumina_1_4(item['name']))
+            except IndexError:
+                reads_info.append(
+                    parse_fastq_name_illumina_1_8(item['name']))
+    info = reads_info[0]
+    all_same = True
+    for item in reads_info:
+        if strict:
+            if item != info:
+                all_same = False
+        else:
+            if item['machine_id'] != info['machine_id']:
+                all_same = False
+    if all_same:
+        return info
     else:
-        #read regex from file
-        with xopen(regex_list_file,'rt') as f:
-            i = 0
-            for line in f:
-                platform, expression = line.strip().split('\t')                
-                header['ID%i' % i] = {'regex': re.compile(expression), 'platform': platform}
-                i += 1
-    return header
-
-
-def read_fastq_tag(fastq_file, header_regex, nlines=50000):
-    headers = {'platform': dict(),
-               'machine': dict(), 'flowcell': dict(),
-               'lane': dict(), 'index': dict()}
-    #Read and store first n headers, n=nlines
-    with xopen(fastq_file,'rt') as f:
-        fastq_iter = fastq(f, nlines)
-        for i in fastq_iter:
-            read_name = i['name']
-            for rx in header_regex.keys():
-                regex_i = header_regex[rx]
-                m = regex_i['regex'].match(read_name)
-                if m:
-                    machine, flowcell, lane, index = m.groups()
-                    headers = pair_tag_keys(headers, 'machine', machine)
-                    headers = pair_tag_keys(headers, 'flowcell', flowcell)
-                    headers = pair_tag_keys(headers, 'lane', lane)
-                    headers = pair_tag_keys(headers, 'index', index)
-                    headers = pair_tag_keys(headers, 'platform', regex_i['platform'])
-                    break
-    return headers
-
-
-def pair_tag_keys(x, key, value):
-    if value in x[key].keys():
-        x[key][value] += 1
-    else:
-        x[key][value] = 1
-    return x
+        raise Exception('Unsucessful fastq parsing')
