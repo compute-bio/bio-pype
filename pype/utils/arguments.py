@@ -99,4 +99,8 @@ def compose_batch_description(batch_descritpion, str_description):
             'by the ''snippet %s') % (
                 len(columns_names), ', '.join(columns_names), snippet
             )
+    description = ('%s\nFor more details on the batch file column names '
+                   'see the help message at:\n    pype snippets %s\n'
+                   'Where each argument corresponds to a column in the '
+                   'batch file' % (description, snippet))
     return '%s\n%s' % (str_description, description)
