@@ -6,12 +6,18 @@ from pydoc import locate
 from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import batch_arguments, composite_argument, \
-    is_composite_argument
+    is_composite_argument, compose_batch_description
+
+try:
+    xrange = range
+except NameError:
+    pass
 
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 PYPE_PIPELINES = __config__.PYPE_PIPELINES
 PYPE_QUEUES = __config__.PYPE_QUEUES
 PIPELINES_API = __version__.PIPELINES_API
+
 
 def get_pipelines(subparsers, pipes):
     pipelines = package_files(PYPE_PIPELINES, '.yaml')
@@ -28,13 +34,16 @@ def get_pipelines(subparsers, pipes):
             pass
     return pipes
 
+
 def cmp(a, b):
-    return (a > b) - (a < b) 
+    return (a > b) - (a < b)
+
 
 def compare_version(version1, version2):
     def normalize(v):
-        return [int(x) for x in re.sub(r'(\.0+)*$','', v).split(".")]
+        return [int(x) for x in re.sub(r'(\.0+)*$', '', v).split('.')]
     return cmp(normalize(version1), normalize(version2))
+
 
 class PipelineItem:
 
@@ -125,20 +134,21 @@ class Pipeline:
         try:
             api_version = self.info['api']
         except KeyError:
-            raise Exception (('Can\'t find the pipeline API '
-                             'version for pipeline %s' % self.__name__))
+            raise Exception('Can\'t find the pipeline API '
+                            'version for pipeline %s' % self.__name__)
         version_diff = compare_version(api_version, PIPELINES_API)
         if version_diff != 0:
-            raise Exception (('%s pipeline API version - %s - differs from '
-                              'the supported API version - %s -') %
-                              (self.__name__, api_version, PIPELINES_API))
+            raise Exception('%s pipeline API version - %s - differs from '
+                            'the supported API version - %s -') % (
+                                self.__name__, api_version, PIPELINES_API)
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
-        arg_tag_regex = re.compile('\%\(.+\)[s,i,f]$')
+        arg_tag_regex = re.compile(r'\%\(.+\)[s,i,f]$')
         log.log.info('Prepare argument parser for pipeline')
-        parse_snippets = parser.add_parser(self.__name__, help=self.info[
-            "description"], add_help=False)
+        parse_snippets = parser.add_parser(
+            self.__name__, help=self.info['description'], add_help=False,
+            formatter_class=argparse.RawTextHelpFormatter)
         log.log.info(
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
@@ -154,10 +164,10 @@ class Pipeline:
                         if arg not in composite_args:
                             composite_args.append(arg)
                     else:
-                        log.log.error(('Composite argument in '
-                                       'a wrong format'))
-                        raise Exception(('Composite argument in '
-                                         'a wrong format'))
+                        log.log.error(
+                            'Composite argument in a wrong format %s' % arg)
+                        raise Exception(
+                            'Composite argument in a wrong format %s' % arg)
                 elif type(arg) is list:
                     for a in arg:
                         if type(a) is dict:
@@ -165,12 +175,15 @@ class Pipeline:
                                 if type(a[k]) is str:
                                     if a[k] not in arguments:
                                         arguments.append(a[k])
-                            # Maybe fix here for cases in comosite args in batch?
+                            # Maybe fix here for cases in composite
+                            # args in batch?
                         else:
-                            log.log.error(('Batch list does not contains '
-                                           'arguments in a dictionary'))
-                            raise Exception(('Batch list does not contains '
-                                             'arguments in a dictionary'))
+                            log.log.error(
+                                'Batch list does not contains '
+                                'arguments in a dictionary')
+                            raise Exception(
+                                'Batch list does not contains '
+                                'arguments in a dictionary')
                 else:
                     raise Exception(
                         'Unexpected type %s for argument %s'
@@ -208,17 +221,25 @@ class Pipeline:
         parser_req = parse_snippets.add_argument_group(
             title='Required', description='Required pipeline arguments')
         try:
+            batch_args = len(self.info['batches'].keys())
+            if batch_args >= 1:
+                parser_batch = parse_snippets.add_argument_group(
+                    title='Batches', description=(
+                        'Arguments requiring a batch file'))
+        except KeyError:
+            pass
+        try:
             default_args = len(self.info['defaults'].keys())
             if default_args >= 1:
                 parser_opt = parse_snippets.add_argument_group(
-                    title='Optional', description=('Optional pipeline '
-                                                   'arguments'))
+                    title='Optional', description=(
+                        'Optional pipeline arguments'))
         except KeyError:
             pass
         for arg in arguments:
             if re.match(arg_tag_regex, arg):
-                arg_type = types_dict[arg[arg.find(")") + 1]]
-                arg = arg[arg.find("%(") + 2:arg.find(")")]
+                arg_type = types_dict[arg[arg.find(')') + 1]]
+                arg = arg[arg.find('%(') + 2:arg.find(')')]
                 try:
                     description = '%s, type: %s' % (
                         self.info['arguments'][arg], arg_type)
@@ -230,16 +251,26 @@ class Pipeline:
                         description, default_val)
                 except KeyError:
                     default_val = False
+                try:
+                    batch_description = self.info['batches'][arg]
+                    description = compose_batch_description(
+                        batch_description, description)
+                except KeyError:
+                    batch_description = False
+
                 if default_val is False:
-                    parser_req.add_argument('--%s' % arg, dest=arg,
-                                            help=description, type=locate(
-                                                arg_type),
-                                            required=True)
+                    if batch_description is False:
+                        parser_req.add_argument(
+                            '--%s' % arg, dest=arg, help=description,
+                            type=locate(arg_type), required=True)
+                    else:
+                        parser_batch.add_argument(
+                            '--%s' % arg, dest=arg, help=description,
+                            type=locate(arg_type), required=True)
                 else:
-                    parser_opt.add_argument('--%s' % arg, dest=arg,
-                                            help=description, type=locate(
-                                                arg_type),
-                                            default=default_val)
+                    parser_opt.add_argument(
+                        '--%s' % arg, dest=arg, help=description,
+                        type=locate(arg_type), default=default_val)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
@@ -344,7 +375,7 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
     results = []
     arg_batch = item.arguments['--input_batch']
     if type(arg_batch) is str:
-        arg_batch = arg_batch[arg_batch.find("%(") + 2:arg_batch.find(")")]
+        arg_batch = arg_batch[arg_batch.find('%(') + 2:arg_batch.find(')')]
         arg_batch = argv[arg_batch]
     elif type(arg_batch) is list:
         for i in xrange(len(arg_batch)):
@@ -379,6 +410,7 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
         results += exec_unit(item, tmp_argv, queue, profile, log)
     return(results)
 
+
 def composite_arguments_args(arg, arg_tag_regex, arguments):
     for sub_key in arg['result_arguments']:
         if sub_key != '--input_batch':
@@ -388,5 +420,6 @@ def composite_arguments_args(arg, arg_tag_regex, arguments):
                     if sub_arg not in arguments:
                         arguments.append(sub_arg)
             elif is_composite_argument(sub_arg):
-                arguments = composite_arguments_args(sub_arg, arg_tag_regex, arguments)
+                arguments = composite_arguments_args(
+                    sub_arg, arg_tag_regex, arguments)
     return(arguments)

@@ -74,3 +74,15 @@ def composite_argument(argument, argv):
         value = get_module_method(
             PYPE_SNIPPETS, snippet, 'results')(res_args_tmp)[res_key]
     return(value)
+
+
+def compose_batch_description(batch_descritpion, str_description):
+    columns_names = batch_descritpion['columns']
+    snippet = batch_descritpion['snippet']
+    description = (
+        'A text file that needs to have %i columns named:\n%s\n'
+        'Each row in the batch file will be independently \nrun '
+        'by the ''snippet %s') % (
+            len(columns_names), ', '.join(columns_names), snippet
+        )
+    return '%s\n%s' % (str_description, description)
