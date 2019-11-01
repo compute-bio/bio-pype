@@ -175,8 +175,10 @@ class Pipeline:
                                 if type(a[k]) is str:
                                     if a[k] not in arguments:
                                         arguments.append(a[k])
-                            # Maybe fix here for cases in composite
-                            # args in batch?
+                                elif type(a[k]) is dict:
+                                    if is_composite_argument(a[k]):
+                                        if a[k] not in composite_args:
+                                            composite_args.append(a[k])
                         else:
                             log.log.error(
                                 'Batch list does not contains '

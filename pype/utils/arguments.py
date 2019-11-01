@@ -89,7 +89,7 @@ def compose_batch_description(batch_descritpion, str_description):
             'headers:\n%s\nAnd optionally the column headers:\n%s\n'
             'Each row in the batch file will be independently \nrun '
             'by the ''snippet %s') % (
-                len(columns_names), ', '.join(columns_names),
+                len(columns_names), '\n  '.join(columns_names),
                 ', '.join(optional_columns_names), snippet
             )
     else:
@@ -97,7 +97,7 @@ def compose_batch_description(batch_descritpion, str_description):
             'A tab separated text file that needs to have %i column '
             'headers:\n%s\nEach row in the batch file will be '
             'independently \nrun by the ''snippet %s') % (
-                len(columns_names), ', '.join(columns_names), snippet
+                len(columns_names), '\n  '.join(columns_names), snippet
             )
     description = ('%s\nFor more details on the batch file column names '
                    'see the help message at:\n    pype snippets %s\n'
