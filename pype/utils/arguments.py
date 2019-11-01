@@ -85,8 +85,8 @@ def compose_batch_description(batch_descritpion, str_description):
     snippet = batch_descritpion['snippet']
     if optional_columns_names:
         description = (
-            'A text file that needs to have %i column headers:\n%s\n'
-            'And optionally the column headers:\n%s\n'
+            'A tab separated text file that needs to have %i column '
+            'headers:\n%s\nAnd optionally the column headers:\n%s\n'
             'Each row in the batch file will be independently \nrun '
             'by the ''snippet %s') % (
                 len(columns_names), ', '.join(columns_names),
@@ -94,9 +94,9 @@ def compose_batch_description(batch_descritpion, str_description):
             )
     else:
         description = (
-            'A text file that needs to have %i column headers:\n%s\n'
-            'Each row in the batch file will be independently \nrun '
-            'by the ''snippet %s') % (
+            'A tab separated text file that needs to have %i column '
+            'headers:\n%s\nEach row in the batch file will be '
+            'independently \nrun by the ''snippet %s') % (
                 len(columns_names), ', '.join(columns_names), snippet
             )
     description = ('%s\nFor more details on the batch file column names '
