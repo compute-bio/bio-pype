@@ -18,22 +18,21 @@ def add_parser(subparsers, module_name):
 def pipelines_args(parser, subparsers, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     if len(queues) < 1:
-        raise Exception('You need at least a queue '
-                        'implementation to run pipelines')
+        raise Exception(
+            'There are no queues in %s '
+            'to run a pipeline!!') % PYPE_QUEUES.__path__[0]
     try:
         default_q = PYPE_QUEUES.default
     except AttributeError:
         default_q = queues[0]
     lastparsers = parser.add_subparsers(dest='pipeline')
-    if len(queues) > 0:
-        parser.add_argument('--queue', dest='queue', action='store',
-                            choices=queues, default=default_q,
-                            help=('Select the queuing system '
-                                  'to run the pipeline. '
-                                  'Default %s' % default_q))
-    else:
-        raise Exception(('There are no queues in %s '
-                         'to run a pipeline!!') % PYPE_QUEUES.__path__[0])
+
+    parser.add_argument('--queue', dest='queue', action='store',
+                        choices=queues, default=default_q,
+                        help=('Select the queuing system '
+                              'to run the pipeline. '
+                              'Default %s' % default_q))
+
     parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
                         help=('Path used to write the pipeline logs. '
                               'Default  working directory.'))
