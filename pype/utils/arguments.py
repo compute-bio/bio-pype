@@ -77,12 +77,26 @@ def composite_argument(argument, argv):
 
 
 def compose_batch_description(batch_descritpion, str_description):
-    columns_names = batch_descritpion['columns']
+    columns_names = batch_descritpion['required']
+    try:
+        optional_columns_names = batch_descritpion['optional']
+    except KeyError:
+        optional_columns_names = None
     snippet = batch_descritpion['snippet']
-    description = (
-        'A text file that needs to have %i columns named:\n%s\n'
-        'Each row in the batch file will be independently \nrun '
-        'by the ''snippet %s') % (
-            len(columns_names), ', '.join(columns_names), snippet
-        )
+    if optional_columns_names:
+        description = (
+            'A text file that needs to have %i column headers:\n%s\n'
+            'And optionally the column headers:\n%s\n'
+            'Each row in the batch file will be independently \nrun '
+            'by the ''snippet %s') % (
+                len(columns_names), ', '.join(columns_names),
+                ', '.join(optional_columns_names), snippet
+            )
+    else:
+        description = (
+            'A text file that needs to have %i column headers:\n%s\n'
+            'Each row in the batch file will be independently \nrun '
+            'by the ''snippet %s') % (
+                len(columns_names), ', '.join(columns_names), snippet
+            )
     return '%s\n%s' % (str_description, description)
