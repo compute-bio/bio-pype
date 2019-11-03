@@ -2,7 +2,7 @@ import os
 from pype import __config__
 from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles
-from pype.utils.pipeline import get_pipelines
+from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 from pype.logger import PypeLogger
 
 PYPE_QUEUES = __config__.PYPE_QUEUES
@@ -25,7 +25,9 @@ def pipelines_args(parser, subparsers, argv, profile):
         default_q = PYPE_QUEUES.default
     except AttributeError:
         default_q = queues[0]
-    lastparsers = parser.add_subparsers(dest='pipeline')
+    metavar_str = '{%s}' % ','.join(get_visible_pipelines())
+    print(metavar_str)
+    lastparsers = parser.add_subparsers(dest='pipeline', metavar=metavar_str)
 
     parser.add_argument('--queue', dest='queue', action='store',
                         choices=queues, default=default_q,

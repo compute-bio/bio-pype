@@ -19,6 +19,18 @@ PYPE_QUEUES = __config__.PYPE_QUEUES
 PIPELINES_API = __version__.PIPELINES_API
 
 
+def get_visible_pipelines():
+    visible_pipelines = list()
+    pipelines = package_files(PYPE_PIPELINES, '.yaml')
+    for pipeline in sorted(pipelines):
+        pipe_name = os.path.basename(os.path.splitext(pipeline)[0])
+        if pipe_name.startswith('__'):
+            pass
+        else:
+            visible_pipelines.append(pipe_name)
+    return visible_pipelines
+
+
 def get_pipelines(subparsers, pipes):
     pipelines = package_files(PYPE_PIPELINES, '.yaml')
     for pipeline in sorted(pipelines):
@@ -27,8 +39,13 @@ def get_pipelines(subparsers, pipes):
                 pipe_dict = yaml.safe_load(pipe)
                 pipe_name = os.path.basename(os.path.splitext(pipeline)[0])
                 if subparsers:
-                    subparsers.add_parser(pipe_name, help=pipe_dict['info'][
-                                          'description'], add_help=False)
+                    if pipe_name.startswith('__'):
+                        subparsers.add_parser(
+                            pipe_name, add_help=False)
+                    else:
+                        help_parser = pipe_dict['info']['description']
+                        subparsers.add_parser(
+                            pipe_name, help=help_parser, add_help=False)
                 pipes[pipe_name] = Pipeline(pipeline, pipe_name)
         except AttributeError:
             pass
