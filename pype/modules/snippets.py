@@ -15,7 +15,7 @@ def add_parser(subparsers, module_name):
 
 def snippets_args(parser, subparsers, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
-    default_logdir = os.path.expanduser('~/.bio_pype/logs')
+    default_logdir = os.path.expanduser(os.path.join('~', '.bio_pype', 'logs'))
     parser.add_argument('--log', dest='log', type=str, default=default_logdir,
                         help=('Path used for the snippet logs. '
                               'Default: %s' % default_logdir))
