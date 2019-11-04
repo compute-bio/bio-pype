@@ -34,10 +34,10 @@ def pipelines_args(parser, subparsers, argv, profile):
                         help=('Select the queuing system '
                               'to run the pipeline. '
                               'Default %s' % default_q))
-
-    parser.add_argument('--log', dest='log', type=str, default=os.getcwd(),
+    default_logdir = os.path.expanduser('~/.bio_pype/logs')
+    parser.add_argument('--log', dest='log', type=str, default=default_logdir,
                         help=('Path used to write the pipeline logs. '
-                              'Default  working directory.'))
+                              'Default %s' % default_logdir))
     pipelines = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
