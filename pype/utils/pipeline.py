@@ -77,7 +77,14 @@ class PipelineItem:
                 requirements = get_module_method(
                     PYPE_SNIPPETS, self.name, 'requirements')
                 if requirements is not {}:
-                    self.requirements = requirements()
+                    # At least print the missing snippet to
+                    # be fixed within issue #3
+                    try:
+                        self.requirements = requirements()
+                    except TypeError:
+                        raise TypeError(
+                            'Could not find a snippet named '
+                            '%s' % self.name)
         try:
             self.deps = [PipelineItem(x)
                          for x in item['dependencies']['items']]
@@ -147,6 +154,9 @@ class Pipeline:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
                 setattr(self, key, pipeline[key])
+        # Write the longer syntax so to produce a better
+        # Error trace when a pipeline item snippet does not exists
+        # in the modules
         self.pipelineitems = [PipelineItem(x) for x in self.items]
         try:
             api_version = self.info['api']
