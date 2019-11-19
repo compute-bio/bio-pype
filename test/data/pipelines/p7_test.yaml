@@ -18,12 +18,7 @@ items:
           - name: reverse_fa
             type: batch_snippet
             arguments:
-              --input_batch: [{'-o':'b'}, {'-o':'c'}]
-              --result_list:
-                snippet_name: reverse_fa
-                result_key: out
-                result_arguments:
-                  --input_batch: [{'-o':'b'}, {'-o':'c'}]
+              --input_batch: [{'-o':'b'}, {'-o': {'snippet_name': 'reverse_fa', 'result_key': 'out', 'result_arguments': {'-o': '%(another_out)s'}}}]
             dependencies:
               items:
                 - name: p6_test
