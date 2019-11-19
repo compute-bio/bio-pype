@@ -8,10 +8,10 @@ from pype.modules.pipelines import pipelines
 
 try:
     from cStringIO import StringIO
-except:
+except ImportError:
     try:
         from StringIO import StringIO
-    except:
+    except ImportError:
         from io import StringIO
 
 
@@ -25,8 +25,9 @@ class TestPipelinesi(unittest.TestCase):
     def test_get_pipelines(self):
         pip_dict = get_pipelines(self.subparsers, {})
         self.assertEqual(type(pip_dict), dict)
-        self.assertEqual(pip_dict['rev_compl_low_fa'].info[
-                         'description'], 'Reverse Complement Lower case a fasta')
+        self.assertEqual(
+            pip_dict['rev_compl_low_fa'].info['description'],
+            'Reverse Complement Lower case a fasta')
 
     def test_pipelines(self):
         input_fa = 'test/data/files/input.fa'
@@ -34,11 +35,14 @@ class TestPipelinesi(unittest.TestCase):
         compl_fa = 'test/data/tmp/rev_comp.fa'
         out_fa = 'test/data/tmp/rev_comp_low.fa'
         pipelines(None, self.subparsers, None, [
-                  '--queue', 'none', '--log', 'test/data/tmp', 'rev_compl_low_fa',
-                  '--input_fa', input_fa, '--reverse_fa', rev_fa, '--complement_fa',
+                  '--queue', 'none', '--log', 'test/data/tmp',
+                  'rev_compl_low_fa', '--input_fa', input_fa,
+                  '--reverse_fa', rev_fa, '--complement_fa',
                   compl_fa, '--output', out_fa], 'test')
-        with open(input_fa, 'rt') as orig_fa, open(rev_fa, 'rt') as orig_rev_fa, \
-                open(compl_fa, 'rt') as orig_rev_compl_fa, open(out_fa, 'rt') as orig_rev_compl_low_fa:
+        with open(input_fa, 'rt') as orig_fa, open(
+            rev_fa, 'rt') as orig_rev_fa, open(
+                compl_fa, 'rt') as orig_rev_compl_fa, open(
+                    out_fa, 'rt') as orig_rev_compl_low_fa:
             orig_entries = []
             rev_entries = []
             compl_entries = []
@@ -61,18 +65,20 @@ class TestPipelinesi(unittest.TestCase):
         self.assertEqual("%s reverse complement lowered" %
                          orig_entries[0], low_entries[0])
 
-
     def test_parallel_pipelines(self):
         input_fa = 'test/data/files/input.fa'
         rev_fa = 'test/data/tmp/rev_par.fa'
         compl_fa = 'test/data/tmp/rev_comp_par.fa'
         out_fa = 'test/data/tmp/rev_comp_low_par.fa'
         pipelines(None, self.subparsers, None, [
-                  '--queue', 'parallel', '--log', 'test/data/tmp', 'rev_compl_low_fa',
-                  '--input_fa', input_fa, '--reverse_fa', rev_fa, '--complement_fa',
+                  '--queue', 'parallel', '--log', 'test/data/tmp',
+                  'rev_compl_low_fa', '--input_fa', input_fa,
+                  '--reverse_fa', rev_fa, '--complement_fa',
                   compl_fa, '--output', out_fa], 'test')
-        with open(input_fa, 'rt') as orig_fa, open(rev_fa, 'rt') as orig_rev_fa, \
-                open(compl_fa, 'rt') as orig_rev_compl_fa, open(out_fa, 'rt') as orig_rev_compl_low_fa:
+        with open(input_fa, 'rt') as orig_fa, open(
+            rev_fa, 'rt') as orig_rev_fa, open(
+                compl_fa, 'rt') as orig_rev_compl_fa, open(
+                    out_fa, 'rt') as orig_rev_compl_low_fa:
             orig_entries = []
             rev_entries = []
             compl_entries = []
@@ -97,6 +103,7 @@ class TestPipelinesi(unittest.TestCase):
 
     def tearDown(self):
         sys.stdout = self.held
+
 
 if __name__ == '__main__':
     unittest.main()

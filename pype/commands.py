@@ -30,7 +30,7 @@ def main():
                     'no "default" profile set in profiles/__init__.py '
                     'nor a profile named default.yaml was found')
             else:
-                default_p = profiles.keys()[0]
+                default_p = list(profiles.keys())[0]
     parser = DefaultHelpParser(
         prog='pype', formatter_class=lambda prog:
         SubcommandHelpFormatter(prog, max_help_position=20, width=75),
