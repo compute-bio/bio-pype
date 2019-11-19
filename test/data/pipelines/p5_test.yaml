@@ -2,6 +2,26 @@ info:
    description: test parallele deps
    date:        06/07/2016
    api: 1.0.0
+   arguments:
+     input_fa:
+       Fasta input
+     complement_fa:
+       complement fasta output
+     input_batch:
+       Batch file
+   defaults:
+     complement_fa: ~
+   batches:
+     input_batch:
+       snippet: reverse_fa
+       required:
+         - --input
+         - --output
+       optional:
+         - --something_else
+
+
+
 items:
   - name: complement_fa
     type: snippet
