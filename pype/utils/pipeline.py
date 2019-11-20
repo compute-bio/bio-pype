@@ -107,9 +107,10 @@ class PipelineItem:
         except AttributeError:
             pass
         args = list()
-        for arg in arguments:
-            if arg not in args:
-                args.append(arg)
+        for arg_block in arguments:
+            for arg in arg_block.split(' '):
+                if arg not in args:
+                    args.append(arg)
         return args
 
     def run(self, argv, queue, profile, log, jobs):
@@ -140,7 +141,7 @@ class PipelineItem:
             else:
                 return item_run
         else:
-            raise Exception('Type %s is not in the possible types %s' %
+            raise Exception('PipelineItem %s is not in the possible types %s' %
                             (self.type, possible_types))
 
 
