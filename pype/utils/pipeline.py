@@ -108,9 +108,13 @@ class PipelineItem:
             pass
         args = list()
         for arg_block in arguments:
-            for arg in arg_block.split(' '):
-                if arg not in args:
-                    args.append(arg)
+            try:
+                for arg in arg_block.split(' '):
+                    if arg not in args:
+                        args.append(arg)
+            except AttributeError:
+                if arg_block not in args:
+                    args.append(arg_block)
         return args
 
     def run(self, argv, queue, profile, log, jobs):
