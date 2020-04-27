@@ -62,6 +62,28 @@ def parse_fastq_name_illumina_1_4(line):
     }
 
 
+def parse_fastq_name_illumina_noindex(line):
+    line = line.split(':')
+    machine_id = line[0]
+    if machine_id.startswith('@'):
+        machine_id = machine_id[1:]
+    flowcell_id = None
+    lane_nr = line[1]
+    try:
+        index_id, mate_nr = line[4].split('/')
+    except ValueError:
+        index_id = None
+        mate_nr = None
+
+    return {
+        'machine_id': machine_id,
+        'flowcell_id': flowcell_id,
+        'lane': lane_nr,
+        'mate': mate_nr,
+        'index': None
+    }
+
+
 def fastq_name_info(fastq_file, n=50000, strict=False):
     reads_info = []
     with xopen(fastq_file, 'rt') as fq:
@@ -71,8 +93,12 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                 reads_info.append(
                     parse_fastq_name_illumina_1_4(item['name']))
             except IndexError:
-                reads_info.append(
-                    parse_fastq_name_illumina_1_8(item['name']))
+                try:
+                    reads_info.append(
+                        parse_fastq_name_illumina_1_8(item['name']))
+                except IndexError:
+                    reads_info.append(
+                        parse_fastq_name_illumina_noindex(item['name']))
     info = reads_info[0]
     all_same = True
     for item in reads_info:
@@ -82,7 +108,8 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
         else:
             if item['machine_id'] != info['machine_id']:
                 all_same = False
-    if all_same:
-        return info
-    else:
-        raise Exception('Unsucessful fastq parsing')
+    #if all_same:
+    #    return info
+    #else:
+    #    raise Exception('Unsucessful fastq parsing')
+    return info
