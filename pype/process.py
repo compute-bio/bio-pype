@@ -345,7 +345,8 @@ class Command:
             pass
 
     def close(self):
-        self.child_close()
+        if self.procin is not None:
+            self.child_close()
         res = self.proc.communicate()
         self.log.info('Terminate %s' % self.name)
         return res
