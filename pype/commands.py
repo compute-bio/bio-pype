@@ -21,10 +21,9 @@ def main():
         default_p = PYPE_PROFILES.default
     except AttributeError:
         profiles = get_profiles({})
-        try:
-            default_profile = profiles['default']
+        if 'default' in profiles.keys():
             default_p = 'default'
-        except KeyError:
+        else:
             if len(profiles) > 1:
                 raise Exception(
                     'no "default" profile set in profiles/__init__.py '
