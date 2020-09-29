@@ -1,15 +1,15 @@
 info:
    description: test parallele deps
-   date:        06/07/2016
+   date:        29/09/2020
    api: 1.0.0
 items:
   - name: lower_fa
     type: snippet
     arguments:
-      -i: '%(input_fa)s'
-      -o: '%(lower_fa)s'
+      - {'prefix' : '-i', 'pipeline_arg': '%(input_fa)s'}
+      - {'prefix' : '-o', 'pipeline_arg': '%(lower_fa)s'}
   - name: complement_fa
     type: snippet
     arguments:
-      -i: '%(input_fa)s'
-      -o: '%(complement_fa)s'
+      - {'prefix' : '-i', 'pipeline_arg': '%(input_fa)s'}
+      - {'prefix' : '-o', 'pipeline_arg': '%(complement_fa)s'}

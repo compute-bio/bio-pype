@@ -104,3 +104,61 @@ def compose_batch_description(batch_descritpion, str_description):
                    'Where each argument corresponds to a column in the '
                    'batch file' % (description, snippet))
     return '%s\n%s' % (str_description, description)
+
+
+class PipelineItemArguments:
+    '''
+    Lists for ArgumentValue, with some method to parse and
+    append or not if an argument was already added
+    '''
+
+    def __init__(self):
+        print("Init PipelineItem arguments")
+        self.arguments = list()
+
+    def values(self):
+        values = list()
+        for argument in self.arguments:
+            if argument.value not in values:
+                values.append(argument.value)
+        return values
+
+    def add_argument(self, argument, argument_type):
+        self.arguments.append(
+            self.__add_argument_by_type__(argument_type)(
+                argument))
+
+    def __add_argument_by_type__(self, argument_type):
+        arg_type_fn_dict = {
+            'composite_arg': CompositeArgument,
+            'batch_list_arg': BatchArgument,
+            'batch_file_arg': BatchArgument,
+            'constant_arg': str,
+            'argv_arg': Argument}
+        try:
+            return arg_type_fn_dict[argument_type]
+        except KeyError:
+            raise Exception(
+                'Wrong argument type %s' % argument_type)
+
+
+class Argument:
+    def __init__(self, argument):
+        self.argument = argument
+        print(argument)
+
+    def value(self):
+        return(self.argument['pipeline_arg'])
+
+    def key(self):
+        return(self.argument['prefix'])
+
+
+class CompositeArgument(Argument):
+    def __init__(self, argument):
+        super().__init__(argument)
+
+
+class BatchArgument(Argument):
+    def __init__(self, argument):
+        super().__init__(argument)

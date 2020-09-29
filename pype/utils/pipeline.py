@@ -6,7 +6,7 @@ from pydoc import locate
 from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import batch_arguments, composite_argument, \
-    is_composite_argument, compose_batch_description
+    is_composite_argument, compose_batch_description, PipelineItemArguments
 
 try:
     xrange = range
@@ -66,7 +66,17 @@ class PipelineItem:
 
     def __init__(self, item):
         self.name = item['name']
-        self.arguments = item['arguments']
+        self.arguments = PipelineItemArguments()
+        for argument in item['arguments']:
+            try:
+                arg_type = argument['type']
+            except KeyError:
+                arg_type = 'argv_arg'
+                arg_main = {
+                    key: argument[key] for key in [
+                        'prefix', 'pipeline_arg']}
+            self.arguments.add_argument(arg_main, arg_type)
+
         self.type = item['type']
         self.jobs = []
         self.requirements = {}
@@ -100,22 +110,25 @@ class PipelineItem:
             self.mute = False
 
     def all_args(self):
-        arguments = list(self.arguments.values())
+        '''
+        IMPROVEMENT NEED HERE: create classes for Argument and ArgumentList
+        to simplify the parsing and the syntax in the PipelineItem:
+        Parse arguemts in the PipelineItem instead then let the Pipeline
+        do it when submitting (hopefully it will streamline the code)
+        CHANGE the arguemts syntax in the yaml: use list of dict instead of
+        dict; it will enable to use more argparse feature in the snippets
+
+        '''
+
+        arguments = self.arguments.arguments
+
         try:
             for dep in self.deps:
-                arguments = arguments + dep.all_args()
+                arguments += dep.arguments.arguments
         except AttributeError:
             pass
-        args = list()
-        for arg_block in arguments:
-            try:
-                for arg in arg_block.split(' '):
-                    if arg not in args:
-                        args.append(arg)
-            except AttributeError:
-                if arg_block not in args:
-                    args.append(arg_block)
-        return args
+
+        return arguments
 
     def run(self, argv, queue, profile, log, jobs):
         self.jobs = []
@@ -159,10 +172,10 @@ class Pipeline:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
                 setattr(self, key, pipeline[key])
-        # Write the longer syntax so to produce a better
-        # Error trace when a pipeline item snippet does not exists
-        # in the modules
-        self.pipelineitems = [PipelineItem(x) for x in self.items]
+
+        self.pipelineitems = list()
+        for x in self.items:
+            self.pipelineitems.append(PipelineItem(x))
         try:
             api_version = self.info['api']
         except KeyError:
@@ -184,70 +197,12 @@ class Pipeline:
         log.log.info(
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
-        composite_args = list()
         for item in self.pipelineitems:
             arguments_item = item.all_args()
             for arg in arguments_item:
-                if type(arg) is str:
-                    if arg not in arguments:
-                        arguments.append(arg)
-                elif type(arg) is dict:
-                    if is_composite_argument(arg):
-                        if arg not in composite_args:
-                            composite_args.append(arg)
-                    else:
-                        log.log.error(
-                            'Composite argument in a wrong format %s' % arg)
-                        raise Exception(
-                            'Composite argument in a wrong format %s' % arg)
-                elif type(arg) is list:
-                    for a in arg:
-                        if type(a) is dict:
-                            for k in a:
-                                if type(a[k]) is str:
-                                    if a[k] not in arguments:
-                                        arguments.append(a[k])
-                                elif type(a[k]) is dict:
-                                    if is_composite_argument(a[k]):
-                                        if a[k] not in composite_args:
-                                            composite_args.append(a[k])
-                        else:
-                            log.log.error(
-                                'Batch list does not contains '
-                                'arguments in a dictionary')
-                            raise Exception(
-                                'Batch list does not contains '
-                                'arguments in a dictionary')
-                else:
-                    raise Exception(
-                        'Unexpected type %s for argument %s'
-                        % (type(arg), arg))
-
-        for arg in composite_args:
-            '''
-            Arguments tags for composite arguments are located in a dictionary
-            in the result_arguments key.
-            composite args is a dictionary with structure:
-            {'snippet_name': snippet_name,
-             'result_key': key_of_snippet_results,
-             'result_arguments':{ '--arg1': tag1, '--arg2': tag2}}
-            '''
-            for sub_key in arg['result_arguments']:
-                arguments_from_comps = composite_arguments_args(
-                    arg, arg_tag_regex, [])
-                for argument_from_comps in arguments_from_comps:
-                    if argument_from_comps not in arguments:
-                        arguments.append(argument_from_comps)
-                '''if sub_key != '--input_batch':
-                    sub_arg = arg['result_arguments'][sub_key]
-                    if type(sub_arg) is str:
-                        if re.match(arg_tag_regex, sub_arg):
-                            if sub_arg not in arguments:
-                                arguments.append(sub_arg)
-                                # raise AttributeError(
-                                #    ('Composite attribute %s '
-                                #     'contains undefined tag: %s') % (
-                                #         arg, sub_arg))'''
+                if arg.value() not in arguments:
+                    arguments.append(arg.value())
+ 
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
@@ -326,7 +281,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
         results = get_module_method(
             PYPE_SNIPPETS, item.name, 'results')(arg_dict)
         results = results.values()
-        completed = sum([os.path.isfile(x) for x in results]) == len(results)
+        completed = all([os.path.isfile(x) for x in results])
         log.log.info('Results file(s) for snippet %s: %s' %
                      (item.name, ', '.join(results)))
     except AttributeError:
@@ -375,30 +330,18 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
 
 def exec_snippet(item, argv, queue, profile, log):
     arg_dict = {}
-    for key in item.arguments:
-        try:
-            value = item.arguments[key] % argv
-        except TypeError:
-            '''
-            Composite arguments, WARNING this format might change
-            '''
-            value = composite_argument(item.arguments[key], argv)
-        arg_dict[key] = value
+    for argument in item.arguments.arguments:
+        value = argument.value() % argv
+        arg_dict[argument.key()] = value
     results = exec_snippet_unit(item, arg_dict, queue, profile, log)
     return(results)
 
 
 def exec_pipeline(item, argv, queue, profile, log):
     arg_dict = {}
-    for key in item.arguments:
-        try:
-            value = item.arguments[key] % argv
-        except TypeError:
-            '''
-            Composite arguments, WARNING this format might change
-            '''
-            value = composite_argument(item.arguments[key], argv)
-        arg_dict[key] = value
+    for argument in item.arguments.arguments:
+        value = argument.value() % argv
+        arg_dict[argument.key()] = value
     results = exec_pipeline_unit(item, arg_dict, queue,
                                  profile, log)
     return results
@@ -423,8 +366,8 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
                     '''
                     if is_composite_argument(arg_batch[i][k]):
                         value = composite_argument(arg_batch[i][k], argv)
-                    else:
-                        value = item.arguments[key]
+                    # else:
+                    #     value = item.arguments[key]
                 arg_batch[i][k] = value
     for key in item.arguments:
         if key != '--input_batch':
