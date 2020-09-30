@@ -113,7 +113,6 @@ class PipelineItemArguments:
     '''
 
     def __init__(self):
-        print("Init PipelineItem arguments")
         self.arguments = list()
 
     def values(self):
@@ -145,7 +144,6 @@ class PipelineItemArguments:
 class Argument:
     def __init__(self, argument):
         self.argument = argument
-        print(argument)
 
     def value(self):
         return(self.argument['pipeline_arg'])
@@ -153,12 +151,29 @@ class Argument:
     def key(self):
         return(self.argument['prefix'])
 
+    def values(self):
+        return [self.value()]
 
 class CompositeArgument(Argument):
     def __init__(self, argument):
         super().__init__(argument)
+        arguments = PipelineItemArguments()
+        for argument in self.argument['pipeline_arg']['result_arguments']:
+            try:
+                arg_type = argument['type']
+            except KeyError:
+                arg_type = 'argv_arg'
+            arg_main = {
+                key: argument[key] for key in [
+                    'prefix', 'pipeline_arg']}
+            arguments.add_argument(arg_main, arg_type)
+        self.arguments = arguments.arguments
+
+    def values(self):
+        return [a.value() for a in self.arguments]
 
 
 class BatchArgument(Argument):
     def __init__(self, argument):
         super().__init__(argument)
+        print("I AM A BATCH ARGUMENT!!")

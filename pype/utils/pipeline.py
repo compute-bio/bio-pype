@@ -72,9 +72,9 @@ class PipelineItem:
                 arg_type = argument['type']
             except KeyError:
                 arg_type = 'argv_arg'
-                arg_main = {
-                    key: argument[key] for key in [
-                        'prefix', 'pipeline_arg']}
+            arg_main = {
+                key: argument[key] for key in [
+                    'prefix', 'pipeline_arg']}
             self.arguments.add_argument(arg_main, arg_type)
 
         self.type = item['type']
@@ -110,20 +110,14 @@ class PipelineItem:
             self.mute = False
 
     def all_args(self):
-        '''
-        IMPROVEMENT NEED HERE: create classes for Argument and ArgumentList
-        to simplify the parsing and the syntax in the PipelineItem:
-        Parse arguemts in the PipelineItem instead then let the Pipeline
-        do it when submitting (hopefully it will streamline the code)
-        CHANGE the arguemts syntax in the yaml: use list of dict instead of
-        dict; it will enable to use more argparse feature in the snippets
 
-        '''
-
-        arguments = [a.value() for a in self.arguments.arguments]
+        arguments = list()
+        for argument in self.arguments.arguments:
+            arguments += argument.values()
         try:
             for dep in self.deps:
-                arguments += [a.value() for a in dep.arguments.arguments]
+                for dep_argument in dep.arguments.arguments:
+                    arguments += dep_argument.values()
         except AttributeError:
             pass
 
@@ -201,7 +195,6 @@ class Pipeline:
             for arg in arguments_item:
                 if arg not in arguments:
                     arguments.append(arg)
- 
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
