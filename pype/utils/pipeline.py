@@ -120,11 +120,10 @@ class PipelineItem:
 
         '''
 
-        arguments = self.arguments.arguments
-
+        arguments = [a.value() for a in self.arguments.arguments]
         try:
             for dep in self.deps:
-                arguments += dep.arguments.arguments
+                arguments += [a.value() for a in dep.arguments.arguments]
         except AttributeError:
             pass
 
@@ -200,8 +199,8 @@ class Pipeline:
         for item in self.pipelineitems:
             arguments_item = item.all_args()
             for arg in arguments_item:
-                if arg.value() not in arguments:
-                    arguments.append(arg.value())
+                if arg not in arguments:
+                    arguments.append(arg)
  
         log.log.info(
             ('Use unique tags %s with specified '
