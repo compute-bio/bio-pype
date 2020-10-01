@@ -6,8 +6,7 @@ items:
   - name: merge_fa
     type: snippet
     arguments:
-      -
-        prefix: -l
+      - prefix: -l
         pipeline_arg:
           snippet_name: reverse_fa
           result_key: out
@@ -16,10 +15,13 @@ items:
               pipeline_arg: '%(input_file)s'
               type: batch_file_arg
         type: composite_arg
-      - {'prefix' : '-o', 'pipeline_arg': '%(output_file)s'}
+      - prefix: -o
+        pipeline_arg: '%(output_file)s'
     dependencies:
         items:
           - name: reverse_fa
             type: batch_snippet
             arguments:
-              - {'prefix' : 'input_batch', 'pipeline_arg': '%(input_file)s', 'type': 'batch_file_arg'}
+              - prefix: 'input_batch'
+                pipeline_arg: '%(input_file)s'
+                type: batch_file_arg

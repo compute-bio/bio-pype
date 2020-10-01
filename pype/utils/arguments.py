@@ -8,27 +8,6 @@ from pype.misc import xopen, get_module_method
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 
-def batch_arguments(batch_info, keys_dict={}):
-    if type(batch_info) is str:
-        with xopen(batch_info, 'rt') as input_list:
-            argument_keys = next(input_list).strip().split('\t')
-            for key in keys_dict:
-                if key in argument_keys:
-                    pos_k = argument_keys.index(key)
-                    argument_keys[pos_k] = keys_dict[key]
-            for line in input_list:
-                line = line.rstrip()
-                if line:
-                    tmp_argv = {}
-                    line = line.strip().split('\t')
-                    for index in range(len(argument_keys)):
-                        tmp_argv[argument_keys[index]] = line[index]
-                    yield tmp_argv
-    elif type(batch_info) is list:
-        for args in batch_info:
-            yield args
-
-
 def compose_batch_description(batch_descritpion, str_description):
     columns_names = batch_descritpion['required']
     try:

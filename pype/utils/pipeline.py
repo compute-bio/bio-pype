@@ -129,10 +129,11 @@ class PipelineItem:
     def run(self, argv, queue, profile, log, jobs):
         self.jobs = []
         try:
-            for deps in self.deps:
-                res = deps.run(argv, queue, profile, log, jobs)
+            for dep in self.deps:
+                res = dep.run(argv, queue, profile, log, jobs)
                 if res:
                     self.jobs += res
+
         except AttributeError:
             pass
         self.jobs += jobs
