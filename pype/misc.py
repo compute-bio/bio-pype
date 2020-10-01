@@ -1,3 +1,6 @@
+##
+# cSpell:word isdigit, nargs
+
 import os
 import sys
 import imp
@@ -42,7 +45,7 @@ def try_import(path, module_name):
             with open(init_path, 'a'):
                 os.utime(init_path, None)
             mod = imp.load_module(module_name, None,
-                                  os.pathh.join(path, module_name),
+                                  os.path.join(path, module_name),
                                   ('', '', 5))
         except IOError:
             raise Exception(('There is no directory in the path %s. '
