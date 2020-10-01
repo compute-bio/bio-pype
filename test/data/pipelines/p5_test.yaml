@@ -1,48 +1,25 @@
 info:
-   description: test parallele deps
-   date:        06/07/2016
-   api: 1.0.0
-   arguments:
-     input_fa:
-       Fasta input
-     complement_fa:
-       complement fasta output
-     input_batch:
-       Batch file
-   defaults:
-     complement_fa: ~
-   batches:
-     input_batch:
-       snippet: reverse_fa
-       required:
-         - --input
-         - --output
-       optional:
-         - --something_else
-
-
-
+   description: test parallel dependencies and batch/composite arguments
+   date:        30/09/2020
+   api: 2.0.0
 items:
-  - name: complement_fa
+  - name: merge_fa
     type: snippet
     arguments:
-      -i: '%(input_fa)s'
-      -o: '%(complement_fa)s'
+      -
+        prefix: -l
+        pipeline_arg:
+          snippet_name: reverse_fa
+          result_key: out
+          result_arguments:
+            - prefix : 'input_batch'
+              pipeline_arg: '%(input_file)s'
+              type: batch_file_arg
+        type: composite_arg
+      - {'prefix' : '-o', 'pipeline_arg': '%(output_file)s'}
     dependencies:
         items:
           - name: reverse_fa
             type: batch_snippet
             arguments:
-              --input_batch: '%(input_batch)s'
-              --result_list:
-                snippet_name: reverse_fa
-                result_key: out
-                result_arguments:
-                  --input_batch: '%(input_batch)s'
-            dependencies:
-              items:
-                - name: complement_fa
-                  type: snippet
-                  arguments:
-                    -i: '%(input_fa)s'
-                    -o: '%(complement_fa)s'
+              - {'prefix' : 'input_batch', 'pipeline_arg': '%(input_file)s', 'type': 'batch_file_arg'}

@@ -1,7 +1,7 @@
 info:
    description: test parallele deps
    date:        29/09/2020
-   api: 1.0.0
+   api: 2.0.0
 items:
   - name: lower_fa
     type: snippet
