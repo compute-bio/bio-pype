@@ -1,3 +1,6 @@
+##
+# cSpell:word pype, pydoc, deps
+
 import os
 import re
 import yaml
@@ -262,6 +265,14 @@ class Pipeline:
 
 def exec_snippet_unit(item, arg_dict, queue, profile, log):
     arg_str = []
+
+    if len(arg_dict) > 1:
+        raise(Exception('More then one set of argument %ss' % arg_dict))
+    arg_dict = arg_dict[0]
+    for key in arg_dict:
+        if isinstance(arg_dict[key], list):
+            arg_dict[key] = ' '.join(arg_dict[key])
+
     for key in arg_dict:
         if arg_dict[key] != 'None':
             arg_str.append(key)
@@ -311,6 +322,15 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
     subparsers = parser.add_subparsers(dest='modules')
     this_pipeline = get_pipelines(subparsers, {})[item.name]
     arg_str = []
+    arg_str = []
+
+    if len(arg_dict) > 1:
+        raise(Exception('More then one set of argument %ss' % arg_dict))
+
+    arg_dict = arg_dict[0]
+    for key in arg_dict:
+        if isinstance(arg_dict[key], list):
+            arg_dict[key] = ' '.join(arg_dict[key])
     for key in arg_dict:
         arg_str.append(key)
         arg_str.append(arg_dict[key])
@@ -321,74 +341,21 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
 
 
 def exec_snippet(item, argv, queue, profile, log):
-    arg_dict = {}
-    for argument in item.arguments.arguments:
-        value = argument.value() % argv
-        arg_dict[argument.key()] = value
+    arg_dict = item.arguments.to_dict(argv)
     results = exec_snippet_unit(item, arg_dict, queue, profile, log)
     return(results)
 
 
 def exec_pipeline(item, argv, queue, profile, log):
-    arg_dict = {}
-    for argument in item.arguments.arguments:
-        value = argument.value() % argv
-        arg_dict[argument.key()] = value
+    arg_dict = item.arguments.to_dict(argv)
     results = exec_pipeline_unit(item, arg_dict, queue,
                                  profile, log)
     return results
 
 
 def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
-    arg_dict = {}
-    results = []
-    arg_batch = item.arguments['--input_batch']
-    if type(arg_batch) is str:
-        arg_batch = arg_batch[arg_batch.find('%(') + 2:arg_batch.find(')')]
-        arg_batch = argv[arg_batch]
-    elif type(arg_batch) is list:
-        for i in xrange(len(arg_batch)):
-            for k in arg_batch[i]:
-                try:
-                    value = arg_batch[i][k] % argv
-                except TypeError:
-                    pass
-                    '''
-                    Composite arguments, WARNING this format might change
-                    '''
-                    if is_composite_argument(arg_batch[i][k]):
-                        value = composite_argument(arg_batch[i][k], argv)
-                    # else:
-                    #     value = item.arguments[key]
-                arg_batch[i][k] = value
-    for key in item.arguments:
-        if key != '--input_batch':
-            try:
-                value = item.arguments[key] % argv
-            except TypeError:
-                '''
-                Composite arguments, WARNING this format might change
-                '''
-                if is_composite_argument(item.arguments[key]):
-                    value = composite_argument(item.arguments[key], argv)
-                else:
-                    value = item.arguments[key]
-            arg_dict[key] = value
-    for tmp_argv in batch_arguments(arg_batch):
-        tmp_argv.update(arg_dict)
-        results += exec_unit(item, tmp_argv, queue, profile, log)
+    results = list()
+    arg_dict = item.arguments.to_dict(argv)
+    for tmp_argv in arg_dict:
+        results += exec_unit(item, [tmp_argv], queue, profile, log)
     return(results)
-
-
-def composite_arguments_args(arg, arg_tag_regex, arguments):
-    for sub_key in arg['result_arguments']:
-        if sub_key != '--input_batch':
-            sub_arg = arg['result_arguments'][sub_key]
-            if type(sub_arg) is str:
-                if re.match(arg_tag_regex, sub_arg):
-                    if sub_arg not in arguments:
-                        arguments.append(sub_arg)
-            elif is_composite_argument(sub_arg):
-                arguments = composite_arguments_args(
-                    sub_arg, arg_tag_regex, arguments)
-    return(arguments)
