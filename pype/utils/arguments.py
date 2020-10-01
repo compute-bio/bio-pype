@@ -61,14 +61,33 @@ def compose_batch_description(batch_descritpion, str_description):
 
 class PipelineItemArguments:
     '''
-    Lists for ArgumentValue, with some method to parse and
-    append or not if an argument was already added
+    An object to gather the :class:`Argument` of a :class:`PipelineItem`
+    with method to parse and converts the arguments into dictionaries
+    usable by the argument parser of pipelines and snippets
     '''
 
     def __init__(self):
         self.arguments = list()
 
-    def add_argument(self, argument, argument_type):
+    def add_argument(self, argument, argument_type='argv_arg'):
+        '''
+        Add the appropriate :class:`Argument` class to the
+        :class:`PipelineItemArguments` argument list
+
+        :param argument: An item from the list of arguments from the pipeline
+        yaml file. It should contain the keys `prefix` an `pipeline_arg`.
+        The key `prefix` indicate the flag usd in the snippet/pipeline to
+        which the :class:`PipelineItem` is configured to execute.
+        The key `pipeline_arg` indicate the keyword or object that the pipeline
+        engine need to interpret to convert into arguments and also to
+        construct the command line interface and.
+        :param argument_type: The type of argument, this parameter will select
+        which argument class would be used to parse the argument.
+        possible choices are composite_arg, batch_list_arg and
+        argv_arg. Default argv_arg.
+        :type argument: dict
+        :type argument_type: str
+        '''
         self.arguments.append(
             self.__add_argument_by_type__(argument_type)(
                 argument))
@@ -87,6 +106,15 @@ class PipelineItemArguments:
                 'Wrong argument type %s' % argument_type)
 
     def to_dict(self, args_dict=None):
+        '''
+        Converts the argument in the :class:`PipelineItemArguments` into
+        dictionaries simlar to argparse
+
+        **Example**
+
+        Just to keep the line reserved :)
+
+        '''
         res_args = dict()
         batch_argv = list()
         for argument in self.arguments:
