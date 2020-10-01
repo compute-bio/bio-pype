@@ -119,8 +119,8 @@ class PipelineItem:
             arguments += argument.values()
         try:
             for dep in self.deps:
-                for dep_argument in dep.arguments.arguments:
-                    arguments += dep_argument.values()
+                dep_argument = dep.all_args()
+                arguments += dep_argument
         except AttributeError:
             pass
 
