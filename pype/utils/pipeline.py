@@ -179,9 +179,9 @@ class Pipeline:
                             'version for pipeline %s' % self.__name__)
         version_diff = compare_version(api_version, PIPELINES_API)
         if version_diff != 0:
-            raise Exception('%s pipeline API version - %s - differs from '
+            raise Exception(('%s pipeline API version - %s - differs from '
                             'the supported API version - %s -') % (
-                                self.__name__, api_version, PIPELINES_API)
+                                self.__name__, api_version, PIPELINES_API))
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
         types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
