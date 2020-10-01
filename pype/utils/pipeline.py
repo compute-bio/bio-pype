@@ -8,8 +8,8 @@ import argparse
 from pydoc import locate
 from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
-from pype.utils.arguments import batch_arguments, composite_argument, \
-    is_composite_argument, compose_batch_description, PipelineItemArguments
+from pype.utils.arguments import compose_batch_description, \
+    PipelineItemArguments
 
 try:
     xrange = range
