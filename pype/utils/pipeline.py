@@ -65,6 +65,16 @@ def compare_version(version1, version2):
     return cmp(normalize(version1), normalize(version2))
 
 
+def dump_arguments(item_arguments):
+
+    arguments = list()
+    for argument in item_arguments.arguments:
+        try:
+            arguments += dump_arguments(argument.arguments)
+        except AttributeError:
+            arguments.append(argument)
+    return arguments
+
 class PipelineItem:
 
     def __init__(self, item):
@@ -112,19 +122,6 @@ class PipelineItem:
         except KeyError:
             self.mute = False
 
-    def all_args(self):
-
-        arguments = list()
-        for argument in self.arguments.arguments:
-            arguments += argument.values()
-        try:
-            for dep in self.deps:
-                dep_argument = dep.all_args()
-                arguments += dep_argument
-        except AttributeError:
-            pass
-
-        return arguments
 
     def run(self, argv, queue, profile, log, jobs):
         self.jobs = []
@@ -194,11 +191,17 @@ class Pipeline:
         log.log.info(
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
+        arguments_item = list()
         for item in self.pipelineitems:
-            arguments_item = item.all_args()
-            for arg in arguments_item:
-                if arg not in arguments:
-                    arguments.append(arg)
+            arguments_item += dump_arguments(item.arguments)
+            try:
+                for dep in item.deps:
+                    arguments_item += dump_arguments(dep.arguments)
+            except AttributeError:
+                pass
+        for arg in arguments_item:
+            if arg.value not in arguments:
+                arguments.append(arg.value)
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
