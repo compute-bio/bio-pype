@@ -200,8 +200,11 @@ class Pipeline:
         arguments_items = list()
         for item in self.pipelineitems:
             arguments_items += dump_arguments(item.arguments)
-            for dep in item.deps:
-                arguments_items += dump_arguments(dep.arguments, dep)
+            try:
+                for dep in item.deps:
+                    arguments_items += dump_arguments(dep.arguments, dep)
+            except AttributeError:
+                pass
         print(arguments_items)
         for arg in arguments_items:
             if arg.value not in arguments:
