@@ -65,7 +65,7 @@ def compare_version(version1, version2):
     return cmp(normalize(version1), normalize(version2))
 
 
-def dump_arguments(item_arguments):
+def dump_arguments(item_arguments, pipeline_item=None):
 
     arguments = list()
     for argument in item_arguments.arguments:
@@ -73,7 +73,14 @@ def dump_arguments(item_arguments):
             arguments += dump_arguments(argument.arguments)
         except AttributeError:
             arguments.append(argument)
+        if pipeline_item is not None:
+            try:
+                for dep in pipeline_item.deps:
+                    arguments += dump_arguments(dep.arguments, dep)
+            except AttributeError:
+                pass
     return arguments
+
 
 class PipelineItem:
 
@@ -121,7 +128,6 @@ class PipelineItem:
                 self.mute = False
         except KeyError:
             self.mute = False
-
 
     def run(self, argv, queue, profile, log, jobs):
         self.jobs = []
@@ -191,15 +197,13 @@ class Pipeline:
         log.log.info(
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
-        arguments_item = list()
+        arguments_items = list()
         for item in self.pipelineitems:
-            arguments_item += dump_arguments(item.arguments)
-            try:
-                for dep in item.deps:
-                    arguments_item += dump_arguments(dep.arguments)
-            except AttributeError:
-                pass
-        for arg in arguments_item:
+            arguments_items += dump_arguments(item.arguments)
+            for dep in item.deps:
+                arguments_items += dump_arguments(dep.arguments, dep)
+        print(arguments_items)
+        for arg in arguments_items:
             if arg.value not in arguments:
                 arguments.append(arg.value)
         log.log.info(
