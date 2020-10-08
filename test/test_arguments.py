@@ -1,17 +1,5 @@
 import unittest
-import sys
-import os
-import argparse
-from pype import __config__
 from pype.utils.arguments import PipelineItemArguments
-
-try:
-    from cStringIO import StringIO
-except ImportError:
-    try:
-        from StringIO import StringIO
-    except ImportError:
-        from io import StringIO
 
 
 class TestArguments(unittest.TestCase):
