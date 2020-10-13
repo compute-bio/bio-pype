@@ -88,6 +88,9 @@ class PipelineItem:
         self.name = item['name']
         self.arguments = PipelineItemArguments()
         for argument in item['arguments']:
+            print("AAA")
+            print(argument)
+            print("BBB")
             try:
                 arg_type = argument['type']
             except KeyError:
