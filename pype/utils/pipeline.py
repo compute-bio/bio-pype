@@ -131,6 +131,7 @@ class PipelineItem:
 
     def run(self, argv, queue, profile, log, jobs):
         self.jobs = []
+        item_run = None
         try:
             for dep in self.deps:
                 res = dep.run(argv, queue, profile, log, jobs)
@@ -198,6 +199,8 @@ class Pipeline:
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
         arguments_items = list()
+        parser_batch = None
+        parser_opt = None
         for item in self.pipelineitems:
             arguments_items += dump_arguments(item.arguments)
             try:
@@ -205,7 +208,6 @@ class Pipeline:
                     arguments_items += dump_arguments(dep.arguments, dep)
             except AttributeError:
                 pass
-        print(arguments_items)
         for arg in arguments_items:
             if arg.value not in arguments:
                 arguments.append(arg.value)
@@ -276,6 +278,7 @@ class Pipeline:
 
 def exec_snippet_unit(item, arg_dict, queue, profile, log):
     arg_str = []
+    results = None
 
     if len(arg_dict) > 1:
         raise(Exception('More then one set of argument %ss' % arg_dict))
