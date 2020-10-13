@@ -1,7 +1,8 @@
 
 ##
-# cSpell:word pype, xopen
+# cSpell:word pype, xopen, nargs
 
+import re
 from pype import __config__
 from pype.misc import xopen, get_module_method
 
@@ -38,11 +39,23 @@ def compose_batch_description(batch_descritpion, str_description):
     return '%s\n%s' % (str_description, description)
 
 
+def get_arg_from_string(arg_string):
+    types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
+    arg_tag_str = r'\%\(.+\)[s,i,f]'
+    if re.match(arg_tag_str, arg_string):
+        arg_type = types_dict[arg_string[arg_string.find(')') + 1]]
+        arg = arg_string[arg_string.find('%(') + 2:arg_string.find(')')]
+    else:
+        arg_type = None
+        arg = None
+    return {'arg': arg, 'arg_type': arg_type}
+
+
 class PipelineItemArguments:
     '''
-    An object to gather the :class:`Argument` of a :class:`PipelineItem`
-    with method to parse and converts the arguments into dictionaries
-    usable by the argument parser of pipelines and snippets
+    An object to gather the :class:`Argument` of a :class:`PipelineItem`.
+    It's meant to collect the structure and the type of the arguments
+    defined in a pipeline yaml file.
     '''
 
     def __init__(self):
@@ -128,16 +141,23 @@ class Argument:
         self.type = 'argv_arg'
         self.value = argument['pipeline_arg']
         self.key = argument['prefix']
-
-    def values(self):
-        return [self.value]
+        try:
+            self.action = argument['action']
+        except KeyError:
+            self.action = 'store'
+        try:
+            self.nargs = argument['nargs']
+        except KeyError:
+            self.nargs = None
 
     def to_argv(self, args_dict=None):
 
         if args_dict is None:
             return [self.key, self.value]
         else:
-            return [self.key, self.value % args_dict]
+            arg_key = get_arg_from_string(self.value)
+            value = args_dict[arg_key['arg']]
+            return [self.key, value]
 
 
 class CompositeArgument(Argument):
@@ -180,9 +200,6 @@ class CompositeArgument(Argument):
                 value.append(get_module_method(
                     PYPE_SNIPPETS, snippet, 'results')(res_arg)[res_key])
         return(self.key, value)
-
-    def values(self):
-        return [a.value for a in self.arguments.arguments]
 
 
 class BatchArgument(Argument):
