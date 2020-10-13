@@ -88,17 +88,11 @@ class PipelineItem:
         self.name = item['name']
         self.arguments = PipelineItemArguments()
         for argument in item['arguments']:
-            print("AAA")
-            print(argument)
-            print("BBB")
             try:
                 arg_type = argument['type']
             except KeyError:
                 arg_type = 'argv_arg'
-            arg_main = {
-                key: argument[key] for key in [
-                    'prefix', 'pipeline_arg']}
-            self.arguments.add_argument(arg_main, arg_type)
+            self.arguments.add_argument(argument, arg_type)
 
         self.type = item['type']
         self.jobs = []
