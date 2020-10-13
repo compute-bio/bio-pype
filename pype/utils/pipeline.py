@@ -196,6 +196,7 @@ class Pipeline:
             'Retrieve all arguments required in the pipeline snippets')
         arguments = list()
         arguments_items = list()
+        arguments_values = list()
         parser_batch = None
         parser_opt = None
         for item in self.pipelineitems:
@@ -206,12 +207,13 @@ class Pipeline:
             except AttributeError:
                 pass
         for arg in arguments_items:
-            if arg.value not in arguments:
-                arguments.append(arg.value)
+            if arg.value not in arguments_values:
+                arguments_values.append(arg.value)
+                arguments.append(arg)
         log.log.info(
             ('Use unique tags %s with specified '
              'type to the pipeline argument parser')
-            % ', '.join(arguments))
+            % ', '.join([a.value for a in arguments]))
         parser_req = parse_snippets.add_argument_group(
             title='Required', description='Required pipeline arguments')
         try:
@@ -230,7 +232,9 @@ class Pipeline:
                         'Optional pipeline arguments'))
         except KeyError:
             pass
-        for arg in arguments:
+        store_false_args = list()
+        for arg_obj in arguments:
+            arg = arg_obj.value
             if re.match(arg_tag_regex, arg):
                 arg_type = types_dict[arg[arg.find(')') + 1]]
                 arg = arg[arg.find('%(') + 2:arg.find(')')]
@@ -251,8 +255,16 @@ class Pipeline:
                         batch_description, description)
                 except KeyError:
                     batch_description = False
-
-                if default_val is False:
+                if arg_obj.action in ['store_true', 'store_false']:
+                    print(arg_obj.action, arg)
+                    if arg_obj.action == 'store_false':
+                        print("QQQQ")
+                        print(arg)
+                        store_false_args.append(arg)
+                    parser_req.add_argument(
+                        '--%s' % arg, dest=arg, help=description,
+                        action=arg_obj.action)
+                elif default_val is False:
                     if batch_description is False:
                         parser_req.add_argument(
                             '--%s' % arg, dest=arg, help=description,
@@ -268,6 +280,11 @@ class Pipeline:
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
+        for arg in store_false_args:
+            print("ZZZZ")
+            print(arg)
+            print("UUUU")
+            args[arg] = not args[arg]
         log.log.info('Run all snippets with arguments %s' % args)
         for item in self.pipelineitems:
             self.__results__ += item.run(args, queue, profile, log, jobs)
@@ -285,9 +302,9 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
             arg_dict[key] = ' '.join(arg_dict[key])
 
     for key in arg_dict:
-        if arg_dict[key] != 'None':
+        if arg_dict[key] is not False:
             arg_str.append(key)
-            if arg_dict[key] != 'True':
+            if arg_dict[key] is not True:
                 arg_str.append(arg_dict[key])
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
