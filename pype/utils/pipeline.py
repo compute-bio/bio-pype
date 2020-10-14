@@ -273,7 +273,8 @@ def pipeline_argparse_ui(pipeline, parser, log):
                 if batch_description is False:
                     parser_req.add_argument(
                         '--%s' % arg, dest=arg, help=description,
-                        type=locate(arg_type), nargs=nargs, required=True)
+                        type=locate(arg_type), nargs=nargs,
+                        action=arg_obj.action, required=True)
                 else:
                     parser_batch.add_argument(
                         '--%s' % arg, dest=arg, help=description,
@@ -281,7 +282,8 @@ def pipeline_argparse_ui(pipeline, parser, log):
             else:
                 parser_opt.add_argument(
                     '--%s' % arg, dest=arg, help=description,
-                    type=locate(arg_type), nargs=nargs, default=default_val)
+                    type=locate(arg_type), nargs=nargs, action=arg_obj.action,
+                    default=default_val)
     return parse_snippets
 
 
