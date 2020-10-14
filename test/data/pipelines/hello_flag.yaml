@@ -8,11 +8,12 @@ items:
     arguments:
       - prefix: -w
         pipeline_arg: '%(word)s'
+        nargs: '*'
       - prefix: -o
         pipeline_arg: '%(out)s'
       - prefix: --hello
         pipeline_arg: '%(hello)s'
-        action: 'store_true'
+        action: store_true
       - prefix: --no-upper
         pipeline_arg: '%(no_upper)s'
-        action: 'store_false'
+        action: store_false

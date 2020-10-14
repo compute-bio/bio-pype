@@ -13,6 +13,18 @@ def results(argv):
     return({'out': file})
 
 
+def friendly_name(argv):
+    try:
+        words = argv['--word']
+    except KeyError:
+        words = argv['-w']
+    if type(words) is not list:
+        words = words.split(' ')
+    word = '_'.join(words)
+
+    return('hello_%s' % word)
+
+
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(
         module_name, help='hello world with flag', add_help=False)
