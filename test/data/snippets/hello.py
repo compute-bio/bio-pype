@@ -1,5 +1,7 @@
 
+
 from pype.misc import xopen
+
 
 def requirements():
     return({'ncpu': 1, 'time': '00:01:00'})
@@ -20,7 +22,7 @@ def friendly_name(argv):
         words = argv['-w']
     if type(words) is not list:
         words = words.split(' ')
-    word = '_'.join(words)
+    word = '_'.join([w.replace('/', '_') for w in words])
 
     return('hello_%s' % word)
 

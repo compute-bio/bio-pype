@@ -3,14 +3,15 @@ import sys
 import os
 import argparse
 from pype.modules import snippets
-from pype.misc import generate_uid
+from pype.misc import generate_uid, get_module_method
+
 
 try:
     from cStringIO import StringIO
-except:
+except ModuleNotFoundError:
     try:
         from StringIO import StringIO
-    except:
+    except ModuleNotFoundError:
         from io import StringIO
 
 
@@ -25,15 +26,22 @@ class TestSnippets(unittest.TestCase):
         a = generate_uid()
         b = generate_uid()
         snippets.snippets(None, self.subparsers, None, [
-                          '--log', 'test/data/tmp', 'test', '--test', a], 'test')
+            '--log', 'test/data/tmp', 'test', '--test', a], 'test')
         self.assertEqual(sys.stdout.getvalue(), 'Hello %s\n' % a)
         snippets.snippets(None, self.subparsers, 'test', [
-                          '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
+            '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
         self.assertEqual(sys.stdout.getvalue(),
                          'Hello %s\n%s %s\n' % (a, a, b))
 
+    def test_friendly_name(self):
+        friendly_name_method = get_module_method(
+            snippets.PYPE_SNIPPETS, 'reverse_fa', 'friendly_name')
+        friendly_name = friendly_name_method({'--input': 'test_file.txt'})
+        self.assertEqual(friendly_name, 'reverse_fa_test_file')
+
     def tearDown(self):
         sys.stdout = self.held
+
 
 if __name__ == '__main__':
     unittest.main()

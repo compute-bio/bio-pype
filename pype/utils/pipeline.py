@@ -305,15 +305,14 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
                 arg_str.append(arg_dict[key])
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
+    friendly_name = item.name
+    friendly_name_method = get_module_method(
+        PYPE_SNIPPETS, item.name, 'friendly_name')
+    if friendly_name_method is not None:
+        friendly_name = friendly_name_method(arg_dict)
     try:
         results = get_module_method(
             PYPE_SNIPPETS, item.name, 'results')(arg_dict)
-        friendly_name = item.name
-
-        friendly_name_method = get_module_method(
-            PYPE_SNIPPETS, item.name, 'friendly_name')
-        if friendly_name_method is not None:
-            friendly_name = friendly_name_method(arg_dict)
         results = results.values()
         completed = all([os.path.isfile(x) for x in results])
         log.log.info('Results file(s) for snippet %s: %s' %

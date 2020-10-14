@@ -1,4 +1,6 @@
 
+import os
+
 
 def requirements():
     return({'ncpu': 1, 'time': '00:01:00'})
@@ -12,8 +14,20 @@ def results(argv):
     return({'out': file})
 
 
+def friendly_name(argv):
+    try:
+        input = argv['--input']
+    except KeyError:
+        input = argv['-i'] 
+    input = input.replace('.gz', '')
+    input = input.replace('.txt', '')
+
+    return('reverse_fa_%s' % os.path.basename(input))
+
+
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='reverse a fasta sequence', add_help=False)
+    return subparsers.add_parser(
+        module_name, help='reverse a fasta sequence', add_help=False)
 
 
 def reverse_fa_args(parser, subparsers, argv):
@@ -31,12 +45,12 @@ def reverse_fa(parser, subparsers, module_name, argv, profile, log):
         fasta_file = fasta(input)
         for item in fasta_file:
             output.write('>%s reverse\n' % item[0])
-            l = len(item[1])
-            while l > 61:
-                output.write('%s\n' % item[1][l:l - 61:-1])
-                l -= 61
-            if l > 0:
-                output.write('%s\n' % item[1][l::-1])
+            line_len = len(item[1])
+            while line_len > 61:
+                output.write('%s\n' % item[1][line_len:line_len - 61:-1])
+                line_len -= 61
+            if line_len > 0:
+                output.write('%s\n' % item[1][line_len::-1])
 
 
 def fasta(file):
