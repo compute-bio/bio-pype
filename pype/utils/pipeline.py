@@ -243,6 +243,7 @@ def pipeline_argparse_ui(pipeline, parser, log):
 
     for arg_obj in arguments:
         arg = arg_obj.value
+        nargs = arg_obj.nargs
         arg_str_dict = get_arg_from_string(arg)
         arg = arg_str_dict['arg']
         arg_type = arg_str_dict['arg_type']
@@ -272,7 +273,7 @@ def pipeline_argparse_ui(pipeline, parser, log):
                 if batch_description is False:
                     parser_req.add_argument(
                         '--%s' % arg, dest=arg, help=description,
-                        type=locate(arg_type), required=True)
+                        type=locate(arg_type), nargs=nargs, required=True)
                 else:
                     parser_batch.add_argument(
                         '--%s' % arg, dest=arg, help=description,
@@ -280,7 +281,7 @@ def pipeline_argparse_ui(pipeline, parser, log):
             else:
                 parser_opt.add_argument(
                     '--%s' % arg, dest=arg, help=description,
-                    type=locate(arg_type), default=default_val)
+                    type=locate(arg_type), nargs=nargs, default=default_val)
     return parse_snippets
 
 
@@ -305,6 +306,12 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     try:
         results = get_module_method(
             PYPE_SNIPPETS, item.name, 'results')(arg_dict)
+        friendly_name = item.name
+
+        friendly_name_method = get_module_method(
+            PYPE_SNIPPETS, item.name, 'friendly_name')
+        if friendly_name_method is not None:
+            friendly_name = friendly_name_method(arg_dict)
         results = results.values()
         completed = all([os.path.isfile(x) for x in results])
         log.log.info('Results file(s) for snippet %s: %s' %
@@ -319,7 +326,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     else:
         log.log.info('Submit Snippet %s with queue : %s' %
                      (item.name, queue))
-        queue_name = '%s_%s_%s' % (generate_uid(), item.name, queue)
+        queue_name = '%s_%s_%s' % (generate_uid(), friendly_name, queue)
         log.add_log(queue_name)
         queuelog = log.programs_logs[queue_name]
         log.log.info(('Add log information for snippets %s '
