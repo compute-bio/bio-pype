@@ -130,9 +130,9 @@ class PipelineItemArguments:
                 res_args_batch.append(temp_item)
             res_args = res_args_batch
         else:
-            res_args = [res_args]
+            res_args = res_args
 
-        return(res_args)
+        return res_args
 
 
 class Argument:

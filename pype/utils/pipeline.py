@@ -288,9 +288,9 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     arg_str = []
     results = None
 
-    if len(arg_dict) > 1:
+    if type(arg_dict) is not dict:
         raise(Exception('More then one set of argument %ss' % arg_dict))
-    arg_dict = arg_dict[0]
+
     for key in arg_dict:
         if isinstance(arg_dict[key], list):
             arg_dict[key] = ' '.join(arg_dict[key])
@@ -346,10 +346,9 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
     arg_str = []
     arg_str = []
 
-    if len(arg_dict) > 1:
+    if type(arg_dict) is not dict:
         raise(Exception('More then one set of argument %ss' % arg_dict))
 
-    arg_dict = arg_dict[0]
     for key in arg_dict:
         if isinstance(arg_dict[key], list):
             arg_dict[key] = ' '.join(arg_dict[key])
@@ -379,5 +378,5 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
     results = list()
     arg_dict = item.arguments.to_dict(argv)
     for tmp_argv in arg_dict:
-        results += exec_unit(item, [tmp_argv], queue, profile, log)
+        results += exec_unit(item, tmp_argv, queue, profile, log)
     return(results)
