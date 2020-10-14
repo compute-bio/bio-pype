@@ -87,8 +87,8 @@ class PipelineItemArguments:
     def __add_argument_by_type__(self, argument_type):
         arg_type_fn_dict = {
             'composite_arg': CompositeArgument,
-            'batch_list_arg': BatchArgument,
-            'batch_file_arg': BatchArgument,
+            'batch_list_arg': BatchListArgument,
+            'batch_file_arg': BatchFileArgument,
             'constant_arg': str,
             'argv_arg': Argument}
         try:
@@ -204,9 +204,9 @@ class CompositeArgument(Argument):
         return(self.key, value)
 
 
-class BatchArgument(Argument):
+class BatchFileArgument(Argument):
     '''
-    BatchArgument read the arguments from a file and return the list of
+    BatchFileArgument read the arguments from a file and return the list of
     arguments.
     It is required for the execution of a batch snippet or batch pipeline.
     '''
@@ -233,3 +233,22 @@ class BatchArgument(Argument):
                         line_args[argument_keys[index]] = line[index]
                     batch_values.append(line_args)
         return(batch_values)
+
+
+class BatchListArgument(Argument):
+    '''
+    BatchArgument read the arguments from a file and return the list of
+    arguments.
+    It is required for the execution of a batch snippet or batch pipeline.
+    '''
+    def __init__(self, argument):
+        super().__init__(argument)
+        self.type = 'batch_list_arg'
+        self.value = 'batch_list'
+
+    def to_argv(self, args_dict=None, keys_dict={}):
+        if args_dict is None:
+            batch_values = None
+        else:
+            batch_values = self.argument['pipeline_arg']
+        return batch_values
