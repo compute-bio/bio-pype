@@ -212,7 +212,7 @@ class BatchFileArgument(Argument):
     '''
     def __init__(self, argument):
         super().__init__(argument)
-        self.type = 'batch_file_arg'
+        self.type = 'batch_arg'
 
     def to_argv(self, args_dict=None, keys_dict={}):
         if args_dict is None:
@@ -243,7 +243,7 @@ class BatchListArgument(Argument):
     '''
     def __init__(self, argument):
         super().__init__(argument)
-        self.type = 'batch_list_arg'
+        self.type = 'batch_arg'
         self.value = 'batch_list'
 
     def to_argv(self, args_dict=None, keys_dict={}):
