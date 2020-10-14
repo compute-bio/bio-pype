@@ -4,7 +4,7 @@
 import os
 import re
 import yaml
-import argparse
+from argparse import ArgumentParser, RawTextHelpFormatter
 from pydoc import locate
 from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
@@ -199,7 +199,7 @@ class Pipeline:
 def pipeline_argparse_ui(pipeline, parser, log):
     parse_snippets = parser.add_parser(
         pipeline.__name__, help=pipeline.info['description'], add_help=False,
-        formatter_class=argparse.RawTextHelpFormatter)
+        formatter_class=RawTextHelpFormatter)
     log.log.info(
         'Retrieve all arguments required in the pipeline snippets')
     arguments = list()
@@ -340,7 +340,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
 
 
 def exec_pipeline_unit(item, arg_dict, queue, profile, log):
-    parser = argparse.ArgumentParser(prog='pype', description='exec_pipeline')
+    parser = ArgumentParser(prog='pype', description='exec_pipeline')
     subparsers = parser.add_subparsers(dest='modules')
     this_pipeline = get_pipelines(subparsers, {})[item.name]
     arg_str = []
