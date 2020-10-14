@@ -114,7 +114,7 @@ class PipelineItemArguments:
             if not argument.type.startswith('batch_'):
                 if arg_argv[0] in res_args:
                     arg_val = res_args[arg_argv[0]]
-                    if type(arg_val) == 'list':
+                    if type(arg_val) == list:
                         res_args[arg_argv[0]] = arg_val + [arg_argv[1]]
                     else:
                         res_args[arg_argv[0]] = [arg_val, arg_argv[1]]
@@ -157,6 +157,8 @@ class Argument:
         else:
             arg_key = get_arg_from_string(self.value)
             value = args_dict[arg_key['arg']]
+            if self.action == 'store_false':
+                value = not value
             return [self.key, value]
 
 

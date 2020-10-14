@@ -232,7 +232,6 @@ class Pipeline:
                         'Optional pipeline arguments'))
         except KeyError:
             pass
-        store_false_args = list()
         for arg_obj in arguments:
             arg = arg_obj.value
             if re.match(arg_tag_regex, arg):
@@ -256,10 +255,7 @@ class Pipeline:
                 except KeyError:
                     batch_description = False
                 if arg_obj.action in ['store_true', 'store_false']:
-                    print(arg_obj.action, arg)
                     if arg_obj.action == 'store_false':
-                        print("QQQQ")
-                        print(arg)
                         store_false_args.append(arg)
                     parser_req.add_argument(
                         '--%s' % arg, dest=arg, help=description,
@@ -280,11 +276,6 @@ class Pipeline:
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
-        for arg in store_false_args:
-            print("ZZZZ")
-            print(arg)
-            print("UUUU")
-            args[arg] = not args[arg]
         log.log.info('Run all snippets with arguments %s' % args)
         for item in self.pipelineitems:
             self.__results__ += item.run(args, queue, profile, log, jobs)
