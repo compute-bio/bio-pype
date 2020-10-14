@@ -9,7 +9,7 @@ from pydoc import locate
 from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import compose_batch_description, \
-    PipelineItemArguments
+    PipelineItemArguments, get_arg_from_string
 
 try:
     xrange = range
@@ -186,99 +186,102 @@ class Pipeline:
                                 self.__name__, api_version, PIPELINES_API))
 
     def submit(self, parser, argv, queue, profile, log, jobs=[]):
-        types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
-        arg_tag_regex = re.compile(r'\%\(.+\)[s,i,f]$')
         log.log.info('Prepare argument parser for pipeline')
-        parse_snippets = parser.add_parser(
-            self.__name__, help=self.info['description'], add_help=False,
-            formatter_class=argparse.RawTextHelpFormatter)
-        log.log.info(
-            'Retrieve all arguments required in the pipeline snippets')
-        arguments = list()
-        arguments_items = list()
-        arguments_values = list()
-        parser_batch = None
-        parser_opt = None
-        for item in self.pipelineitems:
-            arguments_items += dump_arguments(item.arguments)
-            try:
-                for dep in item.deps:
-                    arguments_items += dump_arguments(dep.arguments, dep)
-            except AttributeError:
-                pass
-        for arg in arguments_items:
-            if arg.value not in arguments_values:
-                arguments_values.append(arg.value)
-                arguments.append(arg)
-        log.log.info(
-            ('Use unique tags %s with specified '
-             'type to the pipeline argument parser')
-            % ', '.join([a.value for a in arguments]))
-        parser_req = parse_snippets.add_argument_group(
-            title='Required', description='Required pipeline arguments')
-        try:
-            batch_args = len(self.info['batches'].keys())
-            if batch_args >= 1:
-                parser_batch = parse_snippets.add_argument_group(
-                    title='Batches', description=(
-                        'Arguments requiring a batch file'))
-        except KeyError:
-            pass
-        try:
-            default_args = len(self.info['defaults'].keys())
-            if default_args >= 1:
-                parser_opt = parse_snippets.add_argument_group(
-                    title='Optional', description=(
-                        'Optional pipeline arguments'))
-        except KeyError:
-            pass
-        for arg_obj in arguments:
-            arg = arg_obj.value
-            if re.match(arg_tag_regex, arg):
-                arg_type = types_dict[arg[arg.find(')') + 1]]
-                arg = arg[arg.find('%(') + 2:arg.find(')')]
-                try:
-                    description = '%s, type: %s' % (
-                        self.info['arguments'][arg], arg_type)
-                except KeyError:
-                    description = '%s, type: %s' % (arg, arg_type)
-                try:
-                    default_val = self.info['defaults'][arg]
-                    description = '%s. Default: %s' % (
-                        description, default_val)
-                except KeyError:
-                    default_val = False
-                try:
-                    batch_description = self.info['batches'][arg]
-                    description = compose_batch_description(
-                        batch_description, description)
-                except KeyError:
-                    batch_description = False
-                if arg_obj.action in ['store_true', 'store_false']:
-                    if arg_obj.action == 'store_false':
-                        store_false_args.append(arg)
-                    parser_req.add_argument(
-                        '--%s' % arg, dest=arg, help=description,
-                        action=arg_obj.action)
-                elif default_val is False:
-                    if batch_description is False:
-                        parser_req.add_argument(
-                            '--%s' % arg, dest=arg, help=description,
-                            type=locate(arg_type), required=True)
-                    else:
-                        parser_batch.add_argument(
-                            '--%s' % arg, dest=arg, help=description,
-                            type=locate(arg_type), required=True)
-                else:
-                    parser_opt.add_argument(
-                        '--%s' % arg, dest=arg, help=description,
-                        type=locate(arg_type), default=default_val)
+        parse_snippets = pipeline_argparse_ui(self, parser, log)
         log.log.info('Parse arguments %s' % ', '.join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
         log.log.info('Run all snippets with arguments %s' % args)
         for item in self.pipelineitems:
             self.__results__ += item.run(args, queue, profile, log, jobs)
+
+
+def pipeline_argparse_ui(pipeline, parser, log):
+    parse_snippets = parser.add_parser(
+        pipeline.__name__, help=pipeline.info['description'], add_help=False,
+        formatter_class=argparse.RawTextHelpFormatter)
+    log.log.info(
+        'Retrieve all arguments required in the pipeline snippets')
+    arguments = list()
+    arguments_items = list()
+    arguments_values = list()
+    parser_batch = None
+    parser_opt = None
+    for item in pipeline.pipelineitems:
+        arguments_items += dump_arguments(item.arguments)
+        try:
+            for dep in item.deps:
+                arguments_items += dump_arguments(dep.arguments, dep)
+        except AttributeError:
+            pass
+    for arg in arguments_items:
+        if arg.value not in arguments_values:
+            arguments_values.append(arg.value)
+            arguments.append(arg)
+    log.log.info(
+        ('Use unique tags %s with specified '
+            'type to the pipeline argument parser')
+        % ', '.join([a.value for a in arguments]))
+    parser_req = parse_snippets.add_argument_group(
+        title='Required', description='Required pipeline arguments')
+    try:
+        batch_args = len(pipeline.info['batches'].keys())
+        if batch_args >= 1:
+            parser_batch = parse_snippets.add_argument_group(
+                title='Batches', description=(
+                    'Arguments requiring a batch file'))
+    except KeyError:
+        pass
+    try:
+        default_args = len(pipeline.info['defaults'].keys())
+        if default_args >= 1:
+            parser_opt = parse_snippets.add_argument_group(
+                title='Optional', description=(
+                    'Optional pipeline arguments'))
+    except KeyError:
+        pass
+
+    for arg_obj in arguments:
+        arg = arg_obj.value
+        arg_str_dict = get_arg_from_string(arg)
+        arg = arg_str_dict['arg']
+        arg_type = arg_str_dict['arg_type']
+        if arg is not None:
+            try:
+                description = '%s, type: %s' % (
+                    pipeline.info['arguments'][arg], arg_type)
+            except KeyError:
+                description = '%s, type: %s' % (arg, arg_type)
+            try:
+                default_val = pipeline.info['defaults'][arg]
+                description = '%s. Default: %s' % (
+                    description, default_val)
+            except KeyError:
+                default_val = False
+            try:
+                batch_description = pipeline.info['batches'][arg]
+                description = compose_batch_description(
+                    batch_description, description)
+            except KeyError:
+                batch_description = False
+            if arg_obj.action in ['store_true', 'store_false']:
+                parser_req.add_argument(
+                    '--%s' % arg, dest=arg, help=description,
+                    action=arg_obj.action)
+            elif default_val is False:
+                if batch_description is False:
+                    parser_req.add_argument(
+                        '--%s' % arg, dest=arg, help=description,
+                        type=locate(arg_type), required=True)
+                else:
+                    parser_batch.add_argument(
+                        '--%s' % arg, dest=arg, help=description,
+                        type=locate(arg_type), required=True)
+            else:
+                parser_opt.add_argument(
+                    '--%s' % arg, dest=arg, help=description,
+                    type=locate(arg_type), default=default_val)
+    return parse_snippets
 
 
 def exec_snippet_unit(item, arg_dict, queue, profile, log):
