@@ -14,3 +14,11 @@ class SnippetError(Exception):
 
 class ProfileError(Exception):
     '''Error Parsing The profile file'''
+
+
+class EnvModulesError(Exception):
+    def __init__(self, message):
+        self.message = message
+
+    def __str__(self):
+        return repr(self.message)

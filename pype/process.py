@@ -7,6 +7,7 @@ from copy import copy
 from datetime import datetime
 from glob import glob
 from hashlib import sha256
+from pype.exceptions import EnvModulesError
 
 
 def get_module_cmd():
@@ -55,15 +56,6 @@ def program_string(program_dict):
     except KeyError:
         return '%s/%s' % (
             program_dict['namespace'], program_dict['version'])
-
-
-class EnvModulesError(Exception):
-
-    def __init__(self, message):
-        self.message = message
-
-    def __str__(self):
-        return repr(self.message)
 
 
 def is_in_directory(x, y):

@@ -1,5 +1,6 @@
 import os
 import subprocess
+from pype.exceptions import EnvModulesError
 
 
 '''
@@ -16,7 +17,8 @@ def get_module_cmd():
             modules_path = os.path.join(modules_home, 'init/python.py')
             if os.path.exists(modules_path):
                 modules = {}
-                execfile(modules_path, modules)
+                with open(modules_path, 'rb') as env_modules:
+                    exec(env_modules.read(), modules)
                 try:
                     return modules['module']
                 except KeyError as e:
@@ -56,10 +58,4 @@ def program_string(program_dict):
             program_dict['namespace'], program_dict['version'])
 
 
-class EnvModulesError(Exception):
 
-    def __init__(self, message):
-        self.message = message
-
-    def __str__(self):
-        return repr(self.message)
