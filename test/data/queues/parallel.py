@@ -1,4 +1,5 @@
 import os
+import sys
 import yaml
 import datetime
 import time
@@ -39,6 +40,8 @@ def post_run(log):
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as pipeline_runtime:
             runtime = yaml.safe_load(pipeline_runtime)
+    else:
+        runtime = dict()
     tasks = list(runtime.keys())
     tasks_running = list()
 
@@ -46,17 +49,19 @@ def post_run(log):
     queuelog.log.info('Start queue pool of %i cpu(s)' % MAX_CPU)
     pool = Pool(MAX_CPU, mp_worker, (queue,))
 
+    init_tasks = len(tasks)
     task_index = 0
     used_cpus = 0
     used_mem = 0
     while len(tasks) > 0:
         task = tasks[task_index]
         task_data = runtime[task]
-        queuelog.log.info('Poll job %s' % task)
-        queuelog.log.info(('%i job(s) running, %i jobs(s) left, '
-                           '%i cpu(s) of %i used, %.1f%% memory used') %
-                          (len(tasks_running), len(tasks), used_cpus,
-                           MAX_CPU, float(used_mem) / MAX_MEM * 100))
+        #queuelog.log.info('Poll job %s' % task)
+        q_msg = ('%i job(s) running, %i jobs(s) left, '
+                 '%i cpu(s) of %i used, %.1f%% memory used') % (
+                    len(tasks_running), len(tasks), used_cpus,
+                    MAX_CPU, float(used_mem) / MAX_MEM * 100)
+        #queuelog.log.info(q_msg)
         task_status = record_read(task, db_dir)
         try:
             task_cpus = int(task_data['requirements']['ncpu'])
@@ -72,13 +77,14 @@ def post_run(log):
                 if dep in tasks:
                     run_task = False
             if not run_task:
-                queuelog.log.info(('Dependencies not resolved: '
-                                   'skip %s') % task)
+                pass
+                #queuelog.log.info(('Dependencies not resolved: '
+                #                   'skip %s') % task)
             else:
                 if task_cpus + used_cpus > MAX_CPU:
-                    queuelog.log.info(('%i cores are busy '
-                                       '(%i processes), re-queue %s') %
-                                      (used_cpus, len(tasks_running), task))
+                    #queuelog.log.info(('%i cores are busy '
+                    #                   '(%i processes), re-queue %s') %
+                    #                  (used_cpus, len(tasks_running), task))
                     run_task = False
                 if task_mem + used_mem > MAX_MEM:
                     if task_mem > MAX_MEM:
@@ -87,20 +93,20 @@ def post_run(log):
                                            (task_mem, MAX_MEM,
                                             float(task_mem) / MAX_MEM * 100))
                         break
-                    queuelog.log.info(('Process requires % i Bytes,'
-                                       ' available memory %i of '
-                                       '%i total (%.1f%% Free, '
-                                       '%.1f%% Needed), re-queue %s') %
-                                      (task_mem, MAX_MEM - used_mem, MAX_MEM,
-                                       (1 - (float(used_mem) / MAX_MEM)) * 100,
-                                       float(task_mem) / MAX_MEM * 100, task))
+                    #queuelog.log.info(('Process requires % i Bytes,'
+                    #                   ' available memory %i of '
+                    #                   '%i total (%.1f%% Free, '
+                    #                   '%.1f%% Needed), re-queue %s') %
+                    #                  (task_mem, MAX_MEM - used_mem, MAX_MEM,
+                    #                   (1 - (float(used_mem) / MAX_MEM)) * 100,
+                    #                   float(task_mem) / MAX_MEM * 100, task))
                     run_task = False
             if run_task:
                 if task in tasks_running:
                     queuelog.log.warning('Job %s sholud be already running' %
                                          task)
                 else:
-                    queuelog.log.info('Add job %s to the queue pool' % task)
+                    #queuelog.log.info('Add job %s to the queue pool' % task)
                     used_cpus += task_cpus
                     used_mem += task_mem
                     tasks_running.append(task)
@@ -108,7 +114,7 @@ def post_run(log):
         else:
             try:
                 end_time = task_status['end']
-                queuelog.log.info("%s eneded at %s" % (task, end_time))
+                #queuelog.log.info("%s eneded at %s" % (task, end_time))
                 used_cpus -= task_cpus
                 used_mem -= task_mem
                 tasks.remove(task)
@@ -120,9 +126,16 @@ def post_run(log):
             task_index = 0
         else:
             task_index += 1
+        q_msg = ('%i job(s) running, %i jobs(s) left, '
+                 '%i cpu(s) of %i used, %.1f%% memory used') % (
+                    len(tasks_running), len(tasks), used_cpus,
+                    MAX_CPU, float(used_mem) / MAX_MEM * 100)
+        progress(init_tasks - len(tasks), init_tasks, q_msg, 20)
+
         time.sleep(1)
     pool.close()
     pool.terminate()
+    queuelog.log.info('Parallel run terminated %i job(s)' % len(tasks))
 
 
 def mp_worker(queue):
@@ -177,3 +190,15 @@ def record_end(task, db_dir):
     with open(yaml_file, 'wt') as task_file:
         yaml.dump(record, task_file,
                   default_flow_style=False)
+
+
+def progress(count, total, status='', bar_len=60):
+    filled_len = int(round(bar_len * count / float(total)))
+
+    percents = round(100.0 * count / float(total), 1)
+    bar = '=' * filled_len + '-' * (bar_len - filled_len)
+    if percents < 100:
+        sys.stdout.write('[%s] %s%s ...%s\r' % (bar, percents, '%', status))
+        sys.stdout.flush()
+    else:
+        sys.stdout.write('[%s] %s%s ...%s\n' % (bar, percents, '%', status))
