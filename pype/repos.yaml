@@ -4,13 +4,14 @@
 ####
 
 repositories:
-  - name: computerome
-    description: Pype modules for the computerome Danish HPC system
-    homepage: https://bitbucket.org/ffavero/bio_pype
+  - name: gatk4
+    description: Pype modules following the gatk4 best practice
+    homepage: https://bitbucket.org/ffavero/pype_modules
     owner:
       email: francesco.favero@bric.ku.dk
       name: Francesco Favero
-    source: https://ffavero@bitbucket.org/ffavero/bio_pype.git
+    source: https://bitbucket.org/ffavero/pype_modules/get/master.tar.gz
+    subproject: gatk4
   - name: sequenza
     description: Pype modules to run sequenza
     homepage: https://bitbucket.org/sequenzatools/sequenza_pype_modules
