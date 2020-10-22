@@ -6,7 +6,7 @@ from time import sleep
 from distutils.spawn import find_executable
 
 
-def yaml_dump(command, requirements, dependencies, log, profile):
+def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
     pype_exec = find_executable('pype')
     if pype_exec is None:
         pype_exec = '%s -m pype.commands' % sys.executable
@@ -16,7 +16,7 @@ def yaml_dump(command, requirements, dependencies, log, profile):
     log.log.info('Queue yaml_dump, command: %s' % command)
     log.log.info('Queue yaml_dump, requirements: %s' % requirements)
     log.log.info('Queue yaml_dump, dependencies: %s' % dependencies)
-    log.log.info('Queue yaml_dump, run ID: %s' % run_id)
+    log.log.info('Queue yaml_dump, run ID: %s_%s' % (snippet_name, run_id))
     root_dir, base_name = os.path.split(log.__path__)
     yaml_file = os.path.join(root_dir, 'pipeline_runtime.yaml')
     if os.path.isfile(yaml_file):

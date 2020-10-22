@@ -1,7 +1,7 @@
 from pype.utils.queues import yaml_dump
 
 
-def submit(command, requirements, dependencies, log, profile):
+def submit(command, snippet_name, requirements, dependencies, log, profile):
     run_id = yaml_dump(command, requirements,
                        dependencies, log, profile)
     return(run_id)

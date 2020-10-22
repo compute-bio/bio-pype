@@ -341,8 +341,8 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
                          (item.name, queuelog.__name__,
                           ', '.join(map(str, item.jobs))))
         res_queue = queue(
-            ' '.join(map(str, [item.name] + arg_str)), item.requirements,
-            item.jobs, queuelog, profile)
+            ' '.join(map(str, [item.name] + arg_str)), friendly_name,
+            item.requirements, item.jobs, queuelog, profile)
         log.log.info('Snippets %s returned %s' % (item.name, res_queue))
         return [res_queue]
 
