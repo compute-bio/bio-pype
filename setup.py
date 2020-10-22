@@ -38,14 +38,15 @@ classifier_text = """
     Programming Language :: Python :: Implementation :: PyPy
     Topic :: Scientific/Engineering :: Bio-Informatics
     Topic :: Software Development :: Libraries :: Application Frameworks
-    Topic :: System :: Distributed Computing 
+    Topic :: System :: Distributed Computing
     Topic :: Utilities
 """
 
 setup(
     name='bio_pype',
     version=VERSION,
-    description='Management and development framework for bioinformatics pipelines',
+    description=('Management and development framework for '
+        'bioinformatics pipelines'),
     long_description=open('README.rst').read(),
     author=AUTHOR,
     author_email=MAIL,
@@ -61,6 +62,6 @@ setup(
         'console_scripts': ['pype = pype.commands:main']
     },
     install_requires=install_requires,
-    classifiers= list(list_lines(classifier_text)),
+    classifiers=list(list_lines(classifier_text)),
     keywords='bioinformatics'
 )

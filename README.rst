@@ -1,17 +1,20 @@
 BIO pype
 ========
 
-Simple and slim python framework to build, organize and standardize
-bioinformatics analyses.
+Python framework to build, organize and standardize
+bioinformatics tools and pipelines.
 
-    The system is built around the python
+    The framework is built around the python
     `argparse <https://docs.python.org/2/library/argparse.html>`__
-    module, to provide command line interface to run the configured
-    analyses. The framework is heavily customizable and provides basic
-    method to access to `Environment
-    Modules <http://modules.sourceforge.net>`__ and implements various
-    queuing systems such as
-    `moab/torque <http://www.adaptivecomputing.com/>`__.
+    module, and it is meant to be use on the command line to access
+    configured tools and pipelines. 
+    The system is quite customizable and provides basic
+    methods to access to `Environment
+    Modules <http://modules.sourceforge.net>`__,
+    `Docker <http://www.docker.com>`__ and possible other container-based
+    solution. It is possible to configure the pipelines to run with various
+    queue implementations, such as `moab/torque <http://www.adaptivecomputing.com/>`__
+    and similar systems.
 
 Install
 -------
@@ -31,33 +34,6 @@ Install
     python setup.py test
     python setup.py install
 
-**Installation with virtualenv in the `computerome
-HPC <https://computerome.dtu.dk>`__ system:**
-
-(Or in any system where virtualenv is not installed at system level)
-
-::
-
-    mkdir ~/venv_files
-
-    # Download virtualenv files (not installed in the python version used in computerome)
-    curl -L -o ~/venv_files/setuptools-20.2.2-py2.py3-none-any.whl https://github.com/pypa/virtualenv/raw/develop/virtualenv_support/setuptools-20.2.2-py2.py3-none-any.whl
-    curl -L -o ~/venv_files/pip-8.1.0-py2.py3-none-any.whl https://github.com/pypa/virtualenv/raw/develop/virtualenv_support/pip-8.1.0-py2.py3-none-any.whl
-    curl -L -o ~/venv_files/virtualenv.py https://github.com/pypa/virtualenv/raw/develop/virtualenv.py
-
-    # Create a virtual environment
-    python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files ~/venv_bio_pype
-    # Activate the environment
-    source ~/venv_bio_pype/bin/activate
-
-    # Install bio_pype as instructed above
-
-    # The pype command line utility will be available upon the "activation" of the environment or by specifying the full path, in this case:
-
-    # ~/venv_bio_pype/bin/pype
-
-    # To deactivate the virtual env:
-    deactivate
 
 Basic usage
 -----------
@@ -84,7 +60,7 @@ Access first level modules:
                         programs to loads and other similar configurations.
                         Default: default
 
-    This is version 0.9.0 - Francesco Favero - 15 May 2017
+    This is version 2.0.0 - Francesco Favero - 14 October 2020
 
 Install Repos:
 --------------
@@ -173,28 +149,35 @@ which defines the tools and the flow of the execution:
 ::
 
     info:
-       description: Reverse Complement Lower case a fasta
-       date:        06/07/2016
+      description: Reverse Complement Lower case a fasta
+      date:        01/10/2020
+      api: 2.0.0
     items:
       - name: lower_fa
         type: snippet
         arguments:
-          -i: '%(complement_fa)s'
-          -o: '%(output)s'
+          - prefix: -i
+            pipeline_arg: '%(complement_fa)s'
+          - prefix: -o
+            pipeline_arg: '%(output)s'
         dependencies:
           items:
             - name: complement_fa
               type: snippet
               arguments:
-                -i: '%(reverse_fa)s'
-                -o: '%(complement_fa)s'
+                - prefix: -i
+                  pipeline_arg: '%(reverse_fa)s'
+                - prefix: -o
+                  pipeline_arg: '%(complement_fa)s'
               dependencies:
                 items:
                   - name: reverse_fa
                     type: snippet
                     arguments:
-                      -i: '%(input_fa)s'
-                      -o: '%(reverse_fa)s'
+                      - prefix: -i
+                        pipeline_arg: '%(input_fa)s'
+                      - prefix: -o
+                        pipeline_arg: '%(reverse_fa)s'
 
 resulting argparse interface:
 
@@ -215,4 +198,3 @@ resulting argparse interface:
       --input_fa INPUT_FA   input_fa type: str
 
 More details on `read the docs <http://bio-pype.readthedocs.io>`__
-(slowly documenting the various features/changes).
