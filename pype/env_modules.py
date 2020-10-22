@@ -40,11 +40,12 @@ def module_avail(module=None, modulepath=None):
     if modulepath is not None:
         modulepath_cmd = 'module use %s' % modulepath
         command = '%s && %s' % (modulepath_cmd, command)
+    print(command)
     call_proc = subprocess.Popen(command, shell=True,
-                                 stderr=subprocess.PIPE)
+                                 stdout=subprocess.PIPE)
     while True:
         try:
-            yield next(call_proc.stderr).decode('utf-8')
+            yield next(call_proc.stdout).decode('utf-8')
         except StopIteration:
             break
 

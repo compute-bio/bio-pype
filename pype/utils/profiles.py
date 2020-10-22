@@ -52,7 +52,7 @@ def check_programs_path2(profile):
         resource = profile.programs[key]
         namespace, program = resource['namespace'].split('@')
         version = resource['version']
-        if namespace == 'env_modules':
+        if namespace == 'env_module':
             try:
                 modulepath = resource['modulepath']
             except KeyError:
@@ -60,6 +60,10 @@ def check_programs_path2(profile):
             res_avail = module_avail(program, modulepath)
             check_dict[key] = False
             for line in res_avail:
+                print("AAA")
+                print(line)
+                print('%s/%s' % (program, version))
+                print("AAA")
                 if '%s/%s' % (program, version) in line:
                     check_dict[key] = True
         else:
