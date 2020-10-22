@@ -124,6 +124,6 @@ class Profile:
         print("Programs   :")
         for program in self.programs:
             print("\tID: %s" % program)
-            print("\t\tname: %s" % self.programs[program]['path'])
+            print("\t\tnamespace: %s" % self.programs[program]['namespace'])
             print("\t\tversion: %s" % self.programs[program]['version'])
         print("File Path  : %s" % self.__path__)
