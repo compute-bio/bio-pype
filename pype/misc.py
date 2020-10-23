@@ -41,7 +41,7 @@ def try_import(path, module_name):
         mod = imp.load_module(module_name, None,
                               os.path.join(path, module_name),
                               ('', '', 5))
-    except AttributeError:
+    except ValueError:
         init_path = os.path.join(path, module_name, '__init__.py')
         try:
             with open(init_path, 'a'):
