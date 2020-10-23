@@ -9,7 +9,16 @@ import argparse
 import datetime
 import random
 import string
+import types
+import importlib.machinery
 
+
+def import_module(module_name, module_path):
+    loader = importlib.machinery.SourceFileLoader(
+        module_name, module_path)
+    mod = types.ModuleType(loader.name)
+    loader.exec_module(mod)
+    return(mod)
 
 def generate_uid(n=4):
     random_str = ''.join(random.choice(
