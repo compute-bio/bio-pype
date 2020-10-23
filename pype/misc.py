@@ -35,11 +35,13 @@ def package_files(package, extension):
 
 
 def try_import(path, module_name):
+    if not os.path.isdir(os.path.join(path, module_name)):
+        os.makedirs(os.path.join(path, module_name))
     try:
         mod = imp.load_module(module_name, None,
                               os.path.join(path, module_name),
                               ('', '', 5))
-    except ImportError:
+    except AttributeError:
         init_path = os.path.join(path, module_name, '__init__.py')
         try:
             with open(init_path, 'a'):
