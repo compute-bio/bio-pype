@@ -60,10 +60,6 @@ def check_programs_path2(profile):
             res_avail = module_avail(program, modulepath)
             check_dict[key] = False
             for line in res_avail:
-                print("AAA")
-                print(line)
-                print('%s/%s' % (program, version))
-                print("AAA")
                 if '%s/%s' % (program, version) in line:
                     check_dict[key] = True
         else:

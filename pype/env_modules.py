@@ -40,7 +40,6 @@ def module_avail(module=None, modulepath=None):
     if modulepath is not None:
         modulepath_cmd = 'module use %s' % modulepath
         command = '%s && %s' % (modulepath_cmd, command)
-    print(command)
     call_proc = subprocess.Popen(command, shell=True,
                                  stdout=subprocess.PIPE)
     while True:
