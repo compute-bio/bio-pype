@@ -19,8 +19,8 @@ def pipelines_args(parser, subparsers, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     if len(queues) < 1:
         raise Exception(
-            'There are no queues in %s '
-            'to run a pipeline!!') % PYPE_QUEUES.__path__[0]
+            ('There are no queues in %s '
+             'to run a pipeline!!') % PYPE_QUEUES.__path__[0])
     try:
         default_q = PYPE_QUEUES.default
     except AttributeError:
