@@ -34,7 +34,7 @@ class TestPipelinesi(unittest.TestCase):
         rev_fa = 'test/data/tmp/rev.fa'
         compl_fa = 'test/data/tmp/rev_comp.fa'
         out_fa = 'test/data/tmp/rev_comp_low.fa'
-        pipelines(None, self.subparsers, None, [
+        pipelines(self.subparsers, None, [
                   '--queue', 'none', '--log', 'test/data/tmp',
                   'rev_compl_low_fa', '--input_fa', input_fa,
                   '--reverse_fa', rev_fa, '--complement_fa',
@@ -70,7 +70,7 @@ class TestPipelinesi(unittest.TestCase):
         rev_fa = 'test/data/tmp/rev_par.fa'
         compl_fa = 'test/data/tmp/rev_comp_par.fa'
         out_fa = 'test/data/tmp/rev_comp_low_par.fa'
-        pipelines(None, self.subparsers, None, [
+        pipelines(self.subparsers, None, [
                   '--queue', 'parallel', '--log', 'test/data/tmp',
                   'rev_compl_low_fa', '--input_fa', input_fa,
                   '--reverse_fa', rev_fa, '--complement_fa',

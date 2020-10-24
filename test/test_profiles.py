@@ -28,7 +28,7 @@ class TestProfiles(unittest.TestCase):
         self.assertTrue(isinstance(profs['test'], Profile))
 
     def test_profiles(self):
-        profiles.profiles(None, self.subparsers, None, ['info', '-p', 'test'], None)
+        profiles.profiles(self.subparsers, None, ['info', '-p', 'test'], None)
         self.assertEqual(sys.stdout.getvalue()[0:17], "Name       : test")
 
     def tearDown(self):
