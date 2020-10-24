@@ -16,7 +16,7 @@ def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='Concatenate a serie of files into a single one', add_help=False)
 
 
-def merge_fa_args(parser, subparsers, argv):
+def merge_fa_args(parser, argv):
     parser.add_argument('-l', '--list', dest='list', nargs='*',
                         help='Input fasta file', required=True)
     parser.add_argument('-o', '--output', dest='output',
@@ -24,9 +24,9 @@ def merge_fa_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def merge_fa(parser, subparsers, module_name, argv, profile, log):
+def merge_fa(subparsers, module_name, argv, profile, log):
     args = merge_fa_args(add_parser(
-        subparsers, module_name), subparsers, argv)
+        subparsers, module_name), argv)
     with open(args.output, 'wt') as output:
         for file in args.list:
             with open(file, 'rt') as fa_i:

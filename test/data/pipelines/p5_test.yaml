@@ -14,6 +14,15 @@ items:
             - prefix : 'input_batch'
               pipeline_arg: '%(input_file)s'
               type: batch_file_arg
+            - prefix: -l
+              pipeline_arg:
+                snippet_name: reverse_fa
+                result_key: out
+                result_arguments:
+                  - prefix : 'input_batch'
+                    pipeline_arg: '%(input_file4)s'
+                    type: batch_file_arg
+              type: composite_arg
         type: composite_arg
       - prefix: -o
         pipeline_arg: '%(output_file)s'

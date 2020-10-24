@@ -56,7 +56,7 @@ def main():
         use_module = args.module
         use_profile = args.profile
         if use_module in modules.keys():
-            modules[use_module](parser, subparsers,
+            modules[use_module](subparsers,
                                 use_module, extra, use_profile)
         else:
             if args.module is None:

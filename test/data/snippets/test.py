@@ -11,7 +11,7 @@ def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='test_snippets', add_help=False)
 
 
-def test_args(parser, subparsers, argv):
+def test_args(parser, argv):
     parser.add_argument('--test', dest='test',
                         help='Test metavar', required=True)
     parser.add_argument('-o', dest='opt', type=str,
@@ -19,8 +19,8 @@ def test_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def test(parser, subparsers, module_name, argv, profile, log):
-    args = test_args(add_parser(subparsers, module_name), subparsers, argv)
+def test(subparsers, module_name, argv, profile, log):
+    args = test_args(add_parser(subparsers, module_name), argv)
     if args.opt:
         greetings = args.opt
     else:

@@ -7,13 +7,13 @@ from pype.logger import PypeLogger
 PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
 
 
-def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name,
+def add_parser(parser, module_name):
+    return parser.add_parser(module_name,
                                  help=('Single tasks implementations'),
                                  add_help=False)
 
 
-def snippets_args(parser, subparsers, argv, profile):
+def snippets_args(parser, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
     default_logdir = os.path.expanduser(os.path.join('~', '.bio_pype', 'logs'))
     parser.add_argument('--log', dest='log', type=str, default=default_logdir,
@@ -28,7 +28,7 @@ def snippets_args(parser, subparsers, argv, profile):
             log = PypeLogger(used_snippet, args.log, profile)
             log.log.info('Prepare snippet %s' % used_snippet)
             log.log.info('Attempt to execute snippet %s' % used_snippet)
-            snippets[used_snippet](parser, lastparsers,
+            snippets[used_snippet](lastparsers,
                                    used_snippet, extra, profile, log)
             log.log.info('Snippet %s executed' % used_snippet)
 
@@ -41,7 +41,7 @@ def snippets_args(parser, subparsers, argv, profile):
         return parser.print_help()
 
 
-def snippets(parser, subparsers, module_name, argv, profile):
-    args = snippets_args(add_parser(subparsers, module_name),
-                         subparsers, argv, profile)
+def snippets(parser, module_name, argv, profile):
+    args = snippets_args(add_parser(parser, module_name),
+                         argv, profile)
     return args

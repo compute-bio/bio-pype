@@ -32,7 +32,7 @@ def add_parser(subparsers, module_name):
         module_name, help='hello world with flag', add_help=False)
 
 
-def hello_args(parser, subparsers, argv):
+def hello_args(parser, argv):
     parser.add_argument('-w', '--word', dest='word',
                         help='word to print', required=True)
     parser.add_argument('-o', '--output', dest='output',
@@ -44,12 +44,12 @@ def hello_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def hello(parser, subparsers, module_name, argv, profile, log):
+def hello(parsers, module_name, argv, profile, log):
     log.log.info('Processing arguments')
     log.log.info(argv)
     message = list()
     args = hello_args(add_parser(
-        subparsers, module_name), subparsers, argv)
+        parsers, module_name), argv)
     log.log.info('Open output file %s' % args.output)
     with xopen(args.output, 'wt') as output:
         log.log.info('Reading the word to print')
@@ -59,8 +59,8 @@ def hello(parser, subparsers, module_name, argv, profile, log):
 
         log.log.info('writing results into %s' % args.output)
         if args.no_upper:
-            message = [m.lower() for m in message]
-        else:
             message = [m.upper() for m in message]
+        else:
+            message = [m.lower() for m in message]
         output.write('%s\n' % ' '.join(message))
     log.log.info('Closing input/output files')

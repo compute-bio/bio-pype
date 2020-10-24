@@ -46,7 +46,7 @@ class TestMisc(unittest.TestCase):
         mods = misc.get_modules(modules, self.subparsers, {})
         a = 'Unit'
         b = 'Test'
-        mods['snippets'](None, self.subparsers, None, [
+        mods['snippets'](self.subparsers, None, [
                          '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
         self.assertEqual(sys.stdout.getvalue(), '%s %s\n' % (a, b))
 

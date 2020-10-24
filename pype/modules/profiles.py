@@ -9,7 +9,7 @@ def add_parser(subparsers, module_name):
                                  add_help=False)
 
 
-def profiles_args(parser, subparsers, argv):
+def profiles_args(parser, argv):
     lastparsers = parser.add_subparsers(dest='profile')
     lastparsers.add_parser('info', add_help=False,
                            help='Retrieve details from available profiles')
@@ -25,15 +25,15 @@ def profiles_args(parser, subparsers, argv):
         return parser.print_help()
 
 
-def profiles(parser, subparsers, module_name, argv, profile):
+def profiles(subparsers, module_name, argv, profile):
     args = profiles_args(add_parser(subparsers, module_name),
-                         subparsers, argv)
+                         argv)
     return args
 
 
-def check_profiles(parser, profiles, argv):
+def check_profiles(parser, profiles_list, argv):
     subparser = parser.add_parser('check', add_help=False)
-    subparser.add_argument('name', action='store', choices=profiles.keys(),
+    subparser.add_argument('name', action='store', choices=profiles_list.keys(),
                            help='Name of profile to check')
     subparser.add_argument('-f', '--files', dest='files',
                            action='store_true',
@@ -42,7 +42,7 @@ def check_profiles(parser, profiles, argv):
                            action='store_true',
                            help='Check only the Profile programs')
     args = subparser.parse_args(argv)
-    profile = profiles[args.name]
+    profile = profiles_list[args.name]
     if args.files == args.programs:
         files = True
         programs = True
@@ -50,27 +50,27 @@ def check_profiles(parser, profiles, argv):
         files = args.files
         programs = args.programs
     if files is True:
-        files_check = check_profile_files(profiles[args.name])
+        files_check = check_profile_files(profiles_list[args.name])
         print_checks(files_check, profile.files)
     if programs is True:
         programs_check = check_programs_path2(profile)
         print_checks(programs_check, profile.programs, False)
 
 
-def info_profiles(parser, profiles, argv):
+def info_profiles(parser, profiles_list, argv):
     subparser = parser.add_parser('info', add_help=False)
     subparser.add_argument('-p', '--profile', dest='profile',
-                           action='store', choices=profiles.keys(),
+                           action='store', choices=profiles_list.keys(),
                            help='Print details of a seleced profile')
     subparser.add_argument('-a', '--all', dest='all', action='store_true',
                            help='List all profiles')
     args, extra = subparser.parse_known_args(argv)
     if args.all:
-        for profile in profiles:
-            print('%s:\t%s' % (profile, profiles[profile].info['description']))
+        for profile in profiles_list:
+            print('%s:\t%s' % (profile, profiles_list[profile].info['description']))
     elif args.profile:
         used_profile = args.profile
-        if used_profile in profiles.keys():
-            profiles[used_profile].describe()
+        if used_profile in profiles_list.keys():
+            profiles_list[used_profile].describe()
     else:
         return subparser.print_help()

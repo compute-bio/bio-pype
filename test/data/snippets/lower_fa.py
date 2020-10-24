@@ -15,7 +15,7 @@ def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='lower case a fasta sequence', add_help=False)
 
 
-def lower_fa_args(parser, subparsers, argv):
+def lower_fa_args(parser, argv):
     parser.add_argument('-i', '--input', dest='input',
                         help='Input fasta file', required=True)
     parser.add_argument('-o', '--output', dest='output',
@@ -23,9 +23,9 @@ def lower_fa_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def lower_fa(parser, subparsers, module_name, argv, profile, log):
+def lower_fa(subparsers, module_name, argv, profile, log):
     args = lower_fa_args(add_parser(
-        subparsers, module_name), subparsers, argv)
+        subparsers, module_name), argv)
     with open(args.input, 'rt') as input, open(args.output, 'wt') as output:
         fasta_file = lower_fasta(input)
         for line in fasta_file:

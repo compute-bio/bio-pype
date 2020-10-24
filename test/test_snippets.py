@@ -25,10 +25,10 @@ class TestSnippets(unittest.TestCase):
     def test_snippets(self):
         a = generate_uid()
         b = generate_uid()
-        snippets.snippets(None, self.subparsers, None, [
+        snippets.snippets(self.subparsers, None, [
             '--log', 'test/data/tmp', 'test', '--test', a], 'test')
         self.assertEqual(sys.stdout.getvalue(), 'Hello %s\n' % a)
-        snippets.snippets(None, self.subparsers, 'test', [
+        snippets.snippets(self.subparsers, 'test', [
             '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
         self.assertEqual(sys.stdout.getvalue(),
                          'Hello %s\n%s %s\n' % (a, a, b))

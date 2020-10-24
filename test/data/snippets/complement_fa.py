@@ -16,7 +16,7 @@ def add_parser(subparsers, module_name):
     return subparsers.add_parser(module_name, help='lower case a fasta sequence', add_help=False)
 
 
-def complement_fa_args(parser, subparsers, argv):
+def complement_fa_args(parser, argv):
     parser.add_argument('-i', '--input', dest='input',
                         help='Input fasta file', required=True)
     parser.add_argument('-o', '--output', dest='output',
@@ -24,11 +24,11 @@ def complement_fa_args(parser, subparsers, argv):
     return parser.parse_args(argv)
 
 
-def complement_fa(parser, subparsers, module_name, argv, profile, log):
+def complement_fa(subparsers, module_name, argv, profile, log):
     log.log.info('Processing arguments')
     log.log.info(argv)
     args = complement_fa_args(add_parser(
-        subparsers, module_name), subparsers, argv)
+        subparsers, module_name), argv)
     log.log.info('Open input/output files %s and %s' %
                  (args.input, args.output))
     with open(args.input, 'rt') as input, open(args.output, 'wt') as output:

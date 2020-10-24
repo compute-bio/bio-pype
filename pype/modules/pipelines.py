@@ -15,7 +15,7 @@ def add_parser(subparsers, module_name):
                                  add_help=False)
 
 
-def pipelines_args(parser, subparsers, argv, profile):
+def pipelines_args(parser, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     if len(queues) < 1:
         raise Exception(
@@ -71,7 +71,7 @@ def pipelines_args(parser, subparsers, argv, profile):
         return parser.print_help()
 
 
-def pipelines(parser, subparsers, module_name, argv, profile):
+def pipelines(subparsers, module_name, argv, profile):
     args = pipelines_args(add_parser(
-        subparsers, module_name), subparsers, argv, profile)
+        subparsers, module_name), argv, profile)
     return args
