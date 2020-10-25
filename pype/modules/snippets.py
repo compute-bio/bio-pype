@@ -19,16 +19,16 @@ def snippets_args(parser, argv, profile):
     parser.add_argument('--log', dest='log', type=str, default=default_logdir,
                         help=('Path used for the snippet logs. '
                               'Default: %s' % default_logdir))
-    snippets = get_modules(PYPE_SNIPPETS, lastparsers, {})
+    snippets_dict = get_modules(PYPE_SNIPPETS, lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
         used_snippet = args.snippet
-        if used_snippet in snippets.keys():
+        if used_snippet in snippets_dict.keys():
             profile = get_profiles({})[profile]
             log = PypeLogger(used_snippet, args.log, profile)
             log.log.info('Prepare snippet %s' % used_snippet)
             log.log.info('Attempt to execute snippet %s' % used_snippet)
-            snippets[used_snippet](lastparsers,
+            snippets_dict[used_snippet](lastparsers,
                                    used_snippet, extra, profile, log)
             log.log.info('Snippet %s executed' % used_snippet)
 

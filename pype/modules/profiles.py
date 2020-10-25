@@ -16,11 +16,11 @@ def profiles_args(parser, argv):
     lastparsers.add_parser('check', add_help=False,
                            help='Check if a profile is valid')
     args, extra = parser.parse_known_args(argv)
-    profiles = get_profiles({})
+    profiles_list = get_profiles({})
     if args.profile == 'info':
-        info_profiles(lastparsers, profiles, extra)
+        info_profiles(lastparsers, profiles_list, extra)
     elif args.profile == 'check':
-        check_profiles(lastparsers, profiles, extra)
+        check_profiles(lastparsers, profiles_list, extra)
     else:
         return parser.print_help()
 

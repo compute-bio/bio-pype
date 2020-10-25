@@ -38,11 +38,11 @@ def pipelines_args(parser, argv, profile):
     parser.add_argument('--log', dest='log', type=str, default=default_logdir,
                         help=('Path used to write the pipeline logs. '
                               'Default %s' % default_logdir))
-    pipelines = get_pipelines(lastparsers, {})
+    pipelines_list = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
         used_pipeline = args.pipeline
-        if used_pipeline in pipelines.keys():
+        if used_pipeline in pipelines_list.keys():
             profile_dict = get_profiles({})
             try:
                 profile = profile_dict[profile]
@@ -51,7 +51,7 @@ def pipelines_args(parser, argv, profile):
             log = PypeLogger('%s_%s' %
                              (generate_uid(), used_pipeline),
                              args.log, profile)
-            pipelines[used_pipeline].submit(
+            pipelines_list[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log)
             log.log.info('Pipeline %s terminated' % log.__name__)
             log.log.info(
