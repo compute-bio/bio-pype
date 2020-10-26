@@ -86,3 +86,7 @@ def tentative_parse_smd(file_name):
             else:
                 context_txt += line
         md_struct[context] = context_txt
+
+
+class Snippet(self):
+    def __init__():
