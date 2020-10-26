@@ -1,11 +1,10 @@
 import os
-from pype import __config__
 from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 from pype.logger import PypeLogger
 
-from pype.__config__ import PYPE_QUEUES as PYPE_QUEUES
+from pype.__config__ import PYPE_QUEUES
 
 
 def add_parser(subparsers, module_name):

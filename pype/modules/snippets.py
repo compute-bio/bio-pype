@@ -1,10 +1,9 @@
 import os
-from pype import __config__
 from pype.misc import get_modules
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 
-from pype.__config__ import PYPE_SNIPPETS as PYPE_SNIPPETS
+from pype.__config__ import PYPE_SNIPPETS
 
 
 def add_parser(parser, module_name):

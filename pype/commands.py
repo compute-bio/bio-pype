@@ -3,20 +3,15 @@
 
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
 import pype.modules
-from pype import __version__, __config__
+from pype.__version__ import VERSION, DATE, AUTHOR
+from pype.__config__ import PYPE_PROFILES
 from pype.utils.profiles import get_profiles
-
-VERSION = __version__.VERSION
-DATE = __version__.DATE
-AUTHOR = __version__.AUTHOR
-MAIL = __version__.MAIL
 
 
 def main():
     '''
     Execute the function with args
     '''
-    PYPE_PROFILES = __config__.PYPE_PROFILES
     try:
         default_p = PYPE_PROFILES.default
     except AttributeError:

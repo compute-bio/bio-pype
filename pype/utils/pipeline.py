@@ -6,7 +6,6 @@ import re
 import yaml
 from argparse import ArgumentParser, RawTextHelpFormatter
 from pydoc import locate
-from pype import __config__, __version__
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import compose_batch_description, \
     PipelineItemArguments, get_arg_from_string
@@ -15,10 +14,8 @@ try:
     xrange = range
 except NameError:
     pass
-from pype.__config__ import PYPE_PIPELINES as PYPE_PIPELINES
-from pype.__config__ import PYPE_SNIPPETS as PYPE_SNIPPETS
-from pype.__config__ import PYPE_QUEUES as PYPE_QUEUES
-from pype.__version__ import PIPELINES_API as PIPELINES_API
+from pype.__config__ import PYPE_PIPELINES, PYPE_SNIPPETS, PYPE_QUEUES
+from pype.__version__ import PIPELINES_API
 
 
 def get_visible_pipelines():

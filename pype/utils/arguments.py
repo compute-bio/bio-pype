@@ -3,10 +3,9 @@
 # cSpell:word pype, xopen, nargs
 
 import re
-from pype import __config__
 from pype.misc import xopen, get_module_method
 
-from pype.__config__ import PYPE_SNIPPETS as PYPE_SNIPPETS
+from pype.__config__ import PYPE_SNIPPETS
 
 
 def compose_batch_description(batch_descritpion, str_description):
