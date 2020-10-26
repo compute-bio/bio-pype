@@ -1,3 +1,7 @@
+##
+# cSpell:word pype
+
+
 import os
 import unittest
 import sys
@@ -47,7 +51,7 @@ class TestMisc(unittest.TestCase):
         a = 'Unit'
         b = 'Test'
         mods['snippets'](self.subparsers, None, [
-                         '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
+            '--log', 'test/data/tmp', 'test', '--test', b, '-o', a], 'test')
         self.assertEqual(sys.stdout.getvalue(), '%s %s\n' % (a, b))
 
     def test_get_modules_names(self):
@@ -61,12 +65,13 @@ class TestMisc(unittest.TestCase):
     def test_get_modules_method(self):
         method = misc.get_module_method(modules, 'snippets', 'random')
         self.assertFalse(hasattr(method, '__call__'))
-        self.assertTrue(method == None)
+        self.assertTrue(method is None)
         method = misc.get_module_method(modules, 'snippets', 'add_parser')
         self.assertTrue(hasattr(method, '__call__'))
 
     def tearDown(self):
         sys.stdout = self.held
+
 
 if __name__ == '__main__':
     unittest.main()

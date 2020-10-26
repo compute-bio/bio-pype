@@ -1,5 +1,5 @@
 ##
-# cSpell:word pype, pydoc, deps
+# cSpell:word pype, pydoc, deps, nargs
 
 import os
 import re

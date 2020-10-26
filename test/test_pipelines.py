@@ -1,3 +1,6 @@
+##
+# cSpell:word pype, compl, fasta
+
 import unittest
 import sys
 import os
@@ -15,7 +18,7 @@ except ImportError:
         from io import StringIO
 
 
-class TestPipelinesi(unittest.TestCase):
+class TestPipelines(unittest.TestCase):
 
     def setUp(self):
         self.held, sys.stdout = sys.stdout, StringIO()

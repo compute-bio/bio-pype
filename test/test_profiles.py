@@ -1,3 +1,7 @@
+##
+# cSpell:word pype
+
+
 import unittest
 import sys
 import os

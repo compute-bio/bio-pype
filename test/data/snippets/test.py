@@ -1,3 +1,6 @@
+##
+# cSpell:word ncpu
+
 
 def requirements():
     return({'ncpu': 1, 'time': '00:01:00'})
@@ -8,7 +11,8 @@ def results(argv):
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name, help='test_snippets', add_help=False)
+    return subparsers.add_parser(
+        module_name, help='test_snippets', add_help=False)
 
 
 def test_args(parser, argv):

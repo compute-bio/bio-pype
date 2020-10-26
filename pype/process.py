@@ -1,3 +1,6 @@
+##
+# cSpell:word pype, Popen, deps, procin, geteuid, getegid, mkdtemp, udocker
+
 import os
 import subprocess
 import shlex
@@ -296,7 +299,7 @@ class Command:
             namespace = self.namespace.type
         except AttributeError:
             self.log.warning('A namespace is required before '
-                             'executing a command, continuiing '
+                             'executing a command, continuing '
                              'with namespace="path"')
             namespace = 'path'
         if namespace == 'docker':
@@ -308,7 +311,7 @@ class Command:
                 module('add', nm)
         try:
             # Attempt to close the pipe if
-            # the proces was piped in earlier:
+            # the process was piped in earlier:
             # Ensure comunication of broken pipes
             self.procin.child_close()
         except AttributeError:

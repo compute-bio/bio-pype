@@ -1,6 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+##
+# cSpell:word pype
+
 from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
 import pype.modules
 from pype.__version__ import VERSION, DATE, AUTHOR
@@ -33,7 +36,7 @@ def main():
         SubcommandHelpFormatter(prog, max_help_position=20, width=75),
         description=('Slim and simple framework to ease the managements '
                      'of data, tools and pipelines anywhere, in '
-                     'conteinerized, cloud or HPC systems'),
+                     'containerized, cloud or HPC systems'),
         add_help=False,
         epilog='This is version %s - %s - %s' % (VERSION, AUTHOR, DATE))
     parser.add_argument('-p', '--profile', dest='profile',

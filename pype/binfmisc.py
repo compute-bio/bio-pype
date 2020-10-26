@@ -1,5 +1,5 @@
 ##
-# cSpell:word itertools, xopen, fastq, illumina
+# cSpell:word itertools, xopen, fastq, illumina, pype
 
 import re
 from itertools import count
@@ -111,8 +111,8 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
         else:
             if item['machine_id'] != info['machine_id']:
                 all_same = False
-    #if all_same:
-    #    return info
-    #else:
-    #    raise Exception('Unsuccessful fastq parsing')
+    # if all_same:
+    #     return info
+    # else:
+    #     raise Exception('Unsuccessful fastq parsing')
     return info

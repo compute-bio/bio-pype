@@ -1,3 +1,6 @@
+##
+# cSpell:word pype
+
 import os
 from pype.misc import get_modules
 from pype.modules.profiles import get_profiles
@@ -27,8 +30,8 @@ def snippets_args(parser, argv, profile):
             log = PypeLogger(used_snippet, args.log, profile)
             log.log.info('Prepare snippet %s' % used_snippet)
             log.log.info('Attempt to execute snippet %s' % used_snippet)
-            snippets_dict[used_snippet](lastparsers,
-                                   used_snippet, extra, profile, log)
+            snippets_dict[used_snippet](
+                lastparsers, used_snippet, extra, profile, log)
             log.log.info('Snippet %s executed' % used_snippet)
 
         else:

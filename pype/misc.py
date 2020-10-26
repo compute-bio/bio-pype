@@ -1,5 +1,5 @@
 ##
-# cSpell:word isdigit, nargs
+# cSpell:word isdigit, nargs, xopen
 
 import os
 import sys
@@ -19,6 +19,7 @@ def import_module(module_name, module_path):
     mod = types.ModuleType(loader.name)
     loader.exec_module(mod)
     return(mod)
+
 
 def generate_uid(n=4):
     random_str = ''.join(random.choice(

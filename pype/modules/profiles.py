@@ -36,14 +36,15 @@ def profiles(subparsers, module_name, argv, profile):
 
 def check_profiles(parser, profiles_list, argv):
     subparser = parser.add_parser('check', add_help=False)
-    subparser.add_argument('name', action='store', choices=profiles_list.keys(),
-                           help='Name of profile to check')
-    subparser.add_argument('-f', '--files', dest='files',
-                           action='store_true',
-                           help='Check only the Profile files')
-    subparser.add_argument('-p', '--programs', dest='programs',
-                           action='store_true',
-                           help='Check only the Profile programs')
+    subparser.add_argument(
+        'name', action='store', choices=profiles_list.keys(),
+        help='Name of profile to check')
+    subparser.add_argument(
+        '-f', '--files', dest='files', action='store_true',
+        help='Check only the Profile files')
+    subparser.add_argument(
+        '-p', '--programs', dest='programs', action='store_true',
+        help='Check only the Profile programs')
     args = subparser.parse_args(argv)
     profile = profiles_list[args.name]
     if args.files == args.programs:
