@@ -4,7 +4,7 @@ from pype.misc import package_files
 from pype.env_modules import module_avail, program_string
 from pype import __config__
 
-PYPE_PROFILES = __config__.PYPE_PROFILES
+from pype.__config__ import PYPE_PROFILES as PYPE_PROFILES
 
 
 def check_profile_files(profile):

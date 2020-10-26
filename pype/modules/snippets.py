@@ -4,7 +4,7 @@ from pype.misc import get_modules
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 
-PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
+from pype.__config__ import PYPE_SNIPPETS as PYPE_SNIPPETS
 
 
 def add_parser(parser, module_name):

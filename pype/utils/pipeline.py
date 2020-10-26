@@ -15,11 +15,10 @@ try:
     xrange = range
 except NameError:
     pass
-
-PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
-PYPE_PIPELINES = __config__.PYPE_PIPELINES
-PYPE_QUEUES = __config__.PYPE_QUEUES
-PIPELINES_API = __version__.PIPELINES_API
+from pype.__config__ import PYPE_PIPELINES as PYPE_PIPELINES
+from pype.__config__ import PYPE_SNIPPETS as PYPE_SNIPPETS
+from pype.__config__ import PYPE_QUEUES as PYPE_QUEUES
+from pype.__version__ import PIPELINES_API as PIPELINES_API
 
 
 def get_visible_pipelines():

@@ -6,7 +6,7 @@ import re
 from pype import __config__
 from pype.misc import xopen, get_module_method
 
-PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
+from pype.__config__ import PYPE_SNIPPETS as PYPE_SNIPPETS
 
 
 def compose_batch_description(batch_descritpion, str_description):
