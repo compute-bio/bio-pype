@@ -1,3 +1,6 @@
+##
+# cSpell:word pype
+
 import os
 import yaml
 from pype.misc import package_files
@@ -70,8 +73,8 @@ def check_programs_path2(profile):
 def check_program(path):
     is_file = False
     is_exec = False
-    fpath, fname = os.path.split(path)
-    if fpath:
+    file_path, file_name = os.path.split(path)
+    if file_path:
         if os.path.isfile(path):
             is_file = True
             if os.access(path, os.X_OK):

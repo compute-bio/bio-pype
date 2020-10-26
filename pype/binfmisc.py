@@ -1,3 +1,6 @@
+##
+# cSpell:word itertools, xopen, fastq, illumina
+
 import re
 from itertools import count
 from pype.misc import xopen
@@ -62,7 +65,7 @@ def parse_fastq_name_illumina_1_4(line):
     }
 
 
-def parse_fastq_name_illumina_noindex(line):
+def parse_fastq_name_illumina_no_index(line):
     line = line.split(':')
     machine_id = line[0]
     if machine_id.startswith('@'):
@@ -98,7 +101,7 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                         parse_fastq_name_illumina_1_8(item['name']))
                 except IndexError:
                     reads_info.append(
-                        parse_fastq_name_illumina_noindex(item['name']))
+                        parse_fastq_name_illumina_no_index(item['name']))
     info = reads_info[0]
     all_same = True
     for item in reads_info:
@@ -111,5 +114,5 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
     #if all_same:
     #    return info
     #else:
-    #    raise Exception('Unsucessful fastq parsing')
+    #    raise Exception('Unsuccessful fastq parsing')
     return info

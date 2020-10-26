@@ -1,3 +1,6 @@
+##
+# cSpell:word pype, repos
+
 from pype import __config__
 import contextlib
 import yaml
@@ -12,10 +15,9 @@ except ImportError:
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name,
-                                 help=('Management '
-                                       'of pype modules'),
-                                 add_help=False)
+    return subparsers.add_parser(
+        module_name, help=('Management of pype modules'),
+        add_help=False)
 
 
 def repos_args(parser, subparsers, argv):

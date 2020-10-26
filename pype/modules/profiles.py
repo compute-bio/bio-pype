@@ -1,3 +1,6 @@
+##
+# cSpell:word pype
+
 from pype.utils.profiles import get_profiles, check_profile_files, \
     check_programs_path2, print_checks
 
@@ -61,13 +64,14 @@ def info_profiles(parser, profiles_list, argv):
     subparser = parser.add_parser('info', add_help=False)
     subparser.add_argument('-p', '--profile', dest='profile',
                            action='store', choices=profiles_list.keys(),
-                           help='Print details of a seleced profile')
+                           help='Print details of a selected profile')
     subparser.add_argument('-a', '--all', dest='all', action='store_true',
                            help='List all profiles')
     args, extra = subparser.parse_known_args(argv)
     if args.all:
         for profile in profiles_list:
-            print('%s:\t%s' % (profile, profiles_list[profile].info['description']))
+            print('%s:\t%s' % (
+                profile, profiles_list[profile].info['description']))
     elif args.profile:
         used_profile = args.profile
         if used_profile in profiles_list.keys():
