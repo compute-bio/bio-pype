@@ -1,3 +1,6 @@
+##
+# cSpell:word pype, repos, ncpu
+
 import os
 from pype.misc import try_import
 
@@ -12,7 +15,7 @@ PYPE_MEM = os.environ.get('PYPE_MEM')
 
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
-PYPE_PIPELINES =None
+PYPE_PIPELINES = None
 PYPE_QUEUES = None
 PYPE_REPOS = None
 
@@ -22,8 +25,10 @@ def get_default_base():
             os.path.abspath(__file__))
     return base
 
+
 DEFAULT_PYPE_MODULES_PATH = os.path.join(
     get_default_base(), 'pype_modules')
+
 
 def import_or_default(module_path, module_name, default_base):
     if module_path:
@@ -33,6 +38,7 @@ def import_or_default(module_path, module_name, default_base):
     else:
         mod = try_import(default_base, module_name)
     return mod
+
 
 if PYPE_MODULES_PATH:
     pype_snippets = try_import(PYPE_MODULES_PATH, 'snippets')
@@ -44,14 +50,14 @@ if PYPE_MODULES_PATH:
     PYPE_PIPELINES = pype_pipelines
     PYPE_QUEUES = pype_queues
 else:
-    PYPE_SNIPPETS = import_or_default(PYPE_SNIPPETS_PATH,
-        'snippets', DEFAULT_PYPE_MODULES_PATH)
-    PYPE_PROFILES = import_or_default(PYPE_PROFILES_PATH,
-        'profiles', DEFAULT_PYPE_MODULES_PATH)
-    PYPE_PIPELINES = import_or_default(PYPE_PIPELINES_PATH,
-        'pipelines', DEFAULT_PYPE_MODULES_PATH)
-    PYPE_QUEUES = import_or_default(PYPE_QUEUES_PATH,
-        'queues', DEFAULT_PYPE_MODULES_PATH)
+    PYPE_SNIPPETS = import_or_default(
+        PYPE_SNIPPETS_PATH, 'snippets', DEFAULT_PYPE_MODULES_PATH)
+    PYPE_PROFILES = import_or_default(
+        PYPE_PROFILES_PATH, 'profiles', DEFAULT_PYPE_MODULES_PATH)
+    PYPE_PIPELINES = import_or_default(
+        PYPE_PIPELINES_PATH, 'pipelines', DEFAULT_PYPE_MODULES_PATH)
+    PYPE_QUEUES = import_or_default(
+        PYPE_QUEUES_PATH, 'queues', DEFAULT_PYPE_MODULES_PATH)
 
 if PYPE_REPOS_PATH:
     if not os.path.isfile(PYPE_REPOS_PATH):

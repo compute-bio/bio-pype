@@ -7,9 +7,9 @@ from pype.__config__ import PYPE_SNIPPETS
 
 
 def add_parser(parser, module_name):
-    return parser.add_parser(module_name,
-                                 help=('Single tasks implementations'),
-                                 add_help=False)
+    return parser.add_parser(
+        module_name, help=('Single tasks implementations'),
+        add_help=False)
 
 
 def snippets_args(parser, argv, profile):
