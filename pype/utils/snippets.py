@@ -1,5 +1,5 @@
 ##
-# cSpell:word pype, pydoc, deps
+# cSpell:word pype, struct, pydoc
 
 import os
 from pydoc import locate
@@ -18,25 +18,16 @@ PIPELINES_API = __version__.PIPELINES_API
 
 
 def get_snippets_md(subparsers, snippets={}):
-    pipelines = package_files(PYPE_SNIPPETS, '.md')
-    for pipeline in sorted(pipelines):
+    snippets_list = package_files(PYPE_SNIPPETS, '.md')
+    for snippet in sorted(snippets_list):
         try:
-            with open(pipeline, 'rb') as pipe:
-                pipe_dict = yaml.safe_load(pipe)
-                pipe_name = os.path.basename(os.path.splitext(pipeline)[0])
-                if subparsers:
-                    if pipe_name.startswith('__'):
-                        subparsers.add_parser(
-                            pipe_name, add_help=False)
-                    else:
-                        help_parser = pipe_dict['info']['description']
-                        subparsers.add_parser(
-                            pipe_name, help=help_parser, add_help=False)
-                snippets[pipe_name] = Pipeline(pipeline, pipe_name)
+            with open(snippet, 'rb') as pipe:
+                snippet_dict = yaml.safe_load(snippet)
+                snippet_name = os.path.basename(os.path.splitext(snippet)[0])
+                snippets[snippet_name] = SnippetMd(snippet, snippet_name)
         except AttributeError:
             pass
     return snippets
-
 
 
 def parse_code_chunk(text):
@@ -45,7 +36,7 @@ def parse_code_chunk(text):
     open_chunk = False
     for line in text.split('\n'):
         if line.startswith('```') and open_chunk is False:
-            #metaline = line.strip()
+            # metaline = line.strip()
             temp_chunk.append(line)
             open_chunk = True
         elif line.startswith('```') and open_chunk is True:
@@ -57,7 +48,6 @@ def parse_code_chunk(text):
             temp_chunk.append(line)
         else:
             pass
-    
     return chunks
 
 
@@ -67,6 +57,7 @@ def tentative_parse_smd(file_name):
     k_idx = None
     context = None
     context_txt = ''
+    md_struct = dict()
     with open(file_name, 'rt') as input_md:
         for line in input_md:
             if line.startswith('#'):
@@ -88,5 +79,6 @@ def tentative_parse_smd(file_name):
         md_struct[context] = context_txt
 
 
-class Snippet(self):
-    def __init__():
+class Snippet():
+    def __init__(self):
+        pass

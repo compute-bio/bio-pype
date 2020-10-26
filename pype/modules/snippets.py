@@ -11,16 +11,16 @@ from pype.__config__ import PYPE_SNIPPETS
 
 def add_parser(parser, module_name):
     return parser.add_parser(
-        module_name, help=('Single tasks implementations'),
+        module_name, help=('Tasks snippets'),
         add_help=False)
 
 
 def snippets_args(parser, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
     default_logdir = os.path.expanduser(os.path.join('~', '.bio_pype', 'logs'))
-    parser.add_argument('--log', dest='log', type=str, default=default_logdir,
-                        help=('Path used for the snippet logs. '
-                              'Default: %s' % default_logdir))
+    parser.add_argument(
+        '--log', dest='log', type=str, default=default_logdir,
+        help=('Path used for the snippet logs. Default: %s' % default_logdir))
     snippets_dict = get_modules(PYPE_SNIPPETS, lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
