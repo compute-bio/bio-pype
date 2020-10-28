@@ -331,12 +331,11 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
                      % (item.name, ', '.join(results), queuelog.__path__))
         queuelog.log.info(
             'Execute snippet %s with queue %s' % (item.name, queue))
-        queue = get_module_method(PYPE_QUEUES, queue, 'submit')
+        queue_exec = get_module_method(PYPE_QUEUES, queue, 'submit')
         if len(item.jobs) > 0:
             log.log.info('Snippets %s on queue %s depends on jobs: %s' %
-                         (item.name, queuelog.__name__,
-                          ', '.join(map(str, item.jobs))))
-        res_queue = queue(
+                         (item.name, queue, ', '.join(map(str, item.jobs))))
+        res_queue = queue_exec(
             ' '.join(map(str, [item.name] + arg_str)), friendly_name,
             item.requirements, item.jobs, queuelog, profile)
         log.log.info('Snippets %s returned %s' % (item.name, res_queue))
