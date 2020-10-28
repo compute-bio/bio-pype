@@ -6,7 +6,7 @@ import sys
 import os
 import argparse
 from pype.modules import snippets
-from pype.misc import generate_uid, get_module_method
+from pype.misc import generate_uid
 
 
 try:
@@ -37,9 +37,8 @@ class TestSnippets(unittest.TestCase):
                          'Hello %s\n%s %s\n' % (a, a, b))
 
     def test_friendly_name(self):
-        friendly_name_method = get_module_method(
-            snippets.PYPE_SNIPPETS, 'reverse_fa', 'friendly_name')
-        friendly_name = friendly_name_method({'--input': 'test_file.txt'})
+        friendly_name = snippets.PYPE_SNIPPETS_MODULES[
+            'reverse_fa'].friendly_name({'--input': 'test_file.txt'})
         self.assertEqual(friendly_name, 'reverse_fa_test_file')
 
     def tearDown(self):

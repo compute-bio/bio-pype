@@ -3,7 +3,7 @@
 
 import os
 from pydoc import locate
-from pype.__config__ import PYPE_SNIPPETS
+# from pype.__config__ import PYPE_SNIPPETS
 from pype.misc import package_files
 
 try:
@@ -12,17 +12,17 @@ except NameError:
     pass
 
 
-def get_snippets_md(subparsers, snippets={}):
-    snippets_list = package_files(PYPE_SNIPPETS, '.md')
-    for snippet in sorted(snippets_list):
-        try:
-            with open(snippet, 'rb') as pipe:
-                snippet_dict = yaml.safe_load(snippet)
-                snippet_name = os.path.basename(os.path.splitext(snippet)[0])
-                snippets[snippet_name] = SnippetMd(snippet, snippet_name)
-        except AttributeError:
-            pass
-    return snippets
+# def get_snippets_md(subparsers, snippets={}):
+#     snippets_list = package_files(PYPE_SNIPPETS, '.md')
+#     for snippet in sorted(snippets_list):
+#         try:
+#             with open(snippet, 'rb') as pipe:
+#                 snippet_dict = yaml.safe_load(snippet)
+#                 snippet_name = os.path.basename(os.path.splitext(snippet)[0])
+#                 snippets[snippet_name] = SnippetMd(snippet, snippet_name)
+#         except AttributeError:
+#             pass
+#     return snippets
 
 
 def parse_code_chunk(text):
@@ -76,43 +76,33 @@ def tentative_parse_smd(file_name):
 
 class Snippet:
 
-    def __init__(self, module_def):
+    def __init__(self, parent, module_name, module_def):
         try:
             __import__(module_def)
-            self.module_name = mode_def.split('.')[-1]
+            self.module_name = module_name
             self.mod = getattr(
-                parent, module_name)
-       except ValueError as e:
-           raise()
+                parent, self.module_name)
+        except ValueError as e:
+            raise(e)
 
     def requirements(self):
-        return self.mod.requirements
+        return self.mod.requirements()
 
     def friendly_name(self, args):
-        return self.mod.friendly_name(args)
+        try:
+            return self.mod.friendly_name(args)
+        except AttributeError:
+            return self.module_name
+
+    def results(self, args):
+        return self.mod.results(args)
 
     def add_parser(self, subparsers):
         return self.mod.add_parser(
             subparsers, self.module_name)
-    
+
     def snippet(self, parser, args, profile, logs):
         program = getattr(
             self.mod, self.module_name)
-        return program()
-    
-    
-
-
-def get_modules(parent, subparsers, progs):
-    mods = package_modules(parent)
-    for mod in sorted(mods):
-        try:
-            __import__(mod)
-            mod_name = mod.split('.')[-1]
-            m = getattr(parent, mod_name)
-            
-            m.add_parser(subparsers, mod_name)
-            progs[mod_name] = getattr(m, mod_name)
-        except AttributeError:
-            pass
-    return progs
+        return program(
+            parser, self.module_name, args, profile, logs)

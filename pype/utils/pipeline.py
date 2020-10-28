@@ -9,12 +9,13 @@ from pydoc import locate
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import compose_batch_description, \
     PipelineItemArguments, get_arg_from_string
+from pype.modules.snippets import PYPE_SNIPPETS_MODULES
 
 try:
     xrange = range
 except NameError:
     pass
-from pype.__config__ import PYPE_PIPELINES, PYPE_SNIPPETS, PYPE_QUEUES
+from pype.__config__ import PYPE_PIPELINES, PYPE_QUEUES
 from pype.__version__ import PIPELINES_API
 
 
@@ -97,17 +98,14 @@ class PipelineItem:
             self.requirements = item['requirements']
         except KeyError:
             if self.type == 'snippet' or self.type == 'batch_snippet':
-                requirements = get_module_method(
-                    PYPE_SNIPPETS, self.name, 'requirements')
-                if requirements is not {}:
-                    # At least print the missing snippet to
-                    # be fixed within issue #3
-                    try:
-                        self.requirements = requirements()
-                    except TypeError:
-                        raise TypeError(
-                            'Could not find a snippet named '
-                            '%s' % self.name)
+                # At least print the missing snippet to
+                # be fixed within issue #3
+                try:
+                    self.requirements = PYPE_SNIPPETS_MODULES[
+                        self.name].requirements()
+                except KeyError as err:
+                    raise err('Could not find a snippet named '
+                              '%s' % self.name)
         try:
             self.deps = [PipelineItem(x)
                          for x in item['dependencies']['items']]
@@ -301,14 +299,9 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
                 arg_str.append(arg_dict[key])
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
-    friendly_name = item.name
-    friendly_name_method = get_module_method(
-        PYPE_SNIPPETS, item.name, 'friendly_name')
-    if friendly_name_method is not None:
-        friendly_name = friendly_name_method(arg_dict)
+    friendly_name = PYPE_SNIPPETS_MODULES[item.name].friendly_name(arg_dict)
     try:
-        results = get_module_method(
-            PYPE_SNIPPETS, item.name, 'results')(arg_dict)
+        results = PYPE_SNIPPETS_MODULES[item.name].results(arg_dict)
         results = results.values()
         completed = all([os.path.isfile(x) for x in results])
         log.log.info('Results file(s) for snippet %s: %s' %
