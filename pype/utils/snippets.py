@@ -3,14 +3,23 @@
 
 import os
 from pydoc import locate
-# from pype.__config__ import PYPE_SNIPPETS
-from pype.misc import package_files
+from pype.__config__ import PYPE_SNIPPETS
+from pype.misc import package_modules, package_files
 
 try:
     xrange = range
 except NameError:
     pass
 
+
+def snippets_modules_list(snippets_dict):
+    snippets_modules = package_modules(PYPE_SNIPPETS)
+    for snippets_module in sorted(snippets_modules):
+        snippet_name = snippets_module.split('.')[-1]
+        snippet_i = Snippet(
+            PYPE_SNIPPETS, snippet_name, snippets_module)
+        snippets_dict[snippet_name] = snippet_i
+    return(snippets_dict)
 
 # def get_snippets_md(subparsers, snippets={}):
 #     snippets_list = package_files(PYPE_SNIPPETS, '.md')

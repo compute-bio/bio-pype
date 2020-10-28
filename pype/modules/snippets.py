@@ -5,19 +5,7 @@ import os
 from pype.misc import package_modules
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
-from pype.utils.snippets import Snippet
-
-from pype.__config__ import PYPE_SNIPPETS
-
-
-def snippets_modules_list(snippets_dict):
-    snippets_modules = package_modules(PYPE_SNIPPETS)
-    for snippets_module in sorted(snippets_modules):
-        snippet_name = snippets_module.split('.')[-1]
-        snippet_i = Snippet(
-            PYPE_SNIPPETS, snippet_name, snippets_module)
-        snippets_dict[snippet_name] = snippet_i
-    return(snippets_dict)
+from pype.utils.snippets import snippets_modules_list
 
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list(dict())
