@@ -3,18 +3,13 @@
 
 import os
 from pydoc import locate
-from pype import __config__, __version__
+from pype.__config__ import PYPE_SNIPPETS
 from pype.misc import package_files
 
 try:
     xrange = range
 except NameError:
     pass
-
-PYPE_SNIPPETS = __config__.PYPE_SNIPPETS
-PYPE_PIPELINES = __config__.PYPE_PIPELINES
-PYPE_QUEUES = __config__.PYPE_QUEUES
-PIPELINES_API = __version__.PIPELINES_API
 
 
 def get_snippets_md(subparsers, snippets={}):
@@ -79,6 +74,45 @@ def tentative_parse_smd(file_name):
         md_struct[context] = context_txt
 
 
-class Snippet():
-    def __init__(self):
-        pass
+class Snippet:
+
+    def __init__(self, module_def):
+        try:
+            __import__(module_def)
+            self.module_name = mode_def.split('.')[-1]
+            self.mod = getattr(
+                parent, module_name)
+       except ValueError as e:
+           raise()
+
+    def requirements(self):
+        return self.mod.requirements
+
+    def friendly_name(self, args):
+        return self.mod.friendly_name(args)
+
+    def add_parser(self, subparsers):
+        return self.mod.add_parser(
+            subparsers, self.module_name)
+    
+    def snippet(self, parser, args, profile, logs):
+        program = getattr(
+            self.mod, self.module_name)
+        return program()
+    
+    
+
+
+def get_modules(parent, subparsers, progs):
+    mods = package_modules(parent)
+    for mod in sorted(mods):
+        try:
+            __import__(mod)
+            mod_name = mod.split('.')[-1]
+            m = getattr(parent, mod_name)
+            
+            m.add_parser(subparsers, mod_name)
+            progs[mod_name] = getattr(m, mod_name)
+        except AttributeError:
+            pass
+    return progs
