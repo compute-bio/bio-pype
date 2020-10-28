@@ -1,3 +1,6 @@
+##
+# cSpell:word pype
+
 import os
 from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles
