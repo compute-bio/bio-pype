@@ -24,16 +24,15 @@ def snippets_modules_list(snippets_dict):
     return(snippets_dict)
 
 
-def get_snippets_md(snippets={}):
-    snippets_list = package_files(PYPE_SNIPPETS, '.md')
-    for snippet in sorted(snippets_list):
-        try:
-            with open(snippet, 'rb') as pipe:
-                snippet_name = os.path.basename(os.path.splitext(snippet)[0])
-                snippets[snippet_name] = snippet
-        except AttributeError:
-            pass
-    return snippets
+def snippets_md_list(snippets_dict):
+    snippets_modules = package_files(PYPE_SNIPPETS, 'md')
+    for snippets_module in sorted(snippets_modules):
+        snippet_name = os.path.basename(
+            os.path.splitext(snippets_module)[0])
+        snippet_i = SnippetMd(
+            PYPE_SNIPPETS, snippet_name, snippets_module)
+        snippets_dict[snippet_name] = snippet_i
+    return(snippets_dict)
 
 
 def parse_code_chunk(text):
