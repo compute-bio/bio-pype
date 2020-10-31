@@ -2,6 +2,8 @@
 # cSpell:word pype, struct, pydoc
 
 import os
+import yaml
+import json
 from pydoc import locate
 from pype.__config__ import PYPE_SNIPPETS
 from pype.misc import package_modules, package_files
@@ -21,17 +23,17 @@ def snippets_modules_list(snippets_dict):
         snippets_dict[snippet_name] = snippet_i
     return(snippets_dict)
 
-# def get_snippets_md(subparsers, snippets={}):
-#     snippets_list = package_files(PYPE_SNIPPETS, '.md')
-#     for snippet in sorted(snippets_list):
-#         try:
-#             with open(snippet, 'rb') as pipe:
-#                 snippet_dict = yaml.safe_load(snippet)
-#                 snippet_name = os.path.basename(os.path.splitext(snippet)[0])
-#                 snippets[snippet_name] = SnippetMd(snippet, snippet_name)
-#         except AttributeError:
-#             pass
-#     return snippets
+
+def get_snippets_md(snippets={}):
+    snippets_list = package_files(PYPE_SNIPPETS, '.md')
+    for snippet in sorted(snippets_list):
+        try:
+            with open(snippet, 'rb') as pipe:
+                snippet_name = os.path.basename(os.path.splitext(snippet)[0])
+                snippets[snippet_name] = snippet
+        except AttributeError:
+            pass
+    return snippets
 
 
 def parse_code_chunk(text):
@@ -55,7 +57,7 @@ def parse_code_chunk(text):
     return chunks
 
 
-def tentative_parse_smd(file_name):
+def parse_smd(file_name):
     keywords = ('title', 'requirements', 'results', 'arguments', 'snippet')
 
     k_idx = None
@@ -81,6 +83,7 @@ def tentative_parse_smd(file_name):
             else:
                 context_txt += line
         md_struct[context] = context_txt
+    return md_struct
 
 
 class Snippet:
@@ -96,6 +99,50 @@ class Snippet:
 
     def requirements(self):
         return self.mod.requirements()
+
+    def friendly_name(self, args):
+        try:
+            return self.mod.friendly_name(args)
+        except AttributeError:
+            return self.module_name
+
+    def results(self, args):
+        return self.mod.results(args)
+
+    def add_parser(self, subparsers):
+        return self.mod.add_parser(
+            subparsers, self.module_name)
+
+    def snippet(self, parser, args, profile, logs):
+        program = getattr(
+            self.mod, self.module_name)
+        return program(
+            parser, self.module_name, args, profile, logs)
+
+
+class SnippetMd:
+
+    def __init__(self, parent, module_name, module_def):
+        try:
+            self.module_name = module_name
+            self.mod = parse_smd(module_def)
+        except ValueError as e:
+            raise(e)
+
+    def requirements(self):
+        requirements_chunk = self.mod['requirements'].strip().split('\n')
+        requirements = None
+        if 'yaml' in requirements_chunk[0]:
+            requirements = yaml.safe_load(
+                '\n'.join(
+                    [i for i in requirements_chunk if not i.startswith(
+                        '```')]))
+        elif 'json' in requirements_chunk[0]:
+            requirements = json.load(
+                '\n'.join(
+                    [i for i in requirements_chunk if not i.startswith(
+                        '```')]))
+        return requirements
 
     def friendly_name(self, args):
         try:
