@@ -18,9 +18,9 @@ produce a dictionary-like result wit the  expected snippet output files
 
 eg expected argv as input `{'-o': 'sample_name.fa'}`
 
-```bash keys='-o','--output'
-my_file='%(-o)s'
-echo '{output: $my_file}'
+```bash keys="-o',"--output"
+my_file="%(-o)s"
+echo "{output: $my_file}"
 ```
 
 ## arguments
