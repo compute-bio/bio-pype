@@ -18,7 +18,8 @@ produce a dictionary-like result wit the  expected snippet output files
 
 eg expected argv as input `{'-o': 'sample_name.fa'}`
 
-```bash keys="-o","--output"
+```bash
+keys="-o","--output"
 my_file="%(-o)s"
 echo "{output: $my_file}"
 ```
@@ -28,18 +29,20 @@ echo "{output: $my_file}"
 input arguments
 
 1. input/i
-  - help: input file from the script
-          from item list
-  - type: string
-  - nargs: *
+    - help: input file from the script
+            from item list
+    - type: string
+    - nargs: *
+  
 2. output/o
-  - help: output file from the script
-          from item list
-  - type: string
+    - help: output file from the script
+            from item list
+    - type: string
 
 ## snippet
 
-```bash, chk1, stdout=chk2
+```bash
+chk1, stdout=chk2
 
 files_input='%(input)s'
 
@@ -50,7 +53,8 @@ cat $files_input | awk '{ print toupper($0) }'
 second cunk
 
 
-```bash, chk2
+```bash
+chk2
 
 awk '{ print tolower($0) }' > '%(output)s'
 
