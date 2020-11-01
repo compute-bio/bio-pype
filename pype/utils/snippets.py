@@ -35,22 +35,35 @@ def snippets_md_list(snippets_dict):
     return(snippets_dict)
 
 
+class CodeChunk:
+    def __init__(self, header):
+        header = [h.strip() for h in header.lstrip('```').split(',')]
+        self.id = header[1]
+        self.program = header[0]
+        self.attr = header[2:]
+        self.code = list()
+        
+    def add_code(self, line):
+        self.code.append(line)
+        
+    def print(self):
+        print(self.id)
+        print(self.program)
+        print(self.attr)
+        print(''.join(self.code))
+
+
 def parse_code_chunk(text):
     chunks = list()
-    temp_chunk = list()
     open_chunk = False
     for line in text.split('\n'):
         if line.startswith('```') and open_chunk is False:
-            # metaline = line.strip()
-            temp_chunk.append(line)
+            chunks.append(CodeChunk(line)) 
             open_chunk = True
         elif line.startswith('```') and open_chunk is True:
-            temp_chunk.append(line)
-            chunks.append('\n'.join(temp_chunk))
             open_chunk = False
-            temp_chunk = list()
         elif open_chunk is True:
-            temp_chunk.append(line)
+            chunks[len(chunks) - 1].add_code(line)
         else:
             pass
     return chunks

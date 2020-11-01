@@ -39,16 +39,16 @@ input arguments
 
 ## snippet
 
-```bash
+```bash, chk1, stdout=chk2
+
 files_input='%(input)s'
 
-cat $files_input | awk '{ print toupper($0) }' > '%(output)s'
+cat $files_input | awk '{ print toupper($0) }'
 
 ```
 
-```bash
-files_input='%(input)s'
+```bash, chk2
 
-cat $files_input | awk '{ print tolower($0) }' > '%(output)s'
+awk '{ print tolower($0) }' > '%(output)s'
 
 ```
