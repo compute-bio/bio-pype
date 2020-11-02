@@ -15,17 +15,17 @@ except NameError:
     pass
 
 
-def snippets_modules_list2(snippets_dict):
+def snippets_modules_list(snippets_dict):
     snippets_modules = package_modules(PYPE_SNIPPETS)
     for snippets_module in sorted(snippets_modules):
         snippet_name = snippets_module.split('.')[-1]
         snippet_i = Snippet(
             PYPE_SNIPPETS, snippet_name, snippets_module)
         snippets_dict[snippet_name] = snippet_i
-    return(snippets_dict)
+    return(snippets_md_list(snippets_dict))
 
 
-def snippets_modules_list(snippets_dict):
+def snippets_md_list(snippets_dict):
     snippets_modules = package_files(PYPE_SNIPPETS, 'md')
     for snippets_module in sorted(snippets_modules):
         snippet_name = os.path.basename(
