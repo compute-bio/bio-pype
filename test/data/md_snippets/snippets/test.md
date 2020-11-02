@@ -56,8 +56,6 @@ second cunk
 ```bash
 @/bin/bash, chk2, namespace=alpine_3
 
-bash, chk2
-
 awk '{ print tolower($0) }' > '%(output)s'
 
 ```

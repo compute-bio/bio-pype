@@ -192,9 +192,6 @@ class ArgumentList:
                             last_option] += ' %s' % text
 
 
-
-
-
 def parse_code_chunk(snippet_name, text):
     chunks = list()
     open_chunk = False
