@@ -1,6 +1,7 @@
 # title
 
 Test snippet from markdown-like syntax
+with possibly multi-line text
 
 ## requirements
 

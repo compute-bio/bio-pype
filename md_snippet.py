@@ -14,3 +14,5 @@ for chunk in parse_code_chunk('test', md['test'].mod['snippet']):
 al = ArgumentList('test', md['test'].mod['arguments'])
 
 al.print()
+
+print(' '.join([t.strip() for t in md['test'].mod['title'].strip().split('\n')]))

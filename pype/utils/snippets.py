@@ -15,7 +15,7 @@ except NameError:
     pass
 
 
-def snippets_modules_list(snippets_dict):
+def snippets_modules_list2(snippets_dict):
     snippets_modules = package_modules(PYPE_SNIPPETS)
     for snippets_module in sorted(snippets_modules):
         snippet_name = snippets_module.split('.')[-1]
@@ -25,7 +25,7 @@ def snippets_modules_list(snippets_dict):
     return(snippets_dict)
 
 
-def snippets_md_list(snippets_dict):
+def snippets_modules_list(snippets_dict):
     snippets_modules = package_files(PYPE_SNIPPETS, 'md')
     for snippets_module in sorted(snippets_modules):
         snippet_name = os.path.basename(
@@ -104,16 +104,22 @@ class SnippetMd:
         return self.mod.results(args)
 
     def add_parser(self, subparsers):
-        return self.mod.add_parser(
-            subparsers, self.module_name)
+        title = ' '.join([t.strip() for t in self.mod[
+            'title'].strip().split('\n')])
+        return subparsers.add_parser(
+            self.module_name, help=title, add_help=False)
 
     def snippet(self, parser, args, profile, logs):
         chunks = parse_code_chunk(
             self.module_name, self.mod['snippet'])
-        program = getattr(
-            self.mod, self.module_name)
-        return program(
-            parser, self.module_name, args, profile, logs)
+        arguments = ArgumentList(
+            self.module_name, self.mod['arguments'])
+        [chunk.print() for chunk in chunks]
+        arguments.print()
+        #program = getattr(
+        #    self.mod, self.module_name)
+        #return program(
+        #    parser, self.module_name, args, profile, logs)
 
 # FIXME Code to implement the SnippetMs class
 # it will need to be refactored after a
