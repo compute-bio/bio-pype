@@ -2,6 +2,7 @@
 # cSpell:word pype, struct, pydoc
 
 import os
+import re
 import yaml
 import json
 from pydoc import locate
@@ -121,14 +122,15 @@ class SnippetMd:
 
 class CodeChunk:
     def __init__(self, snippet_name, header):
+        self.snippet_name = snippet_name
         self.parse_header(header)
         self.code = list()
-        self.snippet_name = snippet_name
         
     def add_code(self, line):
         self.code.append(line)
         
     def print(self):
+        print(self.snippet_name)
         print(self.id)
         print(self.program)
         print(self.attr)
@@ -144,12 +146,53 @@ class CodeChunk:
                 split_attr = attr.split('=')
                 self.attr[split_attr[0]] = split_attr[1]
         except IndexError as e:
-            raise(Exception('Unformatted header %s' % ', '.join(header)))
+            raise(Exception('Unformatted header %s for snippet %s' % (
+                ', '.join(header), self.snippet_name)))
 
 
 class ArgumentList:
-    def __init__(self, snippet_name):
-        print("argument")
+    def __init__(self, snippet_name, text):
+        self.snippet_name = snippet_name
+        self.text = text
+        self.indent = 4
+        self.index_re = re.compile(r'\b\d+\b')
+        self.arg_re = re.compile(r'^[ ]{0,%d}\d+\.[ ]+(.*)' % (
+            self.indent - 1))
+        self.opt_re = re.compile(r'-\s*([^\n]+):')
+        self.arguments = list()
+        self.parse_text(text)
+    
+    def print(self):
+        print(self.snippet_name)
+        print(self.arguments)
+
+    def parse_text(self, text):
+        index_list = 0
+        last_option = None
+        for line in text.split('\n'):
+            if self.arg_re.match(line):
+                index_list = int(self.index_re.findall(line)[0])
+                arg = self.arg_re.findall(line)[0]
+                self.arguments.append(dict())
+                self.arguments[index_list - 1]['argument'] = arg
+                self.arguments[index_list - 1]['options'] = dict()
+                
+            elif index_list > 0:
+                text = line.strip()
+                if self.opt_re.match(text):
+                    last_option = self.opt_re.findall(text)[0]
+                    text_option = text.split(':', 1)[1].strip()
+                    self.arguments[index_list - 1]['options'][
+                        last_option] = text_option
+                else:
+                    if len(text) is 0:
+                        pass
+                    else:
+                        self.arguments[index_list - 1]['options'][
+                            last_option] += ' %s' % text
+
+
+
 
 
 def parse_code_chunk(snippet_name, text):
