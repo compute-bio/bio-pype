@@ -37,10 +37,7 @@ def snippets_md_list(snippets_dict):
 
 class CodeChunk:
     def __init__(self, header):
-        header = [h.strip() for h in header.lstrip('```').split(',')]
-        self.id = header[1]
-        self.program = header[0]
-        self.attr = header[2:]
+        self.parse_header(header)
         self.code = list()
         
     def add_code(self, line):
@@ -52,6 +49,20 @@ class CodeChunk:
         print(self.attr)
         print(''.join(self.code))
 
+    def parse_header(self, header):
+        print(header)
+
+        header = [h.strip() for h in header.lstrip('@').split(',')]
+        try:
+            self.id = header[1]
+            self.program = header[0]
+            self.attr = dict()
+            for attr in header[2:]:
+                split_attr = attr.split('=')
+                self.attr[split_attr[0]] = split_attr[1]
+        except IndexError as e:
+            raise(Exception('Unformatted header %s' % ', '.join(header)))
+
 
 def parse_code_chunk(text):
     chunks = list()
@@ -59,9 +70,7 @@ def parse_code_chunk(text):
     lines_splits = (l for l in text.split('\n'))
     for line in lines_splits:
         if line.startswith('```') and open_chunk is False:
-            chunks.append(CodeChunk(next(
-                
-                lines_splits))) 
+            chunks.append(CodeChunk(next(lines_splits)))
             open_chunk = True
         elif line.startswith('```') and open_chunk is True:
             open_chunk = False

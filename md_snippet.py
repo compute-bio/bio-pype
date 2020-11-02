@@ -12,4 +12,4 @@ for chunk in parse_code_chunk(md['test'].mod['snippet']):
     chunk.print()
 
 
-print(md['test'].mod)
+#print(md['test'].mod)

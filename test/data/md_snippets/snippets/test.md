@@ -6,7 +6,7 @@ Test snippet from markdown-like syntax
 
 ```yaml
 ncpu: 1
-time: 24:00:00
+time: '24:00:00'
 mem: 2gb
 ```
 
@@ -19,9 +19,9 @@ produce a dictionary-like result wit the  expected snippet output files
 eg expected argv as input `{'-o': 'sample_name.fa'}`
 
 ```bash
-keys="-o","--output"
-my_file="%(-o)s"
-echo "{output: $my_file}"
+keys='-o','--output'
+my_file='%(-o)s'
+echo '{output: $my_file}'
 ```
 
 ## arguments
@@ -42,7 +42,7 @@ input arguments
 ## snippet
 
 ```bash
-bash, chk1, stdout=chk2
+@/bin/bash, chk1, stdout=chk2, namespace=alpine_3
 
 files_input='%(input)s'
 
@@ -54,6 +54,8 @@ second cunk
 
 
 ```bash
+@/bin/bash, chk2, namespace=alpine_3
+
 bash, chk2
 
 awk '{ print tolower($0) }' > '%(output)s'
