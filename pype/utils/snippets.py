@@ -35,81 +35,6 @@ def snippets_md_list(snippets_dict):
     return(snippets_dict)
 
 
-class CodeChunk:
-    def __init__(self, header):
-        self.parse_header(header)
-        self.code = list()
-        
-    def add_code(self, line):
-        self.code.append(line)
-        
-    def print(self):
-        print(self.id)
-        print(self.program)
-        print(self.attr)
-        print(''.join(self.code))
-
-    def parse_header(self, header):
-        print(header)
-
-        header = [h.strip() for h in header.lstrip('@').split(',')]
-        try:
-            self.id = header[1]
-            self.program = header[0]
-            self.attr = dict()
-            for attr in header[2:]:
-                split_attr = attr.split('=')
-                self.attr[split_attr[0]] = split_attr[1]
-        except IndexError as e:
-            raise(Exception('Unformatted header %s' % ', '.join(header)))
-
-
-def parse_code_chunk(text):
-    chunks = list()
-    open_chunk = False
-    lines_splits = (l for l in text.split('\n'))
-    for line in lines_splits:
-        if line.startswith('```') and open_chunk is False:
-            chunks.append(CodeChunk(next(lines_splits)))
-            open_chunk = True
-        elif line.startswith('```') and open_chunk is True:
-            open_chunk = False
-        elif open_chunk is True:
-            chunks[len(chunks) - 1].add_code(line)
-        else:
-            pass
-    return chunks
-
-
-def parse_smd(file_name):
-    keywords = ('title', 'requirements', 'results', 'arguments', 'snippet')
-
-    k_idx = None
-    context = None
-    context_txt = ''
-    md_struct = dict()
-    with open(file_name, 'rt') as input_md:
-        for line in input_md:
-            if line.startswith('#'):
-                if context is not None:
-                    md_struct[context] = context_txt
-                k_idx = None
-                context = None
-                context_txt = ''
-                line = line.strip().split(' ')
-                if any([k in line for k in keywords]):
-                    for item in line:
-                        try:
-                            k_idx = keywords.index(item)
-                        except ValueError:
-                            pass
-                    context = keywords[k_idx]
-            else:
-                context_txt += line
-        md_struct[context] = context_txt
-    return md_struct
-
-
 class Snippet:
 
     def __init__(self, parent, module_name, module_def):
@@ -183,8 +108,92 @@ class SnippetMd:
 
     def snippet(self, parser, args, profile, logs):
         chunks = parse_code_chunk(
-        self.mod['snippet'])
+            self.module_name, self.mod['snippet'])
         program = getattr(
             self.mod, self.module_name)
         return program(
             parser, self.module_name, args, profile, logs)
+
+# FIXME Code to implement the SnippetMs class
+# it will need to be refactored after a
+# final implementation
+
+
+class CodeChunk:
+    def __init__(self, snippet_name, header):
+        self.parse_header(header)
+        self.code = list()
+        self.snippet_name = snippet_name
+        
+    def add_code(self, line):
+        self.code.append(line)
+        
+    def print(self):
+        print(self.id)
+        print(self.program)
+        print(self.attr)
+        print(''.join(self.code))
+
+    def parse_header(self, header):
+        header = [h.strip() for h in header.lstrip('@').split(',')]
+        try:
+            self.id = header[1]
+            self.program = header[0]
+            self.attr = dict()
+            for attr in header[2:]:
+                split_attr = attr.split('=')
+                self.attr[split_attr[0]] = split_attr[1]
+        except IndexError as e:
+            raise(Exception('Unformatted header %s' % ', '.join(header)))
+
+
+class ArgumentList:
+    def __init__(self, snippet_name):
+        print("argument")
+
+
+def parse_code_chunk(snippet_name, text):
+    chunks = list()
+    open_chunk = False
+    lines_splits = (l for l in text.split('\n'))
+    for line in lines_splits:
+        if line.startswith('```') and open_chunk is False:
+            chunks.append(CodeChunk(
+                snippet_name, next(lines_splits)))
+            open_chunk = True
+        elif line.startswith('```') and open_chunk is True:
+            open_chunk = False
+        elif open_chunk is True:
+            chunks[len(chunks) - 1].add_code(line)
+        else:
+            pass
+    return chunks
+
+
+def parse_smd(file_name):
+    keywords = ('title', 'requirements', 'results', 'arguments', 'snippet')
+
+    k_idx = None
+    context = None
+    context_txt = ''
+    md_struct = dict()
+    with open(file_name, 'rt') as input_md:
+        for line in input_md:
+            if line.startswith('#'):
+                if context is not None:
+                    md_struct[context] = context_txt
+                k_idx = None
+                context = None
+                context_txt = ''
+                line = line.strip().split(' ')
+                if any([k in line for k in keywords]):
+                    for item in line:
+                        try:
+                            k_idx = keywords.index(item)
+                        except ValueError:
+                            pass
+                    context = keywords[k_idx]
+            else:
+                context_txt += line
+        md_struct[context] = context_txt
+    return md_struct

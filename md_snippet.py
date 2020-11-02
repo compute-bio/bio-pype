@@ -8,7 +8,7 @@ from pype.utils.snippets import parse_code_chunk
 md = snippets_md_list(dict())
 
 print(md['test'].requirements())
-for chunk in parse_code_chunk(md['test'].mod['snippet']):
+for chunk in parse_code_chunk('test', md['test'].mod['snippet']):
     chunk.print()
 
 
