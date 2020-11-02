@@ -42,7 +42,7 @@ input arguments
 ## snippet
 
 ```bash
-chk1, stdout=chk2
+bash, chk1, stdout=chk2
 
 files_input='%(input)s'
 
@@ -54,7 +54,7 @@ second cunk
 
 
 ```bash
-chk2
+bash, chk2
 
 awk '{ print tolower($0) }' > '%(output)s'
 

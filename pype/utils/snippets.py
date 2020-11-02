@@ -56,9 +56,12 @@ class CodeChunk:
 def parse_code_chunk(text):
     chunks = list()
     open_chunk = False
-    for line in text.split('\n'):
+    lines_splits = (l for l in text.split('\n'))
+    for line in lines_splits:
         if line.startswith('```') and open_chunk is False:
-            chunks.append(CodeChunk(line)) 
+            chunks.append(CodeChunk(next(
+                
+                lines_splits))) 
             open_chunk = True
         elif line.startswith('```') and open_chunk is True:
             open_chunk = False
@@ -170,6 +173,8 @@ class SnippetMd:
             subparsers, self.module_name)
 
     def snippet(self, parser, args, profile, logs):
+        chunks = parse_code_chunk(
+        self.mod['snippet'])
         program = getattr(
             self.mod, self.module_name)
         return program(
