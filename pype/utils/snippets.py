@@ -114,11 +114,12 @@ class SnippetMd:
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
         [chunk.print() for chunk in self.snippet_chunks]
-        arguments.print()
+        args =arguments.add_to_parser(
+            self.add_parser(parser)).parse_args(args)
         print(logs.__path__)
         #program = getattr(
         #    self.mod, self.module_name)
-        #return program(
+       #return program(
         #    parser, self.module_name, args, profile, logs)
 
     def parse(self, file_name):
@@ -239,3 +240,34 @@ class ArgumentList:
                     else:
                         self.arguments[index_list - 1]['options'][
                             last_option] += ' %s' % text
+
+    def add_to_parser(self, parser):
+        for argument in self.arguments:
+            arg = argument['argument'].split('/') 
+            for i in range(len(arg)):
+                if len(arg[i]) == 1:
+                    arg[i] = '-%s' % arg[i]
+                else:
+                    arg[i] = '-%s' % arg[i]
+            parser_opts = (
+                'help', 'default', 'required', 'nargs')
+            arg_opts = dict()
+            for opt_key in argument['options']:
+                if opt_key in parser_opts:
+                    if opt_key == 'required':
+                        arg_opts[opt_key] = True
+                    else:
+                        arg_opts[opt_key] = argument[
+                            'options'][opt_key]
+            print(arg_opts)
+            parser.add_argument(
+                *arg, **arg_opts)
+        return(parser)
+        
+            
+            
+            
+            
+            
+            
+            
