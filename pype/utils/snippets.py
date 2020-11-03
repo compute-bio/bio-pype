@@ -1,5 +1,5 @@
 ##
-# cSpell:word pype, struct, pydoc
+# cSpell:word pype, struct, pydoc, nargs
 
 import os
 import re
@@ -113,14 +113,17 @@ class SnippetMd:
         self.parse_snippet_chunks()
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
-        [chunk.print() for chunk in self.snippet_chunks]
-        args =arguments.add_to_parser(
+        args = arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
+        args = vars(args)
+        # [chunk.print() for chunk in self.snippet_chunks]
+        print(args)
+        [print('\n'.join(chunk.code) % args) for chunk in self.snippet_chunks]
         print(logs.__path__)
-        #program = getattr(
-        #    self.mod, self.module_name)
-       #return program(
-        #    parser, self.module_name, args, profile, logs)
+        # program = getattr(
+        #     self.mod, self.module_name)
+        # return program(
+        #     parser, self.module_name, args, profile, logs)
 
     def parse(self, file_name):
         self. mod = dict()
@@ -162,8 +165,8 @@ class SnippetMd:
             elif line.startswith('```') and open_chunk is True:
                 open_chunk = False
             elif open_chunk is True:
-                self.snippet_chunks[len(self.snippet_chunks) - 1].add_code(line)
- 
+                self.snippet_chunks[
+                    len(self.snippet_chunks) - 1].add_code(line)
 
 # FIXME Code to implement the SnippetMs class
 # it will need to be refactored after a
@@ -175,10 +178,10 @@ class CodeChunk:
         self.snippet_name = snippet_name
         self.parse_header(header)
         self.code = list()
-        
+
     def add_code(self, line):
         self.code.append(line)
-        
+
     def print(self):
         print(self.snippet_name)
         print(self.id)
@@ -211,7 +214,7 @@ class ArgumentList:
         self.opt_re = re.compile(r'-\s*([^\n]+):')
         self.arguments = list()
         self.parse_text(text)
-    
+
     def print(self):
         print(self.snippet_name)
         print(self.arguments)
@@ -226,7 +229,7 @@ class ArgumentList:
                 self.arguments.append(dict())
                 self.arguments[index_list - 1]['argument'] = arg
                 self.arguments[index_list - 1]['options'] = dict()
-                
+
             elif index_list > 0:
                 text = line.strip()
                 if self.opt_re.match(text):
@@ -242,32 +245,32 @@ class ArgumentList:
                             last_option] += ' %s' % text
 
     def add_to_parser(self, parser):
+        type_dict = {
+            'str': str,
+            'int': int,
+            'float': float
+        }
         for argument in self.arguments:
-            arg = argument['argument'].split('/') 
+            arg = argument['argument'].split('/')
             for i in range(len(arg)):
                 if len(arg[i]) == 1:
                     arg[i] = '-%s' % arg[i]
                 else:
-                    arg[i] = '-%s' % arg[i]
+                    arg[i] = '--%s' % arg[i]
             parser_opts = (
-                'help', 'default', 'required', 'nargs')
+                'help', 'default', 'required', 'nargs', 'type')
             arg_opts = dict()
             for opt_key in argument['options']:
                 if opt_key in parser_opts:
                     if opt_key == 'required':
-                        arg_opts[opt_key] = True
+                        if argument['options'][opt_key] == 'true':
+                            arg_opts[opt_key] = True
+                    elif opt_key == 'type':
+                        arg_opts[opt_key] = type_dict[
+                            argument['options'][opt_key]]
                     else:
                         arg_opts[opt_key] = argument[
                             'options'][opt_key]
-            print(arg_opts)
             parser.add_argument(
                 *arg, **arg_opts)
         return(parser)
-        
-            
-            
-            
-            
-            
-            
-            
