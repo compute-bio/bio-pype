@@ -5,9 +5,9 @@ import os
 import re
 import yaml
 import json
-from pydoc import locate
 from pype.__config__ import PYPE_SNIPPETS
-from pype.misc import package_modules, package_files
+from pype.misc import package_modules, package_files, generate_uid
+from pype.process import Command
 
 try:
     xrange = range
@@ -116,10 +116,11 @@ class SnippetMd:
         args = arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
         args = vars(args)
-        # [chunk.print() for chunk in self.snippet_chunks]
-        print(args)
-        [print('\n'.join(chunk.code) % args) for chunk in self.snippet_chunks]
-        print(logs.__path__)
+        commands = dict()
+        for chunk in self.snippet_chunks:
+            chunk.write_code(logs.__path__, args, logs)
+            commands[chunk.id] = Command(
+                chunk.code_file, logs, profile, chunk.id)
         # program = getattr(
         #     self.mod, self.module_name)
         # return program(
@@ -201,6 +202,26 @@ class CodeChunk:
         except IndexError as e:
             raise(Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
+
+    def write_code(self, code_path, args, log):
+        args_replace = dict()
+        for arg_key in args:
+            arg_value = args[arg_key]
+            if type(arg_value) is list:
+                args_replace[arg_key] = ' '.join(arg_value)
+            else:
+                args_replace[arg_key] = arg_value
+        random_id = generate_uid(n=4)
+        self.code_file = os.path.join(
+            code_path, '%s_%s_%s' % (
+                random_id, self.snippet_name, self.id))
+        code_main = '\n'.join(self.code) % args_replace
+        with open(self.code_file, 'wt') as code_file:
+            code_file.write('#%s\n\n' % self.program)
+            code_file.write(code_main)
+        os.chmod(self.code_file, 0o774)
+        log.log.info('Write chunk %s code into %s' % (
+            self.id, self.code_file))
 
 
 class ArgumentList:
