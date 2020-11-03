@@ -4,7 +4,8 @@
 import os
 import subprocess
 import shlex
-import shutil
+import random
+import string
 import tempfile
 from copy import copy
 from datetime import datetime
@@ -165,6 +166,9 @@ class Volume:
         self.mode = ''
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s'
 
+    def singularity_volume(self):
+        self.volume_str = '--bind %(host_file)s:%(docker_file)s:%(mode)s'
+
     def replace_bind_volume(self, bind_path):
         bind_file_i = os.path.join(
             bind_path,
@@ -202,6 +206,8 @@ class Command:
         self.uid = os.geteuid
         self.gid = os.getegid
         self.log = log.log
+        self.random_dir = '/' + ''.join(
+            [random.choice(string.ascii_letters) for _ in range(6)])
         self.tmp = '/tmp'
         if self.name == '':
             self.log.warning('Proceeding with unnamed Command')
@@ -249,6 +255,7 @@ class Command:
         docker_data = {
             'user': self.uid(),
             'group': self.gid(),
+            'random_dir': self.random_dir,
             'docker': docker,
             'cwd': docker_cwd,
         }
@@ -259,6 +266,12 @@ class Command:
                 '--user=%(user)i:%(group)i '
                 '--workdir=/var/spool/pype '
                 '--volume=%(cwd)s:/var/spool/pype') % docker_data
+        elif os.path.basename(docker) == 'singularity':
+            docker_cmd = (
+                '%(docker)s --quiet exec '
+                '--contain --pid --ipc '
+                '--pwd %(random_dir)s '
+                '--home %(cwd)s:%(random_dir)s:rw') % docker_data
         else:
             docker_cmd = (
                 '%(docker)s run -i --rm '
@@ -276,6 +289,8 @@ class Command:
                     cmd[i] = volume.bind_file
             if os.path.basename(docker) == 'udocker':
                 volume.remove_mode()
+            elif os.path.basename(docker) == 'singularity':
+                volume.singularity_volume()
             volumes_files.append(volume.to_str())
         try:
             docker_image = self.namespace.first()
