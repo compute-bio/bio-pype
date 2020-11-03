@@ -75,7 +75,7 @@ class SnippetMd:
     def __init__(self, parent, module_name, module_def):
         try:
             self.module_name = module_name
-            self.mod = parse_smd(module_def)
+            self.parse(module_def)
         except ValueError as e:
             raise(e)
 
@@ -110,16 +110,59 @@ class SnippetMd:
             self.module_name, help=title, add_help=False)
 
     def snippet(self, parser, args, profile, logs):
-        chunks = parse_code_chunk(
-            self.module_name, self.mod['snippet'])
+        self.parse_snippet_chunks()
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
-        [chunk.print() for chunk in chunks]
+        [chunk.print() for chunk in self.snippet_chunks]
         arguments.print()
+        print(logs.__path__)
         #program = getattr(
         #    self.mod, self.module_name)
         #return program(
         #    parser, self.module_name, args, profile, logs)
+
+    def parse(self, file_name):
+        self. mod = dict()
+        keywords = (
+            'title',  'requirements',  'results',
+            'arguments',  'snippet')
+        k_idx = None
+        context = None
+        context_txt = ''
+        with open(file_name, 'rt') as input_md:
+            for line in input_md:
+                if line.startswith('#'):
+                    if context is not None:
+                        self.mod[context] = context_txt
+                    k_idx = None
+                    context = None
+                    context_txt = ''
+                    line = line.strip().split(' ')
+                    if any([k in line for k in keywords]):
+                        for item in line:
+                            try:
+                                k_idx = keywords.index(item)
+                            except ValueError:
+                                pass
+                        context = keywords[k_idx]
+                else:
+                    context_txt += line
+            self.mod[context] = context_txt
+
+    def parse_snippet_chunks(self):
+        self.snippet_chunks = list()
+        open_chunk = False
+        lines_splits = (l for l in self.mod['snippet'].split('\n'))
+        for line in lines_splits:
+            if line.startswith('```') and open_chunk is False:
+                self.snippet_chunks.append(CodeChunk(
+                    self.module_name, next(lines_splits)))
+                open_chunk = True
+            elif line.startswith('```') and open_chunk is True:
+                open_chunk = False
+            elif open_chunk is True:
+                self.snippet_chunks[len(self.snippet_chunks) - 1].add_code(line)
+ 
 
 # FIXME Code to implement the SnippetMs class
 # it will need to be refactored after a
@@ -196,50 +239,3 @@ class ArgumentList:
                     else:
                         self.arguments[index_list - 1]['options'][
                             last_option] += ' %s' % text
-
-
-def parse_code_chunk(snippet_name, text):
-    chunks = list()
-    open_chunk = False
-    lines_splits = (l for l in text.split('\n'))
-    for line in lines_splits:
-        if line.startswith('```') and open_chunk is False:
-            chunks.append(CodeChunk(
-                snippet_name, next(lines_splits)))
-            open_chunk = True
-        elif line.startswith('```') and open_chunk is True:
-            open_chunk = False
-        elif open_chunk is True:
-            chunks[len(chunks) - 1].add_code(line)
-        else:
-            pass
-    return chunks
-
-
-def parse_smd(file_name):
-    keywords = ('title', 'requirements', 'results', 'arguments', 'snippet')
-
-    k_idx = None
-    context = None
-    context_txt = ''
-    md_struct = dict()
-    with open(file_name, 'rt') as input_md:
-        for line in input_md:
-            if line.startswith('#'):
-                if context is not None:
-                    md_struct[context] = context_txt
-                k_idx = None
-                context = None
-                context_txt = ''
-                line = line.strip().split(' ')
-                if any([k in line for k in keywords]):
-                    for item in line:
-                        try:
-                            k_idx = keywords.index(item)
-                        except ValueError:
-                            pass
-                    context = keywords[k_idx]
-            else:
-                context_txt += line
-        md_struct[context] = context_txt
-    return md_struct
