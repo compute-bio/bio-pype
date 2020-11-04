@@ -117,10 +117,21 @@ class SnippetMd:
             self.add_parser(parser)).parse_args(args)
         args = vars(args)
         commands = dict()
+        run_order = list()
         for chunk in self.snippet_chunks:
             chunk.write_code(logs.__path__, args, logs)
             commands[chunk.id] = Command(
                 chunk.code_file, logs, profile, chunk.id)
+        for chunk in self.snippet_chunks:
+            try:
+                stdout_to = chunk.attr['stdout']
+                commands[stdout_to].pipe_in(
+                     commands[chunk.id])
+            except KeyError:
+                run_order.append(chunk.id)
+        for id in run_order:
+            commands[id].run()
+            commands[id].close()
         # program = getattr(
         #     self.mod, self.module_name)
         # return program(
@@ -217,7 +228,7 @@ class CodeChunk:
                 random_id, self.snippet_name, self.id))
         code_main = '\n'.join(self.code) % args_replace
         with open(self.code_file, 'wt') as code_file:
-            code_file.write('#%s\n\n' % self.program)
+            code_file.write('#!%s\n\n' % self.program)
             code_file.write(code_main)
         os.chmod(self.code_file, 0o774)
         log.log.info('Write chunk %s code into %s' % (
@@ -259,7 +270,7 @@ class ArgumentList:
                     self.arguments[index_list - 1]['options'][
                         last_option] = text_option
                 else:
-                    if len(text) is 0:
+                    if len(text) == 0:
                         pass
                     else:
                         self.arguments[index_list - 1]['options'][
