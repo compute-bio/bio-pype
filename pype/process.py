@@ -246,7 +246,7 @@ class Command:
     def add_namespace(self, namespace):
         self.namespace = Namespace(namespace, self.log, self.profile)
 
-    def docker(self):
+    def docker(self, local_script):
         try:
             docker = os.environ['PYPE_DOCKER']
         except KeyError:
@@ -278,6 +278,10 @@ class Command:
                 '--user=%(user)i:%(group)i '
                 '--workdir=/var/spool/pype '
                 '--volume=%(cwd)s:/var/spool/pype:rw') % docker_data
+        if local_script is True:
+            exec_file = self.cmd[0]
+            print(exec_file)
+            self.add_input(exec_file)
         for in_file in self.inputs:
             self.add_volume(in_file)
         for out_file in self.outputs:
@@ -309,7 +313,7 @@ class Command:
         self.log.info('Replace %s with Docker command' % ' '.join(self.cmd))
         self.cmd = shlex.split(docker_cmd)
 
-    def run(self):
+    def run(self, local_script=False):
         try:
             namespace = self.namespace.type
         except AttributeError:
@@ -318,7 +322,7 @@ class Command:
                              'with namespace="path"')
             namespace = 'path'
         if namespace == 'docker':
-            self.docker()
+            self.docker(local_script)
         elif namespace == 'env_module':
             module = get_module_cmd()
             for nm in self.namespace.list:
@@ -339,11 +343,11 @@ class Command:
             self.cmd, stdin=self.stdin, stdout=self.stdout)
         self.stdout = self.proc.stdout
 
-    def pipe_in(self, command):
+    def pipe_in(self, command, local_script=False):
         self.log.info('Pipe in %s in %s command' % (
             command.name, self.name))
         self.procin = command
-        self.procin.run()
+        self.procin.run(local_script)
         self.stdin = self.procin.stdout
 
     def child_close(self):
