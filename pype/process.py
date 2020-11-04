@@ -217,6 +217,12 @@ class Command:
             self.outputs.append(out_file)
 
     def add_input(self, in_file, match='exact'):
+        '''
+        The match argument can be either exact or recursive.
+        - exact will match only the specified file
+        - recursive will match all the file with the same prefix
+          of the specified file
+        '''
         if match == 'recursive':
             inputs = glob('%s*' % in_file)
             for in_file in inputs:
@@ -278,15 +284,24 @@ class Command:
                 '--user=%(user)i:%(group)i '
                 '--workdir=/var/spool/pype '
                 '--volume=%(cwd)s:/var/spool/pype:rw') % docker_data
-        if local_script is True:
-            exec_file = self.cmd[0]
-            print(exec_file)
-            self.add_input(exec_file)
+
         for in_file in self.inputs:
             self.add_volume(in_file)
         for out_file in self.outputs:
             self.add_volume(out_file, output=True)
         volumes_files = list()
+        if local_script is True:
+            exec_file = self.cmd[0]
+            self.add_volume(exec_file)
+            # TODO, check the content of exec_file and rewrite it
+            # replacing input/output file to bind volumes paths
+            # As it's done now for the command line
+            # NOTE: rewriting the code_file of CodeChunk is not elegant, but
+            # it's 1st solution that came to mind without restructuring
+            # the current structure of Command and CodeChunk
+            # potentially, we could wrap CodeChunk inside Command, so in case
+            # of volume binding in containers it will deal with changing the
+            # argument and write the "right" code from the start
         for volume in self.volumes:
             for i in range(len(cmd)):
                 if volume.path == self.cmd[i]:
