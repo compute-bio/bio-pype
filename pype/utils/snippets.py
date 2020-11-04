@@ -110,14 +110,14 @@ class SnippetMd:
             self.module_name, help=title, add_help=False)
 
     def snippet(self, parser, args, profile, logs):
-        self.parse_snippet_chunks()
+        self.parse_snippet_chunks(logs.__path__)
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
         args = arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
         args = vars(args)
 
-        commands = ChunksCommands(logs.__path__, logs, profile)
+        commands = ChunksCommands(logs, profile)
         commands.add_chunks(self.snippet_chunks, args)
         commands.run_chunks()
 
@@ -149,14 +149,14 @@ class SnippetMd:
                     context_txt += line
             self.mod[context] = context_txt
 
-    def parse_snippet_chunks(self):
+    def parse_snippet_chunks(self, pwd):
         self.snippet_chunks = list()
         open_chunk = False
         lines_splits = (l for l in self.mod['snippet'].split('\n'))
         for line in lines_splits:
             if line.startswith('```') and open_chunk is False:
                 self.snippet_chunks.append(CodeChunk(
-                    self.module_name, next(lines_splits)))
+                    self.module_name, next(lines_splits), pwd))
                 open_chunk = True
             elif line.startswith('```') and open_chunk is True:
                 open_chunk = False
@@ -170,10 +170,15 @@ class SnippetMd:
 
 
 class CodeChunk:
-    def __init__(self, snippet_name, header):
+
+    def __init__(self, snippet_name, header, code_path):
         self.snippet_name = snippet_name
         self.parse_header(header)
         self.code = list()
+        random_id = generate_uid(n=4)
+        self.code_file = os.path.join(
+            code_path, '%s_%s_%s' % (
+                random_id, self.snippet_name, self.id))
 
     def add_code(self, line):
         self.code.append(line)
@@ -191,7 +196,7 @@ class CodeChunk:
             raise(Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
-    def write_code(self, code_path, args, log):
+    def write_code(self, args, log):
         args_replace = dict()
         for arg_key in args:
             arg_value = args[arg_key]
@@ -199,10 +204,6 @@ class CodeChunk:
                 args_replace[arg_key] = ' '.join(arg_value)
             else:
                 args_replace[arg_key] = arg_value
-        random_id = generate_uid(n=4)
-        self.code_file = os.path.join(
-            code_path, '%s_%s_%s' % (
-                random_id, self.snippet_name, self.id))
         code_main = '\n'.join(self.code) % args_replace
         with open(self.code_file, 'wt') as code_file:
             code_file.write('#!%s\n\n' % self.program)
@@ -283,27 +284,33 @@ class ArgumentList:
 
 class ChunksCommands:
 
-    def __init__(self, path, logs, profile):
+    def __init__(self, logs, profile):
         self.log = logs
-        self.pwd = path
         self.profile = profile
         self.commands = dict()
         self.run_order = list()
 
     def add_chunks(self, chunks, args):
         for chunk in chunks:
-            chunk.write_code(self.pwd, args, self.log)
+            chunk.write_code(args, self.log)
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
+            try:
+                self.commands[chunk.id].add_namespace(
+                    self.profile.programs[chunk.attr['namespace']])
+            except KeyError:
+                self.log.log.error(
+                    'Failed to load a namespace for chunk %s '
+                    'in snippet %s' % (chunk.id, chunk.snippet_name))
         for chunk in chunks:
             try:
                 stdout_to = chunk.attr['stdout']
                 self.commands[stdout_to].pipe_in(
-                    self.commands[chunk.id])
+                    self.commands[chunk.id], local_script=True)
             except KeyError:
                 self.run_order.append(chunk.id)
 
     def run_chunks(self):
         for chunk_id in self.run_order:
-            self.commands[chunk_id].run()
+            self.commands[chunk_id].run(local_script=True)
             self.commands[chunk_id].close()

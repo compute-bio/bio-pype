@@ -19,3 +19,6 @@ programs:
    start:
       namespace: path@star
       version: 2.5.1b
+   alpine_3:
+      namespace: docker@alpine
+      version: latest
