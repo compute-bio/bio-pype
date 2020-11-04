@@ -116,26 +116,10 @@ class SnippetMd:
         args = arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
         args = vars(args)
-        commands = dict()
-        run_order = list()
-        for chunk in self.snippet_chunks:
-            chunk.write_code(logs.__path__, args, logs)
-            commands[chunk.id] = Command(
-                chunk.code_file, logs, profile, chunk.id)
-        for chunk in self.snippet_chunks:
-            try:
-                stdout_to = chunk.attr['stdout']
-                commands[stdout_to].pipe_in(
-                     commands[chunk.id])
-            except KeyError:
-                run_order.append(chunk.id)
-        for id in run_order:
-            commands[id].run()
-            commands[id].close()
-        # program = getattr(
-        #     self.mod, self.module_name)
-        # return program(
-        #     parser, self.module_name, args, profile, logs)
+
+        commands = ChunksCommands(logs.__path__, logs, profile)
+        commands.add_chunks(self.snippet_chunks, args)
+        commands.run_chunks()
 
     def parse(self, file_name):
         self. mod = dict()
@@ -194,13 +178,6 @@ class CodeChunk:
     def add_code(self, line):
         self.code.append(line)
 
-    def print(self):
-        print(self.snippet_name)
-        print(self.id)
-        print(self.program)
-        print(self.attr)
-        print(''.join(self.code))
-
     def parse_header(self, header):
         header = [h.strip() for h in header.lstrip('@').split(',')]
         try:
@@ -246,10 +223,6 @@ class ArgumentList:
         self.opt_re = re.compile(r'-\s*([^\n]+):')
         self.arguments = list()
         self.parse_text(text)
-
-    def print(self):
-        print(self.snippet_name)
-        print(self.arguments)
 
     def parse_text(self, text):
         index_list = 0
@@ -306,3 +279,31 @@ class ArgumentList:
             parser.add_argument(
                 *arg, **arg_opts)
         return(parser)
+
+
+class ChunksCommands:
+
+    def __init__(self, path, logs, profile):
+        self.log = logs
+        self.pwd = path
+        self.profile = profile
+        self.commands = dict()
+        self.run_order = list()
+
+    def add_chunks(self, chunks, args):
+        for chunk in chunks:
+            chunk.write_code(self.pwd, args, self.log)
+            self.commands[chunk.id] = Command(
+                chunk.code_file, self.log, self.profile, chunk.id)
+        for chunk in chunks:
+            try:
+                stdout_to = chunk.attr['stdout']
+                self.commands[stdout_to].pipe_in(
+                    self.commands[chunk.id])
+            except KeyError:
+                self.run_order.append(chunk.id)
+
+    def run_chunks(self):
+        for chunk_id in self.run_order:
+            self.commands[chunk_id].run()
+            self.commands[chunk_id].close()
