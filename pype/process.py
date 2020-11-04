@@ -257,6 +257,7 @@ class Command:
             docker = os.environ['PYPE_DOCKER']
         except KeyError:
             docker = 'docker'
+        self.docker_runtime = os.path.basename(docker)
         docker_cwd = tempfile.mkdtemp(dir=self.tmp)
         docker_data = {
             'user': self.uid(),
@@ -266,13 +267,13 @@ class Command:
             'cwd': docker_cwd,
         }
         cmd = copy(self.cmd)
-        if os.path.basename(docker) == 'udocker':
+        if self.docker_runtime == 'udocker':
             docker_cmd = (
                 '%(docker)s --quiet run -i --rm '
                 '--user=%(user)i:%(group)i '
                 '--workdir=/var/spool/pype '
                 '--volume=%(cwd)s:/var/spool/pype') % docker_data
-        elif os.path.basename(docker) == 'singularity':
+        elif self.docker_runtime == 'singularity':
             docker_cmd = (
                 '%(docker)s --quiet exec '
                 '--contain --pid --ipc '
@@ -293,6 +294,9 @@ class Command:
         if local_script is True:
             exec_file = self.cmd[0]
             self.add_volume(exec_file)
+            exec_changed = self.replace_values_in_code(
+                exec_file)
+            print(exec_changed)
             # TODO, check the content of exec_file and rewrite it
             # replacing input/output file to bind volumes paths
             # As it's done now for the command line
@@ -306,9 +310,9 @@ class Command:
             for i in range(len(cmd)):
                 if volume.path == self.cmd[i]:
                     cmd[i] = volume.bind_file
-            if os.path.basename(docker) == 'udocker':
+            if self.docker_runtime == 'udocker':
                 volume.remove_mode()
-            elif os.path.basename(docker) == 'singularity':
+            elif self.docker_runtime == 'singularity':
                 volume.singularity_volume()
             volumes_files.append(volume.to_str())
         try:
@@ -379,3 +383,12 @@ class Command:
         res = self.proc.communicate()
         self.log.info('Terminate %s' % self.name)
         return res
+
+    def replace_values_in_code(self, code_file):
+        code_lines = ''
+        with open(code_file, 'rt') as code:
+            for line in code:
+                for volume in self.volumes:
+                    line = line.replace(volume.path, volume.bind_file)
+                code_lines += line
+        return(code_lines)
