@@ -1,6 +1,0 @@
-INFO : 2020-10-12 00:32:58,525 : Execute snippet lower_fa with queue none
-INFO : 2020-10-12 00:32:58,529 : Command: /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003258.512047_H3M4_lower_fa_none lower_fa -i test/data/tmp/rev_comp.fa -o test/data/tmp/rev_comp_low.fa
-INFO : 2020-10-12 00:32:58,529 : Requirements: {'ncpu': 1, 'time': '00:01:00'}
-INFO : 2020-10-12 00:32:58,529 : Dependencies: [None]
-INFO : 2020-10-12 00:32:58,531 : Writing stdin/stderr files into folder test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003258.512047_H3M4_lower_fa_none
-INFO : 2020-10-12 00:32:58,531 : Executing command /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003258.512047_H3M4_lower_fa_none lower_fa -i test/data/tmp/rev_comp.fa -o test/data/tmp/rev_comp_low.fa

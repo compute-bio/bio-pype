@@ -1,3 +1,17 @@
+# Example of writing a Markdown Snippet
+
+This is a functional, albeit not very useful,
+snippet written in a markdown document.
+
+The markdown-snippet is parsed looking for the h2(\#\#)
+headers, so the title of the various sections need
+to be exactly the same as in this example.
+
+Comments around the functional parts (code chunks, ordered list
+and block quote) are allowed, but please limit to basic
+markdown, without using list and code chunks which
+could interfere with the functionality of the snippet
+
 ## title
 
 Test snippet from markdown-like syntax

@@ -1,5 +1,0 @@
-INFO : 2020-10-12 00:32:52,731 : Execute snippet complement_fa with queue parallel
-INFO : 2020-10-12 00:32:52,740 : Queue yaml_dump, command: /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa/201012003252.714641_NRSG_complement_fa_parallel complement_fa -i test/data/tmp/rev_par.fa -o test/data/tmp/rev_comp_par.fa
-INFO : 2020-10-12 00:32:52,741 : Queue yaml_dump, requirements: {'ncpu': 1, 'time': '00:01:00'}
-INFO : 2020-10-12 00:32:52,741 : Queue yaml_dump, dependencies: ['6UGPDDIIPA']
-INFO : 2020-10-12 00:32:52,741 : Queue yaml_dump, run ID: VPBJ3RXMT7

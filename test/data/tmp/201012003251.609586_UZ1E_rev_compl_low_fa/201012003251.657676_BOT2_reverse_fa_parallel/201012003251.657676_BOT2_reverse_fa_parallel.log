@@ -1,5 +1,0 @@
-INFO : 2020-10-12 00:32:51,680 : Execute snippet reverse_fa with queue parallel
-INFO : 2020-10-12 00:32:51,685 : Queue yaml_dump, command: /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa/201012003251.657676_BOT2_reverse_fa_parallel reverse_fa -i test/data/files/input.fa -o test/data/tmp/rev_par.fa
-INFO : 2020-10-12 00:32:51,685 : Queue yaml_dump, requirements: {'ncpu': 1, 'time': '00:01:00'}
-INFO : 2020-10-12 00:32:51,685 : Queue yaml_dump, dependencies: []
-INFO : 2020-10-12 00:32:51,685 : Queue yaml_dump, run ID: 6UGPDDIIPA
