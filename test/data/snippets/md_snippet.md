@@ -22,14 +22,13 @@ The `keys` are used in the to connect the
 tools in pipelines, passing the specified output
 as input of another snippet/pipeline
 
-The header starting with `@` specify the parsing
-method (json vs yaml) of the output produced by
-the chunk, and the language used to process
-the code in the chunk
+The header starting with `@` specify the language/program
+used to execute the code in the chunk and the parsing
+method (json vs yaml) of the resulting output
 
 
 ```bash
-@yaml, /bin/sh
+@/bin/sh, yaml
 
 
 printf  'file_out: %(output)s}'
