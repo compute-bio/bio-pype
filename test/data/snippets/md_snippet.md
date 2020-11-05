@@ -1,4 +1,4 @@
-# # title
+## title
 
 Test snippet from markdown-like syntax
 with possibly multi-line text
@@ -66,7 +66,7 @@ the statement if _input_ or _output_ type it's
 done right after the ">" sign of the block,
 followed by the list of tags.
 
-The _input_takes tags from the *arguments*
+The _input_ takes tags from the *arguments*
 patagraph
 The _output_ from the *results* paragraph
 
