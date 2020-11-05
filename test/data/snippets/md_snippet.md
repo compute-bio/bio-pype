@@ -37,7 +37,15 @@ printf  'file_out: %(output)s}'
 
 ## arguments
 
-input arguments
+An ordered list in markdown is parsed to create the help menu
+in the snippet command line.
+
+The parsed structure will be parsed by [python.argparse](https://docs.python.org/3/library/argparse.html).
+the first line of the item is the argument option, and it will
+be represented with the trailing `--` (or `-` is the variable has
+only 1 character).
+All the child items of the list (indented below the numbered line)
+will be passed to the argparse method.
 
 1. input/i
     - help: input file from the script
@@ -87,6 +95,7 @@ cat $files_input | awk '{ print toupper($0) }'
 
 Possible some comments or explanation here about 
 the second chunk
+
 
 > _output_: %(file_out)s
 
