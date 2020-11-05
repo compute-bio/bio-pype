@@ -13,9 +13,9 @@ mem: 2gb
 
 ## results
 
-The *results* chunk uses the arguments specfied
+The *results* chunk uses the arguments specified
 in*arguments* to produce a json or yaml code,
-contsining in `keys` => `values` pairs describing the
+consisting in `keys` => `values` pairs describing the
 final output file f the snippet.
 
 The `keys` are used in the to connect the
@@ -55,20 +55,21 @@ input arguments
 ## snippet
 
 Before a snippet chunk it is possible to
-add input and outpu tags; this will allow
-to bind the neccessary volumes in case of
+add input and output tags; this will allow
+to bind the necessary volumes in case of
 execution of the snippet using containerized
-application.
+applications.
 
-the declarion it's done in a **blockquote** 
+the declaration it's done in a **blockquote** 
 before the corresponding chunk.
 the statement if _input_ or _output_ type it's
 done right after the ">" sign of the block,
 followed by the list of tags.
 
-The _input_ takes tags from the *arguments*
-patagraph
-The _output_ from the *results* paragraph
+The _input_ takes tags from the **arguments**
+paragraph
+
+The _output_ from the **results** paragraph
 
 
 
@@ -84,7 +85,8 @@ cat $files_input | awk '{ print toupper($0) }'
 
 ```
 
-second cunk
+Possible some comments or explanation here about 
+the second chunk
 
 > _output_: %(file_out)s
 
