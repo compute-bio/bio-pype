@@ -1,0 +1,9 @@
+INFO : 2020-10-12 00:32:55,733 : Writing logs to folder test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003255.147060_YPEG_reverse_fa_none/reverse_fa
+INFO : 2020-10-12 00:32:55,733 : PYPE_PROFILES=test/data/profiles
+INFO : 2020-10-12 00:32:55,733 : PYPE_SNIPPETS=test/data/snippets
+INFO : 2020-10-12 00:32:55,733 : PYPE_PIPELINES=test/data/pipelines
+INFO : 2020-10-12 00:32:55,733 : PYPE_QUEUES=test/data/queues
+INFO : 2020-10-12 00:32:55,755 : Using profile test
+INFO : 2020-10-12 00:32:55,756 : Prepare snippet reverse_fa
+INFO : 2020-10-12 00:32:55,756 : Attempt to execute snippet reverse_fa
+INFO : 2020-10-12 00:32:55,768 : Snippet reverse_fa executed

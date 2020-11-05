@@ -1,0 +1,30 @@
+INFO : 2020-10-12 00:32:51,627 : Writing logs to folder test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa
+INFO : 2020-10-12 00:32:51,628 : PYPE_PROFILES=test/data/profiles
+INFO : 2020-10-12 00:32:51,628 : PYPE_SNIPPETS=test/data/snippets
+INFO : 2020-10-12 00:32:51,628 : PYPE_PIPELINES=test/data/pipelines
+INFO : 2020-10-12 00:32:51,628 : PYPE_QUEUES=test/data/queues
+INFO : 2020-10-12 00:32:51,645 : Using profile test
+INFO : 2020-10-12 00:32:51,646 : Prepare argument parser for pipeline
+INFO : 2020-10-12 00:32:51,646 : Retrieve all arguments required in the pipeline snippets
+INFO : 2020-10-12 00:32:51,647 : Use unique tags %(complement_fa)s, %(output)s, %(reverse_fa)s, %(input_fa)s with specified type to the pipeline argument parser
+INFO : 2020-10-12 00:32:51,651 : Parse arguments --input_fa, test/data/files/input.fa, --reverse_fa, test/data/tmp/rev_par.fa, --complement_fa, test/data/tmp/rev_comp_par.fa, --output, test/data/tmp/rev_comp_low_par.fa
+INFO : 2020-10-12 00:32:51,652 : Run all snippets with arguments {'complement_fa': 'test/data/tmp/rev_comp_par.fa', 'output': 'test/data/tmp/rev_comp_low_par.fa', 'reverse_fa': 'test/data/tmp/rev_par.fa', 'input_fa': 'test/data/files/input.fa'}
+INFO : 2020-10-12 00:32:51,652 : Snippet reverse_fa relevant item.arguments: {'-i': 'test/data/files/input.fa', '-o': 'test/data/tmp/rev_par.fa'}
+INFO : 2020-10-12 00:32:51,657 : Results file(s) for snippet reverse_fa: test/data/tmp/rev_par.fa
+INFO : 2020-10-12 00:32:51,657 : Submit Snippet reverse_fa with queue : parallel
+INFO : 2020-10-12 00:32:51,679 : Add log information for snippets reverse_fa (for results test/data/tmp/rev_par.fa) to folder test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa/201012003251.657676_BOT2_reverse_fa_parallel
+INFO : 2020-10-12 00:32:52,710 : Snippets reverse_fa returned 6UGPDDIIPA
+INFO : 2020-10-12 00:32:52,711 : Snippet complement_fa relevant item.arguments: {'-i': 'test/data/tmp/rev_par.fa', '-o': 'test/data/tmp/rev_comp_par.fa'}
+INFO : 2020-10-12 00:32:52,714 : Results file(s) for snippet complement_fa: test/data/tmp/rev_comp_par.fa
+INFO : 2020-10-12 00:32:52,714 : Submit Snippet complement_fa with queue : parallel
+INFO : 2020-10-12 00:32:52,731 : Add log information for snippets complement_fa (for results test/data/tmp/rev_comp_par.fa) to folder test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa/201012003252.714641_NRSG_complement_fa_parallel
+INFO : 2020-10-12 00:32:52,736 : Snippets complement_fa on queue 201012003252.714641_NRSG_complement_fa_parallel depends on jobs: 6UGPDDIIPA
+INFO : 2020-10-12 00:32:53,758 : Snippets complement_fa returned VPBJ3RXMT7
+INFO : 2020-10-12 00:32:53,759 : Snippet lower_fa relevant item.arguments: {'-i': 'test/data/tmp/rev_comp_par.fa', '-o': 'test/data/tmp/rev_comp_low_par.fa'}
+INFO : 2020-10-12 00:32:53,767 : Results file(s) for snippet lower_fa: test/data/tmp/rev_comp_low_par.fa
+INFO : 2020-10-12 00:32:53,767 : Submit Snippet lower_fa with queue : parallel
+INFO : 2020-10-12 00:32:53,786 : Add log information for snippets lower_fa (for results test/data/tmp/rev_comp_low_par.fa) to folder test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa/201012003253.767582_BQ1G_lower_fa_parallel
+INFO : 2020-10-12 00:32:53,789 : Snippets lower_fa on queue 201012003253.767582_BQ1G_lower_fa_parallel depends on jobs: VPBJ3RXMT7
+INFO : 2020-10-12 00:32:54,808 : Snippets lower_fa returned IZ8I9OBBXU
+INFO : 2020-10-12 00:32:54,809 : Pipeline 201012003251.609586_UZ1E_rev_compl_low_fa terminated
+INFO : 2020-10-12 00:32:54,809 : Execute post run processes of queue parallel, if any

@@ -1,0 +1,9 @@
+INFO : 2020-10-12 00:32:59,087 : Writing logs to folder test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003258.512047_H3M4_lower_fa_none/lower_fa
+INFO : 2020-10-12 00:32:59,087 : PYPE_PROFILES=test/data/profiles
+INFO : 2020-10-12 00:32:59,088 : PYPE_SNIPPETS=test/data/snippets
+INFO : 2020-10-12 00:32:59,088 : PYPE_PIPELINES=test/data/pipelines
+INFO : 2020-10-12 00:32:59,088 : PYPE_QUEUES=test/data/queues
+INFO : 2020-10-12 00:32:59,110 : Using profile test
+INFO : 2020-10-12 00:32:59,111 : Prepare snippet lower_fa
+INFO : 2020-10-12 00:32:59,111 : Attempt to execute snippet lower_fa
+INFO : 2020-10-12 00:32:59,120 : Snippet lower_fa executed

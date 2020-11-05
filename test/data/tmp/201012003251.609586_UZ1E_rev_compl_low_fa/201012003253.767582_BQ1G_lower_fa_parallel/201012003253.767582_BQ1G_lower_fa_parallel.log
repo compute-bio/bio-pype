@@ -1,0 +1,5 @@
+INFO : 2020-10-12 00:32:53,787 : Execute snippet lower_fa with queue parallel
+INFO : 2020-10-12 00:32:53,790 : Queue yaml_dump, command: /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003251.609586_UZ1E_rev_compl_low_fa/201012003253.767582_BQ1G_lower_fa_parallel lower_fa -i test/data/tmp/rev_comp_par.fa -o test/data/tmp/rev_comp_low_par.fa
+INFO : 2020-10-12 00:32:53,790 : Queue yaml_dump, requirements: {'ncpu': 1, 'time': '00:01:00'}
+INFO : 2020-10-12 00:32:53,790 : Queue yaml_dump, dependencies: ['VPBJ3RXMT7']
+INFO : 2020-10-12 00:32:53,791 : Queue yaml_dump, run ID: IZ8I9OBBXU

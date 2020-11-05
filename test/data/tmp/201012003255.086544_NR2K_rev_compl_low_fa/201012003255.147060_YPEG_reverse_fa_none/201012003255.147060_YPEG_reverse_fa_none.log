@@ -1,0 +1,6 @@
+INFO : 2020-10-12 00:32:55,157 : Execute snippet reverse_fa with queue none
+INFO : 2020-10-12 00:32:55,159 : Command: /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003255.147060_YPEG_reverse_fa_none reverse_fa -i test/data/files/input.fa -o test/data/tmp/rev.fa
+INFO : 2020-10-12 00:32:55,159 : Requirements: {'ncpu': 1, 'time': '00:01:00'}
+INFO : 2020-10-12 00:32:55,159 : Dependencies: []
+INFO : 2020-10-12 00:32:55,160 : Writing stdin/stderr files into folder test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003255.147060_YPEG_reverse_fa_none
+INFO : 2020-10-12 00:32:55,160 : Executing command /data/user/0/ru.iiec.pydroid3/files/aarch64-linux-android/bin/python -m pype.commands --profile test snippets --log test/data/tmp/201012003255.086544_NR2K_rev_compl_low_fa/201012003255.147060_YPEG_reverse_fa_none reverse_fa -i test/data/files/input.fa -o test/data/tmp/rev.fa
