@@ -213,6 +213,23 @@ class CodeChunk:
             self.id, self.code_file))
 
 
+class ResultsChunk(CodeChunk):
+
+    def parse_header(self, header):
+        header = [h.strip() for h in header.lstrip('@').split(',')]
+        try:
+            self.parser = header[1]
+            self.program = header[0]
+            self.id = 'results'
+        except IndexError as e:
+            raise(Exception('Unformatted header %s for snippet %s' % (
+                ', '.join(header), self.snippet_name)))
+
+    def run(self, log, profile):
+        Command(
+                self.code_file, log, profile, self.id)
+
+
 class ArgumentList:
     def __init__(self, snippet_name, text):
         self.snippet_name = snippet_name
