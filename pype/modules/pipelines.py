@@ -28,7 +28,6 @@ def pipelines_args(parser, argv, profile):
     except AttributeError:
         default_q = queues[0]
     metavar_str = '{%s}' % ','.join(get_visible_pipelines())
-    print(metavar_str)
     lastparsers = parser.add_subparsers(dest='pipeline', metavar=metavar_str)
 
     parser.add_argument('--queue', dest='queue', action='store',

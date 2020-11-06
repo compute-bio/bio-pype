@@ -45,7 +45,7 @@ method (json vs yaml) of the resulting output
 @/bin/sh, yaml
 
 
-printf  'file_out: %(output)s}'
+printf  'file_out: %(output)s'
 ```
 
 ## arguments

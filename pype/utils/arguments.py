@@ -167,7 +167,7 @@ class CompositeArgument(Argument):
     of the specified snippet. It will not appear listed in the
     arguments help message so it's value is None.
     In itself it contains a PipelineItemArguments object, defining the
-    argument to pass to the results methos of the snippets
+    argument to pass to the results method of the snippets
     '''
 
     def __init__(self, argument):

@@ -302,13 +302,13 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     friendly_name = PYPE_SNIPPETS_MODULES[item.name].friendly_name(arg_dict)
     try:
         try:
-            # FIXME Probably also the "legacy" results will add log and
-            # profiles into the args, but for now let's assure compatibility
-            # of both methods
+            # FIXME Probably also the "legacy" results will add log
+            # into the argument list, but for now let's assure
+            # compatibility of both methods
             results = PYPE_SNIPPETS_MODULES[item.name].results(arg_dict)
         except TypeError:
             results = PYPE_SNIPPETS_MODULES[item.name].results(
-                arg_dict, profile, log)
+                arg_dict, log)
         finally:
             results = results.values()
         completed = all([os.path.isfile(x) for x in results])

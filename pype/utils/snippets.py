@@ -100,8 +100,10 @@ class SnippetMd:
         except AttributeError:
             return self.module_name
 
-    def results(self, args):
-        return self.mod.results(args)
+    def results(self, args, logs):
+        self.parse_results_chunks(logs.__path__)
+        self.results_chunk.write_code(args, logs)
+        return self.results_chunk.run(logs)
 
     def add_parser(self, subparsers):
         description = ' '.join([t.strip() for t in self.mod[
@@ -116,13 +118,14 @@ class SnippetMd:
         args = arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
         args = vars(args)
+        print(self.results(args, logs))
 
         commands = ChunksCommands(logs, profile)
         commands.add_chunks(self.snippet_chunks, args)
         commands.run_chunks()
 
     def parse(self, file_name):
-        self. mod = dict()
+        self.mod = dict()
         keywords = (
             'description',  'requirements',  'results',
             'arguments',  'snippet')
@@ -163,6 +166,20 @@ class SnippetMd:
             elif open_chunk is True:
                 self.snippet_chunks[
                     len(self.snippet_chunks) - 1].add_code(line)
+
+    def parse_results_chunks(self, pwd):
+        self.results_chunk = None
+        open_chunk = False
+        lines_splits = (l for l in self.mod['results'].split('\n'))
+        for line in lines_splits:
+            if line.startswith('```') and open_chunk is False:
+                self.results_chunk = ResultsChunk(
+                    self.module_name, next(lines_splits), pwd)
+                open_chunk = True
+            elif line.startswith('```') and open_chunk is True:
+                open_chunk = False
+            elif open_chunk is True:
+                self.results_chunk.add_code(line)
 
 # FIXME Code to implement the SnippetMs class
 # it will need to be refactored after a
@@ -225,9 +242,16 @@ class ResultsChunk(CodeChunk):
             raise(Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
-    def run(self, log, profile):
-        Command(
-                self.code_file, log, profile, self.id)
+    def run(self, logs):
+        command = Command(
+                self.code_file, logs, None, self.id)
+        command.run()
+        results = command.close()
+        if self.parser == 'yaml':
+            parsed_results = yaml.safe_load(results[0])
+        else:
+            parsed_results = json.loads(results[0])
+        return parsed_results
 
 
 class ArgumentList:
