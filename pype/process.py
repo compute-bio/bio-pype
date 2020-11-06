@@ -11,6 +11,7 @@ from copy import copy
 from datetime import datetime
 from glob import glob
 from hashlib import sha256
+from pype.__config__ import PYPE_TMP
 from pype.exceptions import EnvModulesError
 
 
@@ -208,7 +209,7 @@ class Command:
         self.log = log.log
         self.random_dir = '/' + ''.join(
             [random.choice(string.ascii_letters) for _ in range(6)])
-        self.tmp = '/tmp'
+        self.tmp = PYPE_TMP
         if self.name == '':
             self.log.warning('Proceeding with unnamed Command')
 

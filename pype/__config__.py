@@ -12,6 +12,10 @@ PYPE_QUEUES_PATH = os.environ.get('PYPE_QUEUES')
 PYPE_REPOS_PATH = os.environ.get('PYPE_REPOS')
 PYPE_NCPU = os.environ.get('PYPE_NCPU')
 PYPE_MEM = os.environ.get('PYPE_MEM')
+PYPE_TMP = os.environ.get('PYPE_TMP') 
+
+if PYPE_TMP is None:
+    PYPE_TMP = '/tmp'
 
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
