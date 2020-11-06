@@ -104,10 +104,10 @@ class SnippetMd:
         return self.mod.results(args)
 
     def add_parser(self, subparsers):
-        title = ' '.join([t.strip() for t in self.mod[
-            'title'].strip().split('\n')])
+        description = ' '.join([t.strip() for t in self.mod[
+            'description'].strip().split('\n')])
         return subparsers.add_parser(
-            self.module_name, help=title, add_help=False)
+            self.module_name, help=description, add_help=False)
 
     def snippet(self, parser, args, profile, logs):
         self.parse_snippet_chunks(logs.__path__)
@@ -124,7 +124,7 @@ class SnippetMd:
     def parse(self, file_name):
         self. mod = dict()
         keywords = (
-            'title',  'requirements',  'results',
+            'description',  'requirements',  'results',
             'arguments',  'snippet')
         k_idx = None
         context = None

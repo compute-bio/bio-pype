@@ -12,7 +12,7 @@ and block quote) are allowed, but please limit to basic
 markdown, without using list and code chunks which
 could interfere with the functionality of the snippet
 
-## title
+## description
 
 Test snippet from markdown-like syntax
 with possibly multi-line text
