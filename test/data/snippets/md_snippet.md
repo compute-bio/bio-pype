@@ -4,7 +4,7 @@ This is a functional, albeit not very useful,
 snippet written in a markdown document.
 
 The markdown-snippet is parsed looking for the h2(\#\#)
-headers, so the title of the various sections need
+headers, so the titles of the various sections need
 to be exactly the same as in this example.
 
 Comments around the functional parts (code chunks, ordered list
@@ -28,9 +28,9 @@ mem: 2gb
 ## results
 
 The *results* chunk uses the arguments specified
-in*arguments* to produce a json or yaml code,
+in *arguments* to produce a json or yaml code,
 consisting in `keys` => `values` pairs describing the
-final output file f the snippet.
+final output file of the snippet.
 
 The `keys` are used in the to connect the
 tools in pipelines, passing the specified output
@@ -53,12 +53,13 @@ printf  'file_out: %(output)s}'
 An ordered list in markdown is parsed to create the help menu
 in the snippet command line.
 
-The parsed structure will be parsed by [python.argparse](https://docs.python.org/3/library/argparse.html).
-the first line of the item is the argument option, and it will
-be represented with the trailing `--` (or `-` is the variable has
+The structure will be passed to [python.argparse](https://docs.python.org/3/library/argparse.html).
+The first line of the item is the argument option, and it will
+be represented with the trailing `--` (or `-` if the variable has
 only 1 character).
 All the child items of the list (indented below the numbered line)
-will be passed to the argparse method.
+will be passed to the [`add_argument`](https://docs.python.org/3/library/argparse.html#the-add-argument-method)
+method.
 
 1. input/i
     - help: input file from the script
