@@ -1,10 +1,11 @@
 ##
-# cSpell:word pype, struct, pydoc, nargs
+# cSpell:word pype, struct, pydoc, nargs, Popen
 
 import os
 import re
 import yaml
 import json
+import argparse
 from subprocess import PIPE, Popen
 from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
 from pype.misc import package_modules, package_files, generate_uid
@@ -102,6 +103,7 @@ class SnippetMd:
             return self.module_name
 
     def results(self, args):
+        arg = self.return_args(args)
         self.parse_results_chunks(PYPE_TMP)
         self.results_chunk.write_code(args)
         return self.results_chunk.run()
@@ -112,15 +114,18 @@ class SnippetMd:
         return subparsers.add_parser(
             self.module_name, help=description, add_help=False)
 
-    def snippet(self, parser, args, profile, log):
-        self.parse_snippet_chunks(log.__path__)
+    def argparse(self, parser, args):
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
-        args = arguments.add_to_parser(
+        return arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
+
+    def snippet(self, parser, args, profile, log):
+        self.parse_snippet_chunks(log.__path__)
+        args = self.argparse(parser, args)
         args = vars(args)
         print(self.results(args))
-       
+
         commands = ChunksCommands(log, profile)
         commands.add_chunks(self.snippet_chunks, args)
         commands.run_chunks()
@@ -181,6 +186,22 @@ class SnippetMd:
                 open_chunk = False
             elif open_chunk is True:
                 self.results_chunk.add_code(line)
+
+    def return_args(self, args):
+        arguments_list = list()
+        if any([k.startswith('-') for k in args.keys()]):
+            for k in args.keys():
+                arguments_list.append(k)
+                if type(args[k]) is list:
+                    for arg in args[k]:
+                        arguments_list.append(arg)
+                else:
+                    arguments_list.append(args[k])
+            parser = argparse.ArgumentParser(
+                prog='pype', description=self.module_name)
+            subparsers = parser.add_subparsers(dest='modules')
+            args = vars(self.argparse(subparsers, arguments_list))
+        return args
 
 # FIXME Code to implement the SnippetMs class
 # it will need to be refactored after a
@@ -245,6 +266,7 @@ class ResultsChunk(CodeChunk):
                 ', '.join(header), self.snippet_name)))
 
     def run(self):
+        parsed_results = None
         command = Popen(
                 [self.code_file], stdin=PIPE, stdout=PIPE)
         results = command.communicate()
@@ -252,6 +274,7 @@ class ResultsChunk(CodeChunk):
             parsed_results = yaml.safe_load(results[0])
         elif self.parser == 'json':
             parsed_results = json.loads(results[0])
+        os.remove(self.code_file)
         return parsed_results
 
 
@@ -326,7 +349,7 @@ class ArgumentList:
 
 class ChunksCommands:
 
-    def __init__(self, log,profile):
+    def __init__(self, log, profile):
         self.log = log
         self.profile = profile
         self.commands = dict()

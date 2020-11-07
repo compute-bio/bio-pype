@@ -3,9 +3,8 @@
 # cSpell:word pype, xopen, nargs
 
 import re
-from pype.misc import xopen, get_module_method
-
-from pype.__config__ import PYPE_SNIPPETS
+from pype.misc import xopen
+from pype.modules.snippets import PYPE_SNIPPETS_MODULES
 
 
 def compose_batch_description(batch_descritpion, str_description):
@@ -198,8 +197,8 @@ class CompositeArgument(Argument):
             res_args = self.arguments.to_dict(args_dict)
             value = list()
             for res_arg in res_args:
-                value.append(get_module_method(
-                    PYPE_SNIPPETS, snippet, 'results')(res_arg)[res_key])
+                value.append(
+                    PYPE_SNIPPETS_MODULES[snippet].results(res_arg)[res_key])
         return(self.key, value)
 
 
