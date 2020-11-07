@@ -5,7 +5,8 @@ import os
 import re
 import yaml
 import json
-from pype.__config__ import PYPE_SNIPPETS
+from subprocess import PIPE, Popen
+from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
 from pype.misc import package_modules, package_files, generate_uid
 from pype.process import Command
 
@@ -63,11 +64,11 @@ class Snippet:
         return self.mod.add_parser(
             subparsers, self.module_name)
 
-    def snippet(self, parser, args, profile, logs):
+    def snippet(self, parser, args, profile, log):
         program = getattr(
             self.mod, self.module_name)
         return program(
-            parser, self.module_name, args, profile, logs)
+            parser, self.module_name, args, profile, log)
 
 
 class SnippetMd:
@@ -100,10 +101,10 @@ class SnippetMd:
         except AttributeError:
             return self.module_name
 
-    def results(self, args, logs):
-        self.parse_results_chunks(logs.__path__)
-        self.results_chunk.write_code(args, logs)
-        return self.results_chunk.run(logs)
+    def results(self, args):
+        self.parse_results_chunks(PYPE_TMP)
+        self.results_chunk.write_code(args)
+        return self.results_chunk.run()
 
     def add_parser(self, subparsers):
         description = ' '.join([t.strip() for t in self.mod[
@@ -111,16 +112,16 @@ class SnippetMd:
         return subparsers.add_parser(
             self.module_name, help=description, add_help=False)
 
-    def snippet(self, parser, args, profile, logs):
-        self.parse_snippet_chunks(logs.__path__)
+    def snippet(self, parser, args, profile, log):
+        self.parse_snippet_chunks(log.__path__)
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
         args = arguments.add_to_parser(
             self.add_parser(parser)).parse_args(args)
         args = vars(args)
-        print(self.results(args, logs))
-
-        commands = ChunksCommands(logs, profile)
+        print(self.results(args))
+       
+        commands = ChunksCommands(log, profile)
         commands.add_chunks(self.snippet_chunks, args)
         commands.run_chunks()
 
@@ -213,7 +214,7 @@ class CodeChunk:
             raise(Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
-    def write_code(self, args, log):
+    def write_code(self, args, log=None):
         args_replace = dict()
         for arg_key in args:
             arg_value = args[arg_key]
@@ -226,8 +227,9 @@ class CodeChunk:
             code_file.write('#!%s\n\n' % self.program)
             code_file.write(code_main)
         os.chmod(self.code_file, 0o774)
-        log.log.info('Write chunk %s code into %s' % (
-            self.id, self.code_file))
+        if log is not None:
+            log.log.info('Write chunk %s code into %s' % (
+                self.id, self.code_file))
 
 
 class ResultsChunk(CodeChunk):
@@ -242,14 +244,13 @@ class ResultsChunk(CodeChunk):
             raise(Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
-    def run(self, logs):
-        command = Command(
-                self.code_file, logs, None, self.id)
-        command.run()
-        results = command.close()
+    def run(self):
+        command = Popen(
+                [self.code_file], stdin=PIPE, stdout=PIPE)
+        results = command.communicate()
         if self.parser == 'yaml':
             parsed_results = yaml.safe_load(results[0])
-        else:
+        elif self.parser == 'json':
             parsed_results = json.loads(results[0])
         return parsed_results
 
@@ -325,8 +326,8 @@ class ArgumentList:
 
 class ChunksCommands:
 
-    def __init__(self, logs, profile):
-        self.log = logs
+    def __init__(self, log,profile):
+        self.log = log
         self.profile = profile
         self.commands = dict()
         self.run_order = list()
