@@ -125,6 +125,8 @@ class SnippetMd:
         args = self.argparse(parser, args)
         args = vars(args)
         print(self.results(args))
+        for chunk in self.snippet_chunks:
+            print(chunk.io_header)
 
         commands = ChunksCommands(log, profile)
         commands.add_chunks(self.snippet_chunks, args)
@@ -160,12 +162,18 @@ class SnippetMd:
 
     def parse_snippet_chunks(self, pwd):
         self.snippet_chunks = list()
+        chunk_header = str()
         open_chunk = False
         lines_splits = (l for l in self.mod['snippet'].split('\n'))
         for line in lines_splits:
-            if line.startswith('```') and open_chunk is False:
-                self.snippet_chunks.append(CodeChunk(
-                    self.module_name, next(lines_splits), pwd))
+            if line.startswith('>') and open_chunk is False:
+                chunk_header += '%s\n' % line
+            elif line.startswith('```') and open_chunk is False:
+                chunk = CodeChunk(
+                    self.module_name, next(lines_splits), pwd)
+                chunk.io_header = chunk_header
+                chunk_header = str()
+                self.snippet_chunks.append(chunk)
                 open_chunk = True
             elif line.startswith('```') and open_chunk is True:
                 open_chunk = False
@@ -214,6 +222,7 @@ class CodeChunk:
         self.snippet_name = snippet_name
         self.parse_header(header)
         self.code = list()
+        self.io_header = str()
         random_id = generate_uid(n=4)
         self.code_file = os.path.join(
             code_path, '%s_%s_%s' % (
