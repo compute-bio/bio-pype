@@ -295,9 +295,8 @@ class Command:
         if local_script is True:
             exec_file = self.cmd[0]
             self.add_volume(exec_file)
-            exec_changed = self.replace_values_in_code(
+            self.replace_values_in_code(
                 exec_file)
-            print(exec_changed)
             # TODO, check the content of exec_file and rewrite it
             # replacing input/output file to bind volumes paths
             # As it's done now for the command line
@@ -392,4 +391,6 @@ class Command:
                 for volume in self.volumes:
                     line = line.replace(volume.path, volume.bind_file)
                 code_lines += line
-        return(code_lines)
+        with open(code_file, 'wt') as code:
+            code.write(code_lines)
+        os.chmod(code_file, 0o774)
