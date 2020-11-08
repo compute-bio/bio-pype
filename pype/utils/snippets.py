@@ -104,14 +104,14 @@ class SnippetMd:
             return self.module_name
 
     def results(self, args):
-        if  self.cached_results is None:
+        if self.cached_results is None:
             args = self.return_args(args)
             self.parse_results_chunks(PYPE_TMP)
             self.results_chunk.write_code(args)
-            self.cached_results =  self.results_chunk.run()
+            self.cached_results = self.results_chunk.run()
         else:
             pass
-        return  self.cached_results
+        return self.cached_results
 
     def add_parser(self, subparsers):
         description = ' '.join([t.strip() for t in self.mod[
@@ -129,9 +129,6 @@ class SnippetMd:
         self.parse_snippet_chunks(log.__path__)
         args = self.argparse(parser, args)
         args = vars(args)
-       
-      
-
         commands = ChunksCommands(log, profile)
         commands.add_chunks(
             self.snippet_chunks, args, self.results(args))
@@ -270,8 +267,8 @@ class CodeChunk:
     def set_io(self, args, results):
         self.input = list()
         self.output = list()
+        items = None
         io_switch = None
-        print('AAA') 
         for line in self.io_header:
             line = line.split(':')
             if len(line) == 2:
@@ -291,7 +288,6 @@ class CodeChunk:
                 elif io_switch == '_output_':
                     self.output.append(
                         results[item])
-
 
 
 class ResultsChunk(CodeChunk):
@@ -403,11 +399,9 @@ class ChunksCommands:
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
             for input in chunk.input:
-                print("IIIII ")
-                print(input)
                 self.commands[chunk.id].add_input(input)
             for output in chunk.output:
-                self.commands[chunk.id].add_output(output)    
+                self.commands[chunk.id].add_output(output)
             try:
                 self.commands[chunk.id].add_namespace(
                     self.profile.programs[chunk.attr['namespace']])
