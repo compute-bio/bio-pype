@@ -10,7 +10,7 @@ from copy import copy
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import compose_batch_description, \
     PipelineItemArguments, get_arg_from_string
-from pype.modules.snippets import PYPE_SNIPPETS_MODULES, snippets
+from pype.modules.snippets import PYPE_SNIPPETS_MODULES
 
 try:
     xrange = range
