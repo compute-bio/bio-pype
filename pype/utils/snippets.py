@@ -114,7 +114,6 @@ class SnippetMd:
     def results(self, args):
         if self.cached_results is None:
             args = self.return_args(args)
-            print(self.friendly_name(args))
             self.parse_results_chunks(PYPE_TMP)
             self.results_chunk.write_code(args)
             self.cached_results = self.results_chunk.run()
