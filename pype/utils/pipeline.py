@@ -6,10 +6,11 @@ import re
 import yaml
 from argparse import ArgumentParser, RawTextHelpFormatter
 from pydoc import locate
+from copy import copy
 from pype.misc import package_files, get_module_method, generate_uid
 from pype.utils.arguments import compose_batch_description, \
     PipelineItemArguments, get_arg_from_string
-from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+from pype.modules.snippets import PYPE_SNIPPETS_MODULES, snippets
 
 try:
     xrange = range
@@ -101,8 +102,8 @@ class PipelineItem:
                 # At least print the missing snippet to
                 # be fixed within issue #3
                 try:
-                    self.requirements = PYPE_SNIPPETS_MODULES[
-                        self.name].requirements()
+                    snippet = copy(PYPE_SNIPPETS_MODULES[self.name])
+                    self.requirements = snippet.requirements()
                 except KeyError as err:
                     raise err('Could not find a snippet named '
                               '%s' % self.name)
@@ -284,6 +285,7 @@ def pipeline_argparse_ui(pipeline, parser, log):
 def exec_snippet_unit(item, arg_dict, queue, profile, log):
     arg_str = []
     results = None
+    snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
 
     if type(arg_dict) is not dict:
         raise(Exception('More then one set of argument %ss' % arg_dict))
@@ -299,9 +301,9 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
                 arg_str.append(arg_dict[key])
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
-    friendly_name = PYPE_SNIPPETS_MODULES[item.name].friendly_name(arg_dict)
+    friendly_name = snippet.friendly_name(arg_dict)
     try:
-        results = PYPE_SNIPPETS_MODULES[item.name].results(arg_dict)
+        results = snippet.results(arg_dict)
         results = results.values()
         completed = all([os.path.isfile(x) for x in results])
         log.log.info('Results file(s) for snippet %s: %s' %
