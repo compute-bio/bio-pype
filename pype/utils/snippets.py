@@ -81,6 +81,7 @@ class SnippetMd:
         except ValueError as e:
             raise(e)
         self.cached_results = None
+        self.cached_name = None
 
     def requirements(self):
         requirements_chunk = self.mod['requirements'].strip().split('\n')
@@ -98,14 +99,22 @@ class SnippetMd:
         return requirements
 
     def friendly_name(self, args):
-        try:
-            return self.mod.friendly_name(args)
-        except AttributeError:
-            return self.module_name
+        if self.cached_name is None:
+            args = self.return_args(args)
+            try:
+                self.parse_name_chunks(PYPE_TMP)
+                self.name_chunk.write_code(args)
+                self.cached_name = self.name_chunk.run()
+            except KeyError:
+                self.cached_name = self.module_name
+        else:
+            pass
+        return self.cached_name
 
     def results(self, args):
         if self.cached_results is None:
             args = self.return_args(args)
+            print(self.friendly_name(args))
             self.parse_results_chunks(PYPE_TMP)
             self.results_chunk.write_code(args)
             self.cached_results = self.results_chunk.run()
@@ -138,7 +147,7 @@ class SnippetMd:
         self.mod = dict()
         keywords = (
             'description',  'requirements',  'results',
-            'arguments',  'snippet')
+            'arguments',  'snippet', 'name')
         k_idx = None
         context = None
         context_txt = ''
@@ -197,6 +206,26 @@ class SnippetMd:
                 open_chunk = False
             elif open_chunk is True:
                 self.results_chunk.add_code(line)
+
+    def parse_name_chunks(self, pwd):
+        self.name_chunk = None
+        open_chunk = False
+        lines_splits = (l for l in self.mod['name'].split('\n'))
+        for line in lines_splits:
+            if line.startswith('```') and open_chunk is False:
+                header = next(lines_splits)
+                if header.startswith('@'):
+                    self.name_chunk = NameChunk(
+                        self.module_name, header, pwd)
+                else:
+                    self.name_chunk = NameChunk(
+                        self.module_name, str(), pwd)
+                    self.name_chunk.add_code(header)
+                open_chunk = True
+            elif line.startswith('```') and open_chunk is True:
+                open_chunk = False
+            elif open_chunk is True:
+                self.name_chunk.add_code(line)
 
     def return_args(self, args):
         arguments_list = list()
@@ -313,6 +342,24 @@ class ResultsChunk(CodeChunk):
             parsed_results = json.loads(results[0])
         os.remove(self.code_file)
         return parsed_results
+
+
+class NameChunk(CodeChunk):
+
+    def parse_header(self, header):
+        if header == '':
+            self.program = '/bin/bash'
+        else:
+            header = [h.strip() for h in header.lstrip('@').split(',')]
+            self.program = header[0]
+        self.id = 'friendly_name'
+
+    def run(self):
+        command = Popen(
+                [self.code_file], stdin=PIPE, stdout=PIPE)
+        results = command.communicate()
+        os.remove(self.code_file)
+        return results[0].strip().decode("utf-8")
 
 
 class ArgumentList:
