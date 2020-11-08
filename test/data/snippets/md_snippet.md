@@ -95,7 +95,7 @@ The _output_ from the **results** paragraph
 
 
 
-> _input_: %(input)s
+> _input_: input
 
 
 ```bash
@@ -111,7 +111,7 @@ Possible some comments or explanation here about
 the second chunk
 
 
-> _output_: %(file_out)s
+> _output_: file_out
 
 
 

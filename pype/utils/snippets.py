@@ -80,6 +80,7 @@ class SnippetMd:
             self.parse(module_def)
         except ValueError as e:
             raise(e)
+        self.cached_results = None
 
     def requirements(self):
         requirements_chunk = self.mod['requirements'].strip().split('\n')
@@ -103,10 +104,14 @@ class SnippetMd:
             return self.module_name
 
     def results(self, args):
-        arg = self.return_args(args)
-        self.parse_results_chunks(PYPE_TMP)
-        self.results_chunk.write_code(args)
-        return self.results_chunk.run()
+        if  self.cached_results is None:
+            args = self.return_args(args)
+            self.parse_results_chunks(PYPE_TMP)
+            self.results_chunk.write_code(args)
+            self.cached_results =  self.results_chunk.run()
+        else:
+            pass
+        return  self.cached_results
 
     def add_parser(self, subparsers):
         description = ' '.join([t.strip() for t in self.mod[
@@ -124,12 +129,12 @@ class SnippetMd:
         self.parse_snippet_chunks(log.__path__)
         args = self.argparse(parser, args)
         args = vars(args)
-        print(self.results(args))
-        for chunk in self.snippet_chunks:
-            print(chunk.io_header)
+       
+      
 
         commands = ChunksCommands(log, profile)
-        commands.add_chunks(self.snippet_chunks, args)
+        commands.add_chunks(
+            self.snippet_chunks, args, self.results(args))
         commands.run_chunks()
 
     def parse(self, file_name):
@@ -162,17 +167,18 @@ class SnippetMd:
 
     def parse_snippet_chunks(self, pwd):
         self.snippet_chunks = list()
-        chunk_header = str()
+        chunk_header = list()
         open_chunk = False
         lines_splits = (l for l in self.mod['snippet'].split('\n'))
         for line in lines_splits:
             if line.startswith('>') and open_chunk is False:
-                chunk_header += '%s\n' % line
+                chunk_header.append(line.lstrip(
+                    '>').strip())
             elif line.startswith('```') and open_chunk is False:
                 chunk = CodeChunk(
                     self.module_name, next(lines_splits), pwd)
                 chunk.io_header = chunk_header
-                chunk_header = str()
+                chunk_header = list()
                 self.snippet_chunks.append(chunk)
                 open_chunk = True
             elif line.startswith('```') and open_chunk is True:
@@ -260,6 +266,32 @@ class CodeChunk:
         if log is not None:
             log.log.info('Write chunk %s code into %s' % (
                 self.id, self.code_file))
+
+    def set_io(self, args, results):
+        self.input = list()
+        self.output = list()
+        io_switch = None
+        print('AAA') 
+        for line in self.io_header:
+            line = line.split(':')
+            if len(line) == 2:
+                items = line[1]. split()
+                io_switch = line[0].strip()
+            elif len(line) == 1:
+                items = line[0].split()
+            for item in items:
+                item = item.strip()
+                if io_switch == '_input_':
+                    item = args[item]
+                    if type(item) is list:
+                        self.input += item
+                    else:
+                        self.input.append(
+                             item)
+                elif io_switch == '_output_':
+                    self.output.append(
+                        results[item])
+
 
 
 class ResultsChunk(CodeChunk):
@@ -364,11 +396,18 @@ class ChunksCommands:
         self.commands = dict()
         self.run_order = list()
 
-    def add_chunks(self, chunks, args):
+    def add_chunks(self, chunks, args, results):
         for chunk in chunks:
             chunk.write_code(args, self.log)
+            chunk.set_io(args, results)
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
+            for input in chunk.input:
+                print("IIIII ")
+                print(input)
+                self.commands[chunk.id].add_input(input)
+            for output in chunk.output:
+                self.commands[chunk.id].add_output(output)    
             try:
                 self.commands[chunk.id].add_namespace(
                     self.profile.programs[chunk.attr['namespace']])
