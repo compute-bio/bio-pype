@@ -129,10 +129,23 @@ class Namespace:
                     }
                 ))
         elif self.type == 'docker':
-            nm = '%s:%s' % (
-                namespace_item,
-                program_dict['version']
-            )
+            docker_cmd = 'docker'
+            try:
+                docker_cmd = os.environ['PYPE_DOCKER']
+            except KeyError:
+                pass
+            docker_runtime = os.path.basename(docker_cmd)
+            if docker_runtime == 'singularity':
+                
+                nm = '%s_%s.sif' % (
+                    namespace_item,
+                    program_dict['version']
+                )
+            else:                
+                nm = '%s:%s' % (
+                    namespace_item,
+                    program_dict['version']
+                )
             self.list.append(nm)
         elif self.type == 'path':
             self.list.append(namespace_item)
@@ -279,7 +292,7 @@ class Command:
                 '%(docker)s --quiet exec '
                 '--contain --pid --ipc '
                 '--pwd %(random_dir)s '
-                '--home %(cwd)s:%(random_dir)s:rw') % docker_data
+                '--home %(cwd)s:%(random_dir)s') % docker_data
         else:
             docker_cmd = (
                 '%(docker)s run -i --rm '
