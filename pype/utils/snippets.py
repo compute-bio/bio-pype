@@ -1,4 +1,4 @@
-##
+ ##
 # cSpell:word pype, struct, pydoc, nargs, Popen
 
 import os
@@ -300,7 +300,7 @@ class CodeChunk:
         for line in self.io_header:
             line = line.split(':')
             if len(line) == 2:
-                items = line[1]. split()
+                items = line[1].split()
                 io_switch = line[0].strip()
             elif len(line) == 1:
                 items = line[0].split()
@@ -312,7 +312,7 @@ class CodeChunk:
                         self.input += item
                     else:
                         self.input.append(
-                             item)
+                             item )
                 elif io_switch == '_output_':
                     self.output.append(
                         results[item])
@@ -439,9 +439,14 @@ class ChunksCommands:
         self.run_order = list()
 
     def add_chunks(self, chunks, args, results):
+        profile_dict = {'profile_%s' % key: val for key, val in self.profile.files.items()}
+        results_dict = {'results_%s' % key: val for key, val in results.items()}
+        tmp_dict = {'pype_tmp' : PYPE_TMP}
+        extra_args = {
+            **args, **profile_dict, **results_dict, **tmp_dict}
         for chunk in chunks:
-            chunk.write_code(args, self.log)
-            chunk.set_io(args, results)
+            chunk.set_io(extra_args, results)
+            chunk.write_code(extra_args, self.log)
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
             for input in chunk.input:

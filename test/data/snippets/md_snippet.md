@@ -95,13 +95,14 @@ The _output_ from the **results** paragraph
 
 
 
-> _input_: input
-
+> _input_: input  profile_genome_fa
 
 ```bash
 @/bin/sh, chk1, stdout=chk2, namespace=alpine_3
 
 files_input='%(input)s'
+
+genome=%(profile_genome_fa)s
 
 cat $files_input | awk '{ print toupper($0) }'
 
