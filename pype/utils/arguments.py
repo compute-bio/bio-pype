@@ -195,6 +195,8 @@ class CompositeArgument(Argument):
             value = self.value
         else:
             res_args = self.arguments.to_dict(args_dict)
+            if type(res_args) is dict:
+                res_args = [res_args]
             value = list()
             for res_arg in res_args:
                 value.append(
