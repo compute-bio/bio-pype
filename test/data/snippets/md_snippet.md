@@ -48,6 +48,7 @@ method (json vs yaml) of the resulting output
 printf  'file_out: %(output)s'
 ```
 
+
 ## arguments
 
 An ordered list in markdown is parsed to create the help menu
@@ -129,3 +130,67 @@ the second chunk
 awk '{ print tolower($0) }' > '%(output)s'
 
 ```
+
+## raw code example
+
+The following section shows the raw code (not interpreted by
+markdown) of the various sections.
+
+
+````md
+
+### Code for the requirements chunk
+
+```yaml
+ncpu: 1
+time: '24:00:00'
+mem: 2gb
+```
+
+### Code for the arguments lists
+
+1. input/i
+    - help: input file from the script
+            from item list
+    - type: str
+    - required: true
+    - nargs: *
+  
+2. output/o
+    - help: output file from the script
+            from item list
+    - type: str
+    - default: output.txt
+
+### Code for the results chunk
+
+```bash
+@/bin/sh, yaml
+
+
+printf  'file_out: %(output)s'
+```
+
+### Code for the snippet chunks and headers
+
+> _input_: input
+
+```bash
+@/bin/sh, chk1, stdout=chk2, namespace=alpine_3
+
+files_input='%(input)s'
+
+cat $files_input | awk '{ print toupper($0) }'
+
+```
+
+> _output_: results_file_out
+
+
+```bash
+@/bin/sh, chk2, namespace=alpine_3
+
+awk '{ print tolower($0) }' > '%(output)s'
+
+```
+````
