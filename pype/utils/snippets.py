@@ -127,15 +127,15 @@ class SnippetMd:
         return subparsers.add_parser(
             self.module_name, help=description, add_help=False)
 
-    def argparse(self, parser, args):
+    def argparse(self, parser):
         arguments = ArgumentList(
             self.module_name, self.mod['arguments'])
         return arguments.add_to_parser(
-            self.add_parser(parser)).parse_args(args)
+            self.add_parser(parser))
 
     def snippet(self, parser, args, profile, log):
         self.parse_snippet_chunks(log.__path__)
-        args = self.argparse(parser, args)
+        args = self.argparse(parser).parse_args(args)
         args = vars(args)
         commands = ChunksCommands(log, profile)
         commands.add_chunks(
@@ -227,19 +227,19 @@ class SnippetMd:
                 self.name_chunk.add_code(line)
 
     def return_args(self, args):
-        arguments_list = list()
         if any([k.startswith('-') for k in args.keys()]):
-            for k in args.keys():
-                arguments_list.append(k)
-                if type(args[k]) is list:
-                    for arg in args[k]:
-                        arguments_list.append(arg)
-                else:
-                    arguments_list.append(args[k])
+            matching_args = dict()
             parser = argparse.ArgumentParser(
                 prog='pype', description=self.module_name)
             subparsers = parser.add_subparsers(dest='modules')
-            args = vars(self.argparse(subparsers, arguments_list))
+            arg_parser = self.argparse(subparsers)
+            for action in arg_parser._actions:
+                options = action.option_strings
+                dest = action.dest
+                for key in args:
+                    if key in options:
+                        matching_args[dest] = args[key]
+            args = matching_args
         return args
 
 # FIXME Code to implement the SnippetMs class
