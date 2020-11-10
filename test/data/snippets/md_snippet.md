@@ -95,14 +95,12 @@ The _output_ from the **results** paragraph
 
 
 
-> _input_: input  profile_genome_fa
+> _input_: input
 
 ```bash
 @/bin/sh, chk1, stdout=chk2, namespace=alpine_3
 
 files_input='%(input)s'
-
-genome=%(profile_genome_fa)s
 
 cat $files_input | awk '{ print toupper($0) }'
 
@@ -112,7 +110,7 @@ Possible some comments or explanation here about
 the second chunk
 
 
-> _output_: file_out
+> _output_: results_file_out
 
 
 
