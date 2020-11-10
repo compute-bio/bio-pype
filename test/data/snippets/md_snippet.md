@@ -88,11 +88,20 @@ the statement if _input_ or _output_ type it's
 done right after the ">" sign of the block,
 followed by the list of tags.
 
-The _input_ takes tags from the **arguments**
-paragraph
+The _input_ and the _output_ tags are comprised by
+the tags from the **arguments** paragraph (the longer
+option, eg if the options i/input are provided, the tag
+would be named input)
 
-The _output_ from the **results** paragraph
+Additionally, tags from the **profiles** yaml and from
+the **results** chunk can be used, by prefixing the name
+with `profile_` or `results_`, respectively.
 
+eg if in `profile.files` a file genome is defined by the
+key `genome_fa` the tag in this paragraph will be
+`profile_genome_fa`.
+Similarly, if the results chunk returns a key `vcf`,
+the corresponding tag used in this section will be ’results_vcf)s`.
 
 
 > _input_: input
