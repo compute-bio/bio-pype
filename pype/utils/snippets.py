@@ -292,7 +292,7 @@ class CodeChunk:
             log.log.info('Write chunk %s code into %s' % (
                 self.id, self.code_file))
 
-    def set_io(self, args, results):
+    def set_io(self, args):
         self.input = list()
         self.output = list()
         items = None
@@ -311,11 +311,9 @@ class CodeChunk:
                     if type(item) is list:
                         self.input += item
                     else:
-                        self.input.append(
-                             item )
+                        self.input.append(item)
                 elif io_switch == '_output_':
-                    self.output.append(
-                        results[item])
+                    self.output.append(args[item])
 
 
 class ResultsChunk(CodeChunk):
@@ -445,7 +443,7 @@ class ChunksCommands:
         extra_args = {
             **args, **profile_dict, **results_dict, **tmp_dict}
         for chunk in chunks:
-            chunk.set_io(extra_args, results)
+            chunk.set_io(extra_args)
             chunk.write_code(extra_args, self.log)
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
