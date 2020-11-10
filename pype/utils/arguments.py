@@ -109,7 +109,9 @@ class PipelineItemArguments:
         batch_argv = list()
         for argument in self.arguments:
             arg_argv = argument.to_argv(args_dict)
-            if not argument.type.startswith('batch_'):
+            if argument.type.startswith('batch_'):
+                batch_argv = arg_argv
+            else:
                 if arg_argv[0] in res_args:
                     arg_val = res_args[arg_argv[0]]
                     if type(arg_val) == list:
@@ -118,8 +120,7 @@ class PipelineItemArguments:
                         res_args[arg_argv[0]] = [arg_val, arg_argv[1]]
                 else:
                     res_args[arg_argv[0]] = arg_argv[1]
-            else:
-                batch_argv = arg_argv
+
         if len(batch_argv) > 0:
             res_args_batch = list()
             for item in batch_argv:
@@ -127,8 +128,6 @@ class PipelineItemArguments:
                 temp_item.update(res_args)
                 res_args_batch.append(temp_item)
             res_args = res_args_batch
-        else:
-            res_args = res_args
 
         return res_args
 

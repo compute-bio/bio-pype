@@ -412,7 +412,7 @@ class ArgumentList:
                 else:
                     arg[i] = '--%s' % arg[i]
             parser_opts = (
-                'help', 'default', 'required', 'nargs', 'type')
+                'help', 'default', 'required', 'nargs', 'type', 'action')
             arg_opts = dict()
             for opt_key in argument['options']:
                 if opt_key in parser_opts:
