@@ -282,6 +282,14 @@ def pipeline_argparse_ui(pipeline, parser, log):
     return parse_snippets
 
 
+def flat_list(S):
+    if S == []:
+        return S
+    if isinstance(S[0], list):
+        return flat_list(S[0]) + flat_list(S[1:])
+    return S[:1] + flat_list(S[1:])
+
+
 def exec_snippet_unit(item, arg_dict, queue, profile, log):
     arg_str = []
     results = None
@@ -304,7 +312,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     friendly_name = snippet.friendly_name(arg_dict)
     try:
         results = snippet.results(arg_dict)
-        results = results.values()
+        results = flat_list(list(results.values()))
         completed = all([os.path.isfile(x) for x in results])
         log.log.info('Results file(s) for snippet %s: %s' %
                      (item.name, ', '.join(results)))
