@@ -33,7 +33,7 @@ A very minimalistic snippets structure
 
 An example of snippets witten in markdown:
 
-.. literalinclude:: ../test/data/snippets/temd_snippet.md
+.. literalinclude:: ../test/data/snippets/md_snippet.md
    :language: markdown
 
 
