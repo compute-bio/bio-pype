@@ -31,11 +31,11 @@ A very minimalistic snippets structure
 .. literalinclude:: ../test/data/snippets/test.py
    :language: python
 
-An example of snippets using the Environment modules and the profile
-object:
+An example of snippets witten in markdown:
 
-.. literalinclude:: ../pype/snippets/bwa_mem.py
-   :language: python
+.. literalinclude:: ../test/data/snippets/temd_snippet.md
+   :language: markdown
+
 
 
 Programmatic snippets access:
