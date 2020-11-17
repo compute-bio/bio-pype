@@ -57,9 +57,6 @@ Although the interface it is not well documented yet.
     parser = argparse.ArgumentParser(prog='pype', description='Test')
     subparsers = parser.add_subparsers(dest='modules')
 
-    snippets.snippets(None, subparsers, None, [
-                      '--log', 'test/data/tmp', 'test',
-                      '--test', 'World'], 'default')
-    snippets.snippets(None, subparsers, 'test', [
+    snippets.snippets(subparsers, 'test', [
                       '--log', 'test/data/tmp', 'test',
                       '--test', 'World', '-o', 'Hello!'], 'default')
