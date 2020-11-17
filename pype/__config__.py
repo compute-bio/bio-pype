@@ -35,10 +35,13 @@ env_vars = [
     'PYPE_MEM', 'PYPE_TMP', 'PYPE_LOGDIR', 'PYPE_DOCKER',
     'PYPE_SINGULARITY_CACHE']
 env_dict = dict()
+print(env_dict)
+
 for env_var in env_vars:
     env_dict[env_var] = os.environ.get(env_var)
     if env_dict[env_var] is None and env_var in conf_dict.keys():
         env_dict[env_var] = conf_dict[env_var]
+print(env_dict)
 
 
 PYPE_SNIPPETS = None
@@ -106,7 +109,15 @@ else:
     if not os.path.isfile(PYPE_REPOS):
         raise Exception('File %s does not exits' % PYPE_REPOS)
 
-PYPE_DOCKER = env_dict['PYPE_DOCKER']
-PYPE_SINGULARITY_CACHE = env_dict['PYPE_SINGULARITY_CACHE']
+if env_dict['PYPE_DOCKER'] is None:
+    PYPE_DOCKER = 'docker'
+else:
+    PYPE_DOCKER = env_dict['PYPE_DOCKER']
+
+if env_dict['PYPE_SINGULARITY_CACHE'] is None:
+    PYPE_SINGULARITY_CACHE = os.getcwd()
+else:
+    PYPE_SINGULARITY_CACHE = env_dict['PYPE_SINGULARITY_CACHE']
+
 PYPE_MEM = env_dict['PYPE_MEM']
 PYPE_NCPU = env_dict['PYPE_NCPU']

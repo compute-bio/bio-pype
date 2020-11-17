@@ -11,7 +11,7 @@ from copy import copy
 from datetime import datetime
 from glob import glob
 from hashlib import sha256
-from pype.__config__ import PYPE_TMP
+from pype.__config__ import PYPE_TMP, PYPE_DOCKER, PYPE_SINGULARITY_CACHE
 from pype.exceptions import EnvModulesError
 
 
@@ -129,19 +129,15 @@ class Namespace:
                     }
                 ))
         elif self.type == 'docker':
-            docker_cmd = 'docker'
-            try:
-                docker_cmd = os.environ['PYPE_DOCKER']
-            except KeyError:
-                pass
+            docker_cmd = PYPE_DOCKER
             docker_runtime = os.path.basename(docker_cmd)
             if docker_runtime == 'singularity':
-                
-                nm = '%s_%s.sif' % (
+                singularity_cache = PYPE_SINGULARITY_CACHE
+                sif_file = '%s_%s.sif' % (
                     namespace_item,
-                    program_dict['version']
-                )
-            else:                
+                    program_dict['version'])
+                nm = os.path.join(singularity_cache, sif_file)
+            else:
                 nm = '%s:%s' % (
                     namespace_item,
                     program_dict['version']
@@ -267,10 +263,7 @@ class Command:
         self.namespace = Namespace(namespace, self.log, self.profile)
 
     def docker(self, local_script):
-        try:
-            docker = os.environ['PYPE_DOCKER']
-        except KeyError:
-            docker = 'docker'
+        docker = PYPE_DOCKER
         self.docker_runtime = os.path.basename(docker)
         docker_cwd = tempfile.mkdtemp(dir=self.tmp)
         docker_data = {
