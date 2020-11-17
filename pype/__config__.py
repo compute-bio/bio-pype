@@ -4,6 +4,29 @@
 import os
 from pype.misc import try_import
 
+
+def load_config(config_file):
+    res = dict()
+    if os.path.isfile(config_file):
+        with open(config_file, 'rt') as config:
+            for line in config:
+                if line.startswith('#'):
+                    continue
+                else:
+                    key, val = line.split('=')
+                    res[key.strip()] = val.strip()
+    print(res)
+    return res
+
+
+home_dir = os.path.expanduser('~')
+pype_home = os.path.join(
+    home_dir, '.bio_pype')
+pype_config = os.path.join(
+    pype_home, 'config')
+
+conf_dict = load_config(pype_config)
+
 PYPE_MODULES_PATH = os.environ.get('PYPE_MODULES')
 PYPE_SNIPPETS_PATH = os.environ.get('PYPE_SNIPPETS')
 PYPE_PROFILES_PATH = os.environ.get('PYPE_PROFILES')
@@ -14,19 +37,20 @@ PYPE_NCPU = os.environ.get('PYPE_NCPU')
 PYPE_MEM = os.environ.get('PYPE_MEM')
 PYPE_TMP = os.environ.get('PYPE_TMP') 
 PYPE_LOGDIR = os.environ.get('PYPE_LOGDIR')
-
+PYPE_DOCKER = 'docker'
+PYPE_SINGULARITY_HOME = None
 
 if PYPE_TMP is None:
     PYPE_TMP = '/tmp'
 
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
-PYPE_PIPELINES = None '
+PYPE_PIPELINES = None 
 PYPE_QUEUES = None
 PYPE_REPOS = None
 
 
-def get_default_base(): '
+def get_default_base():
     base, name = os.path.split(
             os.path.abspath(__file__))
     return base
