@@ -35,7 +35,6 @@ env_vars = [
     'PYPE_MEM', 'PYPE_TMP', 'PYPE_LOGDIR', 'PYPE_DOCKER',
     'PYPE_SINGULARITY_CACHE']
 env_dict = dict()
-print(env_dict)
 
 for env_var in env_vars:
     env_dict[env_var] = os.environ.get(env_var)
