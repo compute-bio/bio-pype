@@ -40,7 +40,6 @@ for env_var in env_vars:
     env_dict[env_var] = os.environ.get(env_var)
     if env_dict[env_var] is None and env_var in conf_dict.keys():
         env_dict[env_var] = conf_dict[env_var]
-print(env_dict)
 
 
 PYPE_SNIPPETS = None
