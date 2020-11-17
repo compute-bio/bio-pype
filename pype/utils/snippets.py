@@ -152,7 +152,7 @@ class SnippetMd:
         context_txt = ''
         with open(file_name, 'rt') as input_md:
             for line in input_md:
-                if line.startswith('##'):
+                if line.startswith('## '):
                     if context is not None:
                         self.mod[context] = context_txt
                     k_idx = None
