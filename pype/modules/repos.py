@@ -16,11 +16,11 @@ except ImportError:
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(
-        module_name, help=('Management of pype modules'),
+        module_name, help=('Manage pype modules'),
         add_help=False)
 
 
-def repos_args(parser, subparsers, argv):
+def repos_args(parser, argv):
     lastparsers = parser.add_subparsers(dest='repos')
     parser.add_argument('-r', '--repo', dest='repo_list',
                         default=__config__.PYPE_REPOS,
@@ -52,9 +52,8 @@ def repos_args(parser, subparsers, argv):
         return parser.print_help()
 
 
-def repos(parser, subparsers, module_name, argv, profile):
-    args = repos_args(add_parser(subparsers, module_name),
-                      subparsers, argv)
+def repos(subparsers, module_name, argv, profile):
+    args = repos_args(add_parser(subparsers, module_name), argv)
     return args
 
 

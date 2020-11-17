@@ -1,4 +1,4 @@
- ##
+##
 # cSpell:word pype, struct, pydoc, nargs, Popen
 
 import os
@@ -437,9 +437,11 @@ class ChunksCommands:
         self.run_order = list()
 
     def add_chunks(self, chunks, args, results):
-        profile_dict = {'profile_%s' % key: val for key, val in self.profile.files.items()}
-        results_dict = {'results_%s' % key: val for key, val in results.items()}
-        tmp_dict = {'pype_tmp' : PYPE_TMP}
+        profile_dict = {
+            'profile_%s' % key: val for key, val in self.profile.files.items()}
+        results_dict = {
+            'results_%s' % key: val for key, val in results.items()}
+        tmp_dict = {'pype_tmp': PYPE_TMP}
         extra_args = {
             **args, **profile_dict, **results_dict, **tmp_dict}
         for chunk in chunks:

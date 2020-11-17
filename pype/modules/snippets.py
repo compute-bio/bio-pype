@@ -1,12 +1,12 @@
 ##
 # cSpell:word pype
 
-import os
+
 from pype.misc import package_modules
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 from pype.utils.snippets import snippets_modules_list
-
+from pype.__config__ import PYPE_LOGDIR
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list(dict())
 
@@ -19,10 +19,9 @@ def add_parser(parser, module_name):
 
 def snippets_args(parser, argv, profile):
     lastparsers = parser.add_subparsers(dest='snippet')
-    default_logdir = os.path.expanduser(os.path.join('~', '.bio_pype', 'logs'))
     parser.add_argument(
-        '--log', dest='log', type=str, default=default_logdir,
-        help=('Path used for the snippet logs. Default: %s' % default_logdir))
+        '--log', dest='log', type=str, default=PYPE_LOGDIR,
+        help=('Path used for the snippet logs. Default: %s' % PYPE_LOGDIR))
     for snippet_name in PYPE_SNIPPETS_MODULES:
         PYPE_SNIPPETS_MODULES[snippet_name].add_parser(lastparsers)
     args, extra = parser.parse_known_args(argv)

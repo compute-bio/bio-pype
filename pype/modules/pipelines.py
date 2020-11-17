@@ -1,13 +1,12 @@
 ##
 # cSpell:word pype
 
-import os
 from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 from pype.logger import PypeLogger
 
-from pype.__config__ import PYPE_QUEUES
+from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
 
 
 def add_parser(subparsers, module_name):
@@ -35,10 +34,9 @@ def pipelines_args(parser, argv, profile):
                         help=('Select the queuing system '
                               'to run the pipeline. '
                               'Default %s' % default_q))
-    default_logdir = os.path.expanduser(os.path.join('~', '.bio_pype', 'logs'))
-    parser.add_argument('--log', dest='log', type=str, default=default_logdir,
+    parser.add_argument('--log', dest='log', type=str, default=PYPE_LOGDIR,
                         help=('Path used to write the pipeline logs. '
-                              'Default %s' % default_logdir))
+                              'Default %s' % PYPE_LOGDIR))
     pipelines_list = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:

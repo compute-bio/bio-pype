@@ -15,37 +15,35 @@ def load_config(config_file):
                 else:
                     key, val = line.split('=')
                     res[key.strip()] = val.strip()
-    print(res)
     return res
 
 
 home_dir = os.path.expanduser('~')
-pype_home = os.path.join(
+PYPE_HOME = os.path.join(
     home_dir, '.bio_pype')
 pype_config = os.path.join(
-    pype_home, 'config')
+    PYPE_HOME, 'config')
 
-conf_dict = load_config(pype_config)
+try:
+    conf_dict = load_config(pype_config)
+except Exception:
+    conf_dict = dict()
 
-PYPE_MODULES_PATH = os.environ.get('PYPE_MODULES')
-PYPE_SNIPPETS_PATH = os.environ.get('PYPE_SNIPPETS')
-PYPE_PROFILES_PATH = os.environ.get('PYPE_PROFILES')
-PYPE_PIPELINES_PATH = os.environ.get('PYPE_PIPELINES')
-PYPE_QUEUES_PATH = os.environ.get('PYPE_QUEUES')
-PYPE_REPOS_PATH = os.environ.get('PYPE_REPOS')
-PYPE_NCPU = os.environ.get('PYPE_NCPU')
-PYPE_MEM = os.environ.get('PYPE_MEM')
-PYPE_TMP = os.environ.get('PYPE_TMP') 
-PYPE_LOGDIR = os.environ.get('PYPE_LOGDIR')
-PYPE_DOCKER = 'docker'
-PYPE_SINGULARITY_HOME = None
+env_vars = [
+    'PYPE_MODULES', 'PYPE_SNIPPETS', 'PYPE_PROFILES',
+    'PYPE_PIPELINES', 'PYPE_QUEUES', 'PYPE_REPOS', 'PYPE_NCPU',
+    'PYPE_MEM', 'PYPE_TMP', 'PYPE_LOGDIR', 'PYPE_DOCKER',
+    'PYPE_SINGULARITY_CACHE']
+env_dict = dict()
+for env_var in env_vars:
+    env_dict[env_var] = os.environ.get(env_var)
+    if env_dict[env_var] is None and env_var in conf_dict.keys():
+        env_dict[env_var] = conf_dict[env_var]
 
-if PYPE_TMP is None:
-    PYPE_TMP = '/tmp'
 
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
-PYPE_PIPELINES = None 
+PYPE_PIPELINES = None
 PYPE_QUEUES = None
 PYPE_REPOS = None
 
@@ -70,28 +68,45 @@ def import_or_default(module_path, module_name, default_base):
     return mod
 
 
-if PYPE_MODULES_PATH:
-    pype_snippets = try_import(PYPE_MODULES_PATH, 'snippets')
-    pype_profiles = try_import(PYPE_MODULES_PATH, 'profiles')
-    pype_pipelines = try_import(PYPE_MODULES_PATH, 'pipelines')
-    pype_queues = try_import(PYPE_MODULES_PATH, 'queues')
+if env_dict['PYPE_MODULES']:
+    pype_snippets = try_import(env_dict['PYPE_MODULES'], 'snippets')
+    pype_profiles = try_import(env_dict['PYPE_MODULES'], 'profiles')
+    pype_pipelines = try_import(env_dict['PYPE_MODULES'], 'pipelines')
+    pype_queues = try_import(env_dict['PYPE_MODULES'], 'queues')
     PYPE_SNIPPETS = pype_snippets
     PYPE_PROFILES = pype_profiles
     PYPE_PIPELINES = pype_pipelines
     PYPE_QUEUES = pype_queues
 else:
     PYPE_SNIPPETS = import_or_default(
-        PYPE_SNIPPETS_PATH, 'snippets', DEFAULT_PYPE_MODULES_PATH)
+        env_dict['PYPE_SNIPPETS'], 'snippets', DEFAULT_PYPE_MODULES_PATH)
     PYPE_PROFILES = import_or_default(
-        PYPE_PROFILES_PATH, 'profiles', DEFAULT_PYPE_MODULES_PATH)
+        env_dict['PYPE_PROFILES'], 'profiles', DEFAULT_PYPE_MODULES_PATH)
     PYPE_PIPELINES = import_or_default(
-        PYPE_PIPELINES_PATH, 'pipelines', DEFAULT_PYPE_MODULES_PATH)
+        env_dict['PYPE_PIPELINES'], 'pipelines', DEFAULT_PYPE_MODULES_PATH)
     PYPE_QUEUES = import_or_default(
-        PYPE_QUEUES_PATH, 'queues', DEFAULT_PYPE_MODULES_PATH)
+        env_dict['PYPE_QUEUES'], 'queues', DEFAULT_PYPE_MODULES_PATH)
 
-if PYPE_REPOS_PATH:
-    if not os.path.isfile(PYPE_REPOS_PATH):
-        raise Exception('File %s does not exits' % PYPE_REPOS)
+if env_dict['PYPE_TMP'] is None:
+    PYPE_TMP = '/tmp'
 else:
+    PYPE_TMP = env_dict['PYPE_TMP']
+
+if env_dict['PYPE_LOGDIR'] is None:
+    PYPE_LOGDIR = os.path.join(PYPE_HOME, 'logs')
+else:
+    PYPE_LOGDIR = env_dict['PYPE_LOGDIR']
+
+
+if env_dict['PYPE_REPOS'] is None:
     PYPE_REPOS = os.path.join(
         DEFAULT_PYPE_MODULES_PATH, 'repos.yaml')
+else:
+    PYPE_REPOS = env_dict['PYPE_REPOS']
+    if not os.path.isfile(PYPE_REPOS):
+        raise Exception('File %s does not exits' % PYPE_REPOS)
+
+PYPE_DOCKER = env_dict['PYPE_DOCKER']
+PYPE_SINGULARITY_CACHE = env_dict['PYPE_SINGULARITY_CACHE']
+PYPE_MEM = env_dict['PYPE_MEM']
+PYPE_NCPU = env_dict['PYPE_NCPU']
