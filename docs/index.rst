@@ -1,29 +1,41 @@
 BIO Pype
 ============
 
-A simple and lightweight python framework to organize bioinformatics
-analyses.
+A lightweight python framework to organize bioinformatics
+scripts and analyses.
 
 About:
 ___________
 
-Bioinformatics tasks require a long list of parameters: genome files,
-indexes, database, results of previous analyses and many more.
-It is not simple to keep records of version of softwares and databases and
-guarantee the reproducibility of an analysis.
+Much like other pipeline/workflow managers, `bio_pype` offers improvements in
+scalabality, reproducibility while also simplifying the daily use of
+bioinformatic analyses.
 
-This framework facilitate the organization of programs and files (eg, genomes
-and databases) in structured YAML files, defined in the framework interface as
-`profiles`.
-In addition, it provides a way to organize and execute bioinformatic tasks: each
-base task is wrapped in a python script, called `snippets`. A `snippet` take
-advantage of the `profile`, as a result, the number of arguments required to
-execute the script are greatly diminished.
-A number of `snippets` can be chained in a YAML file, to form a `pipeline`.
-A `pipeline` is a series of tasks that need to be executed in a given order, by a
-queuing system (eg, serial execution, parallel execution, torque/moab...).
-`Snippets` and `pipelines` take advantage of the :py:mod:`argparse` python library to
-provide command line documentation upon execution.
+`Bio_pype` provides a modular framework for building analysis pipelines.
+Three major components define the behavior of the system: Snippets, Pipelines and Profiles.
+
+**Snippets**
+
+Snippets represent the basic unit of the pipeline. Snippets essentially
+act as wrappers that are responsible for packaging command-line arguments,
+performing any required preprocessing, and executing the target tool.
+Most importantly, they provide a uniform interface that is used by `bio_pype`
+to concatenate analysis steps into a pipeline.
+
+**Pipelines**
+
+A pipeline is a sequential series of steps required to execute a multi-stage
+analysis. In bio_pype, a pipeline is defined using a YAML file that outlines
+the order and combination of snippets required.
+
+**Profiles**
+
+Profiles provide a list of dependencies available to the snippets and pipelines.
+Information such as the location of genomes, annotation databases, and applications
+are contained within the profile file. Profiles provide a mechanism for switching
+between versions of a pipeline that utilise different dependencies while still maintaining
+the structure of the pipeline.
+
 
 Quick Intro
 ___________
@@ -67,8 +79,3 @@ Indexes and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
-
-
-.. _Computerome HPC: https://computerome.dtu.dk
-.. _Environment Modules: http://modules.sourceforge.net
-.. _moab/torque: http://www.adaptivecomputing.com
