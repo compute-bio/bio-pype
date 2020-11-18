@@ -53,11 +53,16 @@ folder (you can `configure bio_pype`_ to match your liking or quicly set
 thes snippet folder to an arbitraty directory with the variable `PYPE_SNIPPETS`)
 
 .. literalinclude:: ../test/data/snippets/md_snippet.md
-   :language: markdown
+   :language: md
+
+To be able to run the above snippet, we also need to setup a profile. which is a `YAML`
+formatted file, found in the `profiles` folder, like the following:
+
+.. literalinclude:: ../test/data/profiles/test.yaml
+   :language: yaml
 
 
-To run the snippet
-
+To run the snippet:
 .. command-output:: PYPE_MODULES=test/data pype snippets
   :returncode: 0
 
