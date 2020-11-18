@@ -15,7 +15,12 @@ subcommand
   :returncode: 0
 
 
-To currenlty available sets are:
+The currenlty available sets are:
 
 .. command-output:: pype repos list
   :returncode: 0
+
+
+It's possible to install the modules from a repository
+in the list, by  invoking the `pype repos install` with
+the selected repository.
