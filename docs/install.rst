@@ -1,23 +1,42 @@
-.. index:: Installation
+Get started
+.. index:: Get started
 
-*Bio-pype* will drop python2 support in version 2.0.9 and above. 
+Get started
+===========
 
+Requirements
+____________
 
-Installation from pip:
-----------------------------------
+*Bio-pype* is a python package available from the `python package index`_,
+therefore in order to install and run it, it is required a recent version
+of python (Python >= 3.4).
+
 
 .. note::
-    The installation from pip may not include the latest fixes/features but it is generally a good choice for a production environment.
+   Earlier version of *bio-pype* supported `python2.7`, however after official
+   `sunsetting of python2.7 in 2020`_ and the increasing divergence of `python3`,
+   `bio-pype` will be only support python3 from version `2.0.0`
+
+
+Installation
+____________
+
+.. note::
+   It is strongly advised to use `virtualenv`_ to install the module locally.
+
+From pip:
+--------
+
+.. note::
+    The installation from pip may not include the latest fixes/features but it
+    is generally a good choice for a production environment.
     
 .. code-block:: bash
 
    pip install bio_pype
 
-Installation from git:
-----------------------------------
-
-.. note::
-   It is strongly advised to use `virtualenv`_ to install the module locally.
+From git:
+---------
 
 .. code-block:: bash
 
@@ -26,27 +45,6 @@ Installation from git:
    python -m unittest discover
    python setup.py install
 
-Using virtualenv:
-----------------------------
-
-.. code-block:: bash
-
-   # Create a virtual environment
-
-   python3 -m venv ~/venv_bio_pype
-   
-   # Activate the environment
-   source ~/venv_bio_pype/bin/activate
-
-   # Install bio_pype as instructed above from git
-
-   # The pype command line utility will be available upon the "activation"
-   # of the environment or by specifying the full path, in this case:
-
-   # ~/venv_bio_pype/bin/pype
-
-   # To deactivate the virtual env:
-   deactivate
-
-
 .. _virtualenv: https://virtualenv.pypa.io
+.. _python package index: https://pypi.org
+.. _sunsetting of python2 in 2020: https://www.python.org/doc/sunset-python-2/
