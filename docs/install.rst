@@ -49,8 +49,9 @@ Running a task in a Snippet
 ___________________________
 
 Copy the following example in a file named `md_snippet.md` in the snippets
-folder (you can `configure bio_pype`_ to match your liking or quicly set
-thes snippet folder to an arbitraty directory with the variable `PYPE_SNIPPETS`)
+folder (you can configure bio_pype (see :ref:`configuration`) to match your
+liking or quicly set the snippet folder to an arbitraty directory with the
+variable `PYPE_SNIPPETS`)
 
 .. literalinclude:: ../test/data/snippets/md_snippet.md
    :language: md
@@ -74,3 +75,4 @@ To run the snippet:
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
 .. _sunsetting of python2 in 2020: https://www.python.org/doc/sunset-python-2/
+.. _configure bio_pype: Configuration
