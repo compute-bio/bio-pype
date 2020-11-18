@@ -1,4 +1,4 @@
-.. index:: Overview
+.. index:: Available modules
 
 Available modules:
 ==================

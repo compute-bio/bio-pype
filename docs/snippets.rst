@@ -35,28 +35,3 @@ An example of snippets witten in markdown:
 
 .. literalinclude:: ../test/data/snippets/md_snippet.md
    :language: markdown
-
-
-
-Programmatic snippets access:
------------------------------
-
-It is also possible to programmatically launch a snippet, within
-python console or within other python programs.
-
-Although the interface it is not well documented yet.
-
-.. code-block:: python
-
-    import os
-    import argparse
-    os.environ['PYPE_SNIPPETS'] = 'test/data/snippets/'
-
-    from pype.modules import snippets
-
-    parser = argparse.ArgumentParser(prog='pype', description='Test')
-    subparsers = parser.add_subparsers(dest='modules')
-
-    snippets.snippets(subparsers, 'test', [
-                      '--log', 'test/data/tmp', 'test',
-                      '--test', 'World', '-o', 'Hello!'], 'default')
