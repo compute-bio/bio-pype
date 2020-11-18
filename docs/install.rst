@@ -63,10 +63,11 @@ formatted file, found in the `profiles` folder, like the following:
 
 
 To run the snippet:
+
+
 .. command-output:: ls ./
   :returncode: 0
 
-To run the snippet:
 .. command-output:: PYPE_MODULES=test/data pype snippets
   :returncode: 0
 
