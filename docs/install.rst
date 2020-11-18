@@ -63,12 +63,20 @@ formatted file, found in the `profiles` folder, like the following:
    :language: yaml
 
 
-To run the snippet:
+To run a snippet via the `pype` command line:
 
 
 .. command-output:: PYPE_MODULES=../test/data pype snippets
   :returncode: 0
   :shell:
+
+The selected snippet will prompt the command line interface
+according to the `arguments` section in the snippet:
+
+.. command-output:: PYPE_MODULES=../test/data pype snippets md_snippet
+  :returncode: 1
+  :shell:
+
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
