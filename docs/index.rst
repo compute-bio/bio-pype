@@ -10,9 +10,8 @@ scripts and analyses.
 
    about
    install
-   quick
    configure
-   usage
+   extra
    snippets
    pipelines
    profiles
