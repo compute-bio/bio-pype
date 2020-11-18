@@ -1,7 +1,17 @@
 .. index:: Installation
 
+Installation from pip:
+----------------------------------
+
+.. note::
+    The installation from pip may not include the latest fixes/features but it is generally a good choice for a production environment.
+    
+.. code-block:: bash
+
+   pip install bio_pype
+
 Installation from git:
-----------------------
+----------------------------------
 
 .. note::
    It is strongly advised to use `virtualenv`_ to install the module locally.
@@ -10,7 +20,7 @@ Installation from git:
 
    git clone https://bitbucket.org/ffavero/bio_pype
    cd bio_pype
-   python setup.py test
+   python -m unittest discover
    python setup.py install
 
 Using virtualenv:
@@ -21,19 +31,10 @@ python installation does not include the virtualenv module.
 
 .. code-block:: bash
 
-   mkdir ~/venv_files
-   # Download virtualenv files (not installed in the python version
-   # used in computerome)
-   curl -L -o ~/venv_files/setuptools-20.2.2-py2.py3-none-any.whl \
-      https://github.com/pypa/virtualenv/raw/develop/virtualenv_support/setuptools-20.2.2-py2.py3-none-any.whl
-   curl -L -o ~/venv_files/pip-8.1.0-py2.py3-none-any.whl \
-      https://github.com/pypa/virtualenv/raw/develop/virtualenv_support/pip-8.1.0-py2.py3-none-any.whl
-   curl -L -o ~/venv_files/virtualenv.py \
-      https://github.com/pypa/virtualenv/raw/develop/virtualenv.py
-
    # Create a virtual environment
-   python ~/venv_files/virtualenv.py --extra-search-dir=~/venv_files \
-      ~/venv_bio_pype
+
+   python3 -m venv ~/venv_bio_pype
+   
    # Activate the environment
    source ~/venv_bio_pype/bin/activate
 
