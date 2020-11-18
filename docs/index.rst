@@ -4,14 +4,11 @@ BIO Pype
 A lightweight python framework to organize bioinformatics
 scripts and analyses.
 
-.. toctree::
-   :maxdepth: 0
-
-   about
 
 .. toctree::
    :maxdepth: 2
 
+   about
    install
    configure
    extra
