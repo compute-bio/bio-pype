@@ -66,10 +66,7 @@ formatted file, found in the `profiles` folder, like the following:
 To run the snippet:
 
 
-.. command-output:: ls ./
-  :returncode: 0
-
-.. command-output:: PYPE_MODULES=test/data pype snippets
+.. command-output:: PYPE_MODULES=../test/data pype snippets
   :returncode: 0
 
 .. _virtualenv: https://virtualenv.pypa.io
