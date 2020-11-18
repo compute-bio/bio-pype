@@ -68,6 +68,7 @@ To run the snippet:
 
 .. command-output:: PYPE_MODULES=../test/data pype snippets
   :returncode: 0
+  :shell:
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
