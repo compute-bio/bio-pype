@@ -13,7 +13,7 @@ of python (Python >= 3.4).
 
 .. note::
    Earlier version of *bio-pype* supported `python2.7`, however after official
-   `sunsetting of python2.7 in 2020`_ and the increasing divergence of `python3`,
+   `sunsetting of python2 in 2020`_ and the increasing divergence of `python3`,
    `bio-pype` will be only support python3 from version `2.0.0`
 
 
