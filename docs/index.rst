@@ -41,6 +41,14 @@ between versions of a pipeline that utilise different dependencies while still m
 the structure of the pipeline.
 
 
+About
+_______
+
+.. toctree::
+  :maxdepth: 2
+  
+  index
+
 Quick Intro
 ___________
 
