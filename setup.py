@@ -52,12 +52,14 @@ setup(
     url=WEBSITE,
     license='GPLv3',
     packages=[
-        'pype', 'pype.modules', 'pype.pype_modules.snippets',
-        'pype.pype_modules.profiles', 'pype.pype_modules.pipelines',
-        'pype.pype_modules.queues', 'pype.utils'],
+        'pype', 'pype.modules', 'pype.pype_modules',
+        'pype.pype_modules.snippets', 'pype.pype_modules.profiles',
+        'pype.pype_modules.pipelines', 'pype.pype_modules.queues',
+        'pype.utils'],
     test_suite='test',
     package_data={
-        'pype.pype_modules': ['*.yaml'],
+        'pype.pype_modules': ['repos.yaml'],
+        'pype.pype_modules.snippets': ['*.md'],
         'pype.pype_modules.profiles': ['*.yaml'],
         'pype.pype_modules.pipelines': ['*.yaml']},
     entry_points={
