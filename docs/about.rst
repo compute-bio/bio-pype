@@ -1,6 +1,3 @@
-About:
-___________
-
 Much like other pipeline/workflow managers, `bio_pype` offers improvements in
 scalabality, reproducibility while also simplifying the daily use of
 bioinformatic analyses.

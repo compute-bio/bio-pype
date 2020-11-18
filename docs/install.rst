@@ -1,4 +1,4 @@
-.. index:: `Get started`
+.. index:: Get started
 
 Get started
 ===========

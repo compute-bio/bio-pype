@@ -6,10 +6,11 @@ scripts and analyses.
 
 
 .. toctree::
-  :maxdepth: 2  
+  :maxdepth: 2
+
    about
-   quick
    install
+   quick
    configure
    usage
    snippets
