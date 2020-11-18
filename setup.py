@@ -28,12 +28,8 @@ classifier_text = """
     Intended Audience :: Information Technology
     Operating System :: OS Independent
     License :: OSI Approved :: GNU General Public License v3 (GPLv3)
-    Programming Language :: C
-    Programming Language :: Python
-    Programming Language :: Python :: 2.7
     Programming Language :: Python :: 3.4
-    Programming Language :: Python :: 3.5
-    Programming Language :: Python :: 3.6
+    Programming Language :: Python :: 3.9
     Programming Language :: Python :: Implementation :: CPython
     Programming Language :: Python :: Implementation :: PyPy
     Topic :: Scientific/Engineering :: Bio-Informatics
@@ -44,6 +40,7 @@ classifier_text = """
 
 setup(
     name='bio_pype',
+    python_requires='>3.4.0',
     version=VERSION,
     description=('Management and development framework for '
         'bioinformatics pipelines'),
