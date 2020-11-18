@@ -21,7 +21,7 @@ ___________
 
    quick
 
-Installation
+Get started
 ____________
 
 .. toctree::

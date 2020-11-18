@@ -27,7 +27,7 @@ ____________
 From pip:
 --------
 
-.. note::
+.. tip::
     The installation from pip may not include the latest fixes/features but it
     is generally a good choice for a production environment.
     
@@ -44,6 +44,23 @@ From git:
    cd bio_pype
    python -m unittest discover
    python setup.py install
+
+
+Running a task in a Snippet
+___________________________
+
+Copy the following example in a file named `md_snippet.md` in the snippets
+folder (you can `configure bio_pype`_ to match your liking or quicly set
+thes snippet folder to an arbitraty directory with the variable `PYPE_SNIPPETS`)
+
+.. literalinclude:: ../test/data/snippets/md_snippet.md
+   :language: markdown
+
+
+To run the snippet
+
+.. command-output:: pype snippets
+  :returncode: 0
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
