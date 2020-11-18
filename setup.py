@@ -16,6 +16,7 @@ try:
 except ImportError:
     install_requires.append('argparse')
 
+
 def list_lines(comment):
     for line in comment.strip().split('\n'):
         yield line.strip()
@@ -42,19 +43,23 @@ setup(
     name='bio_pype',
     python_requires='>3.4.0',
     version=VERSION,
-    description=('Management and development framework for '
+    description=(
+        'Management and development framework for '
         'bioinformatics pipelines'),
     long_description=open('README.rst').read(),
     author=AUTHOR,
     author_email=MAIL,
     url=WEBSITE,
     license='GPLv3',
-    packages=['pype', 'pype.modules', 'pype.pype_modules.snippets',
-              'pype.pype_modules.profiles', 'pype.pype_modules.pipelines',
-              'pype.pype_modules.queues', 'pype.utils'],
+    packages=[
+        'pype', 'pype.modules', 'pype.pype_modules.snippets',
+        'pype.pype_modules.profiles', 'pype.pype_modules.pipelines',
+        'pype.pype_modules.queues', 'pype.utils'],
     test_suite='test',
-    package_data={'pype': ['*.yaml'], 'pype.profiles': ['*.yaml'],
-                  'pype.pipelines': ['*.yaml']},
+    package_data={
+        'pype.pype_modules': ['*.yaml'],
+        'pype.pype_modules.profiles': ['*.yaml'],
+        'pype.pype_modules.pipelines': ['*.yaml']},
     entry_points={
         'console_scripts': ['pype = pype.commands:main']
     },
