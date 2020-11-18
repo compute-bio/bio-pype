@@ -1,5 +1,8 @@
 .. index:: Installation
 
+*Bio-pype* will drop python2 support in version 2.0.9 and above. 
+
+
 Installation from pip:
 ----------------------------------
 
@@ -25,9 +28,6 @@ Installation from git:
 
 Using virtualenv:
 ----------------------------
-
-This code guide thought the installation and use of virtualenv when the main
-python installation does not include the virtualenv module.
 
 .. code-block:: bash
 
