@@ -1,5 +1,4 @@
-Get started
-.. index:: Get started
+.. index:: `Get started`
 
 Get started
 ===========
@@ -59,7 +58,7 @@ thes snippet folder to an arbitraty directory with the variable `PYPE_SNIPPETS`)
 
 To run the snippet
 
-.. command-output:: pype snippets
+.. command-output:: PYPE_SNIPPETS=test/data pype snippets
   :returncode: 0
 
 .. _virtualenv: https://virtualenv.pypa.io
