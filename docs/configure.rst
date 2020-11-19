@@ -36,8 +36,8 @@ Available variables
 ___________________
 
 
-.. list-table:: Bio_pype environment variables
-   :widths: 33, 33
+.. list-table:: variables
+   :widths: grid
    :header-rows: 1
 
    * - Variable
