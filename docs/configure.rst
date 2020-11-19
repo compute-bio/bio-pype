@@ -8,8 +8,19 @@ Configuration
 Local configuration file
 ________________________
 
+
+When writing a configuration file in
+`~/.bio_pype/config`, the program will read
+the configuration to set the variables.
+
+
 Environment variable
 ____________________
+
+
+Variables can also be set as environment variables.
+Setting a variable in the environment will override the corresponding
+variable if also.set in the configuration file.
 
 
 Available variables
@@ -26,26 +37,30 @@ ___________________
    * - Variable
      - Description
    * - PYPE_MODULES
-     - Add description
+     - Sets the path of pipelines, profiles, queues and snippets at a prefix with
+       the specified folder. It also overrides the path variable for each separate module.
    * - PYPE_SNIPPETS
-     - Add description
+     - Sets the path for the snippets module to the specified folder
    * - PYPE_PROFILES
-     - Add description
+     - Seta the path for the profiles module to the specified folder
    * - PYPE_PIPELINES
-     - Add description
+     - Sets the path for the pipelines module to the specified folder
    * - PYPE_QUEUES
-     - Add description
+     - Sets the path for the queues module to the specified folder
    * - PYPE_REPOS
-     - Add description
+     - Sets the path for the repos.yaml file to read
    * - PYPE_NCPU
-     - Add description
+     - It can be used to set the number of maximum CPUs to use when launching
+       jobs in parallel without using an external scheduler.
    * - PYPE_MEM
-     - Add description
+     - It can be used to set the maximum amount of memory to use, when launching
+       jobs in parallel without using an external scheduler
    * - PYPE_TMP
-     - Add description
+     - Sets a temporary folder taht can be used in snippets using the '%(pype_tmp)s' tag
+       (or by loading __config__.PYPE_CONFIG in python sniooets)
    * - PYPE_LOGDIR
-     - Add description
+     - Sets the path for the log files. By default is set to`~/.bio_pype/logs`
    * - PYPE_DOCKER
-     - Add description
+     - Sets the binary to launch docker or other container-based solution. The default value is `docker`. I also accepts full path of the binary. It support also `udocker` and `singularity`
    * - PYPE_SINGULARITY_CACHE
-     - Add description
+     - Sets the path for the singularity sif images. There is no default path for this variable
