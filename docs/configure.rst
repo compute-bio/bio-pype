@@ -40,7 +40,7 @@ ___________________
    :widths: auto
 
 .. list-table:: Bio_pype environment variables
-   :widths: 4 6
+   :widths: 1 2
    :header-rows: 1
 
    * - Variable
