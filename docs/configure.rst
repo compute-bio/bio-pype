@@ -9,18 +9,27 @@ Local configuration file
 ________________________
 
 
-When writing a configuration file in
-`~/.bio_pype/config`, the program will read
+When a configuration file in
+`~/.bio_pype/config` exists, the program will read
 the configuration to set the variables.
+
+
+The configuration file looks like this:
+
+.. code-block:: bash
+
+   PYPE_TMP=/tmp
+   PYPE_LOGDIR=/tmp/logs
+
 
 
 Environment variable
 ____________________
 
 
-Variables can also be set as environment variables.
+Variables can also be set as environment variablels.
 Setting a variable in the environment will override the corresponding
-variable if also.set in the configuration file.
+variable if also set in the configuration file.
 
 
 Available variables
@@ -31,7 +40,7 @@ ___________________
    :widths: auto
 
 .. list-table:: Bio_pype environment variables
-   :widths: auto
+   :widths: 8, 10
    :header-rows: 1
 
    * - Variable
