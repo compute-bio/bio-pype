@@ -6,9 +6,8 @@ Get started
 Requirements
 ____________
 
-*Bio-pype* is a python package available from the `python package index`_,
-therefore in order to install and run it, it is required a recent version
-of python (Python >= 3.4).
+*Bio-pype* is a python package available from the `python package index`_.
+So `Python` is required to use the sofware. Only Python3 (Python >= 3.4) is supported.
 
 
 .. note::
