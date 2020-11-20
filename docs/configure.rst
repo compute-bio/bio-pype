@@ -36,6 +36,7 @@ Available variables
 ___________________
 
 .. table:: env_variables
+   :widths: 10 30
 
    +------------------------+------------------------------------------------------+
    | Variable               | Description                                          |
