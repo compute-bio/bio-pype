@@ -35,21 +35,21 @@ variable if also set in the configuration file.
 Available variables
 ___________________
 
-.. table:: env_variables
-   :widths: 10 30
+.. .. table:: env_variables
+..   :widths: 10 30
 
-   +------------------------+------------------------------------------------------+
-   | Variable               | Description                                          |
-   +========================+======================================================+
-   |                        | Sets the binary to launch docker or other            |
-   | PYPE_DOCKER            | container-based solution. The default value          |
-   |                        | is `docker`. I also accepts full path of the binary. |
-   |                        | It support also `udocker` and `singularity`          |
-   +------------------------+------------------------------------------------------+
-   |                        | Sets the path for the singularity sif                |
-   | PYPE_SINGULARITY_CACHE | images. There is no default path for this            |
-   |                        | variable                                             |
-   +------------------------+------------------------------------------------------+
+..   +------------------------+------------------------------------------------------+
+..   | Variable               | Description                                          |
+..   +========================+======================================================+
+..   |                        | Sets the binary to launch docker or other            |
+..   | PYPE_DOCKER            | container-based solution. The default value          |
+..   |                        | is `docker`. I also accepts full path of the binary. |
+..   |                        | It support also `udocker` and `singularity`          |
+..   +------------------------+------------------------------------------------------+
+..   |                        | Sets the path for the singularity sif                |
+..   | PYPE_SINGULARITY_CACHE | images. There is no default path for this            |
+..   |                        | variable                                             |
+..   +------------------------+------------------------------------------------------+
 
 
 .. list-table:: variables
