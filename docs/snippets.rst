@@ -29,7 +29,7 @@ Docker/Singularity/uDocker
 
 
 Advanced Snippets in Python
---------------------------- '
+---------------------------
 
 The snippets are located in a python module (mind the __init__.py
 in the folder containing the snippets).
