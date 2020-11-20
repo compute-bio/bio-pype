@@ -37,8 +37,9 @@ ___________________
 
 
 .. list-table:: variables
-   :widths: grid
+   :widths: 33 66
    :header-rows: 1
+   :width: 60
 
    * - Variable
      - Description
