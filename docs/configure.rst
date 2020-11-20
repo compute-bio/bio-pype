@@ -35,19 +35,19 @@ variable if also set in the configuration file.
 Available variables
 ___________________
 
-
-+------------------------+------------------------------------------------------+
-| Variable               | Description                                          |
-+========================+======================================================+
-|                        | Sets the binary to launch docker or other            |
-| PYPE_DOCKER            | container-based solution. The default value          |
-|                        | is `docker`. I also accepts full path of the binary. |
-|                        | It support also `udocker` and `singularity`          |
-+------------------------+------------------------------------------------------|
-|                        | Sets the path for the singularity sif                |
-| PYPE_SINGULARITY_CACHE | images. There is no default path for this            |
-|                        | variable                                             |
-+------------------------+------------------------------------------------------+
+.. table:: env_variables
+   +------------------------+------------------------------------------------------+
+   | Variable               | Description                                          |
+   +========================+======================================================+
+   |                        | Sets the binary to launch docker or other            |
+   | PYPE_DOCKER            | container-based solution. The default value          |
+   |                        | is `docker`. I also accepts full path of the binary. |
+   |                        | It support also `udocker` and `singularity`          |
+   +------------------------+------------------------------------------------------+
+   |                        | Sets the path for the singularity sif                |
+   | PYPE_SINGULARITY_CACHE | images. There is no default path for this            |
+   |                        | variable                                             |
+   +------------------------+------------------------------------------------------+
 
 
 .. list-table:: variables
