@@ -3,10 +3,33 @@
 Snippets
 ========
 
+Basic Snippet Structure
+-----------------------
 
 
-Writing new Snippets:
----------------------
+Reference arguments results and files
+-------------------------------------
+
+
+Using Namespaces
+----------------
+
+
+Path
+""""
+
+
+Environment Modules
+"""""""""""""""""""
+
+
+Docker/Singularity/uDocker
+""""""""""""""""""""""""""
+
+
+
+Advanced Snippets in Python
+--------------------------- '
 
 The snippets are located in a python module (mind the __init__.py
 in the folder containing the snippets).
