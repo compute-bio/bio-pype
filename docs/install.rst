@@ -7,7 +7,7 @@ Requirements
 ____________
 
 *Bio-pype* is a python package available from the `python package index`_.
-So `Python` is required to use the sofware. Only Python3 (Python >= 3.4) is supported.
+So `Python` is required to use the software. Only Python3 (Python >= 3.4) is supported.
 
 
 .. note::
@@ -49,7 +49,7 @@ ___________________________
 
 Copy the following example in a file named `md_snippet.md` in the snippets
 folder (you can configure bio_pype (see :ref:`configuration`) to match your
-liking or quicly set the snippet folder to an arbitraty directory with the
+liking or quickly set the snippet folder to an arbitrary directory with the
 variable `PYPE_SNIPPETS`)
 
 .. literalinclude:: ../test/data/snippets/md_snippet.md

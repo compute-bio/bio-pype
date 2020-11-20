@@ -8,14 +8,14 @@ ____________________________________
 
 There are available set of snippets and pipelines. You can access the
 list of repository and manage the installed modules with the `repos`
-subcommand
+sub command
 
 
 .. command-output:: pype repos
   :returncode: 0
 
 
-The currenlty available sets are:
+The currently available sets are:
 
 .. command-output:: pype repos list
   :returncode: 0

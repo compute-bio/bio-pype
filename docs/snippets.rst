@@ -31,7 +31,7 @@ A very minimalistic snippets structure
 .. literalinclude:: ../test/data/snippets/test.py
    :language: python
 
-An example of snippets witten in markdown:
+An example of snippets written in markdown:
 
 .. literalinclude:: ../test/data/snippets/md_snippet.md
    :language: markdown

@@ -27,7 +27,7 @@ Environment variable
 ____________________
 
 
-Variables can also be set as environment variablels.
+Variables can also be set as environment variables.
 Setting a variable in the environment will override the corresponding
 variable if also set in the configuration file.
 
@@ -62,8 +62,8 @@ ___________________
      - It can be used to set the maximum amount of memory to use, when launching
        jobs in parallel without using an external scheduler
    * - PYPE_TMP
-     - Sets a temporary folder taht can be used in snippets using the '%(pype_tmp)s' tag
-       (or by loading __config__.PYPE_CONFIG in python sniooets)
+     - Sets a temporary folder that can be used in snippets using the '%(pype_tmp)s' tag
+       (or by loading __config__.PYPE_CONFIG in python snippets)
    * - PYPE_LOGDIR
      - Sets the path for the log files. By default is set to`~/.bio_pype/logs`
    * - PYPE_DOCKER
