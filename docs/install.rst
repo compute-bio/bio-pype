@@ -77,12 +77,6 @@ according to the `arguments` section in the snippet:
   :shell:
 
 
-.. command-output:: PYPE_MODULES=../test/data pype snippets md_snippet -i conf.py index.rst
-   :returncode: 0
-   :shell:
-
-
-
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
