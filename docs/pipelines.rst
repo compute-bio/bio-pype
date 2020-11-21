@@ -59,8 +59,8 @@ Each element is composed by the following keys:
      - The list of arguments of the pipeline/snippets with the template
        variables used. See `Pipeline Item Arguments`_ section
    * - `dependencies`
-     - Optional, contains other `items` constructing the hierarchical
-       dependency between `snippets`
+     - Optional, Indicate the start of a child `items` structur
+       constructing a hierarchical dependency between `snippets`
    * - `requirements`
      - Optional, a dictionary used to alter the default`requirements`
        defined in the snippet (it applies only for `snippets` and `batch_snippets`)
