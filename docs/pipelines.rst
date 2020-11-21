@@ -13,7 +13,10 @@ folder (see :ref:`configuration`).
 A `pipeline` YAML file is structured in two sections
 defined by the keys  *info* and  *items*.
 
-The *info* section contains the following sub-keys:
+Info header
+"""""""""""
+
+The *info* section contains the following sub-keys
 
 
 .. list-table::
@@ -31,6 +34,8 @@ The *info* section contains the following sub-keys:
        the description of the pipeline arguments
 
 
+Pipeline items
+""""""""""""""
 
 The *items* section contains a hierarchical structure, constructed
 by combining multiple `items`.
