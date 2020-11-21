@@ -19,7 +19,7 @@ Info header
 The *info* section contains the following sub-keys
 
 
-.. list-table::
+.. list-table:: Pipeline Info
    :widths: 33 66
    :header-rows: 1
 
