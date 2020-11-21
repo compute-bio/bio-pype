@@ -9,11 +9,12 @@ Structure of Pipelines files:
 
 The pipelines are YAML files located in the pipelines folder (see :ref:`configutation`).
 
-a `pipeline` YAML file is structured in two sections defined by the keys  *info* and  *items*.
+A `pipeline` YAML file is structured in two sections defined by the keys  *info* and  *items*.
 
 The *info* section contains the following sub-keys:
 
-.. list-table:: `info` strucrure
+
+.. list-table::
    :widths: 33 66
    :header-rows: 1
 
