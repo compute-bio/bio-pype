@@ -29,7 +29,7 @@ The *info* section contains the following sub-keys
      - A quick description of the pipeline
    * - `date`
      - The date of writing/editing
-   * `arguments`
+   * - `arguments`
      - An optional key containing information used to customize
        the description of the pipeline arguments
 
