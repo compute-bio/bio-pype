@@ -57,7 +57,7 @@ Each element is composed by the following keys:
        `batch_pipeline`
    * - `arguments`
      - The list of arguments of the pipeline/snippets with the template
-       variables used. See ` Pipeline Item Arguments`_ section
+       variables used. See `Pipeline Item Arguments`_ section
    * - `dependencies`
      - Optional, contains other `items` constructing the hierarchical
        dependency between `snippets`
