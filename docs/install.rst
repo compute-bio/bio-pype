@@ -77,6 +77,11 @@ according to the `arguments` section in the snippet:
   :shell:
 
 
+.. command-output:: PYPE_MODULES=../test/data pype snippets md_snippet -i conf.py index.rst
+
+
+
+
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
 .. _sunsetting of python2 in 2020: https://www.python.org/doc/sunset-python-2/
