@@ -66,6 +66,10 @@ the `test modules` as the folder to look for when executing the `pype` commands
 
 .. command-output:: mkdir ~/.bio_pype
    :shell:
+.. command-output:: echo `pwd`
+   :sHell:
+.. command-output:: echo $HOME
+   :shell:
 .. command-output:: echo "PYPE_MODULES=`pwd`/../test/data" > ~/.bio_pype/config
    :shell:
 
