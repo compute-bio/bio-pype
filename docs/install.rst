@@ -64,6 +64,7 @@ formatted file, found in the `profiles` folder, like the following:
 For the examples in this documentation we are going to set
 the `test modules` as the folder to look for when executing the `pype` commands
 
+.. command-output:: mkdir ~/.bio_pype
 .. command-output:: echo "PYPE_MODULES=`pwd`/../test/data" > ~/.bio_pype/config
    :shell:
 
