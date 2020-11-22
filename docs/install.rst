@@ -70,7 +70,7 @@ the `test modules` as the folder to look for when executing the `pype` commands
    :sHell:
 .. command-output:: echo $HOME
    :shell:
-.. command-output:: echo "PYPE_MODULES=`dirname $PWD`/test/data" > ~/.bio_pype/config
+.. command-output:: echo "PYPE_SNIPPETS=`dirname $PWD`/test/data/snippets" > ~/.bio_pype/config
    :shell:
 .. command-output:: cat ~/.bio_pype/config
    :shell:
