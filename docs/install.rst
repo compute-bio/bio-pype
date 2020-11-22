@@ -44,7 +44,7 @@ From git:
    python setup.py install
 
 
-Running a task in a Snippet
+Running tasks in a Snippet
 ___________________________
 
 Copy the following example in a file named `test_base.md` in the snippets
