@@ -15,6 +15,7 @@ scripts and analyses.
    snippets
    pipelines
    profiles
+   api
 
 
 Indexes and tables
