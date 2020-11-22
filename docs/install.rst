@@ -74,6 +74,8 @@ the `test modules` as the folder to look for when executing the `pype` commands
    :shell:
 .. command-output:: cat ~/.bio_pype/config
    :shell:
+.. command-output:: pype rrpos info
+   :shell:
 
 To run a snippet via the `pype` command line:
 
