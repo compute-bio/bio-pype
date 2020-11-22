@@ -204,7 +204,10 @@ class Volume:
 class Command:
 
     def __init__(self, cmd, log, profile, name=''):
+        print(cmd)
         self.cmd = shlex.split(cmd)
+        print(self.cmd)
+
         self.name = name
         self.profile = profile
         self.stdin = subprocess.PIPE
@@ -332,11 +335,12 @@ class Command:
         volumes_files = ' '.join(volumes_files)
         docker_cmd = '%s %s' % (docker_cmd, volumes_files)
         docker_cmd = '%s %s' % (docker_cmd, docker_image)
-        docker_cmd = '%s %s' % (docker_cmd, ' '.join(cmd))
+        docker_cmd = shlex.split(docker_cmd)
+        docker_cmd += cmd
 
-        self.log.info('Prepare Docker command %s' % docker_cmd)
+        self.log.info('Prepare Docker command %s' % ' '.join(docker_cmd))
         self.log.info('Replace %s with Docker command' % ' '.join(self.cmd))
-        self.cmd = shlex.split(docker_cmd)
+        self.cmd = docker_cmd
 
     def run(self, local_script=False):
         try:

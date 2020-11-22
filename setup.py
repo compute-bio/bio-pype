@@ -1,3 +1,6 @@
+##
+# cSpell:word pype, psutil, repos
+
 from setuptools import setup
 import sys
 
@@ -20,6 +23,7 @@ except ImportError:
 def list_lines(comment):
     for line in comment.strip().split('\n'):
         yield line.strip()
+
 
 classifier_text = """
     Development Status :: 5 - Production/Stable
