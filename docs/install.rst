@@ -61,11 +61,17 @@ formatted file, found in the `profiles` folder, like the following:
 .. literalinclude:: ../test/data/profiles/test.yaml
    :language: yaml
 
+For the examples in this documentation we are going to set
+the `test modules` as the folder to look for when executing the `pype` commands
+
+.. command-output:: echo "PYPE_MODULES=`pwd`/../test/data" > ~/.bio_pype/config
+   :shell:
+
 
 To run a snippet via the `pype` command line:
 
 
-.. command-output:: PYPE_MODULES=../test/data pype snippets
+.. command-output:: pype snippets
   :returncode: 0
   :shell:
 
