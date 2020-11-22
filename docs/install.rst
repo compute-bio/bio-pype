@@ -47,12 +47,12 @@ From git:
 Running a task in a Snippet
 ___________________________
 
-Copy the following example in a file named `md_snippet.md` in the snippets
+Copy the following example in a file named `test_base.md` in the snippets
 folder (you can configure bio_pype (see :ref:`configuration`) to match your
 liking or quickly set the snippet folder to an arbitrary directory with the
 variable `PYPE_SNIPPETS`)
 
-.. literalinclude:: ../test/data/snippets/md_snippet.md
+.. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
 
 To be able to run the above snippet, we also need to setup a profile. which is a `YAML`
@@ -72,7 +72,7 @@ To run a snippet via the `pype` command line:
 The selected snippet will prompt the command line interface
 according to the `arguments` section in the snippet:
 
-.. command-output:: PYPE_MODULES=../test/data pype snippets md_snippet
+.. command-output:: PYPE_MODULES=../test/data pype snippets test_base
   :returncode: 1
   :shell:
 

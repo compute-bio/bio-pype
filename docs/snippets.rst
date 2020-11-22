@@ -49,7 +49,7 @@ In order to function, each snippet need to have 4 specific function:
        the tool
 
 
-.. literalinclude:: ../test/data/snippets/test.py
+.. literalinclude:: ../test/data/snippets/test_adv.py
    :language: python
 
 
