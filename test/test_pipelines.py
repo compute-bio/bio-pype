@@ -41,7 +41,7 @@ class TestPipelines(unittest.TestCase):
                   '--queue', 'none', '--log', 'test/data/tmp',
                   'rev_compl_low_fa', '--input_fa', input_fa,
                   '--reverse_fa', rev_fa, '--complement_fa',
-                  compl_fa, '--output', out_fa], 'test')
+                  compl_fa, '--output', out_fa], 'test_path')
         with open(input_fa, 'rt') as orig_fa, open(
             rev_fa, 'rt') as orig_rev_fa, open(
                 compl_fa, 'rt') as orig_rev_compl_fa, open(
@@ -77,7 +77,7 @@ class TestPipelines(unittest.TestCase):
                   '--queue', 'parallel', '--log', 'test/data/tmp',
                   'rev_compl_low_fa', '--input_fa', input_fa,
                   '--reverse_fa', rev_fa, '--complement_fa',
-                  compl_fa, '--output', out_fa], 'test')
+                  compl_fa, '--output', out_fa], 'test_path')
         with open(input_fa, 'rt') as orig_fa, open(
             rev_fa, 'rt') as orig_rev_fa, open(
                 compl_fa, 'rt') as orig_rev_compl_fa, open(
