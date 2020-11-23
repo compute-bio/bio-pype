@@ -67,9 +67,9 @@ variable `PYPE_SNIPPETS`)
    to match the path of `test/data/files/dummy_file.txt` in the repository test
    data:
        
-   .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/test/data/files/dummy_file.txt," ../test/data/profiles/test_path.yaml
+   .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/files/dummy_file.txt," ../test/data/profiles/test_path.yaml
       :shell:
-   .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/test/data/files/dummy_file.txt," ../test/data/profiles/test_docker.yaml
+   .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/files/dummy_file.txt," ../test/data/profiles/test_docker.yaml
       :shell:
 
 .. literalinclude:: ../test/data/snippets/test_base.md

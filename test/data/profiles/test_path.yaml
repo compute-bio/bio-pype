@@ -1,6 +1,6 @@
 info:
-   description: Test Profile
-   date:        14/03/2016
+   description: Test Profile with Docker namespace
+   date:        23/11/2020
 
 files:
    genome_fa:    /abs/path/to/fasta.fa
