@@ -69,11 +69,12 @@ variable `PYPE_SNIPPETS`)
 
    .. command-output:: PROFILE_DUMMY_VALUE="/just/a/dummy/file/for/testing.txt"
       :shell:
-   .. command-output:: PROFILE_PROPER_VALUE="`dirname $PWD`/test/data`/test/data/files/dummy_file.txt"
+   .. command-output:: PROFILE_PROPER_VALUE="`dirname $PWD`/test/data/test/data/files/dummy_file.txt"
       :shell:        
    .. command-output:: sed -i "s/$PROFILE_DUMMY_VALUE/$PROFILE_PROPER_VALUE/" ../test/data/profiles/test_path.yaml
       :shell:
-
+   .. command-output:: sed -i "s/$PROFILE_DUMMY_VALUE/$PROFILE_PROPER_VALUE/" ../test/data/profiles/test_docker.yaml
+      :shell:
 
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
@@ -81,7 +82,7 @@ variable `PYPE_SNIPPETS`)
 To be able to run the above snippet, we also need to setup a profile. which is a `YAML`
 formatted file, found in the `profiles` folder, like the following:
 
-.. literalinclude:: ../test/data/profiles/test.yaml
+.. literalinclude:: ../test/data/profiles/test_path.yaml
    :language: yaml
 
 

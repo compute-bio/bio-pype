@@ -12,5 +12,9 @@ the files).
 In order to be parsed correctly, the profile YAML file needs to
 have a specific structure:
 
-.. literalinclude:: ../test/data/profiles/test.yaml
+.. literalinclude:: ../test/data/profiles/test_path.yaml
+   :language: yaml
+
+
+.. literalinclude:: ../test/data/profiles/test_docker.yaml
    :language: yaml
