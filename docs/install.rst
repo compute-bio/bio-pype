@@ -66,14 +66,10 @@ variable `PYPE_SNIPPETS`)
    Additionally, we also replace the `dummy_file` value in the profile files
    to match the path of `test/data/files/dummy_file.txt` in the repository test
    data:
-
-   .. command-output:: PROFILE_DUMMY_VALUE="/just/a/dummy/file/for/testing.txt"
+       
+   .. command-output:: sed -i "s/\/just\/a\/dummy\/file\/for\/testing.txt/`dirname $PWD`\/test\/data\/test\/data\/files\/dummy_file.txt/" ../test/data/profiles/test_path.yaml
       :shell:
-   .. command-output:: PROFILE_PROPER_VALUE="`dirname $PWD`/test/data/test/data/files/dummy_file.txt"
-      :shell:        
-   .. command-output:: sed -i "s/$PROFILE_DUMMY_VALUE/$PROFILE_PROPER_VALUE/" ../test/data/profiles/test_path.yaml
-      :shell:
-   .. command-output:: sed -i "s/$PROFILE_DUMMY_VALUE/$PROFILE_PROPER_VALUE/" ../test/data/profiles/test_docker.yaml
+   .. command-output:: sed -i "s/\/just\/a\/dummy\/file\/for\/testing.txt/`dirname $PWD`\/test\/data\/test\/data\/files\/dummy_file.txt/" ../test/data/profiles/test_docker.yaml
       :shell:
 
 .. literalinclude:: ../test/data/snippets/test_base.md
