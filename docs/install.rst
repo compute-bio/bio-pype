@@ -47,12 +47,10 @@ From git:
 Running tasks in a Snippet
 ___________________________
 
-Copy the following example in a file named `test_base.md` in the snippets
-folder (you can configure bio_pype (see :ref:`configuration`) to match your
-system setting.
+You need to configure `bio_pype` to match your system setting (see :ref:`configuration`). 
 
-To fully configure `bio_pype`, also the `profiles` files need some adjustment
-to match files path and running environment. see :ref:`profiles` for details
+Additionally, in most cases, also the `profiles` files need the adjustment
+of the files paths. see :ref:`profiles` for details
 
 .. note::
    In this documentation we set the root location for the `pype modules` to
@@ -73,6 +71,10 @@ to match files path and running environment. see :ref:`profiles` for details
       :shell:
    .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/files/dummy_file.txt," ../test/data/profiles/test_docker.yaml
       :shell:
+
+
+Copy the following example in a file named `test_base.md` in the configured
+snippets folder
 
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
