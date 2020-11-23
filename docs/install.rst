@@ -86,8 +86,13 @@ formatted file, found in the `profiles` folder, like the following:
    :language: yaml
 
 
-To run a snippet via the `pype` command line:
+The `snippets` are run via the `pype` command line:
 
+.. command-output:: pype
+  :returncode: 0
+  :shell:
+
+Using the `snippets` sub-command
 
 .. command-output:: pype snippets
   :returncode: 0
