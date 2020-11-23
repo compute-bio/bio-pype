@@ -13,7 +13,8 @@ PYPE_SNIPPETS_MODULES = snippets_modules_list(dict())
 
 def add_parser(parser, module_name):
     return parser.add_parser(
-        module_name, help=('Tasks snippets'),
+        module_name, help=(
+            'Execute tasks'),
         add_help=False)
 
 
