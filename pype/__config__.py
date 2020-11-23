@@ -25,8 +25,11 @@ pype_config = os.path.join(
     PYPE_HOME, 'config')
 
 try:
+    print(pype_config)
+    print(os.path.isfile(pype_config))
     conf_dict = load_config(pype_config)
-except Exception:
+except Exception as e:
+    raise e
     conf_dict = dict()
 
 env_vars = [
