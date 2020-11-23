@@ -7,7 +7,8 @@ from pype.misc import try_import
 
 def load_config(config_file):
     res = dict()
-    if os.path.isfile(config_file):
+    if True:
+        # os.path.isfile(config_file):
         with open(config_file, 'rt') as config:
             for line in config:
                 if line.startswith('#'):
