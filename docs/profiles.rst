@@ -1,5 +1,7 @@
 .. index:: Profiles
 
+.. _profiles:
+
 Profiles
 ========
 

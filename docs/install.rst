@@ -49,8 +49,10 @@ ___________________________
 
 Copy the following example in a file named `test_base.md` in the snippets
 folder (you can configure bio_pype (see :ref:`configuration`) to match your
-liking or quickly set the snippet folder to an arbitrary directory with the
-variable `PYPE_SNIPPETS`)
+system setting.
+
+To fully configure `bio_pype`, also the `profiles` files need some adjustment
+to match files path and running environment. see :ref:`profiles` for details
 
 .. note::
    In this documentation we set the root location for the `pype modules` to
@@ -74,12 +76,6 @@ variable `PYPE_SNIPPETS`)
 
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
-
-To be able to run the above snippet, we also need to setup a profile. which is a `YAML`
-formatted file, found in the `profiles` folder, like the following:
-
-.. literalinclude:: ../test/data/profiles/test_path.yaml
-   :language: yaml
 
 
 The `snippets` are run via the `pype` command line:
