@@ -11,9 +11,9 @@ So `Python` is required to use the software. Only Python3 (Python >= 3.4) is sup
 
 
 .. note::
-   Earlier version of *bio-pype* supported `python2.7`, however after official
-   `sunsetting of python2 in 2020`_ and the increasing divergence of `python3`,
-   `bio-pype` will be only support python3 from version `2.0.0`
+   Earlier version of *bio-pype* supported `python2.7`, however after the official
+   `sunsetting of python2 in 2020`_ and the increasing divergence of the legacy python2
+   to `python3`, `bio-pype` will support only `python3` from version `2.0.0`
 
 
 Installation
