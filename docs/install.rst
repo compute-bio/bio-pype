@@ -83,7 +83,7 @@ To run a snippet via the `pype` command line:
 The selected snippet will prompt the command line interface
 according to the `arguments` section in the snippet:
 
-.. command-output:: PYPE_MODULES=../test/data pype snippets test_base
+.. command-output:: pype snippets test_base
   :returncode: 1
   :shell:
 
