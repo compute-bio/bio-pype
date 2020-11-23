@@ -52,6 +52,29 @@ folder (you can configure bio_pype (see :ref:`configuration`) to match your
 liking or quickly set the snippet folder to an arbitrary directory with the
 variable `PYPE_SNIPPETS`)
 
+.. note::
+   In this documentation we set the root location for the `pype modules` to
+   the repository test data:
+
+   .. command-output:: mkdir ~/.bio_pype
+      :shell:
+   .. command-output:: echo "PYPE_MODULES=`dirname $PWD`/test/data" > ~/.bio_pype/config
+      :shell:
+   .. command-output:: cat ~/.bio_pype/config
+      :shell:
+
+   Additionally, we also replace the `dummy_file` value in the profile files
+   to match the path of `test/data/files/dummy_file.txt` in the repository test
+   data:
+
+   .. command-output:: PROFILE_DUMMY_VALUE="/just/a/dummy/file/for/testing.txt"
+      :shell:
+   .. command-output:: PROFILE_PROPER_VALUE="`dirname $PWD`/test/data`/test/data/files/dummy_file.txt"
+      :shell:        
+   .. command-output:: sed -i "s/$PROFILE_DUMMY_VALUE/$PROFILE_PROPER_VALUE/" ../test/data/profiles/test_path.yaml
+      :shell:
+
+
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
 
@@ -60,18 +83,6 @@ formatted file, found in the `profiles` folder, like the following:
 
 .. literalinclude:: ../test/data/profiles/test.yaml
    :language: yaml
-
-
-.. note::
-   For the examples in this documentation we are going to set
-   the `test modules` as the folder to look for when executing the `pype` commands
-
-   .. command-output:: mkdir ~/.bio_pype
-      :shell:
-   .. command-output:: echo "PYPE_MODULES=`dirname $PWD`/test/data" > ~/.bio_pype/config
-      :shell:
-   .. command-output:: cat ~/.bio_pype/config
-      :shell:
 
 
 To run a snippet via the `pype` command line:
