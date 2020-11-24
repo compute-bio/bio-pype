@@ -51,8 +51,8 @@ class TestMisc(unittest.TestCase):
         a = 'Unit'
         b = 'Test'
         mods['snippets'](self.subparsers, None, [
-            '--log', 'test/data/tmp', 'test_base', '--test', b, '-o', a], 'test')
-        self.assertEqual(sys.stdout.getvalue(), '%s %s\n' % (a, b))
+            '--log', 'test/data/tmp', 'hello', '-w', b, '-o', '-'], 'test_path')
+        self.assertEqual(sys.stdout.getvalue(), '%s \n' % a.upper())
 
     def test_get_modules_names(self):
         names = misc.get_modules_names(modules)
