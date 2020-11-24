@@ -57,6 +57,7 @@ In short, something like the following highlighted section shows a minimal setup
 use pype in this documentation:
 
 .. admonition:: Minimal `pype` setup
+
    In this documentation we set the root location for the `pype modules` to
    the repository test data:
 
