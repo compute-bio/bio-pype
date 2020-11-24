@@ -16,8 +16,8 @@ items:
               type: batch_file_arg
             - prefix: -l
               pipeline_arg:
-                snippet_name: reverse_fa
-                result_key: out
+                snippet_name: md_snippet
+                result_key: file_out
                 result_arguments:
                   - prefix : 'input_batch'
                     pipeline_arg: '%(input_file4)s'
@@ -28,7 +28,7 @@ items:
         pipeline_arg: '%(output_file)s'
     dependencies:
         items:
-          - name: reverse_fa
+          - name: md_snippet
             type: batch_snippet
             arguments:
               - prefix: 'input_batch'
