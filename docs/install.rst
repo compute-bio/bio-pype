@@ -12,8 +12,8 @@ So `Python` is required to use the software. Only Python3 (Python >= 3.4) is sup
 
 .. note::
    Earlier version of *bio-pype* supported `python2.7`, however after the official
-   `sunsetting of python2 in 2020`_ and the increasing divergence of the legacy python2
-   to `python3`, `bio-pype` will support only `python3` from version `2.0.0`
+   `sunsetting of python2 in 2020`_ and the increasing divergence of the legacy `python2`
+   from `python3`, `bio-pype` will support only `python3` from version `2.0.0`
 
 
 Installation
@@ -43,14 +43,15 @@ From git:
    python -m unittest discover
    python setup.py install
 
+.. _sinple_snippet:
 
 Running tasks in a Snippet
 ___________________________
 
 You need to configure `bio_pype` to match your system setting (see :ref:`configuration`). 
 
-Additionally, in most cases, also the `profiles` files need the adjustment
-of the files paths. see :ref:`profiles` for details
+Additionally, in most cases, the `profiles` files section needs to be adjusted
+to match your system file structure. See :ref:`profiles` for details
 
 .. note::
    In this documentation we set the root location for the `pype modules` to
