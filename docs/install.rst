@@ -79,8 +79,10 @@ use pype in this documentation:
       :shell:
 
 
-Copy the following example in a file named `test_base.md` in the configured
-snippets folder
+
+After the configuration of `pype` with the desired `modules` folders, copy the following
+lines as a file named `test_base.md` (or any other name. The final snippet name corresponds
+to the file name -minus the .md extension-) in the `snippet` folder.
 
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
