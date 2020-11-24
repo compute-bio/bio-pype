@@ -67,6 +67,7 @@ use pype in this documentation:
       :shell:
 
    This results in the config file:
+   
    .. command-output:: cat ~/.bio_pype/config
       :shell:
 
