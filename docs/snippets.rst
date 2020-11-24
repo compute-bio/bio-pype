@@ -32,7 +32,7 @@ The structure of a snippet in composed by the following sections header:
 
 
 The input and output arguments are passed to the various chunk via
-`variable substitutions by name`, a method used in python `strings formatting`_.
+`variable substitutions by name`, a method used in `python strings formatting`_.
 
 In practice it means that a string `%(hello)s` present in a chunk, would be replace
 by the value of the variable `hello`
