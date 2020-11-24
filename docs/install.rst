@@ -51,9 +51,12 @@ ___________________________
 You need to configure `bio_pype` to match your system setting (see :ref:`configuration`). 
 
 Additionally, in most cases, the `profiles` files section needs to be adjusted
-to match your system file structure. See :ref:`profiles` for details
+to match your system file structure. See :ref:`profiles` for details.
 
-.. note::
+In short, something like the following highlighted section shows a minimal setup to
+use pype in this documentation:
+
+.. admonition:: Minimal `pype` setup
    In this documentation we set the root location for the `pype modules` to
    the repository test data:
 
@@ -61,10 +64,12 @@ to match your system file structure. See :ref:`profiles` for details
       :shell:
    .. command-output:: echo "PYPE_MODULES=`dirname $PWD`/test/data" > ~/.bio_pype/config
       :shell:
+
+   This results in the config file:
    .. command-output:: cat ~/.bio_pype/config
       :shell:
 
-   Additionally, we also replace the `dummy_file` value in the profile files
+   Additionally, we also need to replace the `dummy_file` value in the profile files
    to match the path of `test/data/files/dummy_file.txt` in the repository test
    data:
        
