@@ -1,5 +1,5 @@
 ##
-# cSpell:word ncpu, pype
+# cSpell:word ncpu, pype, toupper, tolower, nargs
 from pype.process import Command
 
 
@@ -19,7 +19,7 @@ def results(argv):
             output = argv['--output']
         except KeyError as e:
             raise e
-    return({'file_out' : output})
+    return({'file_out': output})
 
 
 def add_parser(subparsers, module_name):
@@ -41,8 +41,11 @@ def test_adv_args(parser, argv):
 def test_adv(subparsers, module_name, argv, profile, log):
     args = test_adv_args(
         add_parser(subparsers, module_name), argv)
-    
-    cmd1 = 'cat %s' % ' '.join(args.input)
+
+    dummy_file = profile.files['dummy_file']
+
+    cmd1 = 'cat %s %s' % (
+        ' '.join(args.input), dummy_file)
     cmd2 = 'awk \'{ print toupper($0) }\''
     cmd3 = 'awk \'{ print tolower($0) }\''
 
@@ -54,6 +57,7 @@ def test_adv(subparsers, module_name, argv, profile, log):
         cmd3, log, profile, 'too_low')
     for input in args.input:
         cat.add_input(input)
+    cat.add_input(dummy_file)
     to_low.add_output(args.output)
     cat.add_namespace(profile.programs['alpine_3'])
     to_up.add_namespace(profile.programs['alpine_3'])

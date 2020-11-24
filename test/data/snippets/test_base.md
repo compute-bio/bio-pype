@@ -39,14 +39,16 @@ printf  'file_out: %(output)s'
 
 ## snippet
 
-> _input_: input
+> _input_: input profile_dummy_file
 
 ```bash
 @/bin/sh, chk1, stdout=chk2, namespace=alpine_3
 
 files_input='%(input)s'
 
-cat $files_input | awk '{ print toupper($0) }'
+dummy_file='%(profile_dummy_file)s'
+
+cat $files_input $dummy_file | awk '{ print toupper($0) }'
 
 ```
 
