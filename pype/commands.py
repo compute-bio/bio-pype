@@ -34,18 +34,19 @@ def main():
     parser = DefaultHelpParser(
         prog='pype', formatter_class=lambda prog:
         SubcommandHelpFormatter(prog, max_help_position=20, width=75),
-        description=('Slim and simple framework to ease the managements '
-                     'of data, tools and pipelines anywhere, in '
-                     'containerized, cloud or HPC systems'),
+        description=(
+            'A python pipeliens manager '
+            'oriented for bioinformatics'),
         add_help=False,
         epilog='This is version %s - %s - %s' % (VERSION, AUTHOR, DATE))
-    parser.add_argument('-p', '--profile', dest='profile',
-                        type=str, default=default_p,
-                        help=('Select the profile. This will define things '
-                              'like databases, reference genomes paths,'
-                              'specific version of programs to loads and '
-                              'other similar configurations. '
-                              'Default: %s') % default_p)
+    parser.add_argument(
+        '-p', '--profile', dest='profile',
+        type=str, default=default_p,
+        help=(
+            'Select the pype profile from '
+            'the available choices ('
+            'see pype profiles). '
+            'Default: %s') % default_p)
     subparsers = parser.add_subparsers(dest='module')
 
     modules = get_modules(pype.modules, subparsers, {})

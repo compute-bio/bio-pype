@@ -12,7 +12,7 @@ class TestLogger(unittest.TestCase):
         log_name = generate_uid()
         test_str = 'Info %i for %s log'
         prog_1 = 'main'
-        test = PypeLogger(log_name, 'test/data/tmp/', profile['test'])
+        test = PypeLogger(log_name, 'test/data/tmp/', profile['test_path'])
         test.log.info(test_str % (1, prog_1))
         test.log.info(test_str % (2, prog_1))
         t1 = 0

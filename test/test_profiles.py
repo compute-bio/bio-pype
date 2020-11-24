@@ -27,13 +27,13 @@ class TestProfiles(unittest.TestCase):
 
     def test_get_profiles(self):
         profs = get_profiles({})
-        self.assertEqual(profs['test'].info['description'], 'Test Profile')
-        self.assertEqual(profs['test'].__name__, "test")
-        self.assertTrue(isinstance(profs['test'], Profile))
+        self.assertEqual(profs['test_path'].info['description'], 'Test Profile')
+        self.assertEqual(profs['test_path'].__name__, "test_path")
+        self.assertTrue(isinstance(profs['test_path'], Profile))
 
     def test_profiles(self):
-        profiles.profiles(self.subparsers, None, ['info', '-p', 'test'], None)
-        self.assertEqual(sys.stdout.getvalue()[0:17], "Name       : test")
+        profiles.profiles(self.subparsers, None, ['info', '-p', 'test_path'], None)
+        self.assertEqual(sys.stdout.getvalue()[0:17], "Name       : test_path")
 
     def tearDown(self):
         sys.stdout = self.held

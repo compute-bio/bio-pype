@@ -1,5 +1,5 @@
 info:
-   description: Test Profile
+   description: Test Profile with Docker Namespace
    date:        23/11/2020
 
 files:

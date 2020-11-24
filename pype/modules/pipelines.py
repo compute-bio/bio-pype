@@ -10,10 +10,11 @@ from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name,
-                                 help=('Workflows built by chaining '
-                                       'pipelines and snippets'),
-                                 add_help=False)
+    return subparsers.add_parser(
+        module_name, help=(
+            'Workflows built combining '
+            'pipelines and snippets'),
+        add_help=False)
 
 
 def pipelines_args(parser, argv, profile):

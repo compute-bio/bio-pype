@@ -6,10 +6,11 @@ from pype.utils.profiles import get_profiles, check_profile_files, \
 
 
 def add_parser(subparsers, module_name):
-    return subparsers.add_parser(module_name,
-                                 help=('Set of databases softwares '
-                                       'and meta information'),
-                                 add_help=False)
+    return subparsers.add_parser(
+        module_name, help=(
+            'Reference paths and softwares '
+            'to use in snippets'),
+        add_help=False)
 
 
 def profiles_args(parser, argv):
