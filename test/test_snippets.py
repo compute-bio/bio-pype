@@ -3,7 +3,6 @@
 
 import unittest
 import sys
-import os
 import argparse
 from pype.modules import snippets
 from pype.misc import generate_uid
