@@ -3,6 +3,12 @@
 Snippets
 ========
 
+A `snippet` is the executor of the tasks.
+It can be written as a `markdown` file, using
+`code chunks` to run arbitrary code, or
+it can be written as a python modules (see `Advanced Snippets in Python`_)
+
+
 Basic Snippet Structure
 -----------------------
 
