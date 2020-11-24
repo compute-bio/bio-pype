@@ -5,7 +5,7 @@ Pipelines
 
 
 Structure of Pipelines files:
-----------------------
+-----------------------------
 
 The pipelines are YAML files located in the pipelines
 folder (see :ref:`configuration`).

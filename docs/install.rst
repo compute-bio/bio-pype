@@ -43,7 +43,7 @@ From git:
    python -m unittest discover
    python setup.py install
 
-.. _sinple_snippet:
+.. _simple_snippet:
 
 Running tasks in a Snippet
 ___________________________
@@ -67,7 +67,7 @@ use pype in this documentation:
       :shell:
 
    This results in the config file:
-   
+
    .. command-output:: cat ~/.bio_pype/config
       :shell:
 

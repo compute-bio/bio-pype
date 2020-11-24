@@ -12,7 +12,7 @@ it can be written as a python modules (see `Advanced Snippets in Python`_)
 Basic Snippet Structure
 -----------------------
 
-A full `snippet` has been shown already in the :ref:`sinple_snippet` section.
+A full `snippet` has been shown already in the :ref:`simple_snippet` section.
 
 The structure of a snippet in composed by the following sections header:
 
