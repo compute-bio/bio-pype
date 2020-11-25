@@ -28,9 +28,12 @@ class TestSnippets(unittest.TestCase):
     def test_snippets(self):
         a = generate_uid()
         b = generate_uid()
+        c = generate_uid()
+
         tmp_path = os.path.join('test', 'data', 'tmp')
         input_a = os.path.join(tmp_path, '%s.txt' % a)
         output_b = os.path.join(tmp_path, '%s.txt' % b)
+        output_c = os.path.join(tmp_path, '%s.txt' % c)
         with open(input_a, 'wt') as file_in:
             file_in.write(a)
 
@@ -40,6 +43,14 @@ class TestSnippets(unittest.TestCase):
         with open(output_b, 'rt') as file_out:
             self.assertEqual(
                 file_out.read(), '%sthis is a dummy file!\n' % a.lower())
+        snippets.snippets(self.subparsers, None, [
+            '--log', tmp_path, 'test_adv', '--input', input_a,
+            '--output', output_c], 'test_path')
+        with open(
+            output_b, 'rt') as file_out1, open(
+                output_c, 'rt') as file_out2:
+            self.assertEqual(
+                file_out1.read(), file_out2.read())
 
     def test_friendly_name(self):
         friendly_name = snippets.PYPE_SNIPPETS_MODULES[
