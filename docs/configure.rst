@@ -1,3 +1,4 @@
+// cSpell:word pype, LOGDIR, REPOS, NCPU, CPUs, udocker
 .. index:: Configuration
 
 .. _configuration:
@@ -10,14 +11,15 @@ Notably the installation paths of the modules are the most common
 variables that needs to be set.
 
 By default the pype modules (`snippets`, `pipelines`, `profiles` and `queues`)
-are installed in the python library installation, within the package `site-packages`
-folder.
+are installed in the python library installation, within the package
+`site-packages` folder.
 
 This can made unnecessarily cumbersome to add/edit/change modules.
-Additionally, it also makes possible to easily switch from a set of modules to another
-(eg from a "stable" to a "development" set of modules).
+Additionally, it also makes possible to easily switch from a set of modules
+to another (eg from a "stable" to a "development" set of modules).
 
-The set of configuration variables are listed in the section "`Available variables`_"
+The set of configuration variables are listed in the section
+"`Available variables`_"
 
 Local configuration file
 ________________________

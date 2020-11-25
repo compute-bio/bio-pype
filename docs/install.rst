@@ -1,3 +1,4 @@
+// cSpell:word pype, sunsetting, virtualenv, mkdir, literalinclude, returncode
 .. index:: Get started
 
 Get started
@@ -7,7 +8,8 @@ Requirements
 ____________
 
 *Bio-pype* is a python package available from the `python package index`_.
-So `Python` is required to use the software. Only Python3 (Python >= 3.4) is supported.
+So `Python` is required to use the software. Only Python3 (Python >= 3.4)
+is supported.
 
 
 .. note::
@@ -23,12 +25,12 @@ ____________
    It is strongly advised to use `virtualenv`_ to install the module locally.
 
 From pip:
---------
+---------
 
 .. tip::
     The installation from pip may not include the latest fixes/features but it
     is generally a good choice for a production environment.
-    
+
 .. code-block:: bash
 
    pip install bio_pype
@@ -48,13 +50,14 @@ From git:
 Running tasks in a Snippet
 ___________________________
 
-You need to configure `bio_pype` to match your system setting (see :ref:`configuration`). 
+You need to configure `bio_pype` to match your system setting (see
+:ref:`configuration`).
 
 Additionally, in most cases, the `profiles` files section needs to be adjusted
 to match your system file structure. See :ref:`profiles` for details.
 
-In short, something like the following highlighted section shows a minimal setup to
-use pype in this documentation:
+In short, something like the following highlighted section shows a minimal
+setup to use pype in the example code for this documentation:
 
 .. admonition:: Minimal `pype` setup
 
@@ -74,7 +77,7 @@ use pype in this documentation:
    Additionally, we also need to replace the `dummy_file` value in the profile files
    to match the path of `test/data/files/dummy_file.txt` in the repository test
    data:
-       
+
    .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/files/dummy_file.txt," ../test/data/profiles/test_path.yaml
       :shell:
    .. command-output:: sed -i "s,/just/a/dummy/file/for/testing.txt,`dirname $PWD`/test/data/files/dummy_file.txt," ../test/data/profiles/test_docker.yaml
@@ -82,9 +85,10 @@ use pype in this documentation:
 
 
 
-After the configuration of `pype` with the desired `modules` folders, copy the following
-lines as a file named `test_base.md` (or any other name. The final snippet name corresponds
-to the file name -minus the .md extension-) in the `snippet` folder.
+After the configuration of `pype` with the desired `modules` folders, copy
+the following lines as a file named `test_base.md` (or any other name. The
+final snippet name corresponds to the file name -minus the .md extension-)
+in the `snippet` folder.
 
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md

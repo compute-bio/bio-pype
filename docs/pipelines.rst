@@ -24,7 +24,7 @@ The *info* section contains the following sub-keys
    :header-rows: 1
 
    * - keys
-     - values 
+     - values
    * - `description`
      - A quick description of the pipeline
    * - `date`
@@ -39,7 +39,7 @@ Pipeline items
 
 The *items* section contains a hierarchical structure, constructed
 by combining multiple `items`.
- 
+
 Each element is composed by the following keys:
 
 
@@ -59,7 +59,7 @@ Each element is composed by the following keys:
      - The list of arguments of the pipeline/snippets with the template
        variables used. See `Pipeline Item Arguments`_ section
    * - `dependencies`
-     - Optional, Indicate the start of a child `items` structur
+     - Optional, Indicate the start of a child `items` structure
        constructing a hierarchical dependency between `snippets`
    * - `requirements`
      - Optional, a dictionary used to alter the default`requirements`

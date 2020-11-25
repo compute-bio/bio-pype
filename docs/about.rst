@@ -1,3 +1,4 @@
+// cSpell:word pype, bioinformatic
 .. index:: About
 
 
@@ -9,7 +10,8 @@ scalability, reproducibility while also simplifying the daily use of
 bioinformatic analyses.
 
 `Bio_pype` provides a modular framework for building analysis pipelines.
-Three major components define the behavior of the system: Snippets, Pipelines and Profiles.
+Three major components define the behavior of the system: Snippets, Pipelines
+and Profiles.
 
 
 *Snippets*
@@ -33,8 +35,8 @@ the order and combination of snippets required.
 *Profiles*
 
 
-Profiles provide a list of dependencies available to the snippets and pipelines.
-Information such as the location of genomes, annotation databases, and applications
-are contained within the profile file. Profiles provide a mechanism for switching
-between versions of a pipeline that utilise different dependencies while still maintaining
-the structure of the pipeline.
+Profiles provide a list of dependencies available to the snippets and
+pipelines. Information such as the location of genomes, annotation databases,
+and applications are contained within the profile file. Profiles provide a
+mechanism for switching between versions of a pipeline that utilise different
+dependencies while still maintaining the structure of the pipeline.

@@ -1,3 +1,5 @@
+// cSpell:word literalinclude
+
 .. index:: Profiles
 
 .. _profiles:

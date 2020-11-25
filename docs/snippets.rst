@@ -1,3 +1,5 @@
+// cSpell:word argparse, literalinclude
+
 .. index:: Snippets
 
 Snippets
@@ -32,13 +34,15 @@ The structure of a snippet in composed by the following sections header:
 
 
 The input and output arguments are passed to the various chunk via
-`variable substitutions by name`, a method used in `python strings formatting`_.
+`variable substitutions by name`, a method used in
+`python strings formatting`_.
 
-In practice it means that a string `%(hello)s` present in a chunk, would be replace
+In practice it means that a string `%(hello)s` present in a chunk,
+would be replace
 by the value of the variable `hello`
 
 There are few ways of setting variables:
-   
+
    1. The *arguments* section
    2. The `profiles.files` (See :ref:`profiles`)
    3. The keys from the *results* object
@@ -46,10 +50,11 @@ There are few ways of setting variables:
 The arguments variables are named after the argument name, and the value is
 the value passed to the the command line.
 
-The variables from the `profile` and from the *results* section are prefixed with
-`profile_` and `results_` respectively.
-This means that in order to pass a key, eg. `genome_fa`, present in the `profile.file`,
-in the snippet chunk it corresponds to `%(profile_genome_fa)s`. 
+The variables from the `profile` and from the *results* section are
+prefixed with `profile_` and `results_` respectively.
+This means that in order to pass a key, eg. `genome_fa`, present in the
+`profile.file`, in the snippet chunk it corresponds to
+`%(profile_genome_fa)s`.
 
 More detail on the argument passing in the following section
 
@@ -62,19 +67,22 @@ Using Namespaces
 
 
 <<This section may go to :ref:`profiles`>>
-The `namespace` are set in the `profile` file. Ideally the snippet should be agnostic
-on the final runtime execution, and it may be possible to run it as-is in different
-environment by only change the namespace in the profile.
+The `namespace` are set in the `profile` file. Ideally the snippet
+should be agnostic on the final runtime execution, and it may be
+possible to run it as-is in different environment by only change the
+namespace in the profile.
 
-More broadly the `namespace` is a mechanism to set the environment to where execute
-the chunk.
+More broadly the `namespace` is a mechanism to set the environment to
+where execute the chunk.
 
 Supported namespace are:
 
-   1. Path: assumes that the commands in the chunks are present in the environment `$PATH`
-   2. `Environment Modules`_: loads a set of specified modules before running the chunk
-   3. Docker: run the chunk within a container image. This `namespace` supports also
-      uDocker and singularity
+   1. Path: assumes that the commands in the chunks are present in the
+      environment `$PATH`
+   2. `Environment Modules`_: loads a set of specified modules before
+      running the chunk
+   3. Docker: run the chunk within a container image. This `namespace`
+      supports also uDocker and singularity
 
 
 Path

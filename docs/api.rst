@@ -1,3 +1,5 @@
+// cSpell:word pype, autoclass
+
 API
 ===
 
