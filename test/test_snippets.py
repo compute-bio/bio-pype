@@ -3,6 +3,7 @@
 
 import unittest
 import sys
+import os
 import argparse
 from pype.modules import snippets
 from pype.misc import generate_uid
@@ -27,13 +28,18 @@ class TestSnippets(unittest.TestCase):
     def test_snippets(self):
         a = generate_uid()
         b = generate_uid()
+        tmp_path = os.path.join('test', 'data', 'tmp')
+        input_a = os.path.join(tmp_path, '%s.txt' % a)
+        output_b = os.path.join(tmp_path, '%s.txt' % b)
+        with open(input_a, 'wt') as file_in:
+            file_in.write(a)
+
         snippets.snippets(self.subparsers, None, [
-            '--log', 'test/data/tmp', 'test_base', '--test', a], 'test_path')
-        self.assertEqual(sys.stdout.getvalue(), 'Hello %s\n' % a)
-        snippets.snippets(self.subparsers, 'test_base', [
-            '--log', 'test/data/tmp', 'test_base', '--test', b, '-o', a], 'test_path')
-        self.assertEqual(sys.stdout.getvalue(),
-                         'Hello %s\n%s %s\n' % (a, a, b))
+            '--log', tmp_path, 'test_base', '--input', input_a,
+            '--output', output_b], 'test_path')
+        with open(output_b, 'rt') as file_out:
+            self.assertEqual(
+                file_out.read(), '%sthis is a dummy file!\n' % a.lower())
 
     def test_friendly_name(self):
         friendly_name = snippets.PYPE_SNIPPETS_MODULES[

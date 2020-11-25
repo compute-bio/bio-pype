@@ -33,7 +33,7 @@ class TestProfiles(unittest.TestCase):
 
     def test_profiles(self):
         profiles.profiles(self.subparsers, None, ['info', '-p', 'test_path'], None)
-        self.assertEqual(sys.stdout.getvalue()[0:17], "Name       : test_path")
+        self.assertEqual(sys.stdout.getvalue()[0:22], "Name       : test_path")
 
     def tearDown(self):
         sys.stdout = self.held

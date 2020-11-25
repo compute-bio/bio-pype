@@ -105,7 +105,7 @@ class PipelineItem:
                     snippet = copy(PYPE_SNIPPETS_MODULES[self.name])
                     self.requirements = snippet.requirements()
                 except KeyError as err:
-                    raise err('Could not find a snippet named '
+                    raise Exception('Could not find a snippet named '
                               '%s' % self.name)
         try:
             self.deps = [PipelineItem(x)
