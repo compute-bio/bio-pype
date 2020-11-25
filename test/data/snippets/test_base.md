@@ -39,7 +39,7 @@ printf  'file_out: %(output)s'
 
 ## snippet
 
-> _input_: input profile_dummy_file
+> _input_: input profile_dummy_file*
 
 ```bash
 @/bin/sh, chk1, stdout=chk2, namespace=alpine_3

@@ -307,11 +307,16 @@ class CodeChunk:
             for item in items:
                 item = item.strip()
                 if io_switch == '_input_':
-                    item = args[item]
-                    if type(item) is list:
-                        self.input += item
+                    wildcard = ''
+                    if item.endswith('*'):
+                        item = item[:-1]
+                        wildcard = '*'
+                    value = args[item]
+                    if type(value) is list:
+                        self.input += value
                     else:
-                        self.input.append(item)
+                        self.input.append('%s%s' % (
+                            value, wildcard))
                 elif io_switch == '_output_':
                     self.output.append(args[item])
 
@@ -450,7 +455,12 @@ class ChunksCommands:
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
             for input in chunk.input:
-                self.commands[chunk.id].add_input(input)
+                if input.endswith('*'):
+                    input = input[:-1]
+                    self.commands[chunk.id].add_input(
+                        input, match='recursive')
+                else:
+                    self.commands[chunk.id].add_input(input)
             for output in chunk.output:
                 self.commands[chunk.id].add_output(output)
             try:
