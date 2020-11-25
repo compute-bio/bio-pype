@@ -1,4 +1,5 @@
-// cSpell:word pype, bioinformatics, toctree, maxdepth, genindex, modindex
+..
+   cSpell:word pype, bioinformatics, toctree, maxdepth, genindex, modindex
 
 BIO Pype
 ============

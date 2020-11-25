@@ -1,4 +1,5 @@
-// cSpell:word pype, repos, returncode
+..
+   cSpell:word pype, repos, returncode
 .. index:: Available modules
 
 Available modules:

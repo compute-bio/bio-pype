@@ -1,4 +1,5 @@
-// cSpell:word argparse, literalinclude
+..
+   cSpell:word argparse, literalinclude
 
 .. index:: Snippets
 

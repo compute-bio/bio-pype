@@ -1,4 +1,5 @@
-// cSpell:word literalinclude
+..
+   cSpell:word literalinclude
 
 .. index:: Profiles
 

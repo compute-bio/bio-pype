@@ -1,4 +1,5 @@
-// cSpell:word pype, sunsetting, virtualenv, mkdir, literalinclude, returncode
+..
+   cSpell:word pype, sunsetting, virtualenv, mkdir, literalinclude, returncode
 .. index:: Get started
 
 Get started
