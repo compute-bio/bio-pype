@@ -10,5 +10,5 @@ Command
 
 
 .. automodule:: pype.utils
-   :members:
+   :members: snippets, arguments
    :undoc-members:
