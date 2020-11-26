@@ -22,8 +22,9 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 my_module_dir = os.path.dirname(
     os.path.abspath('.'))
-#sys.path.insert(0, os.path.join(my_module_dir, 'pype'))
-sys.path.insert(0, my_module_dir)
+sys.path.insert(0, os.path.join(my_module_dir, 'pype'))
+#sys.path.insert(0, my_module_dir)
+
 
 # -- General configuration ------------------------------------------------
 
@@ -188,10 +189,10 @@ html_last_updated_fmt = '%b %d, %Y'
 #html_additional_pages = {}
 
 # If false, no module index is generated.
-#html_domain_indices = True
+html_domain_indices = True
 
 # If false, no index is generated.
-#html_use_index = True
+html_use_index = True
 
 # If true, the index is split into individual pages for each letter.
 #html_split_index = False
