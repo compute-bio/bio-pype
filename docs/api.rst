@@ -11,3 +11,4 @@ Command
 
 .. automodule:: pype
    :members:
+   :undoc-members:
