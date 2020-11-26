@@ -9,6 +9,6 @@ Command
 
 
 
-.. automodule:: pype
+.. automodule:: pype.utils
    :members:
    :undoc-members:
