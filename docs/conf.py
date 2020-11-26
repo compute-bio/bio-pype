@@ -24,7 +24,7 @@ my_module_dir = os.path.dirname(
     os.path.abspath('.'))
 #sys.path.insert(0, os.path.join(my_module_dir, 'pype'))
 #sys.path.insert(0, my_module_dir)
-sys.path.insert(0, os.path.abspath('..'))
+sys.path.insert(0, os.path.abspath('../..'))
 
 # -- General configuration ------------------------------------------------
 
@@ -60,7 +60,7 @@ source_suffix = '.rst'
 master_doc = 'index'
 
 # General information about the project.
-project = u'pype'
+project = u'bio_pype'
 copyright = u'2016, Francesco Favero'
 author = u'Francesco Favero'
 
