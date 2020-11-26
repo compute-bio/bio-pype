@@ -60,7 +60,7 @@ source_suffix = '.rst'
 master_doc = 'index'
 
 # General information about the project.
-project = u'bio_pype'
+project = u'pype'
 copyright = u'2016, Francesco Favero'
 author = u'Francesco Favero'
 
