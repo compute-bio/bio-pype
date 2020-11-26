@@ -8,7 +8,9 @@ Command
 -------------
 
 .. autoclass:: pype.process.Command
-      :members:
+   :members:
+
+
 
 .. automodule:: pype
-      :members:
+   :members:
