@@ -87,7 +87,7 @@ class PipelineItemArguments:
             'composite_arg': CompositeArgument,
             'batch_list_arg': BatchListArgument,
             'batch_file_arg': BatchFileArgument,
-            'constant_arg': str,
+            'constant_arg': ConstantArgument,
             'argv_arg': Argument}
         try:
             return arg_type_fn_dict[argument_type]
@@ -251,3 +251,18 @@ class BatchListArgument(Argument):
         else:
             batch_values = self.argument['pipeline_arg']
         return batch_values
+
+
+class ConstantArgument(Argument):
+    '''
+    xxxx
+    '''
+    def __init__(self, argument):
+        super().__init__(argument)
+        self.type = 'str_arg'
+        self.action = 'store'
+        self.nargs = None
+
+    def to_argv(self, args_dict=None, keys_dict={}):
+        return [self.key, self.value]
+
