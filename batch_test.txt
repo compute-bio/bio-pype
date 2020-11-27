@@ -1,3 +1,0 @@
--i	-o
-/Users/lgq442/src/bio_pype/a	/Users/lgq442/src/bio_pype/b
-/Users/lgq442/src/bio_pype/c	/Users/lgq442/src/bio_pype/d
