@@ -1,3 +1,12 @@
 test/data/tmp/*
 **/__pycache__/
-
+**.pyc
+**/.DS_Store
+**.txt
+.vscode/*
+*.py
+*.yaml
+*.sh
+test/**
+*.html
+**
