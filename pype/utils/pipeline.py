@@ -358,9 +358,16 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
     for key in arg_dict:
         if isinstance(arg_dict[key], list):
             arg_dict[key] = ' '.join(arg_dict[key])
+    # for key in arg_dict:
+    #     arg_str.append(key)
+    #     arg_str.append(arg_dict[key])
     for key in arg_dict:
-        arg_str.append(key)
-        arg_str.append(arg_dict[key])
+        if arg_dict[key] is not False:
+            arg_str.append(key)
+            if arg_dict[key] is not True:
+                arg_str.append(arg_dict[key])
+    # may as well to try to change pype.utils.arguemnts.Argument.to_argv
+    # return in case of store_true/false
     log.log.info('Pipeline %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
     this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
