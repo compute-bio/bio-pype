@@ -8,7 +8,8 @@ import json
 import argparse
 from subprocess import PIPE, Popen
 from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
-from pype.misc import package_modules, package_files, generate_uid
+from pype.misc import package_modules, package_files, generate_uid, \
+    basename_no_extension
 from pype.process import Command
 
 try:
@@ -310,7 +311,10 @@ class CodeChunk:
                     wildcard = ''
                     if item.endswith('*'):
                         item = item[:-1]
-                        wildcard = '*'
+                        wildcard = '(*)'
+                    elif item.endswith('..'):
+                        item = item[:-2]
+                        wildcard = '(..)'
                     value = args[item]
                     if type(value) is list:
                         self.input += value
@@ -465,8 +469,15 @@ class ChunksCommands:
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
             for input in chunk.input:
-                if input.endswith('*'):
-                    input = input[:-1]
+                if input.endswith('(*)'):
+                    input = input[:-3]
+                    self.commands[chunk.id].add_input(
+                        input, match='recursive')
+                if input.endswith('(..)'):
+                    input = input[:-4]
+                    input = os.path.join(
+                        os.path.dirname(input),
+                        basename_no_extension(input))
                     self.commands[chunk.id].add_input(
                         input, match='recursive')
                 else:

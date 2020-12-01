@@ -188,6 +188,16 @@ def bases_format(string, base=1000):
     return int(num * prefix[letter])
 
 
+def basename_no_extension(file_name):
+    base_name = os.path.basename(file_name)
+    if '.' in base_name:
+        separator_index = base_name.index('.')
+        base_name = base_name[:separator_index]
+        return base_name
+    else:
+        return base_name
+
+
 class Tee(object):
 
     def __init__(self, f1, f2):
