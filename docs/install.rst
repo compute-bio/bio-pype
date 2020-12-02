@@ -110,11 +110,22 @@ Using the `snippets` sub-command
   :shell:
 
 The selected snippet will prompt the command line interface
-according to the `arguments` section in the snippet:
-
-.. command-output:: pype -p test_path snippets test_base -i test/data/files/input.fa
+according to the `arguments` section in the snippet:                                        
+.. command-output:: pype snippets test_base
   :returncode: 1
   :shell:
+
+Now we can run the `snippets` uning any text file
+availabe at hand:
+
+.. command-output:: pype -p test_path snippets test_base -i ../test/data/files/input.fa
+  :returncode: 0
+  :shell:
+
+inspecting the output:
+
+.. command-output:: tail -n 2 output.txt
+   :returncode: 0
 
 
 Now that you can run a simple task using `profiles`
