@@ -94,6 +94,8 @@ in the `snippet` folder.
 .. literalinclude:: ../test/data/snippets/test_base.md
    :language: md
 
+For more detailed information on how to write `snippets`
+and on their structure see :ref:`snippets`
 
 The `snippets` are run via the `pype` command line:
 
@@ -114,7 +116,9 @@ according to the `arguments` section in the snippet:
   :returncode: 1
   :shell:
 
-
+Now that you can run a simple task using `profiles`
+and `snippets`, you can chain tasks to form complex
+dependencies using :ref:`pipelines`)
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org

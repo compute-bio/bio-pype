@@ -1,5 +1,7 @@
 .. index:: Pipelines
 
+.. _pipelines:
+
 Pipelines
 =========
 

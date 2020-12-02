@@ -3,6 +3,8 @@
 
 .. index:: Snippets
 
+.. _snippets:
+
 Snippets
 ========
 
