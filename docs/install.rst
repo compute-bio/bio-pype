@@ -112,14 +112,14 @@ Using the `snippets` sub-command
 The selected snippet will prompt the command line interface
 according to the `arguments` section in the snippet:
 
-.. command-output:: pype snippets test_base -i test/data/files/input.fa
+.. command-output:: pype -p test_path snippets test_base -i test/data/files/input.fa
   :returncode: 1
   :shell:
 
 
 Now that you can run a simple task using `profiles`
 and `snippets`, you can chain tasks to form complex
-dependencies using :ref:`pipelines`)
+dependencies using :ref:`pipelines`.
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org
