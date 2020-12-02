@@ -112,9 +112,10 @@ Using the `snippets` sub-command
 The selected snippet will prompt the command line interface
 according to the `arguments` section in the snippet:
 
-.. command-output:: pype snippets test_base
+.. command-output:: pype snippets test_base -i test/data/files/input.fa
   :returncode: 1
   :shell:
+
 
 Now that you can run a simple task using `profiles`
 and `snippets`, you can chain tasks to form complex
