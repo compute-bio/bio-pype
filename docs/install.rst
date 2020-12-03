@@ -110,7 +110,8 @@ Using the `snippets` sub-command
   :shell:
 
 The selected snippet will prompt the command line interface
-according to the `arguments` section in the snippet:                                        
+according to the `arguments` section in the snippet:
+
 .. command-output:: pype snippets test_base
   :returncode: 1
   :shell:
