@@ -116,8 +116,8 @@ according to the `arguments` section in the snippet:
   :returncode: 1
   :shell:
 
-Now we can run the `snippets` uning any text file
-availabe at hand:
+Now that we know how to use it, we may run the `snippets`
+using any text file availabe at hand:
 
 .. command-output:: pype -p test_path snippets test_base -i ../test/data/files/input.fa
   :returncode: 0
@@ -128,6 +128,22 @@ inspecting the output:
 .. command-output:: tail -n 2 output.txt
    :returncode: 0
 
+how canged from the original file:
+
+.. command-output:: tail -n 2 ../test/data/files/input.fa
+  :returncode: 0
+  :shell:
+
+inspecting the output:
+
+.. command-output:: tail -n 2 output.txt
+   :returncode: 0
+
+This was an amazingly useless task, but the `snipoets`
+showcased the use of the `profiles`, enabling to
+reuse the same code in different environments (eg using
+`-p test_docker` instructs to use `docker` to run the
+code in the snippet chunks), abstracting technical amenities.
 
 Now that you can run a simple task using `profiles`
 and `snippets`, you can chain tasks to form complex
