@@ -134,12 +134,7 @@ how canged from the original file:
   :returncode: 0
   :shell:
 
-inspecting the output:
-
-.. command-output:: tail -n 2 output.txt
-   :returncode: 0
-
-This was an amazingly useless task, but the `snipoets`
+This was an amazingly useless task, but the `snippet`
 showcased the use of the `profiles`, enabling to
 reuse the same code in different environments (eg using
 `-p test_docker` instructs to use `docker` to run the
