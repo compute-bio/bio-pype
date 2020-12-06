@@ -204,10 +204,7 @@ class Volume:
 class Command:
 
     def __init__(self, cmd, log, profile, name=''):
-        print(cmd)
         self.cmd = shlex.split(cmd)
-        print(self.cmd)
-
         self.name = name
         self.profile = profile
         self.stdin = subprocess.PIPE
