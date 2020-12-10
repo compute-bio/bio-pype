@@ -105,8 +105,8 @@ class PipelineItem:
                     snippet = copy(PYPE_SNIPPETS_MODULES[self.name])
                     self.requirements = snippet.requirements()
                 except KeyError as err:
-                    raise Exception('Could not find a snippet named '
-                              '%s' % self.name)
+                    raise Exception(
+                        'Could not find a snippet named ' '%s' % self.name)
         try:
             self.deps = [PipelineItem(x)
                          for x in item['dependencies']['items']]
@@ -366,7 +366,7 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
             arg_str.append(key)
             if arg_dict[key] is not True:
                 arg_str.append(arg_dict[key])
-    # may as well to try to change pype.utils.arguemnts.Argument.to_argv
+    # may as well try to change pype.utils.arguments.Argument.to_argv
     # return in case of store_true/false
     log.log.info('Pipeline %s relevant item.arguments: %s' %
                  (item.name, arg_dict))

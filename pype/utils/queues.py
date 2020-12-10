@@ -4,6 +4,7 @@
 import os
 import sys
 import yaml
+import shlex
 from pype.misc import generate_uid
 from time import sleep
 from distutils.spawn import find_executable
@@ -35,3 +36,50 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
         yaml.dump(runtime, pipeline_runtime, default_flow_style=False)
     sleep(1)
     return(run_id)
+
+
+class SnippetRuntime:
+    '''
+    Generate a yaml file with a token for each job, to keep track of
+    dependencies and queue info, independently of the underlying queue
+    engine used
+    '''
+
+    def __init__(self, command, log, profile):
+        pype_exec = find_executable('pype')
+        if pype_exec is None:
+            pype_exec = '%s -m pype.commands' % sys.executable
+        self.command = '%s --profile %s snippets --log %s %s' % (
+            pype_exec, profile, log.__path__, command)
+        self.run_id = generate_uid(10)[-10:]
+        self.runtime_dir = os.path.dirname(
+            os.path.split(log.__path__))
+        self.runtime_file = os.path.join(
+            self.runtime_dir, 'pipeline_runtime.yaml')
+
+    def get_runtime(self, requirements, dependencies):
+        if os.path.isfile(self.runtime_file):
+            with open(self.runtime_file, 'rt') as pipeline_runtime:
+                self.runtime = yaml.safe_load(pipeline_runtime)
+        else:
+            self.runtime = dict()
+        self.runtime[self.run_id] = dict()
+        self.runtime[self.run_id]['command'] = self.command
+        self.runtime[self.run_id]['requirements'] = requirements
+        self.runtime[self.run_id]['dependencies'] = dependencies
+
+    def queue_commands(self, commands):
+        submit_cmd = list()
+        pipe_nr = 1
+        for command in commands:
+            submit_cmd.append(command)
+            pipe_nr += 1
+
+    def commit_runtime(self):
+        if self.runtime_file:
+            with open(self.runtime_file, 'wt') as pipeline_runtime:
+                yaml.dump(
+                    self.runtime, pipeline_runtime, default_flow_style=False)
+
+    def change_sleep(self, sleep_sec):
+        self.sleep = sleep_sec
