@@ -1,10 +1,11 @@
 ##
-# cSpell:word pype
+# cSpell:word pype Popen
 
 import os
 import sys
 import yaml
 import shlex
+import subprocess
 from pype.misc import generate_uid
 from time import sleep
 from distutils.spawn import find_executable
@@ -68,12 +69,29 @@ class SnippetRuntime:
         self.runtime[self.run_id]['requirements'] = requirements
         self.runtime[self.run_id]['dependencies'] = dependencies
 
-    def queue_commands(self, commands):
+    def submit_queue(self, commands):
         submit_cmd = list()
         pipe_nr = 1
         for command in commands:
-            submit_cmd.append(command)
+            if pipe_nr <= 1:
+                submit_cmd.append(
+                    subprocess.Popen(
+                        shlex.split(command), stdout=subprocess.PIPE))
+            else:
+                submit_cmd.append(
+                    subprocess.Popen(
+                        shlex.split(command), stdout=subprocess.PIPE,
+                        stdin=submit_cmd[pipe_nr - 2].stdout))
             pipe_nr += 1
+        out = submit_cmd[pipe_nr - 1].communicate()[0]
+        out = out.strip().decode('UTF-8')
+        self.runtime[self.run_id]['queue_id'] = out
+
+    def queue_depends(self):
+        dependencies = list()
+        for dep in self.runtime[self.run_id]['dependencies']:
+            dependencies.append(self.runtime[dep]['queue_id'])
+        return dependencies
 
     def commit_runtime(self):
         if self.runtime_file:
