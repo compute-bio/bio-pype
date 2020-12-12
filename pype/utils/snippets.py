@@ -9,7 +9,7 @@ import argparse
 from subprocess import PIPE, Popen
 from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
 from pype.misc import package_modules, package_files, generate_uid, \
-    basename_no_extension
+    basename_no_extension, bases_format
 from pype.process import Command
 
 try:
@@ -140,7 +140,8 @@ class SnippetMd:
         args = vars(args)
         commands = ChunksCommands(log, profile)
         commands.add_chunks(
-            self.snippet_chunks, args, self.results(args))
+            self.snippet_chunks, args, self.results(args),
+            self.requirements())
         commands.run_chunks()
 
     def parse(self, file_name):
@@ -455,14 +456,26 @@ class ChunksCommands:
         self.commands = dict()
         self.run_order = list()
 
-    def add_chunks(self, chunks, args, results):
+    def add_chunks(self, chunks, args, results, requirements):
         profile_dict = {
             'profile_%s' % key: val for key, val in self.profile.files.items()}
         results_dict = {
             'results_%s' % key: val for key, val in results.items()}
+        requirements_dict = {
+            'requirements_%s' % key: val for key, val in requirements.items()}
+        try:
+            mem_req_mb = int(
+                bases_format(
+                    requirements_dict['requirements_mem']) / (1000 * 1000))
+            requirements_dict['requirements_mem'] = mem_req_mb
+        except KeyError:
+            pass
+        profile_genome_build = {
+            'profile_genome_build': self.profile.genome_build}
         tmp_dict = {'pype_tmp': PYPE_TMP}
         extra_args = {
-            **args, **profile_dict, **results_dict, **tmp_dict}
+            **args, **profile_dict, **results_dict, **tmp_dict,
+            **requirements_dict, **profile_genome_build}
         for chunk in chunks:
             chunk.set_io(extra_args)
             chunk.write_code(extra_args, self.log)
