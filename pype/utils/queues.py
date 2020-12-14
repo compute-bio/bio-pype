@@ -48,13 +48,13 @@ class SnippetRuntime:
 
     def __init__(self, command, log, profile):
         pype_exec = find_executable('pype')
+        self.log = log
         if pype_exec is None:
             pype_exec = '%s -m pype.commands' % sys.executable
         self.command = '%s --profile %s snippets --log %s %s' % (
-            pype_exec, profile, log.__path__, command)
+            pype_exec, profile, self.log.__path__, command)
         self.run_id = generate_uid(10)[-10:]
-        self.runtime_dir = os.path.dirname(
-            os.path.split(log.__path__))
+        self.runtime_dir = os.path.dirname(self.log.__path__)
         self.runtime_file = os.path.join(
             self.runtime_dir, 'pipeline_runtime.yaml')
 
@@ -69,10 +69,19 @@ class SnippetRuntime:
         self.runtime[self.run_id]['requirements'] = requirements
         self.runtime[self.run_id]['dependencies'] = dependencies
 
-    def submit_queue(self, commands):
+    def add_queue_id(self, id):
+        self.runtime[self.run_id]['queue_id'] = id
+
+    def add_queue_commands(self, commands):
+        self.runtime[self.run_id]['queue_commands'] = commands
+
+    def submit_queue(self, retry=1):
         submit_cmd = list()
         pipe_nr = 1
-        for command in commands:
+        self.log.log.info(
+            'Process queue command line %s' % ' | '.join(
+                self.runtime[self.run_id]['queue_commands']))
+        for command in self.runtime[self.run_id]['queue_commands']:
             if pipe_nr <= 1:
                 submit_cmd.append(
                     subprocess.Popen(
@@ -86,6 +95,11 @@ class SnippetRuntime:
         out = submit_cmd[pipe_nr - 1].communicate()[0]
         out = out.strip().decode('UTF-8')
         self.runtime[self.run_id]['queue_id'] = out
+        self.submit_attempts += 1
+        if out is None and self.submit_attempts <= retry:
+            self.log.log.info(
+                'New attempt to submit the job on the queue, %i' % retry + 1)
+            self.submit_queue(retry)
 
     def queue_depends(self):
         dependencies = list()
