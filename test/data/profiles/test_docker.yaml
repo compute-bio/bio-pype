@@ -1,7 +1,7 @@
 info:
    description: Test Profile with Docker Namespace
    date:        23/11/2020
-
+genome_build: hg38
 files:
    genome_fa:    /abs/path/to/fasta.fa
    genome_fa_gz: /abs/path/to/fasta.fa.gz
