@@ -104,7 +104,7 @@ class PipelineItem:
                 try:
                     snippet = copy(PYPE_SNIPPETS_MODULES[self.name])
                     self.requirements = snippet.requirements()
-                except KeyError as err:
+                except KeyError:
                     raise Exception(
                         'Could not find a snippet named ' '%s' % self.name)
         try:
@@ -290,23 +290,27 @@ def flat_list(S):
     return S[:1] + flat_list(S[1:])
 
 
-def exec_snippet_unit(item, arg_dict, queue, profile, log):
-    arg_str = []
-    results = None
-    snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
-
-    if type(arg_dict) is not dict:
-        raise(Exception('More then one set of argument %ss' % arg_dict))
-
+def arg_dict_to_str(arg_dict, arg_str):
     for key in arg_dict:
         if isinstance(arg_dict[key], list):
             arg_dict[key] = ' '.join(arg_dict[key])
-
     for key in arg_dict:
         if arg_dict[key] is not False:
             arg_str.append(key)
             if arg_dict[key] is not True:
                 arg_str.append(arg_dict[key])
+    return arg_str
+
+
+def exec_snippet_unit(item, arg_dict, queue, profile, log):
+    arg_str = []
+    results = None
+    snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
+
+    if not isinstance(arg_dict, dict):
+        raise(Exception('More then one set of argument %ss' % arg_dict))
+
+    arg_str = arg_dict_to_str(arg_dict, arg_str)
     log.log.info('Snippet %s relevant item.arguments: %s' %
                  (item.name, arg_dict))
     friendly_name = snippet.friendly_name(arg_dict)
@@ -352,20 +356,10 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
     arg_str = []
     arg_str = []
 
-    if type(arg_dict) is not dict:
+    if not isinstance(arg_dict, dict):
         raise(Exception('More then one set of argument %ss' % arg_dict))
 
-    for key in arg_dict:
-        if isinstance(arg_dict[key], list):
-            arg_dict[key] = ' '.join(arg_dict[key])
-    # for key in arg_dict:
-    #     arg_str.append(key)
-    #     arg_str.append(arg_dict[key])
-    for key in arg_dict:
-        if arg_dict[key] is not False:
-            arg_str.append(key)
-            if arg_dict[key] is not True:
-                arg_str.append(arg_dict[key])
+    arg_str = arg_dict_to_str(arg_dict, arg_str)
     # may as well try to change pype.utils.arguments.Argument.to_argv
     # return in case of store_true/false
     log.log.info('Pipeline %s relevant item.arguments: %s' %

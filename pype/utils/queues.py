@@ -99,7 +99,7 @@ class SnippetRuntime:
         self.runtime[self.run_id]['queue_id'] = out
         sleep(self.sleep)
         self.submit_attempts += 1
-        if out is '' and self.submit_attempts <= retry:
+        if out == '' and self.submit_attempts <= retry:
             self.log.log.info(
                 'New attempt to submit the job on the queue, %i' % retry + 1)
             self.submit_queue(retry)
