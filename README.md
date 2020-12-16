@@ -1,6 +1,4 @@
-<!-- 
-cSpell:word pype, codacy, bioinformatic
--->
+ [//]: # (cSpell:word pype, codacy, bioinformatic )
 
 # BIO pype
 
