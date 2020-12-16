@@ -57,6 +57,8 @@ class SnippetRuntime:
         self.runtime_dir = os.path.dirname(self.log.__path__)
         self.runtime_file = os.path.join(
             self.runtime_dir, 'pipeline_runtime.yaml')
+        self.submit_attempts = 0
+        self.sleep = 1
 
     def get_runtime(self, requirements, dependencies):
         if os.path.isfile(self.runtime_file):
@@ -92,14 +94,16 @@ class SnippetRuntime:
                         shlex.split(command), stdout=subprocess.PIPE,
                         stdin=submit_cmd[pipe_nr - 2].stdout))
             pipe_nr += 1
-        out = submit_cmd[pipe_nr - 1].communicate()[0]
+        out = submit_cmd[pipe_nr - 2].communicate()[0]
         out = out.strip().decode('UTF-8')
         self.runtime[self.run_id]['queue_id'] = out
+        sleep(self.sleep)
         self.submit_attempts += 1
-        if out is None and self.submit_attempts <= retry:
+        if out is '' and self.submit_attempts <= retry:
             self.log.log.info(
                 'New attempt to submit the job on the queue, %i' % retry + 1)
             self.submit_queue(retry)
+        self.log.log.info('Command result with job ID: %s' % out)
 
     def queue_depends(self):
         dependencies = list()
