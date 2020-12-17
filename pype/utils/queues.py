@@ -40,6 +40,13 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
 
 
 class SnippetRuntime:
+    '''
+    A class to help building queue modules implementation for `bio_pype`.
+
+    An helper class that generalize various tasks to build queues modules
+    and in the meantime creates a `yaml` file that records running jobs and
+    job dependencies, agnostic of the underlying queueing system used.
+    '''
 
     def __init__(self, command, log, profile):
         '''
@@ -75,7 +82,7 @@ class SnippetRuntime:
         :param requirements: Dictionary specifying the snippet requirements
         :type requirements: dict
         :param dependencies: List of other snippets ids to which this snippets
-        depends (it will run if/when the other job are terminated)
+            depends (it will run if/when the other job are terminated)
         :type dependencies: list
         '''
         if os.path.isfile(self.runtime_file):

@@ -65,17 +65,17 @@ class PipelineItemArguments:
         :class:`PipelineItemArguments` argument list
 
         :param argument: An item from the list of arguments from the pipeline
-        yaml file. It should contain the keys `prefix` an `pipeline_arg`.
-        The key `prefix` indicate the flag usd in the snippet/pipeline to
-        which the :class:`PipelineItem` is configured to execute.
-        The key `pipeline_arg` indicate the keyword or object that the pipeline
-        engine need to interpret to convert into arguments and also to
-        construct the command line interface and.
-        :param argument_type: The type of argument, this parameter will select
-        which argument class would be used to parse the argument.
-        possible choices are composite_arg, batch_list_arg and
-        argv_arg. Default argv_arg.
+            yaml file. It should contain the keys `prefix` an `pipeline_arg`.
+            The key `prefix` indicate the flag usd in the snippet/pipeline to
+            which the :class:`PipelineItem` is configured to execute.
+            The key `pipeline_arg` indicate the keyword or object that the
+            pipeline engine need to interpret to convert into arguments and
+            also to construct the command line interface and.
         :type argument: dict
+        :param argument_type: The type of argument, this parameter will select
+            which argument class would be used to parse the argument.
+            possible choices are composite_arg, batch_list_arg and
+            argv_arg. Default argv_arg.
         :type argument_type: str
         '''
         self.arguments.append(
@@ -265,4 +265,3 @@ class ConstantArgument(Argument):
 
     def to_argv(self, args_dict=None, keys_dict={}):
         return [self.key, self.value]
-
