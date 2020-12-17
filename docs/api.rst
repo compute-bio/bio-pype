@@ -9,6 +9,13 @@ Command
 
 
 
-.. automodule:: pype.utils
+.. automodule:: pype.utils.arguments
    :members:
-
+.. automodule:: pype.utils.pipeline
+   :members:
+.. automodule:: pype.utils.profiles
+   :members:
+.. automodule:: pype.utils.snippets
+   :members:
+.. automodule:: pype.utils.queue
+   :members:
