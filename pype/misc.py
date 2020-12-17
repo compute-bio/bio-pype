@@ -221,7 +221,6 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
 class DefaultHelpParser(argparse.ArgumentParser):
 
     def error(self, message):
-        import sys
         sys.stderr.write('error: %s\n' % message)
         self.print_help()
         sys.exit(2)

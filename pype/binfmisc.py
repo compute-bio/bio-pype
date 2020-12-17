@@ -1,14 +1,8 @@
 ##
 # cSpell:word itertools, xopen, fastq, illumina, pype
 
-import re
 from itertools import count
 from pype.misc import xopen
-
-try:
-    range = xrange
-except NameError:
-    pass
 
 
 def fastq(f, n=-1):
@@ -21,8 +15,9 @@ def fastq(f, n=-1):
                 read = next(f).strip()
                 sep = next(f).strip()
                 qual = next(f).strip()
-                yield {'name': name, 'seq': read,
-                       'qual': qual}
+                yield {
+                    'name': name, 'seq': read,
+                    'sep': sep, 'qual': qual}
             except EOFError:
                 break
 
@@ -75,15 +70,16 @@ def parse_fastq_name_illumina_no_index(line):
     try:
         index_id, mate_nr = line[4].split('/')
     except ValueError:
-        index_id = None
         mate_nr = None
+    finally:
+        index_id = None
 
     return {
         'machine_id': machine_id,
         'flowcell_id': flowcell_id,
         'lane': lane_nr,
         'mate': mate_nr,
-        'index': None
+        'index': index_id
     }
 
 
@@ -103,16 +99,18 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                     reads_info.append(
                         parse_fastq_name_illumina_no_index(item['name']))
     info = reads_info[0]
-    all_same = True
-    for item in reads_info:
-        if strict:
-            if item != info:
-                all_same = False
-        else:
-            if item['machine_id'] != info['machine_id']:
-                all_same = False
+
+    # all_same = True
+    # for item in reads_info:
+    #     if strict:
+    #         if item != info:
+    #             all_same = False
+    #     else:
+    #         if item['machine_id'] != info['machine_id']:
+    #             all_same = False
     # if all_same:
     #     return info
     # else:
     #     raise Exception('Unsuccessful fastq parsing')
+
     return info

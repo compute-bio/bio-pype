@@ -6,12 +6,9 @@ import contextlib
 import yaml
 import os
 import sys
-from io import BytesIO, StringIO
+from io import BytesIO
 import tarfile
-try:
-    from urllib.request import urlopen
-except ImportError:
-    from urllib2 import urlopen
+from urllib.request import urlopen
 
 
 def add_parser(subparsers, module_name):
@@ -205,10 +202,7 @@ def cleanup_dirs(parser, extra, config):
                 'all files in %s? (Y/N)') % ', '.join(paths.values())
     while answered is False:
         print(question)
-        try:
-            answer = raw_input('--> ')
-        except NameError:
-            answer = input('--> ')
+        answer = input('--> ')
         if answer == 'Y':
             answered = True
         elif answer == 'N':

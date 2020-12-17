@@ -2,7 +2,6 @@
 # cSpell:word pype, psutil, repos
 
 from setuptools import setup
-import sys
 
 from pype import __version__
 
@@ -15,7 +14,7 @@ WEBSITE = __version__.WEBSITE
 install_requires = ['PyYAML', 'psutil']
 
 try:
-    import argparse
+    __import__('argparse')
 except ImportError:
     install_requires.append('argparse')
 

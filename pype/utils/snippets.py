@@ -273,7 +273,7 @@ class CodeChunk:
             for attr in header[2:]:
                 split_attr = attr.split('=')
                 self.attr[split_attr[0]] = split_attr[1]
-        except IndexError as e:
+        except IndexError:
             raise(Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
@@ -481,20 +481,20 @@ class ChunksCommands:
             chunk.write_code(extra_args, self.log)
             self.commands[chunk.id] = Command(
                 chunk.code_file, self.log, self.profile, chunk.id)
-            for input in chunk.input:
-                if input.endswith('(*)'):
-                    input = input[:-3]
+            for input_file in chunk.input:
+                if input_file.endswith('(*)'):
+                    input_file = input_file[:-3]
                     self.commands[chunk.id].add_input(
-                        input, match='recursive')
-                if input.endswith('(..)'):
-                    input = input[:-4]
-                    input = os.path.join(
-                        os.path.dirname(input),
-                        basename_no_extension(input))
+                        input_file, match='recursive')
+                if input_file.endswith('(..)'):
+                    input_file = input_file[:-4]
+                    input_file = os.path.join(
+                        os.path.dirname(input_file),
+                        basename_no_extension(input_file))
                     self.commands[chunk.id].add_input(
-                        input, match='recursive')
+                        input_file, match='recursive')
                 else:
-                    self.commands[chunk.id].add_input(input)
+                    self.commands[chunk.id].add_input(input_file)
             for output in chunk.output:
                 self.commands[chunk.id].add_output(output)
             try:
