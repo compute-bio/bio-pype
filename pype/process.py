@@ -197,7 +197,7 @@ class Volume:
     '''
 
     def __init__(self, path, output=False, bind_prefix='/var/lib/pype'):
-    
+
         '''
         Init the class defining the path in the host environment, the prefix
         in the container environment and flagging if the path is a input or
