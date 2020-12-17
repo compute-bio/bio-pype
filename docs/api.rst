@@ -28,19 +28,19 @@ _____________________
    :members:
 
 Process
-_______
+-------
 .. automodule:: pype.process
    :members:
 
 Misc
-____
+----
 .. automodule:: pype.misc
    :members:
 .. automodule:: pype.binfmisc
    :members:
 
 Logging/Exceptions
-__________________
+------------------
 .. automodule:: pype.logger
    :members:
 .. automodule:: pype.exceptions
