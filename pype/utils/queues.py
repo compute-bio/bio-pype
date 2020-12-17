@@ -102,7 +102,7 @@ class SnippetRuntime:
         Add a job ID for the snippet.
 
         This is useful when the queue command is not submitted using
-        :func:`~queues.SnippetRuntime.submit_queue`, so the job id
+        :meth:`queues.SnippetRuntime.submit_queue`, so the job id
         is not automatically registered in the runtime object.
 
         :param id: Job id string
@@ -212,8 +212,8 @@ class SnippetRuntime:
         Change the number of seconds to wait after submitting a job in the
         queue system.
 
-        It is used in :func:`~queues.SnippetRuntime.submit_queue`.
-        It alters the attribute :func:`~queues.SnippetRuntime.sleep`
+        It is used in :meth:`queues.SnippetRuntime.submit_queue`.
+        It alters the attribute :meth:`queues.SnippetRuntime.sleep`
 
         :param sleep_sec: Number of seconds
         :type sleep_sec: int

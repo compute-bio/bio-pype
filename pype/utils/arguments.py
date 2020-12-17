@@ -169,7 +169,7 @@ class CompositeArgument(Argument):
     A CompositeArgument retrieve the results from the results method
     of the specified snippet. It will not appear listed in the
     arguments help message so it's value is None.
-    In itself it contains a PipelineItemArguments object, defining the
+    In itself it contains a :class:`PipelineItemArguments` object, defining the
     argument to pass to the results method of the snippets
     '''
 
