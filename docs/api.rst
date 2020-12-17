@@ -1,5 +1,5 @@
 ..
-   cSpell:word pype, autoclass
+   cSpell:word pype, autoclass, automodule
 
 API
 ===
@@ -10,5 +10,5 @@ Command
 
 
 .. automodule:: pype.utils
-   :members: snippets, arguments
-   :undoc-members:
+   :members:
+
