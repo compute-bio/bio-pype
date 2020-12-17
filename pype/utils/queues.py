@@ -193,7 +193,7 @@ class SnippetRuntime:
         '''
         Change the number of seconds to wait after submitting a job in the
         queue system.
-        
+
         It is used in :func:`~queues.SnippetRuntime.submit_queue`.
         It alters the attribute :func:`~queues.SnippetRuntime.sleep`
 
