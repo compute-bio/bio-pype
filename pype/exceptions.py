@@ -16,6 +16,10 @@ class ProfileError(Exception):
     '''Error Parsing The profile file'''
 
 
+class CommandNamespaceError(Exception):
+    '''Error Parsing The Command Namespace file'''
+
+
 class EnvModulesError(Exception):
     def __init__(self, message):
         self.message = message

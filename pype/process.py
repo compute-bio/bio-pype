@@ -9,7 +9,7 @@ from datetime import datetime
 from glob import glob
 from hashlib import sha256
 from pype.__config__ import PYPE_TMP, PYPE_DOCKER, PYPE_SINGULARITY_CACHE
-from pype.exceptions import EnvModulesError
+from pype.exceptions import EnvModulesError, CommandNamespaceError
 
 
 def get_module_cmd():
@@ -78,7 +78,46 @@ def has_same_basedir(x, y):
 
 class Namespace:
 
+    '''
+    Define a basic abstraction layer to load programs and environments
+    to the :class:`Command` class
+    '''
+
     def __init__(self, program_dict, log, profile):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :param program_dict: A dictionary with the following keys
+            `namespace`, `version`, `dependencies`.
+            `namespace` is a string composed by the the namespace type
+            and the namespace item, separated by the `@` character.
+            The supported namespace types are `docker`, `env_modules` and
+            `path`. the namespace item is a string relevant to the namespace
+            type (eg. the docker container repository url).
+            the `version` is a string defining the tag/version of the docker
+            container or the version of the program to load (again, depending
+            on the namespace type selected).
+            `dependencies` is a key only used for the `env_modules` namespace
+            and is used to load other environment modules to satisfy the
+            loading dependencies.
+        :type program_dict: dict
+        :param log: Log object to append logging in the snippet log file
+        :type log: pype.logger.PypeLogger
+        :param profile: Profile object
+        :type profile: pype.utils.profiles.Profile
+        :raises SnippetNamespaceError: `Wrong Namespace format` if the
+            namespace does have more then `@` characters.
+        :raises SnippetNamespaceError: `Not supported namespace` if the
+            `namespace type` is not `docker`, `env_modules` or `path`.
+        :raises SnippetNamespaceError: `All dependencies must be type
+            env_module` if some of the dependencies defined in the
+            `dependencies` key is not a namespace of the
+            `env_modules` type.
+        '''
+
         self.type = None
         self.list = list()
         self.log = log
@@ -93,7 +132,7 @@ class Namespace:
             namespace_item = namespace_list[0]
         else:
             self.log.error('Wrong Namespace format')
-            raise Exception('Wrong Namespace format')
+            raise CommandNamespaceError('Wrong Namespace format')
         supported_namespaces = (
             'path',
             'env_module',
@@ -102,7 +141,7 @@ class Namespace:
         if self.type not in supported_namespaces:
             self.log.error(
                 'Not supported namespace names %s' % self.type)
-            raise Exception(
+            raise CommandNamespaceError(
                 'Not supported namespace %s' % self.type)
         if self.type == 'env_module':
             try:
@@ -115,7 +154,7 @@ class Namespace:
                 if dep_nm.type != 'env_module':
                     self.log.error(
                         'All dependencies must be type env_module')
-                    raise Exception(
+                    raise CommandNamespaceError(
                         'All dependencies must be type env_module')
                 self.list += dep_nm.list
             self.list.append(
@@ -149,7 +188,31 @@ class Namespace:
 
 class Volume:
 
+    '''
+    Volume class to abstract and parametrize the binding of files
+    while running commands in containerized environments.
+
+    The class contains also method to adjust the bind volume argument
+    to implementation such as `udocker` and `singularity`.
+    '''
+
     def __init__(self, path, output=False, bind_prefix='/var/lib/pype'):
+    
+        '''
+        Init the class defining the path in the host environment, the prefix
+        in the container environment and flagging if the path is a input or
+        an output target
+
+        :param path: File or directory to bind in the host system
+        :type path: str
+        :param output: Set to `True` if `path` is an output target,
+            defaults to `False`.
+        :type output: bool, optional
+        :param bind_prefix: Prefix path in the container environment,
+            defaults to '/var/lib/pype'.
+        :type bind_prefix: str, optional
+        '''
+
         self.mode = 'ro'
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s:%(mode)s'
         self.path = path
@@ -170,13 +233,39 @@ class Volume:
             self.bind_file = self.bind_volume
 
     def remove_mode(self):
+
+        '''
+        Removes the trainling mode (eg the ending `:rw`) from
+        the bining string.
+        '''
+
         self.mode = ''
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s'
 
     def singularity_volume(self):
+
+        '''
+        Format the volume binding string following the `singularity`
+        command line syntax.
+        '''
+
         self.volume_str = '--bind %(host_file)s:%(docker_file)s:%(mode)s'
 
     def replace_bind_volume(self, bind_path):
+
+        '''
+        Replaces the bind volume in the container environment
+        with the specified `bind path`.
+
+        This is useful to manage binding point to multiple
+        paths (defined in multiple `Volume` classes) that
+        are subfolders of another bind volume in the host system.
+
+        :param bind_path: Binding point to replace instead of the
+            current one randomly generated  by the class.
+        :type bind_path: str
+        '''
+
         bind_file_i = os.path.join(
             bind_path,
             os.path.basename(self.bind_file))
@@ -184,6 +273,20 @@ class Volume:
         self.bind_volume = bind_file_i
 
     def replace_bind_dirname(self, bind_path):
+
+        '''
+        Replaces the bind volume in the container environment
+        with the `dirname` of the specified `bind path`.
+
+        This is useful to give the same binding point to multiple
+        paths *defined in multiple `Volume` classes) that
+        are in the same folder in the host system.
+
+        :param bind_path: Binding point to replace instead of the
+            current one randomly generated  by the class.
+        :type bind_path: str
+        '''
+
         bind_file_i = os.path.join(
             os.path.dirname(bind_path),
             os.path.basename(self.bind_file))
@@ -191,6 +294,15 @@ class Volume:
         self.bind_volume = bind_file_i
 
     def to_str(self):
+
+        '''
+        Returns a string with the bind volume argument relative
+        to the content of the class
+
+        :return: Bind volume string
+        :rtype: str
+        '''
+
         return self.volume_str % {
             'host_file': self.to_bind,
             'docker_file': self.bind_volume,
