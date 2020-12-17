@@ -1,5 +1,3 @@
-# cSpell:word pype, imgmath, toctree, Francesco, Favero, todos, favicon, htbp
-# cSpell:word howto, epub tocdepth tocdup tocscope
 # -*- coding: utf-8 -*-
 #
 # bio_pype documentation build configuration file, created by

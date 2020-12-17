@@ -1,6 +1,3 @@
-##
-# cSpell:word isdigit, nargs, xopen
-
 import os
 import sys
 import imp

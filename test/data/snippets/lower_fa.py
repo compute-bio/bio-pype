@@ -1,7 +1,3 @@
-##
-# cSpell:word ncpu, fasta
-
-
 def requirements():
     return({'ncpu': 1, 'time': '00:01:00'})
 
@@ -30,8 +26,10 @@ def lower_fa_args(parser, argv):
 def lower_fa(subparsers, module_name, argv, profile, log):
     args = lower_fa_args(add_parser(
         subparsers, module_name), argv)
-    with open(args.input, 'rt') as input, open(args.output, 'wt') as output:
-        fasta_file = lower_fasta(input)
+    with open(
+        args.input, 'rt') as input_file, open(
+            args.output, 'wt') as output:
+        fasta_file = lower_fasta(input_file)
         for line in fasta_file:
             output.write('%s\n' % line)
 

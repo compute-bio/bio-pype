@@ -1,6 +1,3 @@
-##
-# cSpell:word pype, Popen, deps, procin, geteuid, getegid, mkdtemp, udocker
-
 import os
 import subprocess
 import shlex

@@ -1,6 +1,3 @@
-##
-# cSpell:word pype, repos, ncpu
-
 import os
 from pype.misc import try_import
 

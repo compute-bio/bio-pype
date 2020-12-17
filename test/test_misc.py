@@ -1,24 +1,9 @@
-##
-# cSpell:word pype
-
-
 import os
 import unittest
 import sys
 import argparse
-try:
-    from builtins import range
-except ImportError:
-    range = xrange
 from pype import misc, modules
-
-try:
-    from cStringIO import StringIO
-except:
-    try:
-        from StringIO import StringIO
-    except:
-        from io import StringIO
+from io import StringIO
 
 
 class TestMisc(unittest.TestCase):
@@ -51,7 +36,8 @@ class TestMisc(unittest.TestCase):
     #     a = 'Unit'
     #     b = 'Test'
     #     mods['snippets'](self.subparsers, None, [
-    #         '--log', 'test/data/tmp', 'hello', '-w', b, '-o', '-'], 'test_path')
+    #         '--log', 'test/data/tmp', 'hello',
+    #         '-w', b, '-o', '-'], 'test_path')
     #     self.assertEqual(sys.stdout.getvalue(), '%s \n' % a.upper())
 
     def test_get_modules_names(self):

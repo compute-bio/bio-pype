@@ -1,7 +1,3 @@
-
-##
-# cSpell:word pype, xopen, nargs
-
 import re
 from pype.misc import xopen
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES

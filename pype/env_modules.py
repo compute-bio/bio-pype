@@ -56,6 +56,3 @@ def program_string(program_dict):
     except KeyError:
         return '%s/%s' % (
             program_dict['namespace'], program_dict['version'])
-
-
-

@@ -1,6 +1,3 @@
-##
-# cSpell:word pype, struct, pydoc, nargs, Popen
-
 import os
 import re
 import yaml
@@ -11,11 +8,6 @@ from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
 from pype.misc import package_modules, package_files, generate_uid, \
     basename_no_extension, bases_format
 from pype.process import Command
-
-try:
-    xrange = range
-except NameError:
-    pass
 
 
 def snippets_modules_list(snippets_dict):

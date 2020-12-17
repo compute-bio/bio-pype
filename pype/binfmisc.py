@@ -1,6 +1,3 @@
-##
-# cSpell:word itertools, xopen, fastq, illumina, pype
-
 from itertools import count
 from pype.misc import xopen
 

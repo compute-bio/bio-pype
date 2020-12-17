@@ -1,6 +1,3 @@
-##
-# cSpell:word pype
-
 from pype.utils.profiles import get_profiles, check_profile_files, \
     check_programs_path2, print_checks
 

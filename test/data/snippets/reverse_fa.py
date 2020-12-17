@@ -1,4 +1,3 @@
-
 import os
 
 
@@ -16,13 +15,13 @@ def results(argv):
 
 def friendly_name(argv):
     try:
-        input = argv['--input']
+        input_file = argv['--input']
     except KeyError:
-        input = argv['-i'] 
-    input = input.replace('.gz', '')
-    input = input.replace('.txt', '')
+        input_file = argv['-i']
+    input_file = input_file.replace('.gz', '')
+    input_file = input_file.replace('.txt', '')
 
-    return('reverse_fa_%s' % os.path.basename(input))
+    return('reverse_fa_%s' % os.path.basename(input_file))
 
 
 def add_parser(subparsers, module_name):
@@ -41,8 +40,10 @@ def reverse_fa_args(parser, argv):
 def reverse_fa(subparsers, module_name, argv, profile, log):
     args = reverse_fa_args(add_parser(
         subparsers, module_name), argv)
-    with open(args.input, 'rt') as input, open(args.output, 'wt') as output:
-        fasta_file = fasta(input)
+    with open(
+        args.input, 'rt') as input_file, open(
+            args.output, 'wt') as output:
+        fasta_file = fasta(input_file)
         for item in fasta_file:
             output.write('>%s reverse\n' % item[0])
             line_len = len(item[1])

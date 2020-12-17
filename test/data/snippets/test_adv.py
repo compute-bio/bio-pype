@@ -1,5 +1,3 @@
-##
-# cSpell:word ncpu, pype, toupper, tolower, nargs
 from pype.process import Command
 
 

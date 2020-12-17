@@ -1,5 +1,3 @@
- [//]: # (cSpell:word pype, codacy, bioinformatic )
-
 # BIO pype
 
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/512653995b054d759860a4fadbb4f4a0)](https://www.codacy.com/bb/ffavero/bio_pype/dashboard?utm_source=ffavero@bitbucket.org&utm_medium=referral&utm_content=ffavero/bio_pype&utm_campaign=Badge_Grade)

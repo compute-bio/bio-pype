@@ -1,5 +1,3 @@
-# cSpell:word pype
-
 from pype.utils.queues import yaml_dump
 
 

@@ -1,5 +1,3 @@
-..
-   cSpell:word pype, bioinformatic
 .. index:: About
 
 

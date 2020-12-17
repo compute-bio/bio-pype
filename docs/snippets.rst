@@ -1,6 +1,3 @@
-..
-   cSpell:word argparse, literalinclude
-
 .. index:: Snippets
 
 .. _snippets:

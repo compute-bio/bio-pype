@@ -1,6 +1,3 @@
-##
-# cSpell:word pype Popen rtype
-
 import os
 import sys
 import yaml

@@ -1,5 +1,3 @@
-..
-   cSpell:word pype, sunsetting, virtualenv, mkdir, literalinclude, returncode
 .. index:: Get started
 
 Get started
@@ -117,7 +115,7 @@ according to the `arguments` section in the snippet:
   :shell:
 
 Now that we know how to use it, we may run the `snippets`
-using any text file availabe at hand:
+using any text file available at hand:
 
 .. command-output:: pype -p test_path snippets test_base -i ../test/data/files/input.fa
   :returncode: 0
@@ -128,7 +126,7 @@ inspecting the output:
 .. command-output:: tail -n 2 output.txt
    :returncode: 0
 
-how canged from the original file:
+how changed from the original file:
 
 .. command-output:: tail -n 2 ../test/data/files/input.fa
   :returncode: 0

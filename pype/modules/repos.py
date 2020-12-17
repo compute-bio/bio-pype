@@ -1,6 +1,3 @@
-##
-# cSpell:word pype, repos
-
 from pype import __config__
 import contextlib
 import yaml

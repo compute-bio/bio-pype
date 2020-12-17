@@ -83,7 +83,7 @@ def post_run(log):
                     run_task = False
             if run_task:
                 if task in tasks_running:
-                    queuelog.log.warning('Job %s sholud be already running' %
+                    queuelog.log.warning('Job %s should be already running' %
                                          task)
                 else:
                     used_cpus += task_cpus

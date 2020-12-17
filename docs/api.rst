@@ -1,6 +1,3 @@
-..
-   cSpell:word pype, autoclass, automodule, binfmisc
-
 API
 ===
 

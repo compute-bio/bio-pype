@@ -1,6 +1,3 @@
-##
-# cSpell:word pype
-
 import os
 import yaml
 from pype.misc import package_files

@@ -1,7 +1,3 @@
-##
-# cSpell:word pype
-
-
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 from pype.utils.snippets import snippets_modules_list

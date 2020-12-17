@@ -1,6 +1,3 @@
-##
-# cSpell:word pype, pydoc, deps, nargs
-
 import os
 import re
 import yaml

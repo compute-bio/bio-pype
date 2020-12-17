@@ -1,6 +1,3 @@
-##
-# cSpell:word pype, psutil, repos
-
 from setuptools import setup
 
 from pype import __version__

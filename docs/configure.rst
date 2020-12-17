@@ -1,5 +1,3 @@
-..
-   cSpell:word pype, LOGDIR, REPOS, NCPU, CPUs, udocker
 .. index:: Configuration
 
 .. _configuration:
