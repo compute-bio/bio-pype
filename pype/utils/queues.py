@@ -1,5 +1,5 @@
 ##
-# cSpell:word pype Popen
+# cSpell:word pype Popen rtype
 
 import os
 import sys
@@ -40,13 +40,20 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
 
 
 class SnippetRuntime:
-    '''
-    Generate a yaml file with a token for each job, to keep track of
-    dependencies and queue info, independently of the underlying queue
-    engine used
-    '''
 
     def __init__(self, command, log, profile):
+        '''
+        Generate a yaml file with a token for each job, to keep track of
+        dependencies and queue info, independently of the underlying queue
+        engine used
+
+        :param command: The snippet name with valid arguments
+        :type command: str
+        :param log: Log object of the main pipeline
+        :type log: pype.logger.PypeLogger
+        :param profile: The name of the selected profile
+        :type profile: str
+        '''
         pype_exec = find_executable('pype')
         self.log = log
         if pype_exec is None:
@@ -61,6 +68,16 @@ class SnippetRuntime:
         self.sleep = 1
 
     def get_runtime(self, requirements, dependencies):
+        '''
+        Load the runtime object, if does not exists
+        initiate a new runtime dictionary.
+
+        :param requirements: Dictionary specifying the snippet requirements
+        :type requirements: dict
+        :param dependencies: List of other snippets ids to which this snippets
+        depends (it will run if/when the other job are terminated)
+        :type dependencies: list
+        '''
         if os.path.isfile(self.runtime_file):
             with open(self.runtime_file, 'rt') as pipeline_runtime:
                 self.runtime = yaml.safe_load(pipeline_runtime)
@@ -72,12 +89,45 @@ class SnippetRuntime:
         self.runtime[self.run_id]['dependencies'] = dependencies
 
     def add_queue_id(self, id):
+        '''
+        Add a job ID for the snippet. This is useful when the
+        queue command is not submitted using
+        :func:`~queues.SnippetRuntime.submit_queue`, do the job id
+        is not automatically registered in the runtime object
+
+        [extended_summary]
+
+        :param id: Job id string
+        :type id: str
+        '''
         self.runtime[self.run_id]['queue_id'] = id
 
     def add_queue_commands(self, commands):
+        '''
+        Add the list of commands to launch the job in the queue
+        system.
+
+        The commands will be run in a pipe, so the output of the first
+        item in the command list will be `stdin` of the second item,
+        and so on.
+
+        :param commands: List of string with the commands
+        :type commands: list
+        '''
         self.runtime[self.run_id]['queue_commands'] = commands
 
     def submit_queue(self, retry=1):
+        '''
+        Execute the queue commands, and add the resulting job id in the
+        runtime dictionary.
+
+        The method accepts a number of `retry` attempts, which will enable
+        to reiterate the specified number of time in case of failure, before
+        failing the pipeline
+
+        :param retry: Number of attempts before failing, defaults to 1
+        :type retry: int, optional
+        '''
         submit_cmd = list()
         pipe_nr = 1
         self.log.log.info(
@@ -99,23 +149,55 @@ class SnippetRuntime:
         self.runtime[self.run_id]['queue_id'] = out
         sleep(self.sleep)
         self.submit_attempts += 1
-        if out == '' and self.submit_attempts <= retry:
+        if out == str() and self.submit_attempts <= retry:
             self.log.log.info(
                 'New attempt to submit the job on the queue, %i' % retry + 1)
             self.submit_queue(retry)
+        if out == str():
+            error_msg = (
+                'Command %s could not be submitted to the'
+                ' queue' % self.command)
+            self.log.log.error(error_msg)
+            raise(Exception(error_msg))
         self.log.log.info('Command result with job ID: %s' % out)
 
     def queue_depends(self):
+        '''
+        Returns the list of queue ids to which this command depends
+
+        The list in the runtime dictionary, in the key `dependencies`
+        consinst on unique ids of the runtime object, this methods
+        simply converts the runtime ids into queue ids.
+
+        :return: Queue id dependency list
+        :rtype: list
+        '''
         dependencies = list()
         for dep in self.runtime[self.run_id]['dependencies']:
             dependencies.append(self.runtime[dep]['queue_id'])
         return dependencies
 
     def commit_runtime(self):
+        '''
+        Save the runtime dictionary in the `pipeline_runtime.yaml` file
+
+        The path of `pipeline_runtime.yaml` is the parent directory of the
+        snippet log.
+        '''
         if self.runtime_file:
             with open(self.runtime_file, 'wt') as pipeline_runtime:
                 yaml.dump(
                     self.runtime, pipeline_runtime, default_flow_style=False)
 
     def change_sleep(self, sleep_sec):
+        '''
+        Change the number of seconds to wait after submitting a job in the
+        queue system.
+        
+        It is used in :func:`~queues.SnippetRuntime.submit_queue`.
+        It alters the attribute :func:`~queues.SnippetRuntime.sleep`
+
+        :param sleep_sec: Number of seconds
+        :type sleep_sec: int
+        '''
         self.sleep = sleep_sec
