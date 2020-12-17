@@ -52,10 +52,6 @@ class SnippetRuntime:
     def __init__(self, command, log, profile):
 
         '''
-        Generate a yaml file with a token for each job, to keep track of
-        dependencies and queue info, independently of the underlying queue
-        engine used
-
         :param command: The snippet name with valid arguments
         :type command: str
         :param log: Log object of the main pipeline
@@ -103,12 +99,11 @@ class SnippetRuntime:
     def add_queue_id(self, id):
 
         '''
-        Add a job ID for the snippet. This is useful when the
-        queue command is not submitted using
-        :func:`~queues.SnippetRuntime.submit_queue`, do the job id
-        is not automatically registered in the runtime object
+        Add a job ID for the snippet.
 
-        [extended_summary]
+        This is useful when the queue command is not submitted using
+        :func:`~queues.SnippetRuntime.submit_queue`, so the job id
+        is not automatically registered in the runtime object.
 
         :param id: Job id string
         :type id: str
