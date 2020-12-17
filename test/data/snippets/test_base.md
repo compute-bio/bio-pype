@@ -27,12 +27,14 @@ printf  'file_out: %(output)s'
 ## arguments
 
 1. input/i
+
     - help: input(s) text file
     - type: str
     - required: true
     - nargs: *
-  
+
 2. output/o
+
     - help: output file
     - type: str
     - default: output.txt
