@@ -50,6 +50,7 @@ def get_arg_from_string(arg_string):
 
 
 class PipelineItemArguments:
+
     '''
     An object to gather the :class:`Argument` of a :class:`PipelineItem`.
     It's meant to collect the structure and the type of the arguments
@@ -60,6 +61,7 @@ class PipelineItemArguments:
         self.arguments = list()
 
     def add_argument(self, argument, argument_type='argv_arg'):
+
         '''
         Add the appropriate :class:`Argument` class to the
         :class:`PipelineItemArguments` argument list
@@ -78,6 +80,7 @@ class PipelineItemArguments:
             argv_arg. Default argv_arg.
         :type argument_type: str
         '''
+
         self.arguments.append(
             self.__add_argument_by_type__(argument_type)(
                 argument))
@@ -96,6 +99,7 @@ class PipelineItemArguments:
                 'Wrong argument type %s' % argument_type)
 
     def to_dict(self, args_dict=None):
+
         '''
         Converts the argument in the :class:`PipelineItemArguments` into
         dictionaries simlar to argparse
@@ -103,8 +107,8 @@ class PipelineItemArguments:
         **Example**
 
         Just to keep the line reserved :)
-
         '''
+
         res_args = dict()
         batch_argv = list()
         for argument in self.arguments:
@@ -160,6 +164,7 @@ class Argument:
 
 
 class CompositeArgument(Argument):
+
     '''
     A CompositeArgument retrieve the results from the results method
     of the specified snippet. It will not appear listed in the
@@ -204,11 +209,13 @@ class CompositeArgument(Argument):
 
 
 class BatchFileArgument(Argument):
+
     '''
     BatchFileArgument read the arguments from a file and return the list of
     arguments.
     It is required for the execution of a batch snippet or batch pipeline.
     '''
+
     def __init__(self, argument):
         super().__init__(argument)
         self.type = 'batch_arg'
@@ -235,11 +242,13 @@ class BatchFileArgument(Argument):
 
 
 class BatchListArgument(Argument):
+
     '''
     BatchArgument read the arguments from a file and return the list of
     arguments.
     It is required for the execution of a batch snippet or batch pipeline.
     '''
+
     def __init__(self, argument):
         super().__init__(argument)
         self.type = 'batch_arg'
@@ -254,9 +263,11 @@ class BatchListArgument(Argument):
 
 
 class ConstantArgument(Argument):
+
     '''
     xxxx
     '''
+
     def __init__(self, argument):
         super().__init__(argument)
         self.type = 'str_arg'
