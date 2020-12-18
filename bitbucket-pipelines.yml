@@ -1,0 +1,18 @@
+# This is a sample build configuration for Python.
+# Check our guides at https://confluence.atlassian.com/x/x4UWN for more examples.
+# Only use spaces to indent your .yml configuration.
+# -----
+# You can specify a custom docker image from Docker Hub as your build environment.
+image: python:3.9
+
+pipelines:
+  default:
+    - step:
+        script: # Modify the commands below to build your repository.
+          - python setup.py install
+          - pip install coverage
+          - echo $BITBUCKET_COMMIT
+          - echo $BITBUCKET_BRANCH
+          - echo $BITBUCKET_CLONE_DIR
+          - coverage run --source=$BITBUCKET_CLONE_DIR setup.py test
+          - bash <(curl -Ls https://coverage.codacy.com/get.sh) report -f coverage.xml
