@@ -1,4 +1,5 @@
 import os
+import datetime
 from pype.utils.queues import SnippetRuntime
 
 
@@ -10,6 +11,11 @@ def submit(command, snippet_name, requirements, dependencies, log, profile):
     stderr = os.path.join(log.__path__, 'stderr')
     stdout_pbs = os.path.join(log.__path__, 'stdout.pbs')
     stderr_pbs = os.path.join(log.__path__, 'stderr.pbs')
+
+    now = datetime.datetime.now()
+    now_plus_10 = now + datetime.timedelta(minutes=10)
+    startime_str = now_plus_10.strftime("%H%M.%S")
+
     log.log.info('Execution qsub into working directory %s' % os.getcwd())
     log.log.info('Redirect stdin/stderr to folder %s' % log.__path__)
     command = '''#!/bin/bash
@@ -21,7 +27,7 @@ def submit(command, snippet_name, requirements, dependencies, log, profile):
 
     if len(queue_dependencies) > 0:
         cmd_dependencies = [
-            'afterany:%s' % dep for dep in queue_dependencies]
+            'afterok:%s' % dep for dep in queue_dependencies]
         depend = ['-W', 'depend=%s' % ','.join(cmd_dependencies)]
         largs += depend
     if 'time' in requirements.keys():
@@ -48,9 +54,9 @@ def submit(command, snippet_name, requirements, dependencies, log, profile):
     else:
         log.log.info('Custom qsub group not set')
     echo = 'echo \'%s\'' % command
-    qsub = ['qsub', '-V', '-o', stdout_pbs, '-e',
-            stderr_pbs, '-d', os.getcwd(), '-N', snippet_name] + largs
-
+    qsub = [
+        'qsub', '-V', '-o', stdout_pbs, '-e', stderr_pbs,
+        '-d', os.getcwd(), '-a', startime_str, '-N', snippet_name] + largs
     runtime.add_queue_commands(
         [echo, ' '.join(qsub)])
     runtime.submit_queue(5)

@@ -22,4 +22,3 @@ class CommandNamespaceError(Exception):
 
 class EnvModulesError(Exception):
     pass
-
