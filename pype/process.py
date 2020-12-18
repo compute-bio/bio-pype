@@ -79,6 +79,8 @@ def has_same_basedir(x, y):
 class Namespace:
 
     '''
+    A mechanism to load different environments
+
     Define a basic abstraction layer to load programs and environments
     to the :class:`Command` class
     '''
