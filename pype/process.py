@@ -312,7 +312,33 @@ class Volume:
 
 class Command:
 
+    '''
+    High level class to use :class:`subprocess.Popen` combined with
+    :class:`Volume` and :class:`Namespace` classes.
+
+    The :class:`Command` class is a wrapper around :class:`subprocess.Popen`
+    that results in a more succinct code, increasing the readability of
+    the command lines that are going to be executed rather then the
+    :class:`subprocess.Popen` boilerplate.
+    '''
+
     def __init__(self, cmd, log, profile, name=''):
+
+        '''
+        The class initialization state only the command line string,
+        a :class:`Profile` class and the log object of the `snippet`.
+
+        :param cmd: [description]
+        :type cmd: str
+        :param log: Log class of the running snippet
+        :type log: :class:`PypeLogger`
+        :param profile: A Profile object
+        :type profile: :class:`Profile`
+        :param name: String used to identify the process in the log,
+            defaults to ''
+        :type name: str, optional
+        '''
+
         self.cmd = shlex.split(cmd)
         self.name = name
         self.profile = profile
@@ -332,16 +358,36 @@ class Command:
             self.log.warning('Proceeding with unnamed Command')
 
     def add_output(self, out_file):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :param out_file: [description]
+        :type out_file: [type]
+        '''
+
         if out_file not in self.outputs:
             self.outputs.append(out_file)
 
     def add_input(self, in_file, match='exact'):
+
         '''
         The match argument can be either exact or recursive.
         - exact will match only the specified file
         - recursive will match all the file with the same prefix
           of the specified file
+        [summary]
+
+        [extended_summary]
+
+        :param in_file: [description]
+        :type in_file: [type]
+        :param match: [description], defaults to 'exact'
+        :type match: str, optional
         '''
+
         if match == 'recursive':
             inputs = glob('%s*' % in_file)
             for in_file in inputs:
@@ -350,6 +396,18 @@ class Command:
             self.inputs.append(in_file)
 
     def add_volume(self, path, output=False):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :param path: [description]
+        :type path: [type]
+        :param output: [description], defaults to False
+        :type output: bool, optional
+        '''
+
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
         if output is True:
@@ -369,9 +427,25 @@ class Command:
         self.volumes.append(volume)
 
     def add_namespace(self, namespace):
+
+        '''
+        [summary]
+
+        [extended_summary]
+        '''
+
         self.namespace = Namespace(namespace, self.log, self.profile)
 
     def docker(self, local_script):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :raises Exception: [description]
+        '''
+
         docker = PYPE_DOCKER
         self.docker_runtime = os.path.basename(docker)
         docker_cwd = tempfile.mkdtemp(dir=self.tmp)
@@ -449,6 +523,16 @@ class Command:
         self.cmd = docker_cmd
 
     def run(self, local_script=False):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :param local_script: [description], defaults to False
+        :type local_script: bool, optional
+        '''
+
         try:
             namespace = self.namespace.type
         except AttributeError:
@@ -479,6 +563,18 @@ class Command:
         self.stdout = self.proc.stdout
 
     def pipe_in(self, command, local_script=False):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :param command: [description]
+        :type command: [type]
+        :param local_script: [description], defaults to False
+        :type local_script: bool, optional
+        '''
+
         self.log.info('Pipe in %s in %s command' % (
             command.name, self.name))
         self.procin = command
@@ -486,6 +582,13 @@ class Command:
         self.stdin = self.procin.stdout
 
     def child_close(self):
+
+        '''
+        [summary]
+
+        [extended_summary]
+        '''
+
         try:
             self.procin.stdout.close()
             self.log.info(
@@ -494,6 +597,16 @@ class Command:
             pass
 
     def close(self):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :return: [description]
+        :rtype: [type]
+        '''
+
         if self.procin is not None:
             self.child_close()
         res = self.proc.communicate()
@@ -501,6 +614,16 @@ class Command:
         return res
 
     def replace_values_in_code(self, code_file):
+
+        '''
+        [summary]
+
+        [extended_summary]
+
+        :param code_file: [description]
+        :type code_file: [type]
+        '''
+
         code_lines = ''
         with open(code_file, 'rt') as code:
             for line in code:
