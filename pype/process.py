@@ -105,9 +105,9 @@ class Namespace:
             loading dependencies.
         :type program_dict: dict
         :param log: Log object to append logging in the snippet log file
-        :type log: pype.logger.PypeLogger
+        :type log: :class:`pype.logger.PypeLogger`
         :param profile: Profile object
-        :type profile: pype.utils.profiles.Profile
+        :type profile: :class:`pype.utils.profiles.Profile`
         :raises SnippetNamespaceError: `Wrong Namespace format` if the
             namespace does have more then `@` characters.
         :raises SnippetNamespaceError: `Not supported namespace` if the
@@ -331,9 +331,9 @@ class Command:
         :param cmd: [description]
         :type cmd: str
         :param log: Log class of the running snippet
-        :type log: :class:`PypeLogger`
+        :type log: :class:`pype.logger.PypeLogger`
         :param profile: A Profile object
-        :type profile: :class:`Profile`
+        :type profile: :class:`pype.utils.profiles.Profile`
         :param name: String used to identify the process in the log,
             defaults to ''
         :type name: str, optional
