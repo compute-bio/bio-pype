@@ -60,9 +60,9 @@ class SnippetRuntime:
         implementation of the pbs (torque) queue system:
 
         .. literalinclude:: ../test/data/queues/pbs.py
-        :language: python
-        :caption:
-        :name: pbs
+            :language: python
+            :caption:
+            :name: pbs
         '''
 
         pype_exec = find_executable('pype')
