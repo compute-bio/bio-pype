@@ -48,8 +48,10 @@ class SnippetRuntime:
     An example of an implementation of the pbs (torque) queue system using
     this class is as follow:
 
-    .. literalinclude:: ../../test/data/queues/pbs.py
-    :language: python
+    .. literalinclude:: ../test/data/queues/pbs.py
+       :language: python
+       :caption:
+       :name: pbs
 
     '''
 
