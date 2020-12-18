@@ -66,7 +66,7 @@ def info_profiles(parser, profiles_list, argv):
                            help='Print details of a selected profile')
     subparser.add_argument('-a', '--all', dest='all', action='store_true',
                            help='List all profiles')
-    args, extra = subparser.parse_known_args(argv)
+    args = subparser.parse_known_args(argv)[0]
     if args.all:
         for profile in profiles_list:
             print('%s:\t%s' % (

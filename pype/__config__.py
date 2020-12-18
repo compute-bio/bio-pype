@@ -47,8 +47,8 @@ PYPE_REPOS = None
 
 
 def get_default_base():
-    base, name = os.path.split(
-            os.path.abspath(__file__))
+    base = os.path.dirname(
+        os.path.abspath(__file__))
     return base
 
 
