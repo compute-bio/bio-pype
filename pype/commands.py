@@ -40,8 +40,8 @@ def main():
         '-p', '--profile', dest='profile',
         type=str, default=default_p,
         help=(
-            'Select the pype profile from '
-            'the available choices ('
+            'Choose the pype profile from '
+            'the available options ('
             'see pype profiles). '
             'Default: %s') % default_p)
     subparsers = parser.add_subparsers(dest='module')
