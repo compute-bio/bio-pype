@@ -44,15 +44,6 @@ class SnippetRuntime:
     An helper class that generalize various tasks to build queues modules
     and in the meantime creates a `yaml` file that records running jobs and
     job dependencies, agnostic of the underlying queueing system used.
-
-    An example of an implementation of the pbs (torque) queue system using
-    this class is as follow:
-
-    .. literalinclude:: ../test/data/queues/pbs.py
-       :language: python
-       :caption:
-       :name: pbs
-
     '''
 
     def __init__(self, command, log, profile):
@@ -64,6 +55,14 @@ class SnippetRuntime:
         :type log: pype.logger.PypeLogger
         :param profile: The name of the selected profile
         :type profile: str
+
+        A Usage example of this class is the following
+        implementation of the pbs (torque) queue system:
+
+        .. literalinclude:: ../test/data/queues/pbs.py
+        :language: python
+        :caption:
+        :name: pbs
         '''
 
         pype_exec = find_executable('pype')
