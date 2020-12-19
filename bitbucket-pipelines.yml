@@ -15,5 +15,4 @@ pipelines:
           - echo $BITBUCKET_BRANCH
           - echo $BITBUCKET_CLONE_DIR
           - coverage run --source=$BITBUCKET_CLONE_DIR setup.py test
-          - bash <(curl -Ls https://coverage.codacy.com/get.sh) report -r $BITBUCKET_
-                CLONE_DIR/coverage.xml
+          - bash <(curl -Ls https://coverage.codacy.com/get.sh) report -r $BITBUCKET_CLONE_DIR/coverage.xml
