@@ -275,7 +275,7 @@ class CodeChunk:
         args_replace = dict()
         for arg_key in args:
             arg_value = args[arg_key]
-            if isistance(arg_value, list):
+            if isinstance(arg_value, list):
                 args_replace[arg_key] = ' '.join(arg_value)
             else:
                 args_replace[arg_key] = arg_value
