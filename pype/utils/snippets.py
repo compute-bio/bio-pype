@@ -330,7 +330,7 @@ class ResultsChunk(CodeChunk):
             self.id = 'results'
         except IndexError:
             raise Exception('Unformatted header %s for snippet %s' % (
-                ', '.join(header), self.snippet_name)))
+                ', '.join(header), self.snippet_name))
 
     def run(self):
         parsed_results = None
