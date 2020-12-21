@@ -1,7 +1,7 @@
 import os
 import yaml
 from pype.misc import package_files
-from pype.env_modules import module_avail, program_string
+from pype.process import module_avail, program_string
 
 from pype.__config__ import PYPE_PROFILES
 
