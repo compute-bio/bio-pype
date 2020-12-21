@@ -70,7 +70,7 @@ def check_programs_path2(profile):
 def check_program(path):
     is_file = False
     is_exec = False
-    file_path, file_name = os.path.split(path)
+    file_path = os.path.dirname(path)
     if file_path:
         if os.path.isfile(path):
             is_file = True

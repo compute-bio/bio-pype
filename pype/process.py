@@ -31,7 +31,7 @@ def get_module_cmd():
             raise EnvModulesError(
                 "No MODULESHOME variable found in the environment")
     except EnvModulesError as e:
-        raise
+        raise e('Environments Modules error')
 
 
 def module_avail(module=None, modulepath=None):

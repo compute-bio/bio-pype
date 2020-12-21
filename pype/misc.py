@@ -105,6 +105,7 @@ def get_module_method(parent, module, method):
 
 
 def xopen(filename, mode='r'):
+
     '''
     Replacement for the "open" function that can also open
     files that have been compressed with gzip. If the filename ends with .gz,
@@ -112,6 +113,7 @@ def xopen(filename, mode='r'):
     is used. If the filename is '-', standard output (mode 'w') or input
     (mode 'r') is returned.
     '''
+
     assert isinstance(filename, str)
     if filename == '-':
         return sys.stdin if 'r' in mode else sys.stdout

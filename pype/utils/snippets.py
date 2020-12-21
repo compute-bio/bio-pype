@@ -189,7 +189,8 @@ class SnippetMd:
     def parse_results_chunks(self, pwd):
         self.results_chunk = None
         open_chunk = False
-        lines_splits = (l for l in self.mod['results'].split('\n'))
+        lines_splits = (
+            line for line in self.mod['results'].split('\n'))
         for line in lines_splits:
             if line.startswith('```') and open_chunk is False:
                 self.results_chunk = ResultsChunk(
@@ -203,7 +204,8 @@ class SnippetMd:
     def parse_name_chunks(self, pwd):
         self.name_chunk = None
         open_chunk = False
-        lines_splits = (l for l in self.mod['name'].split('\n'))
+        lines_splits = (
+            line for line in self.mod['name'].split('\n'))
         for line in lines_splits:
             if line.startswith('```') and open_chunk is False:
                 header = next(lines_splits)
@@ -273,7 +275,7 @@ class CodeChunk:
         args_replace = dict()
         for arg_key in args:
             arg_value = args[arg_key]
-            if type(arg_value) is list:
+            if isistance(arg_value, list):
                 args_replace[arg_key] = ' '.join(arg_value)
             else:
                 args_replace[arg_key] = arg_value
@@ -326,8 +328,8 @@ class ResultsChunk(CodeChunk):
             self.parser = header[1]
             self.program = header[0]
             self.id = 'results'
-        except IndexError as e:
-            raise(Exception('Unformatted header %s for snippet %s' % (
+        except IndexError as err:
+            raise(err('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
     def run(self):

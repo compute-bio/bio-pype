@@ -4,18 +4,10 @@
 
 import unittest
 import sys
-import os
 import argparse
 from pype.modules import profiles
 from pype.utils.profiles import Profile, get_profiles
-
-try:
-    from cStringIO import StringIO
-except:
-    try:
-        from StringIO import StringIO
-    except:
-        from io import StringIO
+from io import StringIO
 
 
 class TestProfiles(unittest.TestCase):

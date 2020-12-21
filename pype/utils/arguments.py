@@ -49,8 +49,9 @@ class PipelineItemArguments:
 
     '''
     An object to gather the :class:`Argument` of a :class:`PipelineItem`.
-    It's meant to collect the structure and the type of the arguments
-    defined in a pipeline yaml file.
+
+    This is meant to collect the structure and the type of the
+    arguments defined in a pipeline yaml file.
     '''
 
     def __init__(self):
@@ -195,7 +196,7 @@ class CompositeArgument(Argument):
             value = self.value
         else:
             res_args = self.arguments.to_dict(args_dict)
-            if type(res_args) is dict:
+            if isistance(res_args, dict):
                 res_args = [res_args]
             value = list()
             for res_arg in res_args:
