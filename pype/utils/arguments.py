@@ -196,7 +196,7 @@ class CompositeArgument(Argument):
             value = self.value
         else:
             res_args = self.arguments.to_dict(args_dict)
-            if isistance(res_args, dict):
+            if isinstance(res_args, dict):
                 res_args = [res_args]
             value = list()
             for res_arg in res_args:

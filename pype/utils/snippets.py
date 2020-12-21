@@ -328,8 +328,8 @@ class ResultsChunk(CodeChunk):
             self.parser = header[1]
             self.program = header[0]
             self.id = 'results'
-        except IndexError as err:
-            raise(err('Unformatted header %s for snippet %s' % (
+        except IndexError:
+            raise Exception('Unformatted header %s for snippet %s' % (
                 ', '.join(header), self.snippet_name)))
 
     def run(self):
