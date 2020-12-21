@@ -34,7 +34,7 @@ def complement_fa(subparsers, module_name, argv, profile, log):
         args.input, 'rt') as input_fa, open(
            args.output, 'wt') as output:
         log.log.info('Transforming FASTA into complementary sequence')
-        fasta_file = complement_fasta(input)_fa)
+        fasta_file = complement_fasta(input_fa)
         log.log.info('writing results into %s' % args.output)
         for line in fasta_file:
             output.write('%s\n' % line)
