@@ -205,7 +205,7 @@ def cleanup_dirs(parser, extra, config):
             answered = True
             print('Stop cleaning process')
             sys.exit()
-    for module in paths.keys():
+    for module in paths:
         print('Deleting file in folder %s' % paths[module])
         path = paths[module]
         for file_name in os.listdir(path):
