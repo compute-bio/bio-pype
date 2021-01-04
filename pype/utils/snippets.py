@@ -224,7 +224,7 @@ class SnippetMd:
                 self.name_chunk.add_code(line)
 
     def return_args(self, args):
-        if any([k.startswith('-') for k in args.keys()]):
+        if any(k.startswith('-') for k in args.keys()):
             matching_args = {}
             parser = argparse.ArgumentParser(
                 prog='pype', description=self.module_name)
