@@ -6,17 +6,16 @@ def fastq(f, n=-1):
     for i in count():
         if i == n:
             break
-        else:
-            try:
-                name = next(f).strip()
-                read = next(f).strip()
-                sep = next(f).strip()
-                qual = next(f).strip()
-                yield {
-                    'name': name, 'seq': read,
-                    'sep': sep, 'qual': qual}
-            except EOFError:
-                break
+        try:
+            name = next(f).strip()
+            read = next(f).strip()
+            sep = next(f).strip()
+            qual = next(f).strip()
+            yield {
+                'name': name, 'seq': read,
+                'sep': sep, 'qual': qual}
+        except EOFError:
+            break
 
 
 def parse_fastq_name_illumina_1_8(line):
