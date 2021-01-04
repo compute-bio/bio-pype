@@ -314,7 +314,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     try:
         results = snippet.results(arg_dict)
         results = flat_list(list(results.values()))
-        completed = all([os.path.isfile(x) for x in results])
+        completed = all(os.path.isfile(x) for x in results)
         log.log.info('Results file(s) for snippet %s: %s' %
                      (item.name, ', '.join(results)))
     except AttributeError:

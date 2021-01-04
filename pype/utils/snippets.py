@@ -153,7 +153,7 @@ class SnippetMd:
                     context = None
                     context_txt = ''
                     line = line.strip().split(' ')
-                    if any([k in line for k in keywords]):
+                    if any(k in line for k in keywords):
                         for item in line:
                             try:
                                 k_idx = keywords.index(item)
@@ -224,7 +224,7 @@ class SnippetMd:
                 self.name_chunk.add_code(line)
 
     def return_args(self, args):
-        if any([k.startswith('-') for k in args.keys()]):
+        if any(k.startswith('-') for k in args.keys()):
             matching_args = {}
             parser = argparse.ArgumentParser(
                 prog='pype', description=self.module_name)
