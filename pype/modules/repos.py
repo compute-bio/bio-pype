@@ -162,7 +162,7 @@ def install_tar_archive(tar, paths, force, subproject):
         if subproject is None:
             pass
         else:
-            other, sub = os.path.split(root)
+            sub = os.path.basename(root)
             if sub != subproject:
                 continue
         if module in paths.keys():
@@ -221,4 +221,4 @@ def cleanup_dirs(parser, extra, config):
         else:
             print('Creating __init__.py in %s' % init_file)
             with open(init_file, 'wb') as module_init:
-                pass
+                module_init.write(str())

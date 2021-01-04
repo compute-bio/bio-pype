@@ -30,8 +30,8 @@ def get_module_cmd():
         else:
             raise EnvModulesError(
                 "No MODULESHOME variable found in the environment")
-    except EnvModulesError as e:
-        raise
+    except EnvModulesError as err:
+        raise err
 
 
 def module_avail(module=None, modulepath=None):
@@ -79,6 +79,8 @@ def has_same_basedir(x, y):
 class Namespace:
 
     '''
+    A mechanism to load different environments
+
     Define a basic abstraction layer to load programs and environments
     to the :class:`Command` class
     '''

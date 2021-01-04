@@ -14,5 +14,5 @@ def submit(command, snippet_name, requirements, dependencies, log, profile):
     echo = shlex.split(echo)
     echo_proc = subprocess.Popen(echo, stdout=subprocess.PIPE)
     out = echo_proc.communicate()[0]
-    sleep(1)
+    log.log.info('%s' % out)
     return(generate_uid(10)[-10:])

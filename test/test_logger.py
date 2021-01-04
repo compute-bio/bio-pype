@@ -8,7 +8,7 @@ from pype.modules import profiles
 class TestLogger(unittest.TestCase):
 
     def test_PypeLogger(self):
-        profile = profs = profiles.get_profiles({})
+        profile = profiles.get_profiles({})
         log_name = generate_uid()
         test_str = 'Info %i for %s log'
         prog_1 = 'main'

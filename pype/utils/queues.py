@@ -101,7 +101,7 @@ class SnippetRuntime:
         self.runtime[self.run_id]['requirements'] = requirements
         self.runtime[self.run_id]['dependencies'] = dependencies
 
-    def add_queue_id(self, id):
+    def add_queue_id(self, queue_id):
 
         '''
         Add a job ID for the snippet.
@@ -110,11 +110,11 @@ class SnippetRuntime:
         :meth:`SnippetRuntime.submit_queue`, so the job id
         is not automatically registered in the runtime object.
 
-        :param id: Job id string
-        :type id: str
+        :param queue_id: Job id string
+        :type queue_id: str
         '''
 
-        self.runtime[self.run_id]['queue_id'] = id
+        self.runtime[self.run_id]['queue_id'] = queue_id
 
     def add_queue_commands(self, commands):
 

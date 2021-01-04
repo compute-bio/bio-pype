@@ -1,5 +1,11 @@
+'''
+Prepare the test data
+
+Cleanup temporary folder and assign test
+environment variables
+'''
+
 import os
-from os import path
 from shutil import rmtree
 
 test_dir = os.path.abspath(

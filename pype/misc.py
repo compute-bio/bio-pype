@@ -105,6 +105,7 @@ def get_module_method(parent, module, method):
 
 
 def xopen(filename, mode='r'):
+
     '''
     Wrap around open/gzip.open and stdin/out.
 
@@ -114,6 +115,7 @@ def xopen(filename, mode='r'):
     is used. If the filename is '-', standard output (mode 'w') or input
     (mode 'r') is returned.
     '''
+
     assert isinstance(filename, str)
     if filename == '-':
         return sys.stdin if 'r' in mode else sys.stdout

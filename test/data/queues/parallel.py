@@ -91,13 +91,12 @@ def post_run(log):
                     tasks_running.append(task)
                     queue.put((task, db_dir, task_data))
         else:
-            try:
-                end_time = task_status['end']
+            if 'end' in task_status.keys():
                 used_cpus -= task_cpus
                 used_mem -= task_mem
                 tasks.remove(task)
                 tasks_running.remove(task)
-            except KeyError:
+            else:
                 pass
 
         if task_index >= (len(tasks) - 1):

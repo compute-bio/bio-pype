@@ -1,7 +1,7 @@
 import os
 import yaml
 from pype.misc import package_files
-from pype.env_modules import module_avail, program_string
+from pype.process import module_avail, program_string
 
 from pype.__config__ import PYPE_PROFILES
 
@@ -70,7 +70,7 @@ def check_programs_path2(profile):
 def check_program(path):
     is_file = False
     is_exec = False
-    file_path, file_name = os.path.split(path)
+    file_path = os.path.dirname(path)
     if file_path:
         if os.path.isfile(path):
             is_file = True
