@@ -60,8 +60,7 @@ def pipelines_args(parser, argv, profile):
             try:
                 if args.pipeline is None:
                     return parser.print_help()
-                else:
-                    return parser.parse_args(args)
+                return parser.parse_args(args)
             except AttributeError:
                 return parser.print_help()
     except IndexError:

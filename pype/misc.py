@@ -125,8 +125,7 @@ def xopen(filename, mode='r'):
         return sys.stdin if 'r' in mode else sys.stdout
     if filename.endswith('.gz'):
         return gzip.open(filename, mode)
-    else:
-        return open(filename, mode)
+    return open(filename, mode)
 
 
 def check_exit_code(process, sting, results_dict, log):
@@ -200,8 +199,7 @@ def basename_no_extension(file_name):
         separator_index = base_name.index('.')
         base_name = base_name[:separator_index]
         return base_name
-    else:
-        return base_name
+    return base_name
 
 
 class Tee(object):
