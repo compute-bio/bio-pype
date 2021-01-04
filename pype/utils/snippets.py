@@ -168,7 +168,8 @@ class SnippetMd:
         self.snippet_chunks = list()
         chunk_header = list()
         open_chunk = False
-        lines_splits = (l for l in self.mod['snippet'].split('\n'))
+        lines_splits = (
+            line for line in self.mod['snippet'].split('\n'))
         for line in lines_splits:
             if line.startswith('>') and open_chunk is False:
                 chunk_header.append(line.lstrip(
@@ -309,7 +310,7 @@ class CodeChunk:
                         item = item[:-2]
                         wildcard = '(..)'
                     value = args[item]
-                    if type(value) is list:
+                    if isinstance(value, list):
                         self.input += value
                     else:
                         self.input.append('%s%s' % (

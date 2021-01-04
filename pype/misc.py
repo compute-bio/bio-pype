@@ -106,6 +106,8 @@ def get_module_method(parent, module, method):
 
 def xopen(filename, mode='r'):
     '''
+    Wrap around open/gzip.open and stdin/out.
+
     Replacement for the "open" function that can also open
     files that have been compressed with gzip. If the filename ends with .gz,
     the file is opened with gzip.open(). If it doesn't, the regular open()

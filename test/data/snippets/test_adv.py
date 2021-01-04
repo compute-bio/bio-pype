@@ -53,8 +53,8 @@ def test_adv(subparsers, module_name, argv, profile, log):
         cmd2, log, profile, 'to_up')
     to_low = Command(
         cmd3, log, profile, 'too_low')
-    for input in args.input:
-        cat.add_input(input)
+    for input_file in args.input:
+        cat.add_input(input_file)
     cat.add_input(dummy_file)
     to_low.add_output(args.output)
     cat.add_namespace(profile.programs['alpine_3'])

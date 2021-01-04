@@ -18,7 +18,7 @@ def friendly_name(argv):
         words = argv['--word']
     except KeyError:
         words = argv['-w']
-    if type(words) is not list:
+    if isinstance(words, list):
         words = words.split(' ')
     word = '_'.join([w.replace('/', '_') for w in words])
 

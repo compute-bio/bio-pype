@@ -143,8 +143,7 @@ def init(parser, extra):
         module_init_file = os.path.join(module_dir, '__init__.py')
         os.mkdir(module_dir)
         print('Creating __init__.py in %s' % module_init_file)
-        with open(module_init_file, 'wb') as module_init:
-            pass
+        open(module_init_file, 'ab').close()
 
 
 def download_tar_archive(url):

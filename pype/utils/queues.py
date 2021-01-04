@@ -19,7 +19,7 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
     log.log.info('Queue yaml_dump, requirements: %s' % requirements)
     log.log.info('Queue yaml_dump, dependencies: %s' % dependencies)
     log.log.info('Queue yaml_dump, run ID: %s_%s' % (snippet_name, run_id))
-    root_dir, base_name = os.path.split(log.__path__)
+    root_dir = os.path.dirname(log.__path__)
     yaml_file = os.path.join(root_dir, 'pipeline_runtime.yaml')
     if os.path.isfile(yaml_file):
         with open(yaml_file, 'rt') as pipeline_runtime:

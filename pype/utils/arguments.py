@@ -45,6 +45,20 @@ def get_arg_from_string(arg_string):
     return {'arg': arg, 'arg_type': arg_type}
 
 
+def __add_argument_by_type__(argument_type):
+    arg_type_fn_dict = {
+        'composite_arg': CompositeArgument,
+        'batch_list_arg': BatchListArgument,
+        'batch_file_arg': BatchFileArgument,
+        'constant_arg': ConstantArgument,
+        'argv_arg': Argument}
+    try:
+        return arg_type_fn_dict[argument_type]
+    except KeyError:
+        raise Exception(
+            'Wrong argument type %s' % argument_type)
+
+
 class PipelineItemArguments:
 
     '''
@@ -78,21 +92,8 @@ class PipelineItemArguments:
         '''
 
         self.arguments.append(
-            self.__add_argument_by_type__(argument_type)(
+            __add_argument_by_type__(argument_type)(
                 argument))
-
-    def __add_argument_by_type__(self, argument_type):
-        arg_type_fn_dict = {
-            'composite_arg': CompositeArgument,
-            'batch_list_arg': BatchListArgument,
-            'batch_file_arg': BatchFileArgument,
-            'constant_arg': ConstantArgument,
-            'argv_arg': Argument}
-        try:
-            return arg_type_fn_dict[argument_type]
-        except KeyError:
-            raise Exception(
-                'Wrong argument type %s' % argument_type)
 
     def to_dict(self, args_dict=None):
 
@@ -114,7 +115,7 @@ class PipelineItemArguments:
             else:
                 if arg_argv[0] in res_args:
                     arg_val = res_args[arg_argv[0]]
-                    if type(arg_val) == list:
+                    if isinstance(arg_val, list):
                         res_args[arg_argv[0]] = arg_val + [arg_argv[1]]
                     else:
                         res_args[arg_argv[0]] = [arg_val, arg_argv[1]]
