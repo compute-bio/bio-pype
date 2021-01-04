@@ -146,9 +146,8 @@ class PipelineItem:
             if self.mute is True:
                 return self.jobs
             return item_run
-        else:
-            raise Exception('PipelineItem %s is not in the possible types %s' %
-                            (self.type, possible_types))
+        raise Exception('PipelineItem %s is not in the possible types %s' %
+                        (self.type, possible_types))
 
 
 class Pipeline:
