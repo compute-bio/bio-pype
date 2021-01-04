@@ -25,8 +25,8 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
         with open(yaml_file, 'rt') as pipeline_runtime:
             runtime = yaml.safe_load(pipeline_runtime)
     else:
-        runtime = dict()
-    runtime[run_id] = dict()
+        runtime = {}
+    runtime[run_id] = {}
     runtime[run_id]['command'] = command
     runtime[run_id]['requirements'] = requirements
     runtime[run_id]['dependencies'] = dependencies
@@ -95,8 +95,8 @@ class SnippetRuntime:
             with open(self.runtime_file, 'rt') as pipeline_runtime:
                 self.runtime = yaml.safe_load(pipeline_runtime)
         else:
-            self.runtime = dict()
-        self.runtime[self.run_id] = dict()
+            self.runtime = {}
+        self.runtime[self.run_id] = {}
         self.runtime[self.run_id]['command'] = self.command
         self.runtime[self.run_id]['requirements'] = requirements
         self.runtime[self.run_id]['dependencies'] = dependencies
@@ -146,7 +146,7 @@ class SnippetRuntime:
         :type retry: int, optional
         '''
 
-        submit_cmd = list()
+        submit_cmd = []
         pipe_nr = 1
         self.log.log.info(
             'Process queue command line %s' % ' | '.join(
@@ -192,7 +192,7 @@ class SnippetRuntime:
         :rtype: list
         '''
 
-        dependencies = list()
+        dependencies = []
         for dep in self.runtime[self.run_id]['dependencies']:
             dependencies.append(self.runtime[dep]['queue_id'])
         return dependencies

@@ -3,7 +3,7 @@ from pype.logger import PypeLogger
 from pype.utils.snippets import snippets_modules_list
 from pype.__config__ import PYPE_LOGDIR
 
-PYPE_SNIPPETS_MODULES = snippets_modules_list(dict())
+PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 
 def add_parser(parser, module_name):

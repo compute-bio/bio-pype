@@ -7,7 +7,7 @@ from pype.__config__ import PYPE_PROFILES
 
 
 def check_profile_files(profile):
-    check_dict = dict()
+    check_dict = {}
     for key in profile.files:
         resource = profile.files[key]
         if os.path.isfile(resource):
@@ -20,7 +20,7 @@ def check_profile_files(profile):
 
 
 def check_programs_env_module(profile):
-    check_dict = dict()
+    check_dict = {}
     for key in profile.programs:
         resource = profile.programs[key]
         mod_string = program_string(resource)
@@ -37,7 +37,7 @@ def check_programs_env_module(profile):
 
 
 def check_programs_path(profile):
-    check_dict = dict()
+    check_dict = {}
     for key in profile.programs:
         resource = profile.programs[key]
         res = check_program(resource['path'])
@@ -46,7 +46,7 @@ def check_programs_path(profile):
 
 
 def check_programs_path2(profile):
-    check_dict = dict()
+    check_dict = {}
     for key in profile.programs:
         resource = profile.programs[key]
         namespace, program = resource['namespace'].split('@')
@@ -91,7 +91,7 @@ def print_checks(check, profile_dict, env_module=False):
     greencol = '\033[92m'
     redcol = '\033[91m'
     endcol = '\033[0m'
-    failed = dict()
+    failed = {}
     for key in check:
         try:
             path = profile_dict[key]['namespace']

@@ -69,7 +69,7 @@ class PipelineItemArguments:
     '''
 
     def __init__(self):
-        self.arguments = list()
+        self.arguments = []
 
     def add_argument(self, argument, argument_type='argv_arg'):
 
@@ -107,8 +107,8 @@ class PipelineItemArguments:
         Just to keep the line reserved :)
         '''
 
-        res_args = dict()
-        batch_argv = list()
+        res_args = {}
+        batch_argv = []
         for argument in self.arguments:
             arg_argv = argument.to_argv(args_dict)
             if argument.type.startswith('batch_'):
@@ -124,7 +124,7 @@ class PipelineItemArguments:
                     res_args[arg_argv[0]] = arg_argv[1]
 
         if len(batch_argv) > 0:
-            res_args_batch = list()
+            res_args_batch = []
             for item in batch_argv:
                 temp_item = item.copy()
                 temp_item.update(res_args)
@@ -192,14 +192,14 @@ class CompositeArgument(Argument):
         try:
             keys_dict = self.argument['pipeline_arg']['args_synonyms']
         except KeyError:
-            keys_dict = dict()
+            keys_dict = {}
         if args_dict is None:
             value = self.value
         else:
             res_args = self.arguments.to_dict(args_dict)
             if isinstance(res_args, dict):
                 res_args = [res_args]
-            value = list()
+            value = []
             for res_arg in res_args:
                 value.append(
                     PYPE_SNIPPETS_MODULES[snippet].results(res_arg)[res_key])
@@ -223,7 +223,7 @@ class BatchFileArgument(Argument):
             batch_values = None
         else:
             batch_file = self.value % args_dict
-            batch_values = list()
+            batch_values = []
             with xopen(batch_file, 'rt') as input_list:
                 argument_keys = next(input_list).strip().split('\t')
                 for key in keys_dict:
@@ -231,7 +231,7 @@ class BatchFileArgument(Argument):
                         pos_k = argument_keys.index(key)
                         argument_keys[pos_k] = keys_dict[key]
                 for line in input_list:
-                    line_args = dict()
+                    line_args = {}
                     line = line.strip().split('\t')
                     for index in range(len(argument_keys)):
                         line_args[argument_keys[index]] = line[index]

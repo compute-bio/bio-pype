@@ -18,7 +18,7 @@ from pype.__version__ import PIPELINES_API
 
 
 def get_visible_pipelines():
-    visible_pipelines = list()
+    visible_pipelines = []
     pipelines = package_files(PYPE_PIPELINES, '.yaml')
     for pipeline in sorted(pipelines):
         pipe_name = os.path.basename(os.path.splitext(pipeline)[0])
@@ -62,7 +62,7 @@ def compare_version(version1, version2):
 
 def dump_arguments(item_arguments, pipeline_item=None):
 
-    arguments = list()
+    arguments = []
     for argument in item_arguments.arguments:
         try:
             arguments += dump_arguments(argument.arguments)
@@ -163,7 +163,7 @@ class Pipeline:
             for key in pipeline:
                 setattr(self, key, pipeline[key])
 
-        self.pipelineitems = list()
+        self.pipelineitems = []
         for x in self.items:
             self.pipelineitems.append(PipelineItem(x))
         try:
@@ -194,9 +194,9 @@ def pipeline_argparse_ui(pipeline, parser, log):
         formatter_class=RawTextHelpFormatter)
     log.log.info(
         'Retrieve all arguments required in the pipeline snippets')
-    arguments = list()
-    arguments_items = list()
-    arguments_values = list()
+    arguments = []
+    arguments_items = []
+    arguments_values = []
     parser_batch = None
     parser_opt = None
     for item in pipeline.pipelineitems:
@@ -379,7 +379,7 @@ def exec_pipeline(item, argv, queue, profile, log):
 
 
 def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
-    results = list()
+    results = []
     arg_dict = item.arguments.to_dict(argv)
     for tmp_argv in arg_dict:
         results += exec_unit(item, tmp_argv, queue, profile, log)

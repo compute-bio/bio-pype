@@ -137,7 +137,7 @@ class SnippetMd:
         commands.run_chunks()
 
     def parse(self, file_name):
-        self.mod = dict()
+        self.mod = {}
         keywords = (
             'description',  'requirements',  'results',
             'arguments',  'snippet', 'name')
@@ -165,8 +165,8 @@ class SnippetMd:
             self.mod[context] = context_txt
 
     def parse_snippet_chunks(self, pwd):
-        self.snippet_chunks = list()
-        chunk_header = list()
+        self.snippet_chunks = []
+        chunk_header = []
         open_chunk = False
         lines_splits = (
             line for line in self.mod['snippet'].split('\n'))
@@ -178,7 +178,7 @@ class SnippetMd:
                 chunk = CodeChunk(
                     self.module_name, next(lines_splits), pwd)
                 chunk.io_header = chunk_header
-                chunk_header = list()
+                chunk_header = []
                 self.snippet_chunks.append(chunk)
                 open_chunk = True
             elif line.startswith('```') and open_chunk is True:
@@ -225,7 +225,7 @@ class SnippetMd:
 
     def return_args(self, args):
         if any([k.startswith('-') for k in args.keys()]):
-            matching_args = dict()
+            matching_args = {}
             parser = argparse.ArgumentParser(
                 prog='pype', description=self.module_name)
             subparsers = parser.add_subparsers(dest='modules')
@@ -249,7 +249,7 @@ class CodeChunk:
     def __init__(self, snippet_name, header, code_path):
         self.snippet_name = snippet_name
         self.parse_header(header)
-        self.code = list()
+        self.code = []
         self.io_header = str()
         random_id = generate_uid(n=4)
         self.code_file = os.path.join(
@@ -264,7 +264,7 @@ class CodeChunk:
         try:
             self.id = header[1]
             self.program = header[0]
-            self.attr = dict()
+            self.attr = {}
             for attr in header[2:]:
                 split_attr = attr.split('=')
                 self.attr[split_attr[0]] = split_attr[1]
@@ -273,7 +273,7 @@ class CodeChunk:
                 ', '.join(header), self.snippet_name)))
 
     def write_code(self, args, log=None):
-        args_replace = dict()
+        args_replace = {}
         for arg_key in args:
             arg_value = args[arg_key]
             if isinstance(arg_value, list):
@@ -290,8 +290,8 @@ class CodeChunk:
                 self.id, self.code_file))
 
     def set_io(self, args):
-        self.input = list()
-        self.output = list()
+        self.input = []
+        self.output = []
         items = None
         io_switch = None
         for line in self.io_header:
@@ -373,7 +373,7 @@ class ArgumentList:
         self.arg_re = re.compile(r'^[ ]{0,%d}\d+\.[ ]+(.*)' % (
             self.indent - 1))
         self.opt_re = re.compile(r'-\s*([^\n]+):')
-        self.arguments = list()
+        self.arguments = []
         self.parse_text(text)
 
     def parse_text(self, text):
@@ -383,9 +383,9 @@ class ArgumentList:
             if self.arg_re.match(line):
                 index_list = int(self.index_re.findall(line)[0])
                 arg = self.arg_re.findall(line)[0]
-                self.arguments.append(dict())
+                self.arguments.append({})
                 self.arguments[index_list - 1]['argument'] = arg
-                self.arguments[index_list - 1]['options'] = dict()
+                self.arguments[index_list - 1]['options'] = {}
 
             elif index_list > 0:
                 text = line.strip()
@@ -417,7 +417,7 @@ class ArgumentList:
             parser_opts = (
                 'help', 'default', 'required', 'nargs',
                 'type', 'action', 'choices')
-            arg_opts = dict()
+            arg_opts = {}
             for opt_key in argument['options']:
                 if opt_key in parser_opts:
                     if opt_key == 'required':
@@ -448,8 +448,8 @@ class ChunksCommands:
     def __init__(self, log, profile):
         self.log = log
         self.profile = profile
-        self.commands = dict()
-        self.run_order = list()
+        self.commands = {}
+        self.run_order = []
 
     def add_chunks(self, chunks, args, results, requirements):
         profile_dict = {

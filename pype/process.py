@@ -121,7 +121,7 @@ class Namespace:
         '''
 
         self.type = None
-        self.list = list()
+        self.list = []
         self.log = log
         namespace_list = program_dict['namespace'].split('@')
         if len(namespace_list) == 2:
@@ -149,7 +149,7 @@ class Namespace:
             try:
                 deps_list = program_dict['dependencies']
             except KeyError:
-                deps_list = list()
+                deps_list = []
             for dep in deps_list:
                 dep_dict = profile.programs[dep]
                 dep_nm = Namespace(dep_dict, self.log, profile)
@@ -347,9 +347,9 @@ class Command:
         self.stdin = subprocess.PIPE
         self.stdout = subprocess.PIPE
         self.procin = None
-        self.inputs = list()
-        self.outputs = list()
-        self.volumes = list()
+        self.inputs = []
+        self.outputs = []
+        self.volumes = []
         self.uid = os.geteuid
         self.gid = os.getegid
         self.log = log.log
@@ -482,7 +482,7 @@ class Command:
             self.add_volume(in_file)
         for out_file in self.outputs:
             self.add_volume(out_file, output=True)
-        volumes_files = list()
+        volumes_files = []
         if local_script is True:
             exec_file = self.cmd[0]
             self.add_volume(exec_file)

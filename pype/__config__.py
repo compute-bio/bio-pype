@@ -3,7 +3,7 @@ from pype.misc import try_import
 
 
 def load_config(config_file):
-    res = dict()
+    res = {}
     if os.path.isfile(config_file):
         with open(config_file, 'rt') as config:
             for line in config:
@@ -24,14 +24,14 @@ pype_config = os.path.join(
 try:
     conf_dict = load_config(pype_config)
 except Exception:
-    conf_dict = dict()
+    conf_dict = {}
 
 env_vars = [
     'PYPE_MODULES', 'PYPE_SNIPPETS', 'PYPE_PROFILES',
     'PYPE_PIPELINES', 'PYPE_QUEUES', 'PYPE_REPOS', 'PYPE_NCPU',
     'PYPE_MEM', 'PYPE_TMP', 'PYPE_LOGDIR', 'PYPE_DOCKER',
     'PYPE_SINGULARITY_CACHE']
-env_dict = dict()
+env_dict = {}
 
 for env_var in env_vars:
     env_dict[env_var] = os.environ.get(env_var)
