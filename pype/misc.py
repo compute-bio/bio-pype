@@ -28,17 +28,20 @@ def generate_uid(n=4):
 
 def package_modules(package):
     pathname = package.__path__[0]
-    return set(['.'.join([package.__name__, os.path.splitext(module)[0]])
-                for module in os.listdir(pathname)
-                if module.endswith(
-                    '.py') and not module.startswith('__init__')])
+    return {
+        '.'.join([
+            package.__name__,
+            os.path.splitext(module)[0]]) for module in os.listdir(
+                pathname) if module.endswith(
+                    '.py') and not module.startswith('__init__')}
 
 
 def package_files(package, extension):
     pathname = package.__path__[0]
-    return set([os.path.abspath(os.path.join(pathname, file))
-                for file in os.listdir(pathname)
-                if file.endswith(extension)])
+    return {
+        os.path.abspath(
+            os.path.join(pathname, file)) for file in os.listdir(
+                pathname) if file.endswith(extension)}
 
 
 def try_import(path, module_name):
