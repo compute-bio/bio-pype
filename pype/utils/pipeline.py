@@ -145,8 +145,7 @@ class PipelineItem:
                                            log, exec_pipeline_unit)
             if self.mute is True:
                 return self.jobs
-            else:
-                return item_run
+            return item_run
         else:
             raise Exception('PipelineItem %s is not in the possible types %s' %
                             (self.type, possible_types))
@@ -324,26 +323,25 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
                       'skipping execution of snippet %s')
                      % (', '.join(results), item.name))
         return([])
-    else:
-        log.log.info('Submit Snippet %s with queue : %s' %
-                     (item.name, queue))
-        queue_name = '%s_%s_%s' % (generate_uid(), friendly_name, queue)
-        log.add_log(queue_name)
-        queuelog = log.programs_logs[queue_name]
-        log.log.info(('Add log information for snippets %s '
-                      '(for results %s) to folder %s')
-                     % (item.name, ', '.join(results), queuelog.__path__))
-        queuelog.log.info(
-            'Execute snippet %s with queue %s' % (item.name, queue))
-        queue_exec = get_module_method(PYPE_QUEUES, queue, 'submit')
-        if len(item.jobs) > 0:
-            log.log.info('Snippets %s on queue %s depends on jobs: %s' %
-                         (item.name, queue, ', '.join(map(str, item.jobs))))
-        res_queue = queue_exec(
-            ' '.join(map(str, [item.name] + arg_str)), friendly_name,
-            item.requirements, item.jobs, queuelog, profile)
-        log.log.info('Snippets %s returned %s' % (item.name, res_queue))
-        return [res_queue]
+    log.log.info('Submit Snippet %s with queue : %s' %
+                 (item.name, queue))
+    queue_name = '%s_%s_%s' % (generate_uid(), friendly_name, queue)
+    log.add_log(queue_name)
+    queuelog = log.programs_logs[queue_name]
+    log.log.info(('Add log information for snippets %s '
+                  '(for results %s) to folder %s')
+                 % (item.name, ', '.join(results), queuelog.__path__))
+    queuelog.log.info(
+        'Execute snippet %s with queue %s' % (item.name, queue))
+    queue_exec = get_module_method(PYPE_QUEUES, queue, 'submit')
+    if len(item.jobs) > 0:
+        log.log.info('Snippets %s on queue %s depends on jobs: %s' %
+                     (item.name, queue, ', '.join(map(str, item.jobs))))
+    res_queue = queue_exec(
+        ' '.join(map(str, [item.name] + arg_str)), friendly_name,
+        item.requirements, item.jobs, queuelog, profile)
+    log.log.info('Snippets %s returned %s' % (item.name, res_queue))
+    return [res_queue]
 
 
 def exec_pipeline_unit(item, arg_dict, queue, profile, log):

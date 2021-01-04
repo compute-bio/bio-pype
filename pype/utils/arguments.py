@@ -153,12 +153,11 @@ class Argument:
 
         if args_dict is None:
             return [self.key, self.value]
-        else:
-            arg_key = get_arg_from_string(self.value)
-            value = args_dict[arg_key['arg']]
-            if self.action == 'store_false':
-                value = not value
-            return [self.key, value]
+        arg_key = get_arg_from_string(self.value)
+        value = args_dict[arg_key['arg']]
+        if self.action == 'store_false':
+            value = not value
+        return [self.key, value]
 
 
 class CompositeArgument(Argument):

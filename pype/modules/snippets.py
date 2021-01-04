@@ -35,8 +35,7 @@ def snippets_args(parser, argv, profile):
         else:
             if args.snippet is None:
                 return parser.print_help()
-            else:
-                return parser.parse_args(args)
+            return parser.parse_args(args)
     except IndexError:
         return parser.print_help()
 
