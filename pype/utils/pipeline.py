@@ -176,7 +176,9 @@ class Pipeline:
                             'the supported API version - %s -') % (
                                 self.__name__, api_version, PIPELINES_API))
 
-    def submit(self, parser, argv, queue, profile, log, jobs=[]):
+    def submit(self, parser, argv, queue, profile, log, jobs=None):
+        if jobs is None:
+            jobs = []
         log.log.info('Prepare argument parser for pipeline')
         parse_snippets = pipeline_argparse_ui(self, parser, log)
         log.log.info('Parse arguments %s' % ', '.join(argv))
