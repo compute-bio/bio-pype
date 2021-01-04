@@ -217,7 +217,9 @@ class BatchFileArgument(Argument):
         super().__init__(argument)
         self.type = 'batch_arg'
 
-    def to_argv(self, args_dict=None, keys_dict={}):
+    def to_argv(self, args_dict=None, keys_dict=None):
+        if keys_dict is None:
+            keys_dict = {}
         if args_dict is None:
             batch_values = None
         else:
@@ -251,7 +253,9 @@ class BatchListArgument(Argument):
         self.type = 'batch_arg'
         self.value = 'batch_list'
 
-    def to_argv(self, args_dict=None, keys_dict={}):
+    def to_argv(self, args_dict=None, keys_dict=None):
+        if keys_dict is None:
+            keys_dict = {}
         if args_dict is None:
             batch_values = None
         else:
@@ -271,5 +275,7 @@ class ConstantArgument(Argument):
         self.action = 'store'
         self.nargs = None
 
-    def to_argv(self, args_dict=None, keys_dict={}):
+    def to_argv(self, args_dict=None, keys_dict=None):
+        if keys_dict is None:
+            keys_dict = {}
         return [self.key, self.value]
