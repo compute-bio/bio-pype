@@ -9,9 +9,8 @@ def load_config(config_file):
             for line in config:
                 if line.startswith('#'):
                     continue
-                else:
-                    key, val = line.split('=')
-                    res[key.strip()] = val.strip()
+                key, val = line.split('=')
+                res[key.strip()] = val.strip()
     return res
 
 
