@@ -202,7 +202,7 @@ def basename_no_extension(file_name):
     return base_name
 
 
-class Tee(object):
+class Tee():
 
     def __init__(self, f1, f2):
         self.f1, self.f2 = f1, f2
