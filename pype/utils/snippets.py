@@ -153,7 +153,7 @@ class SnippetMd:
                     context = None
                     context_txt = ''
                     line = line.strip().split(' ')
-                    if any([k in line for k in keywords]):
+                    if any(k in line for k in keywords):
                         for item in line:
                             try:
                                 k_idx = keywords.index(item)
