@@ -50,10 +50,10 @@ class TestMisc(unittest.TestCase):
 
     def test_get_modules_method(self):
         method = misc.get_module_method(modules, 'snippets', 'random')
-        self.assertFalse(hasattr(method, '__call__'))
+        self.assertFalse(callable(method))
         self.assertTrue(method is None)
         method = misc.get_module_method(modules, 'snippets', 'add_parser')
-        self.assertTrue(hasattr(method, '__call__'))
+        self.assertTrue(callable(method))
 
     def tearDown(self):
         sys.stdout = self.held
