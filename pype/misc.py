@@ -119,7 +119,8 @@ def xopen(filename, mode='r'):
     (mode 'r') is returned.
     '''
 
-    assert isinstance(filename, str)
+    if not isinstance(filename, str):
+        raise AssertionError
     if filename == '-':
         return sys.stdin if 'r' in mode else sys.stdout
     if filename.endswith('.gz'):
@@ -179,7 +180,8 @@ def bases_format(string, base=1000):
         num += string[0]
         string = string[1:]
     letter = string.strip().upper()
-    assert num.isdigit() and letter in symbols + symbolsB
+    if not (num.isdigit() and letter in symbols + symbolsB):
+        raise AssertionError
     num = float(num)
     if len(letter) <= 1 and letter != "B":
         prefix = {symbols[0]: 1}
