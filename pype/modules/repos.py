@@ -136,8 +136,7 @@ def init(parser, extra):
     if not os.path.isdir(module_path):
         if os.path.exists(module_path):
             raise Exception('%s is not a folder' % module_path)
-        else:
-            os.makedirs(module_path)
+        os.makedirs(module_path)
     for module in ('profiles', 'pipelines', 'snippets', 'queues'):
         module_dir = os.path.join(module_path, module)
         module_init_file = os.path.join(module_dir, '__init__.py')
