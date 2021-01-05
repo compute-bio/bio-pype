@@ -34,14 +34,19 @@ def repos_args(parser, argv):
     args, extra = parser.parse_known_args(argv)
     if args.repos == 'list':
         list_repos(args.repo_list)
+        return None
     elif args.repos == 'install':
         install(lastparsers, extra, args.repo_list, __config__)
+        return None
     elif args.repos == 'info':
         info(__config__)
+        return None
     elif args.repos == 'init':
         init(lastparsers, extra)
+        return None
     elif args.repos == 'clean':
         cleanup_dirs(lastparsers, extra, __config__)
+        return None
     else:
         return parser.print_help()
 

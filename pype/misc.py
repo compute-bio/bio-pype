@@ -104,7 +104,7 @@ def get_module_method(parent, module, method):
                 m = getattr(parent, mod_name)
                 return getattr(m, method)
         except AttributeError:
-            pass
+            return None
 
 
 def xopen(filename, mode='r'):

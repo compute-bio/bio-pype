@@ -56,6 +56,7 @@ def pipelines_args(parser, argv, profile):
             post_run = get_module_method(PYPE_QUEUES, args.queue, 'post_run')
             if post_run is not None:
                 post_run(log)
+            return None
         else:
             try:
                 if args.pipeline is None:

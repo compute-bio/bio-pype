@@ -53,6 +53,7 @@ def main():
         if use_module in modules.keys():
             modules[use_module](subparsers,
                                 use_module, extra, use_profile)
+            return None
         else:
             if args.module is None:
                 return parser.print_help()

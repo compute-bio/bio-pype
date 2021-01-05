@@ -27,9 +27,7 @@ def profiles_args(parser, argv):
 
 
 def profiles(subparsers, module_name, argv, profile):
-    args = profiles_args(add_parser(subparsers, module_name),
-                         argv)
-    return args
+    profiles_args(add_parser(subparsers, module_name), argv)
 
 
 def check_profiles(parser, profiles_list, argv):
@@ -76,4 +74,4 @@ def info_profiles(parser, profiles_list, argv):
         if used_profile in profiles_list.keys():
             profiles_list[used_profile].describe()
     else:
-        return subparser.print_help()
+        subparser.print_help()

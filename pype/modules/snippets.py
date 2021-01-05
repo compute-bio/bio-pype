@@ -31,7 +31,7 @@ def snippets_args(parser, argv, profile):
             PYPE_SNIPPETS_MODULES[used_snippet].snippet(
                 lastparsers, extra, profile, log)
             log.log.info('Snippet %s executed' % used_snippet)
-
+            return None
         else:
             if args.snippet is None:
                 return parser.print_help()
