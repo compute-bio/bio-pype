@@ -305,7 +305,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
     snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
 
     if not isinstance(arg_dict, dict):
-        raise(Exception('More then one set of argument %ss' % arg_dict))
+        raise Exception('More then one set of argument %ss' % arg_dict)
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     log.log.info('Snippet %s relevant item.arguments: %s' %
@@ -323,7 +323,7 @@ def exec_snippet_unit(item, arg_dict, queue, profile, log):
         log.log.info(('Found results file(s) %s: '
                       'skipping execution of snippet %s')
                      % (', '.join(results), item.name))
-        return([])
+        return []
     log.log.info('Submit Snippet %s with queue : %s' %
                  (item.name, queue))
     queue_name = '%s_%s_%s' % (generate_uid(), friendly_name, queue)
@@ -353,7 +353,7 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
     arg_str = []
 
     if not isinstance(arg_dict, dict):
-        raise(Exception('More then one set of argument %ss' % arg_dict))
+        raise Exception('More then one set of argument %ss' % arg_dict)
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     # may as well try to change pype.utils.arguments.Argument.to_argv
@@ -367,7 +367,7 @@ def exec_pipeline_unit(item, arg_dict, queue, profile, log):
 def exec_snippet(item, argv, queue, profile, log):
     arg_dict = item.arguments.to_dict(argv)
     results = exec_snippet_unit(item, arg_dict, queue, profile, log)
-    return(results)
+    return results
 
 
 def exec_pipeline(item, argv, queue, profile, log):
@@ -382,4 +382,4 @@ def batch_exec_unit(item, argv, queue, profile, log, exec_unit):
     arg_dict = item.arguments.to_dict(argv)
     for tmp_argv in arg_dict:
         results += exec_unit(item, tmp_argv, queue, profile, log)
-    return(results)
+    return results

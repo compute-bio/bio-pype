@@ -237,7 +237,7 @@ class BatchFileArgument(Argument):
                     for index in range(len(argument_keys)):
                         line_args[argument_keys[index]] = line[index]
                     batch_values.append(line_args)
-        return(batch_values)
+        return batch_values
 
 
 class BatchListArgument(Argument):

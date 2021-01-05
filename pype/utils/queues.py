@@ -33,7 +33,7 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
     with open(yaml_file, 'wt') as pipeline_runtime:
         yaml.dump(runtime, pipeline_runtime, default_flow_style=False)
     sleep(1)
-    return(run_id)
+    return run_id
 
 
 class SnippetRuntime:

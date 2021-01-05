@@ -416,10 +416,10 @@ class Command:
             path = os.path.dirname(path)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
-            if (is_in_directory(path_i, path)):
+            if is_in_directory(path_i, path):
                 self.volumes[i].replace_bind_volume(
                     volume.bind_volume)
-            elif (is_in_directory(path, path_i)):
+            elif is_in_directory(path, path_i):
                 volume.replace_bind_volume(
                     self.volumes[i].bind_volume)
             elif has_same_basedir(path, path_i):

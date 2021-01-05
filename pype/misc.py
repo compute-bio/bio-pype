@@ -15,7 +15,7 @@ def import_module(module_name, module_path):
         module_name, module_path)
     mod = types.ModuleType(loader.name)
     loader.exec_module(mod)
-    return(mod)
+    return mod
 
 
 def generate_uid(n=4):

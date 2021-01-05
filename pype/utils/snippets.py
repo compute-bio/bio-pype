@@ -17,7 +17,7 @@ def snippets_modules_list(snippets_dict):
         snippet_i = Snippet(
             PYPE_SNIPPETS, snippet_name, snippets_module)
         snippets_dict[snippet_name] = snippet_i
-    return(snippets_md_list(snippets_dict))
+    return snippets_md_list(snippets_dict)
 
 
 def snippets_md_list(snippets_dict):
@@ -28,7 +28,7 @@ def snippets_md_list(snippets_dict):
         snippet_i = SnippetMd(
             PYPE_SNIPPETS, snippet_name, snippets_module)
         snippets_dict[snippet_name] = snippet_i
-    return(snippets_dict)
+    return snippets_dict
 
 
 class Snippet:
@@ -40,7 +40,7 @@ class Snippet:
             self.mod = getattr(
                 parent, self.module_name)
         except ValueError as e:
-            raise(e)
+            raise e
 
     def requirements(self):
         return self.mod.requirements()
@@ -72,7 +72,7 @@ class SnippetMd:
             self.module_name = module_name
             self.parse(module_def)
         except ValueError as e:
-            raise(e)
+            raise e
         self.cached_results = None
         self.cached_name = None
 
@@ -440,7 +440,7 @@ class ArgumentList:
                             'options'][opt_key]
             parser.add_argument(
                 *arg, **arg_opts)
-        return(parser)
+        return parser
 
 
 class ChunksCommands:
