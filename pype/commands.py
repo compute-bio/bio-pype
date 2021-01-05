@@ -9,9 +9,9 @@ from pype.utils.profiles import get_profiles
 
 
 def main():
-    '''
+    """
     Execute the function with args
-    '''
+    """
     try:
         default_p = PYPE_PROFILES.default
     except AttributeError:

@@ -78,16 +78,16 @@ def has_same_basedir(x, y):
 
 class Namespace:
 
-    '''
+    """
     A mechanism to load different environments
 
     Define a basic abstraction layer to load programs and environments
     to the :class:`Command` class
-    '''
+    """
 
     def __init__(self, program_dict, log, profile):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
@@ -118,7 +118,7 @@ class Namespace:
             env_module` if some of the dependencies defined in the
             `dependencies` key is not a namespace of the
             `env_modules` type.
-        '''
+        """
 
         self.type = None
         self.list = []
@@ -190,17 +190,17 @@ class Namespace:
 
 class Volume:
 
-    '''
+    """
     Volume class to abstract and parametrize the binding of files
     while running commands in containerized environments.
 
     The class contains also method to adjust the bind volume argument
     to implementation such as `udocker` and `singularity`.
-    '''
+    """
 
     def __init__(self, path, output=False, bind_prefix='/var/lib/pype'):
 
-        '''
+        """
         Init the class defining the path in the host environment, the prefix
         in the container environment and flagging if the path is a input or
         an output target
@@ -213,7 +213,7 @@ class Volume:
         :param bind_prefix: Prefix path in the container environment,
             defaults to '/var/lib/pype'.
         :type bind_prefix: str, optional
-        '''
+        """
 
         self.mode = 'ro'
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s:%(mode)s'
@@ -236,26 +236,26 @@ class Volume:
 
     def remove_mode(self):
 
-        '''
+        """
         Removes the trainling mode (eg the ending `:rw`) from
         the bining string.
-        '''
+        """
 
         self.mode = ''
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s'
 
     def singularity_volume(self):
 
-        '''
+        """
         Format the volume binding string following the `singularity`
         command line syntax.
-        '''
+        """
 
         self.volume_str = '--bind %(host_file)s:%(docker_file)s:%(mode)s'
 
     def replace_bind_volume(self, bind_path):
 
-        '''
+        """
         Replaces the bind volume in the container environment
         with the specified `bind path`.
 
@@ -266,7 +266,7 @@ class Volume:
         :param bind_path: Binding point to replace instead of the
             current one randomly generated  by the class.
         :type bind_path: str
-        '''
+        """
 
         bind_file_i = os.path.join(
             bind_path,
@@ -276,7 +276,7 @@ class Volume:
 
     def replace_bind_dirname(self, bind_path):
 
-        '''
+        """
         Replaces the bind volume in the container environment
         with the `dirname` of the specified `bind path`.
 
@@ -287,7 +287,7 @@ class Volume:
         :param bind_path: Binding point to replace instead of the
             current one randomly generated  by the class.
         :type bind_path: str
-        '''
+        """
 
         bind_file_i = os.path.join(
             os.path.dirname(bind_path),
@@ -297,13 +297,13 @@ class Volume:
 
     def to_str(self):
 
-        '''
+        """
         Returns a string with the bind volume argument relative
         to the content of the class
 
         :return: Bind volume string
         :rtype: str
-        '''
+        """
 
         return self.volume_str % {
             'host_file': self.to_bind,
@@ -314,7 +314,7 @@ class Volume:
 
 class Command:
 
-    '''
+    """
     High level class to use :class:`subprocess.Popen` combined with
     :class:`Volume` and :class:`Namespace` classes.
 
@@ -322,11 +322,11 @@ class Command:
     that results in a more succinct code, increasing the readability of
     the command lines that are going to be executed rather then the
     :class:`subprocess.Popen` boilerplate.
-    '''
+    """
 
     def __init__(self, cmd, log, profile, name=''):
 
-        '''
+        """
         The class initialization state only the command line string,
         a :class:`Profile` class and the log object of the `snippet`.
 
@@ -339,7 +339,7 @@ class Command:
         :param name: String used to identify the process in the log,
             defaults to ''
         :type name: str, optional
-        '''
+        """
 
         self.cmd = shlex.split(cmd)
         self.name = name
@@ -361,21 +361,21 @@ class Command:
 
     def add_output(self, out_file):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
 
         :param out_file: [description]
         :type out_file: [type]
-        '''
+        """
 
         if out_file not in self.outputs:
             self.outputs.append(out_file)
 
     def add_input(self, in_file, match='exact'):
 
-        '''
+        """
         The match argument can be either exact or recursive.
         - exact will match only the specified file
         - recursive will match all the file with the same prefix
@@ -388,7 +388,7 @@ class Command:
         :type in_file: [type]
         :param match: [description], defaults to 'exact'
         :type match: str, optional
-        '''
+        """
 
         if match == 'recursive':
             inputs = glob('%s*' % in_file)
@@ -399,7 +399,7 @@ class Command:
 
     def add_volume(self, path, output=False):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
@@ -408,7 +408,7 @@ class Command:
         :type path: [type]
         :param output: [description], defaults to False
         :type output: bool, optional
-        '''
+        """
 
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
@@ -430,23 +430,23 @@ class Command:
 
     def add_namespace(self, namespace):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
-        '''
+        """
 
         self.namespace = Namespace(namespace, self.log, self.profile)
 
     def docker(self, local_script):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
 
         :raises Exception: [description]
-        '''
+        """
 
         docker = PYPE_DOCKER
         self.docker_runtime = os.path.basename(docker)
@@ -526,14 +526,14 @@ class Command:
 
     def run(self, local_script=False):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
 
         :param local_script: [description], defaults to False
         :type local_script: bool, optional
-        '''
+        """
 
         try:
             namespace = self.namespace.type
@@ -566,7 +566,7 @@ class Command:
 
     def pipe_in(self, command, local_script=False):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
@@ -575,7 +575,7 @@ class Command:
         :type command: [type]
         :param local_script: [description], defaults to False
         :type local_script: bool, optional
-        '''
+        """
 
         self.log.info('Pipe in %s in %s command' % (
             command.name, self.name))
@@ -585,11 +585,11 @@ class Command:
 
     def child_close(self):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
-        '''
+        """
 
         try:
             self.procin.stdout.close()
@@ -600,14 +600,14 @@ class Command:
 
     def close(self):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
 
         :return: [description]
         :rtype: [type]
-        '''
+        """
 
         if self.procin is not None:
             self.child_close()
@@ -617,14 +617,14 @@ class Command:
 
     def replace_values_in_code(self, code_file):
 
-        '''
+        """
         [summary]
 
         [extended_summary]
 
         :param code_file: [description]
         :type code_file: [type]
-        '''
+        """
 
         code_lines = ''
         with open(code_file, 'rt') as code:

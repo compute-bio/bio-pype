@@ -111,7 +111,7 @@ def get_module_method(parent, module, method):
 
 def xopen(filename, mode='r'):
 
-    '''
+    """
     Wrap around open/gzip.open and stdin/out.
 
     Replacement for the "open" function that can also open
@@ -119,7 +119,7 @@ def xopen(filename, mode='r'):
     the file is opened with gzip.open(). If it doesn't, the regular open()
     is used. If the filename is '-', standard output (mode 'w') or input
     (mode 'r') is returned.
-    '''
+    """
 
     if not isinstance(filename, str):
         raise AssertionError
