@@ -176,7 +176,7 @@ class SnippetRuntime:
                 'Command %s could not be submitted to the'
                 ' queue' % self.command)
             self.log.log.error(error_msg)
-            raise(Exception(error_msg))
+            raise Exception(error_msg)
         self.log.log.info('Command result with job ID: %s' % out)
 
     def queue_depends(self):
