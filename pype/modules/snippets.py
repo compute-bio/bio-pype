@@ -32,10 +32,9 @@ def snippets_args(parser, argv, profile):
                 lastparsers, extra, profile, log)
             log.log.info('Snippet %s executed' % used_snippet)
             return None
-        else:
-            if args.snippet is None:
-                return parser.print_help()
-            return parser.parse_args(args)
+        if args.snippet is None:
+            return parser.print_help()
+        return parser.parse_args(args)
     except IndexError:
         return parser.print_help()
 

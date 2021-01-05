@@ -54,10 +54,9 @@ def main():
             modules[use_module](subparsers,
                                 use_module, extra, use_profile)
             return None
-        else:
-            if args.module is None:
-                return parser.print_help()
-            return parser.parse_args(args)
+        if args.module is None:
+            return parser.print_help()
+        return parser.parse_args(args)
     except IndexError:
         return parser.print_help()
 

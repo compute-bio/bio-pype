@@ -57,13 +57,12 @@ def pipelines_args(parser, argv, profile):
             if post_run is not None:
                 post_run(log)
             return None
-        else:
-            try:
-                if args.pipeline is None:
-                    return parser.print_help()
-                return parser.parse_args(args)
-            except AttributeError:
+        try:
+            if args.pipeline is None:
                 return parser.print_help()
+            return parser.parse_args(args)
+        except AttributeError:
+            return parser.print_help()
     except IndexError:
         return parser.print_help()
 
