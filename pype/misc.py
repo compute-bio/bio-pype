@@ -171,25 +171,27 @@ def human_format(num, base=1000):
         return '%i' % orig
 
 
-def bases_format(string, base=1000):
+def bases_format(string_unit, base=1000):
     symbols = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
     symbolsB = ['%sB' % x for x in symbols]
     num = ''
-    while string and string[0:1].isdigit() or string[0:1] == '.':
-        num += string[0]
-        string = string[1:]
-    letter = string.strip().upper()
+    while string_unit and \
+        string_unit[0:1].isdigit() or \
+            string_unit[0:1] == '.':
+        num += string_unit[0]
+        string_unit = string_unit[1:]
+    letter = string_unit.strip().upper()
     if not (num.isdigit() and letter in symbols + symbolsB):
         raise AssertionError
     num = float(num)
     if len(letter) <= 1 and letter != "B":
         prefix = {symbols[0]: 1}
-        for i, string in enumerate(symbols[1:]):
-            prefix[string] = base**(i + 1)
+        for i, string_unit in enumerate(symbols[1:]):
+            prefix[string_unit] = base**(i + 1)
     else:
         prefix = {symbolsB[0]: 1}
-        for i, string in enumerate(symbolsB[1:]):
-            prefix[string] = base**(i + 1)
+        for i, string_unit in enumerate(symbolsB[1:]):
+            prefix[string_unit] = base**(i + 1)
     return int(num * prefix[letter])
 
 

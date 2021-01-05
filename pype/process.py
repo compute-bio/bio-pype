@@ -221,14 +221,14 @@ class Volume:
         self.to_bind = path
         now = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
         uid = '%s%s' % (now, path)
-        random = sha256(uid.encode('utf-8')).hexdigest()
+        random_str = sha256(uid.encode('utf-8')).hexdigest()
         self.bind_volume = os.path.join(
-            bind_prefix, random, os.path.basename(self.to_bind))
+            bind_prefix, random_str, os.path.basename(self.to_bind))
         if output is True:
             self.mode = 'rw'
             self.to_bind = os.path.dirname(path)
             self.bind_volume = os.path.join(
-                bind_prefix, random, os.path.basename(self.to_bind))
+                bind_prefix, random_str, os.path.basename(self.to_bind))
             self.bind_file = os.path.join(
                 self.bind_volume, os.path.basename(self.path))
         else:
