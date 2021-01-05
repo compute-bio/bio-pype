@@ -35,20 +35,19 @@ def repos_args(parser, argv):
     if args.repos == 'list':
         list_repos(args.repo_list)
         return None
-    elif args.repos == 'install':
+    if args.repos == 'install':
         install(lastparsers, extra, args.repo_list, __config__)
         return None
-    elif args.repos == 'info':
+    if args.repos == 'info':
         info(__config__)
         return None
-    elif args.repos == 'init':
+    if args.repos == 'init':
         init(lastparsers, extra)
         return None
-    elif args.repos == 'clean':
+    if args.repos == 'clean':
         cleanup_dirs(lastparsers, extra, __config__)
         return None
-    else:
-        return parser.print_help()
+    return parser.print_help()
 
 
 def repos(subparsers, module_name, argv, profile):
