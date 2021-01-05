@@ -392,8 +392,8 @@ class Command:
 
         if match == 'recursive':
             inputs = glob('%s*' % in_file)
-            for in_file in inputs:
-                self.add_input(in_file, 'exact')
+            for file_in in inputs:
+                self.add_input(file_in, 'exact')
         elif in_file not in self.inputs:
             self.inputs.append(in_file)
 

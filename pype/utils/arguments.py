@@ -173,13 +173,13 @@ class CompositeArgument(Argument):
     def __init__(self, argument):
         super().__init__(argument)
         self.arguments = PipelineItemArguments()
-        for argument in self.argument['pipeline_arg']['result_arguments']:
+        for argument_i in self.argument['pipeline_arg']['result_arguments']:
             try:
-                arg_type = argument['type']
+                arg_type = argument_i['type']
             except KeyError:
                 arg_type = 'argv_arg'
             arg_main = {
-                key: argument[key] for key in [
+                key: argument_i[key] for key in [
                     'prefix', 'pipeline_arg']}
             self.arguments.add_argument(arg_main, arg_type)
         self.type = 'composite_arg'

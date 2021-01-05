@@ -187,12 +187,12 @@ def bases_format(string_unit, base=1000):
     num = float(num)
     if len(letter) <= 1 and letter != "B":
         prefix = {symbols[0]: 1}
-        for i, string_unit in enumerate(symbols[1:]):
-            prefix[string_unit] = base**(i + 1)
+        for i, unit in enumerate(symbols[1:]):
+            prefix[unit] = base**(i + 1)
     else:
         prefix = {symbolsB[0]: 1}
-        for i, string_unit in enumerate(symbolsB[1:]):
-            prefix[string_unit] = base**(i + 1)
+        for i, unit in enumerate(symbolsB[1:]):
+            prefix[unit] = base**(i + 1)
     return int(num * prefix[letter])
 
 
