@@ -1,9 +1,9 @@
-'''
+"""
 Prepare the test data
 
 Cleanup temporary folder and assign test
 environment variables
-'''
+"""
 
 import os
 from shutil import rmtree
