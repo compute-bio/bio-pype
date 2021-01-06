@@ -78,7 +78,7 @@ def check_program(path):
     return {'is_file': is_file, 'is_exec': is_exec}
 
 
-def print_checks(check, profile_dict, env_module=False):
+def print_checks(check, profile_dict):
     greencol = '\033[92m'
     redcol = '\033[91m'
     endcol = '\033[0m'
