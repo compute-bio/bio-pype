@@ -54,7 +54,7 @@ def check_profiles(parser, profiles_list, argv):
         print_checks(files_check, profile.files)
     if programs is True:
         programs_check = check_programs_path2(profile)
-        print_checks(programs_check, profile.programs, False)
+        print_checks(programs_check, profile.programs)
 
 
 def info_profiles(parser, profiles_list, argv):

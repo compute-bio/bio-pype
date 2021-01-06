@@ -36,15 +36,6 @@ def check_programs_env_module(profile):
     return check_dict
 
 
-def check_programs_path(profile):
-    check_dict = {}
-    for key in profile.programs:
-        resource = profile.programs[key]
-        res = check_program(resource['path'])
-        check_dict[key] = res['is_file']
-    return check_dict
-
-
 def check_programs_path2(profile):
     check_dict = {}
     for key in profile.programs:
@@ -92,16 +83,16 @@ def print_checks(check, profile_dict, env_module=False):
     redcol = '\033[91m'
     endcol = '\033[0m'
     failed = {}
-    for key in check:
+    for key, value in check.items():
         try:
             path = profile_dict[key]['namespace']
             type_check = 'Program'
         except TypeError:
             path = profile_dict[key]
             type_check = 'File'
-        if check[key] is True:
-            print('%s%s OK%s - %s path: %s' % (greencol, type_check,
-                                               endcol, key, path))
+        if value is True:
+            print('%s%s OK%s - %s path: %s' % (
+                greencol, type_check, endcol, key, path))
         else:
             failed[key] = {'path': path, 'type': type_check}
     for key, value in failed.items():
