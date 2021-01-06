@@ -634,4 +634,4 @@ class Command:
                 code_lines += line
         with open(code_file, 'wt') as code:
             code.write(code_lines)
-        os.chmod(code_file, 0o774)
+        os.chmod(code_file, 0o760)

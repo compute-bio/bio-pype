@@ -284,7 +284,7 @@ class CodeChunk:
         with open(self.code_file, 'wt') as code_file:
             code_file.write('#!%s\n\n' % self.program)
             code_file.write(code_main)
-        os.chmod(self.code_file, 0o774)
+        os.chmod(self.code_file, 0o760)
         if log is not None:
             log.log.info('Write chunk %s code into %s' % (
                 self.id, self.code_file))
