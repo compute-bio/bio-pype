@@ -96,15 +96,18 @@ def get_modules_names(parent):
 
 def get_module_method(parent, module, method):
     mods = package_modules(parent)
+    result = None
     for mod in mods:
         try:
             __import__(mod)
             mod_name = mod.split('.')[-1]
             if mod_name == module:
                 m = getattr(parent, mod_name)
-                return getattr(m, method)
+                result = getattr(m, method)
+                break
         except AttributeError:
-            return None
+            pass
+    return result
 
 
 def xopen(filename, mode='r'):
