@@ -230,6 +230,10 @@ class SnippetMd:
                 prog='pype', description=self.module_name)
             subparsers = parser.add_subparsers(dest='modules')
             arg_parser = self.argparse(subparsers)
+            # FIXME using the internal _actions attribute is an hack
+            # future releases of argparse may broke this behavior
+            # (hover it's not being the case in the last 5 or so
+            # years :)).
             for action in arg_parser._actions:
                 options = action.option_strings
                 dest = action.dest
@@ -239,7 +243,7 @@ class SnippetMd:
             args = matching_args
         return args
 
-# FIXME Code to implement the SnippetMs class
+# FIXME Code to implement the SnippetMd class
 # it will need to be refactored after a
 # final implementation
 
