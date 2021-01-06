@@ -103,7 +103,6 @@ def get_module_method(parent, module, method):
             if mod_name == module:
                 m = getattr(parent, mod_name)
                 return getattr(m, method)
-            return None
         except AttributeError:
             return None
 
