@@ -104,10 +104,9 @@ def print_checks(check, profile_dict, env_module=False):
                                                endcol, key, path))
         else:
             failed[key] = {'path': path, 'type': type_check}
-    for key in failed:
-        print('%s%s ERROR%s - %s path: %s' % (redcol, failed[key]['type'],
-                                              endcol, key,
-                                              failed[key]['path']))
+    for key, value in failed.items():
+        print('%s%s ERROR%s - %s path: %s' % (
+            redcol, value['type'], endcol, key, value['path']))
 
 
 def get_profiles(profs):
