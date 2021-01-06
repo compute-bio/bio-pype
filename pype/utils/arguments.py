@@ -104,7 +104,6 @@ class PipelineItemArguments:
 
         **Example**
 
-        Just to keep the line reserved :)
         """
 
         res_args = {}
@@ -188,10 +187,6 @@ class CompositeArgument(Argument):
     def to_argv(self, args_dict=None):
         snippet = self.argument['pipeline_arg']['snippet_name']
         res_key = self.argument['pipeline_arg']['result_key']
-        try:
-            keys_dict = self.argument['pipeline_arg']['args_synonyms']
-        except KeyError:
-            keys_dict = {}
         if args_dict is None:
             value = self.value
         else:
@@ -217,9 +212,7 @@ class BatchFileArgument(Argument):
         super().__init__(argument)
         self.type = 'batch_arg'
 
-    def to_argv(self, args_dict=None, keys_dict=None):
-        if keys_dict is None:
-            keys_dict = {}
+    def to_argv(self, args_dict=None):
         if args_dict is None:
             batch_values = None
         else:
@@ -227,10 +220,6 @@ class BatchFileArgument(Argument):
             batch_values = []
             with xopen(batch_file, 'rt') as input_list:
                 argument_keys = next(input_list).strip().split('\t')
-                for key in keys_dict:
-                    if key in argument_keys:
-                        pos_k = argument_keys.index(key)
-                        argument_keys[pos_k] = keys_dict[key]
                 for line in input_list:
                     line_args = {}
                     line = line.strip().split('\t')
@@ -253,9 +242,7 @@ class BatchListArgument(Argument):
         self.type = 'batch_arg'
         self.value = 'batch_list'
 
-    def to_argv(self, args_dict=None, keys_dict=None):
-        if keys_dict is None:
-            keys_dict = {}
+    def to_argv(self, args_dict=None):
         if args_dict is None:
             batch_values = None
         else:
@@ -275,7 +262,5 @@ class ConstantArgument(Argument):
         self.action = 'store'
         self.nargs = None
 
-    def to_argv(self, args_dict=None, keys_dict=None):
-        if keys_dict is None:
-            keys_dict = {}
+    def to_argv(self, args_dict=None):
         return [self.key, self.value]
