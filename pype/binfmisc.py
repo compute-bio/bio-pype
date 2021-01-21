@@ -1,4 +1,3 @@
-from itertools import count
 from pype.misc import xopen
 
 
@@ -124,17 +123,14 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                         parse_fastq_name_illumina_no_index(item['name']))
     info = reads_info[0]
 
-    # all_same = True
-    # for item in reads_info:
-    #     if strict:
-    #         if item != info:
-    #             all_same = False
-    #     else:
-    #         if item['machine_id'] != info['machine_id']:
-    #             all_same = False
-    # if all_same:
-    #     return info
-    # else:
-    #     raise Exception('Unsuccessful fastq parsing')
+    if strict:
+        all_same = True
+        for item in reads_info:
+            if item != info:
+                all_same = False
+        if all_same:
+            return info
+        else:
+            raise Exception('Unsuccessful fastq parsing')
 
     return info
