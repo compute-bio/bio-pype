@@ -135,7 +135,6 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                 all_same = False
         if all_same:
             return info
-        else:
-            raise Exception('Unsuccessful fastq parsing')
+        raise Exception('Unsuccessful fastq parsing')
 
     return info
