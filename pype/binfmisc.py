@@ -32,18 +32,17 @@ class fastq():
         """
         if self.counter == self.n:
             raise StopIteration
-        else:
-            try:
-                name = next(self.fastq).strip()
-                read = next(self.fastq).strip()
-                sep = next(self.fastq).strip()
-                qual = next(self.fastq).strip()
-                self.counter += 1
-                return {
-                    'name': name, 'seq': read,
-                    'sep': sep, 'qual': qual}
-            except StopIteration as e:
-                raise e
+        try:
+            name = next(self.fastq).strip()
+            read = next(self.fastq).strip()
+            sep = next(self.fastq).strip()
+            qual = next(self.fastq).strip()
+            self.counter += 1
+            return {
+                'name': name, 'seq': read,
+                'sep': sep, 'qual': qual}
+        except StopIteration as e:
+            raise e
 
 
 def parse_fastq_name_illumina_1_8(line):
