@@ -2,20 +2,48 @@ from itertools import count
 from pype.misc import xopen
 
 
-def fastq(f, n=-1):
-    for i in count():
-        if i == n:
-            break
-        try:
-            name = next(f).strip()
-            read = next(f).strip()
-            sep = next(f).strip()
-            qual = next(f).strip()
-            yield {
-                'name': name, 'seq': read,
-                'sep': sep, 'qual': qual}
-        except EOFError:
-            break
+class fastq():
+    """
+    Fastq iterator to extract name, sequence and quality ofr each read.
+    """
+    def __init__(self, f, n=-1):
+        """
+        Specify the file object to iterate.
+
+        :param f: fastq file
+        :type f: File
+        :param n: number of reads to evaluate, defaults to -1
+        :type n: int, optional
+        """
+        self.fastq = f
+        self.n = n
+        self.counter = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        """Read the next 4 lines of the fastq file
+
+        :raises StopIteration: Maximum umber of reads reached.
+        :raises e: End of the file.
+        :return: A dictionary with 'name', 'seq' and 'qual' keys.
+        :rtype: dict
+        """
+        if self.counter == self.n:
+            raise StopIteration
+        else:
+            try:
+                name = next(self.fastq).strip()
+                read = next(self.fastq).strip()
+                sep = next(self.fastq).strip()
+                qual = next(self.fastq).strip()
+                self.counter += 1
+                return {
+                    'name': name, 'seq': read,
+                    'sep': sep, 'qual': qual}
+            except StopIteration as e:
+                raise e
 
 
 def parse_fastq_name_illumina_1_8(line):
