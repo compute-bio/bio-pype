@@ -327,10 +327,11 @@ class Command:
     def __init__(self, cmd, log, profile, name=''):
 
         """
-        The class initialization state only the command line string,
-        a :class:`Profile` class and the log object of the `snippet`.
+        The class initialization requires the command line string,
+        a :class:`Profile` class and a log object (eg the `snippet`
+        log object).
 
-        :param cmd: [description]
+        :param cmd: Command line string
         :type cmd: str
         :param log: Log class of the running snippet
         :type log: :class:`pype.logger.PypeLogger`
