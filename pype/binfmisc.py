@@ -2,10 +2,13 @@ from pype.misc import xopen
 
 
 class fastq():
+
     """
     Fastq iterator to extract name, sequence and quality ofr each read.
     """
+
     def __init__(self, f, n=-1):
+
         """
         Specify the file object to iterate.
 
@@ -14,6 +17,7 @@ class fastq():
         :param n: number of reads to evaluate, defaults to -1
         :type n: int, optional
         """
+
         self.fastq = f
         self.n = n
         self.counter = 0
@@ -22,6 +26,7 @@ class fastq():
         return self
 
     def __next__(self):
+
         """Read the next 4 lines of the fastq file
 
         :raises StopIteration: Maximum umber of reads reached.
@@ -29,6 +34,7 @@ class fastq():
         :return: A dictionary with 'name', 'seq' and 'qual' keys.
         :rtype: dict
         """
+
         if self.counter == self.n:
             raise StopIteration
         else:
