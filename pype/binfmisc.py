@@ -26,7 +26,12 @@ class fastq():
     def __next__(self):
 
         """
-        Read the next 4 lines of the fastq file
+        Read the next 4 lines of the fastq file.
+
+        Implement a __next__ magic method to iterate the fastq file
+        and return a dictionary with 'name', 'seq' 'sep' and 'qual' keys.
+        The 'sep' line is collected for consistency, despite the fact that
+        there may be no use for it.
 
         :raises StopIteration: Maximum umber of reads reached.
         :raises e: End of the file.
