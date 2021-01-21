@@ -3,9 +3,7 @@ from pype.misc import xopen
 
 class fastq():
 
-    """
-    Fastq iterator to extract name, sequence and quality ofr each read.
-    """
+    """Fastq iterator to extract name, sequence and quality ofr each read."""
 
     def __init__(self, f, n=-1):
 
@@ -27,7 +25,8 @@ class fastq():
 
     def __next__(self):
 
-        """Read the next 4 lines of the fastq file
+        """
+        Read the next 4 lines of the fastq file
 
         :raises StopIteration: Maximum umber of reads reached.
         :raises e: End of the file.
