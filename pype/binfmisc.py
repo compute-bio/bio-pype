@@ -2,7 +2,6 @@ from pype.misc import xopen
 
 
 class fastq():
-
     """Fastq iterator to extract name, sequence and quality ofr each read."""
 
     def __init__(self, f, n=-1):

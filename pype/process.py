@@ -281,7 +281,7 @@ class Volume:
         with the `dirname` of the specified `bind path`.
 
         This is useful to give the same binding point to multiple
-        paths *defined in multiple `Volume` classes) that
+        paths (defined in multiple `Volume` classes) that
         are in the same folder in the host system.
 
         :param bind_path: Binding point to replace instead of the
@@ -348,6 +348,8 @@ class Command:
         self.stdin = subprocess.PIPE
         self.stdout = subprocess.PIPE
         self.procin = None
+        self.docker_exec = PYPE_DOCKER
+        self.docker_runtime = os.path.basename(self.docker_exec)
         self.inputs = []
         self.outputs = []
         self.volumes = []
@@ -410,7 +412,7 @@ class Command:
         :param output: [description], defaults to False
         :type output: bool, optional
         """
-
+        is_singularity = self.docker_runtime == 'singularity'
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
         if output is True:
@@ -418,11 +420,19 @@ class Command:
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
             if is_in_directory(path_i, path):
-                self.volumes[i].replace_bind_volume(
-                    volume.bind_volume)
+                bind_rel_path = os.path.join(
+                    volume.bind_volume, os.path.dirname(
+                        os.path.relpath(path_i, path)))
+                if not is_singularity:
+                    self.volumes[i].replace_bind_volume(
+                        bind_rel_path)
             elif is_in_directory(path, path_i):
-                volume.replace_bind_volume(
-                    self.volumes[i].bind_volume)
+                bind_rel_path = os.path.join(
+                    self.volumes[i].bind_volume, os.path.dirname(
+                        os.path.relpath(path, path_i)))
+                if not is_singularity:
+                    volume.replace_bind_volume(
+                        bind_rel_path)
             elif has_same_basedir(path, path_i):
                 volume.replace_bind_dirname(
                     self.volumes[i].bind_volume)
@@ -449,14 +459,12 @@ class Command:
         :raises Exception: [description]
         """
 
-        docker = PYPE_DOCKER
-        self.docker_runtime = os.path.basename(docker)
         docker_cwd = tempfile.mkdtemp(dir=self.tmp)
         docker_data = {
             'user': self.uid(),
             'group': self.gid(),
             'random_dir': self.random_dir,
-            'docker': docker,
+            'docker': self.docker_exec,
             'cwd': docker_cwd,
         }
         cmd = copy(self.cmd)
