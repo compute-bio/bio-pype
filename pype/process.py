@@ -414,29 +414,28 @@ class Command:
         """
         is_singularity = self.docker_runtime == 'singularity'
         n_volumes = len(self.volumes)
-        if output is True:
-            path = os.path.dirname(path)
         volume = Volume(path, output=output)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
-            if is_in_directory(path_i, path):
+            mode_i = self.volumes[i].mode
+            has_same_mode = mode_i == volume.mode
+            if is_in_directory(path_i, path) and has_same_mode:
                 bind_rel_path = os.path.join(
                     volume.bind_volume, os.path.dirname(
                         os.path.relpath(path_i, path)))
                 if not is_singularity:
                     self.volumes[i].replace_bind_volume(
                         bind_rel_path)
-            elif is_in_directory(path, path_i):
+            elif is_in_directory(path, path_i) and has_same_mode:
                 bind_rel_path = os.path.join(
                     self.volumes[i].bind_volume, os.path.dirname(
                         os.path.relpath(path, path_i)))
                 if not is_singularity:
                     volume.replace_bind_volume(
                         bind_rel_path)
-            elif has_same_basedir(path, path_i):
+            elif has_same_basedir(path, path_i) and has_same_mode:
                 volume.replace_bind_dirname(
                     self.volumes[i].bind_volume)
-
         self.volumes.append(volume)
 
     def normalize_volumes(self):
