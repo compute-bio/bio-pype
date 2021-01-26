@@ -414,9 +414,9 @@ class Command:
         """
         is_singularity = self.docker_runtime == 'singularity'
         n_volumes = len(self.volumes)
-        volume = Volume(path, output=output)
         if output is True:
             path = os.path.dirname(path)
+        volume = Volume(path, output=output)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
             if is_in_directory(path_i, path):
@@ -438,6 +438,18 @@ class Command:
                     self.volumes[i].bind_volume)
 
         self.volumes.append(volume)
+
+    def normalize_volumes(self):
+        _unique_volumes_list_ = []
+        _to_bind_ = []
+        _bind_volumes_ = []
+        for volume in self.volumes:
+            if volume.bind_volume not in _bind_volumes_ \
+                and volume.to_bind not in _to_bind_:
+                _unique_volumes_list_.append(volume)
+                _to_bind_.append(volume.to_bind)
+                _bind_volumes_.append(volume.bind_volume)
+        self.volumes = _unique_volumes_list_
 
     def add_namespace(self, namespace):
 
@@ -506,6 +518,7 @@ class Command:
             # potentially, we could wrap CodeChunk inside Command, so in case
             # of volume binding in containers it will deal with changing the
             # argument and write the "right" code from the start
+        self.normalize_volumes()
         for volume in self.volumes:
             for i in range(len(cmd)):
                 if volume.path == self.cmd[i]:
