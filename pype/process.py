@@ -1,13 +1,11 @@
 import os
 import subprocess
 import shlex
-import random
+import secrets
 import string
 import tempfile
 from copy import copy
-from datetime import datetime
 from glob import glob
-from hashlib import sha256
 from pype.__config__ import PYPE_TMP, PYPE_DOCKER, PYPE_SINGULARITY_CACHE
 from pype.exceptions import EnvModulesError, CommandNamespaceError
 
@@ -219,9 +217,10 @@ class Volume:
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s:%(mode)s'
         self.path = path
         self.to_bind = path
-        now = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-        uid = '%s%s' % (now, path)
-        random_str = sha256(uid.encode('utf-8')).hexdigest()
+        alphabet = string.ascii_letters + string.digits
+        random_str = os.path.join(
+            os.sep, ''.join(
+                [secrets.choice(alphabet) for _ in range(12)]))
         self.bind_volume = os.path.join(
             bind_prefix, random_str, os.path.basename(self.to_bind))
         if output is True:
@@ -356,8 +355,10 @@ class Command:
         self.uid = os.geteuid
         self.gid = os.getegid
         self.log = log.log
-        self.random_dir = '/' + ''.join(
-            [random.choice(string.ascii_letters) for _ in range(6)])
+        alphabet = string.ascii_letters + string.digits
+        self.random_dir = os.path.join(
+            os.sep, ''.join(
+                [secrets.choice(alphabet) for _ in range(6)]))
         self.tmp = PYPE_TMP
         if self.name == '':
             self.log.warning('Proceeding with unnamed Command')
