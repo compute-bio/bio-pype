@@ -218,9 +218,8 @@ class Volume:
         self.path = path
         self.to_bind = path
         alphabet = string.ascii_letters + string.digits
-        random_str = os.path.join(
-            os.sep, ''.join(
-                [secrets.choice(alphabet) for _ in range(12)]))
+        random_str = ''.join(
+            [secrets.choice(alphabet) for _ in range(12)])
         self.bind_volume = os.path.join(
             bind_prefix, random_str, os.path.basename(self.to_bind))
         if output is True:
@@ -356,7 +355,7 @@ class Command:
         self.gid = os.getegid
         self.log = log.log
         alphabet = string.ascii_letters + string.digits
-        self.random_dir = os.path.join(
+        self.random_work_dir = os.path.join(
             os.sep, ''.join(
                 [secrets.choice(alphabet) for _ in range(6)]))
         self.tmp = PYPE_TMP
@@ -475,7 +474,7 @@ class Command:
         docker_data = {
             'user': self.uid(),
             'group': self.gid(),
-            'random_dir': self.random_dir,
+            'random_dir': self.random_work_dir,
             'docker': self.docker_exec,
             'cwd': docker_cwd,
         }

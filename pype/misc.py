@@ -4,7 +4,7 @@ import imp
 import gzip
 import argparse
 import datetime
-import random
+import secrets
 import string
 import types
 import importlib.machinery
@@ -19,8 +19,9 @@ def import_module(module_name, module_path):
 
 
 def generate_uid(n=4):
-    random_str = ''.join(random.choice(
-        string.ascii_uppercase + string.digits) for _ in range(n))
+    alphabet = string.ascii_uppercase + string.digits
+    random_str = ''.join(
+        [secrets.choice(alphabet) for _ in range(n)])
     random_str = '%s_%s' % (
         datetime.datetime.now().strftime("%y%m%d%H%M%S.%f"), random_str)
     return random_str
