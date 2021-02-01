@@ -62,8 +62,10 @@ def is_in_directory(x, y):
     path_b = os.path.join(
         os.path.realpath(y), '')
     path_a = os.path.realpath(x)
-    return os.path.commonprefix(
-        [path_a, path_b]) == path_b
+    return os.path.relpath(
+        path_a, path_b) == os.path.basename(path_a)
+    #return os.path.commonprefix(
+    #    [path_a, path_b]) == path_b
 
 
 def has_same_basedir(x, y):
@@ -213,23 +215,23 @@ class Volume:
         :type bind_prefix: str, optional
         """
 
-        self.mode = 'ro'
         self.volume_str = '--volume=%(host_file)s:%(docker_file)s:%(mode)s'
         self.path = path
-        self.to_bind = path
         alphabet = string.ascii_letters + string.digits
         random_str = ''.join(
             [secrets.choice(alphabet) for _ in range(12)])
-        self.bind_volume = os.path.join(
-            bind_prefix, random_str, os.path.basename(self.to_bind))
         if output is True:
             self.mode = 'rw'
-            self.to_bind = os.path.dirname(path)
+            self.to_bind = os.path.dirname(self.path)
             self.bind_volume = os.path.join(
                 bind_prefix, random_str, os.path.basename(self.to_bind))
             self.bind_file = os.path.join(
                 self.bind_volume, os.path.basename(self.path))
         else:
+            self.mode = 'ro'
+            self.to_bind = self.path
+            self.bind_volume = os.path.join(
+                bind_prefix, random_str, os.path.basename(self.to_bind))
             self.bind_file = self.bind_volume
 
     def remove_mode(self):
@@ -267,8 +269,7 @@ class Volume:
         """
 
         bind_file_i = os.path.join(
-            bind_path,
-            os.path.basename(self.bind_file))
+            bind_path, os.path.basename(self.bind_file))
         self.bind_file = bind_file_i
         self.bind_volume = bind_file_i
 
@@ -288,8 +289,9 @@ class Volume:
         """
 
         bind_file_i = os.path.join(
-            os.path.dirname(bind_path),
-            os.path.basename(self.bind_file))
+            os.path.dirname(
+                bind_path), os.path.basename(
+                    self.bind_file))
         self.bind_file = bind_file_i
         self.bind_volume = bind_file_i
 
@@ -419,20 +421,14 @@ class Command:
             path_i = self.volumes[i].to_bind
             mode_i = self.volumes[i].mode
             has_same_mode = mode_i == volume.mode
+            print(path_i, path)
+            print(volume.to_bind, self.volumes[i].to_bind)
             if is_in_directory(path_i, path) and has_same_mode:
-                bind_rel_path = os.path.join(
-                    volume.bind_volume, os.path.dirname(
-                        os.path.relpath(path_i, path)))
-                if not is_singularity:
-                    self.volumes[i].replace_bind_volume(
-                        bind_rel_path)
+                self.volumes[i].replace_bind_volume(
+                    volume.bind_volume)
             elif is_in_directory(path, path_i) and has_same_mode:
-                bind_rel_path = os.path.join(
-                    self.volumes[i].bind_volume, os.path.dirname(
-                        os.path.relpath(path, path_i)))
-                if not is_singularity:
-                    volume.replace_bind_volume(
-                        bind_rel_path)
+                volume.replace_bind_volume(
+                    self.volumes[i].bind_volume)
             elif has_same_basedir(path, path_i) and has_same_mode:
                 volume.replace_bind_dirname(
                     self.volumes[i].bind_volume)
