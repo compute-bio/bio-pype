@@ -272,7 +272,7 @@ class Volume:
             bind_path, os.path.basename(self.bind_file))
         self.bind_file = bind_file_i
         if self.mode == 'rw':
-            self.bind_volume = os.path.basename(bind_file_i)
+            self.bind_volume = os.path.dirname(bind_file_i)
         else:
             self.bind_volume = bind_file_i
 
@@ -297,7 +297,7 @@ class Volume:
                     self.bind_file))
         self.bind_file = bind_file_i
         if self.mode == 'rw':
-            self.bind_volume = os.path.basename(bind_file_i)
+            self.bind_volume = os.path.dirname(bind_file_i)
         else:
             self.bind_volume = bind_file_i
 
