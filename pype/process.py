@@ -271,7 +271,10 @@ class Volume:
         bind_file_i = os.path.join(
             bind_path, os.path.basename(self.bind_file))
         self.bind_file = bind_file_i
-        self.bind_volume = bind_file_i
+        if self.mode == 'rw':
+            self.bind_volume = os.path.basename(bind_file_i)
+        else:
+            self.bind_volume = bind_file_i
 
     def replace_bind_dirname(self, bind_path):
 
@@ -293,7 +296,10 @@ class Volume:
                 bind_path), os.path.basename(
                     self.bind_file))
         self.bind_file = bind_file_i
-        self.bind_volume = bind_file_i
+        if self.mode == 'rw':
+            self.bind_volume = os.path.basename(bind_file_i)
+        else:
+            self.bind_volume = bind_file_i
 
     def to_str(self):
 
@@ -414,15 +420,12 @@ class Command:
         :param output: [description], defaults to False
         :type output: bool, optional
         """
-        is_singularity = self.docker_runtime == 'singularity'
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
             mode_i = self.volumes[i].mode
             has_same_mode = mode_i == volume.mode
-            print(path_i, path)
-            print(volume.to_bind, self.volumes[i].to_bind)
             if is_in_directory(path_i, path) and has_same_mode:
                 self.volumes[i].replace_bind_volume(
                     volume.bind_volume)
