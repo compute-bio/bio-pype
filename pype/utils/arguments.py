@@ -1,4 +1,5 @@
 import re
+from copy import copy
 from pype.misc import xopen
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES
 
@@ -195,8 +196,9 @@ class CompositeArgument(Argument):
                 res_args = [res_args]
             value = []
             for res_arg in res_args:
+                snippet_module = copy(PYPE_SNIPPETS_MODULES[snippet])
                 value.append(
-                    PYPE_SNIPPETS_MODULES[snippet].results(res_arg)[res_key])
+                    snippet_module.results(res_arg)[res_key])
         return(self.key, value)
 
 
