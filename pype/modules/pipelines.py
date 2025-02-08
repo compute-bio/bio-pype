@@ -8,33 +8,45 @@ from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(
-        module_name, help=(
-            'Workflows built combining '
-            'pipelines and snippets'),
-        add_help=False)
+        module_name,
+        help=("Workflows built combining " "pipelines and snippets"),
+        add_help=False,
+    )
 
 
 def pipelines_args(parser, argv, profile):
     queues = get_modules_names(PYPE_QUEUES)
     if len(queues) < 1:
         raise Exception(
-            ('There are no queues in %s '
-             'to run a pipeline!!') % PYPE_QUEUES.__path__[0])
+            ("There are no queues in %s " "to run a pipeline!!")
+            % PYPE_QUEUES.__path__[0]
+        )
     try:
         default_q = PYPE_QUEUES.default
     except AttributeError:
         default_q = queues[0]
-    metavar_str = '{%s}' % ','.join(get_visible_pipelines())
-    lastparsers = parser.add_subparsers(dest='pipeline', metavar=metavar_str)
+    metavar_str = "{%s}" % ",".join(get_visible_pipelines())
+    lastparsers = parser.add_subparsers(dest="pipeline", metavar=metavar_str)
 
-    parser.add_argument('--queue', dest='queue', action='store',
-                        choices=queues, default=default_q,
-                        help=('Select the queuing system '
-                              'to run the pipeline. '
-                              'Default %s' % default_q))
-    parser.add_argument('--log', dest='log', type=str, default=PYPE_LOGDIR,
-                        help=('Path used to write the pipeline logs. '
-                              'Default %s' % PYPE_LOGDIR))
+    parser.add_argument(
+        "--queue",
+        dest="queue",
+        action="store",
+        choices=queues,
+        default=default_q,
+        help=(
+            "Select the queuing system "
+            "to run the pipeline. "
+            "Default %s" % default_q
+        ),
+    )
+    parser.add_argument(
+        "--log",
+        dest="log",
+        type=str,
+        default=PYPE_LOGDIR,
+        help=("Path used to write the pipeline logs. " "Default %s" % PYPE_LOGDIR),
+    )
     pipelines_list = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
@@ -45,15 +57,15 @@ def pipelines_args(parser, argv, profile):
                 profile = profile_dict[profile]
             except KeyError:
                 profile = profile_dict[profile_dict.keys()[0]]
-            log = PypeLogger('%s_%s' %
-                             (generate_uid(), used_pipeline),
-                             args.log, profile)
+            log = PypeLogger(
+                "%s_%s" % (generate_uid(), used_pipeline), args.log, profile
+            )
             pipelines_list[used_pipeline].submit(
-                lastparsers, extra, args.queue, profile.__name__, log)
-            log.log.info('Pipeline %s terminated' % log.__name__)
-            log.log.info(
-                'Execute post run processes of queue %s, if any' % args.queue)
-            post_run = get_module_method(PYPE_QUEUES, args.queue, 'post_run')
+                lastparsers, extra, args.queue, profile.__name__, log
+            )
+            log.log.info("Pipeline %s terminated" % log.__name__)
+            log.log.info("Execute post run processes of queue %s, if any" % args.queue)
+            post_run = get_module_method(PYPE_QUEUES, args.queue, "post_run")
             if post_run is not None:
                 post_run(log)
             return None
@@ -68,6 +80,5 @@ def pipelines_args(parser, argv, profile):
 
 
 def pipelines(subparsers, module_name, argv, profile):
-    args = pipelines_args(add_parser(
-        subparsers, module_name), argv, profile)
+    args = pipelines_args(add_parser(subparsers, module_name), argv, profile)
     return args

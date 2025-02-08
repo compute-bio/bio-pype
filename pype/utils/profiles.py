@@ -25,10 +25,10 @@ def check_programs_env_module(profile):
         resource = profile.programs[key]
         mod_string = program_string(resource)
         try:
-            modulepath = resource['modulepath']
+            modulepath = resource["modulepath"]
         except KeyError:
             modulepath = None
-        res_avail = module_avail(resource['path'], modulepath)
+        res_avail = module_avail(resource["path"], modulepath)
         check_dict[key] = False
         for line in res_avail:
             if mod_string in line:
@@ -40,21 +40,21 @@ def check_programs_path2(profile):
     check_dict = {}
     for key in profile.programs:
         resource = profile.programs[key]
-        namespace, program = resource['namespace'].split('@')
-        version = resource['version']
-        if namespace == 'env_module':
+        namespace, program = resource["namespace"].split("@")
+        version = resource["version"]
+        if namespace == "env_module":
             try:
-                modulepath = resource['modulepath']
+                modulepath = resource["modulepath"]
             except KeyError:
                 modulepath = None
             res_avail = module_avail(program, modulepath)
             check_dict[key] = False
             for line in res_avail:
-                if '%s/%s' % (program, version) in line:
+                if "%s/%s" % (program, version) in line:
                     check_dict[key] = True
         else:
             res = check_program(program)
-            check_dict[key] = res['is_file']
+            check_dict[key] = res["is_file"]
     return check_dict
 
 
@@ -75,33 +75,34 @@ def check_program(path):
                 is_file = True
                 if os.access(exe_file, os.X_OK):
                     is_exec = True
-    return {'is_file': is_file, 'is_exec': is_exec}
+    return {"is_file": is_file, "is_exec": is_exec}
 
 
 def print_checks(check, profile_dict):
-    greencol = '\033[92m'
-    redcol = '\033[91m'
-    endcol = '\033[0m'
+    greencol = "\033[92m"
+    redcol = "\033[91m"
+    endcol = "\033[0m"
     failed = {}
     for key, value in check.items():
         try:
-            path = profile_dict[key]['namespace']
-            type_check = 'Program'
+            path = profile_dict[key]["namespace"]
+            type_check = "Program"
         except TypeError:
             path = profile_dict[key]
-            type_check = 'File'
+            type_check = "File"
         if value is True:
-            print('%s%s OK%s - %s path: %s' % (
-                greencol, type_check, endcol, key, path))
+            print("%s%s OK%s - %s path: %s" % (greencol, type_check, endcol, key, path))
         else:
-            failed[key] = {'path': path, 'type': type_check}
+            failed[key] = {"path": path, "type": type_check}
     for key, value in failed.items():
-        print('%s%s ERROR%s - %s path: %s' % (
-            redcol, value['type'], endcol, key, value['path']))
+        print(
+            "%s%s ERROR%s - %s path: %s"
+            % (redcol, value["type"], endcol, key, value["path"])
+        )
 
 
 def get_profiles(profs):
-    profiles = package_files(PYPE_PROFILES, '.yaml')
+    profiles = package_files(PYPE_PROFILES, ".yaml")
     for profile in sorted(profiles):
         try:
             prof_name = os.path.basename(os.path.splitext(profile)[0])
@@ -116,7 +117,7 @@ class Profile:
     def __init__(self, path, name):
         self.__path__ = path
         self.__name__ = name
-        with open(self.__path__, 'rb') as file:
+        with open(self.__path__, "rb") as file:
             profile = yaml.safe_load(file)
             for key in profile:
                 setattr(self, key, profile[key])
@@ -132,6 +133,6 @@ class Profile:
         print("Programs   :")
         for program in self.programs:
             print("\tID: %s" % program)
-            print("\t\tnamespace: %s" % self.programs[program]['namespace'])
-            print("\t\tversion: %s" % self.programs[program]['version'])
+            print("\t\tnamespace: %s" % self.programs[program]["namespace"])
+            print("\t\tversion: %s" % self.programs[program]["version"])
         print("File Path  : %s" % self.__path__)

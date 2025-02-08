@@ -1,214 +1,230 @@
 import os
 import sys
-import imp
 import gzip
-import argparse
 import datetime
 import secrets
 import string
 import types
-import importlib.machinery
+from pathlib import Path
+from pype import argparse
+from importlib.util import spec_from_file_location, module_from_spec
+from typing import Set, Dict, Any, Optional, Union, List
 
 
-def import_module(module_name, module_path):
-    loader = importlib.machinery.SourceFileLoader(
-        module_name, module_path)
-    mod = types.ModuleType(loader.name)
-    loader.exec_module(mod)
-    return mod
+def import_module(module_name: str, module_path: str) -> types.ModuleType:
+    """Import a module from a specific path.
+
+    Args:
+        module_name: Name to give to the imported module
+        module_path: Path to the module file
+
+    Returns:
+        Imported module object
+
+    Raises:
+        ImportError: If module cannot be loaded
+    """
+    spec = spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not create module specification for {module_path}")
+
+    module = module_from_spec(spec)
+    sys.modules[module_name] = module  # Register the module in sys.modules
+    spec.loader.exec_module(module)
+    return module
 
 
-def generate_uid(n=4):
-    alphabet = string.ascii_uppercase + string.digits
-    random_str = ''.join(
-        [secrets.choice(alphabet) for _ in range(n)])
-    random_str = '%s_%s' % (
-        datetime.datetime.now().strftime("%y%m%d%H%M%S.%f"), random_str)
-    return random_str
+def generate_uid(n: int = 4, timestamp: bool = True) -> str:
+    """Generate a unique identifier with timestamp and random chars."""
+    timestamp_str = datetime.datetime.now().strftime("%y%m%d%H%M%S.%f")
+    random_str = "".join(
+        [secrets.choice(string.ascii_uppercase + string.digits) for _ in range(n)]
+    )
+    if timestamp:
+        return f"{timestamp_str}_{random_str}"
+    else:
+        return random_str
 
 
-def package_modules(package):
-    pathname = package.__path__[0]
+def package_modules(package: types.ModuleType) -> Set[str]:
+    """Get all Python modules in a package directory."""
+    path = Path(package.__path__[0])
     return {
-        '.'.join([
-            package.__name__,
-            os.path.splitext(module)[0]]) for module in os.listdir(
-                pathname) if module.endswith(
-                    '.py') and not module.startswith('__init__')}
+        f"{package.__name__}.{module.stem}"
+        for module in path.glob("*.py")
+        if module.name != "__init__.py"
+    }
 
 
-def package_files(package, extension):
-    pathname = package.__path__[0]
-    return {
-        os.path.abspath(
-            os.path.join(pathname, file)) for file in os.listdir(
-                pathname) if file.endswith(extension)}
+def package_files(package: types.ModuleType, extension: str) -> Set[str]:
+    """Get all files with specific extension in a package directory."""
+    path = Path(package.__path__[0])
+    return {str(file.absolute()) for file in path.glob(f"*{extension}")}
 
 
-def try_import(path, module_name):
-    if not os.path.isdir(os.path.join(path, module_name)):
-        os.makedirs(os.path.join(path, module_name))
+def try_import(path: str, module_name: str) -> types.ModuleType:
+    """Import a module, creating __init__.py if needed.
+
+    Args:
+        path: Directory path where the module should be located/created
+        module_name: Name of the module to import
+
+    Returns:
+        Imported module object
+
+    Raises:
+        ImportError: If module cannot be created or loaded
+    """
+    module_path = Path(path) / module_name
+    init_path = module_path / "__init__.py"
+
     try:
-        mod = imp.load_module(module_name, None,
-                              os.path.join(path, module_name),
-                              ('', '', 5))
-    except ValueError:
-        init_path = os.path.join(path, module_name, '__init__.py')
-        try:
-            with open(init_path, 'a'):
-                os.utime(init_path, None)
-            mod = imp.load_module(module_name, None,
-                                  os.path.join(path, module_name),
-                                  ('', '', 5))
-        except IOError:
-            raise Exception(('There is no directory in the path %s. '
-                             'Check your configuration or create '
-                             'the directory in the desired path.') %
-                            os.path.join(path, module_name))
-    return mod
+        # Ensure directory and init file exist
+        module_path.mkdir(parents=True, exist_ok=True)
+        if not init_path.exists():
+            init_path.touch()
+
+        # Create module spec and load module
+        spec = spec_from_file_location(module_name, str(init_path))
+        if spec is None or spec.loader is None:
+            raise ImportError(
+                f"Could not create module specification for {module_name}"
+            )
+        module = module_from_spec(spec)
+        sys.modules[module_name] = module  # Register the module in sys.modules
+        spec.loader.exec_module(module)
+        return module
+
+    except Exception as e:
+        raise ImportError(
+            f"Failed to import module '{module_name}' from path '{path}': {e}"
+        ) from e
 
 
-def get_modules(parent, subparsers, progs):
-    mods = package_modules(parent)
-    for mod in sorted(mods):
+def get_modules(parent: types.ModuleType, subparsers: Any, progs: Dict) -> Dict:
+    """Get all modules and their parsers."""
+    for mod_path in sorted(package_modules(parent)):
         try:
-            __import__(mod)
-            mod_name = mod.split('.')[-1]
-            m = getattr(parent, mod_name)
-            m.add_parser(subparsers, mod_name)
-            progs[mod_name] = getattr(m, mod_name)
+            __import__(mod_path)
+            mod_name = mod_path.split(".")[-1]
+            module = getattr(parent, mod_name)
+            module.add_parser(subparsers, mod_name)
+            progs[mod_name] = getattr(module, mod_name)
         except AttributeError:
             pass
     return progs
 
 
-def get_modules_names(parent):
+def get_modules_names(parent: types.ModuleType) -> List[str]:
+    """Get names of all valid modules in parent."""
     mods = package_modules(parent)
     modules = []
     for mod in mods:
         try:
             __import__(mod)
-            mod_name = mod.split('.')[-1]
+            mod_name = mod.split(".")[-1]
             modules.append(mod_name)
         except AttributeError:
             pass
     return modules
 
 
-def get_module_method(parent, module, method):
-    mods = package_modules(parent)
-    result = None
-    for mod in mods:
-        try:
-            __import__(mod)
-            mod_name = mod.split('.')[-1]
-            if mod_name == module:
-                m = getattr(parent, mod_name)
-                result = getattr(m, method)
-                break
-        except AttributeError:
-            pass
-    return result
+def get_module_method(
+    parent: types.ModuleType, module: str, method: str
+) -> Optional[Any]:
+    """Get a specific method from a module."""
+    try:
+        mod = getattr(parent, module)
+        return getattr(mod, method)
+    except AttributeError:
+        return None
 
 
-def xopen(filename, mode='r'):
-
-    """
-    Wrap around open/gzip.open and stdin/out.
-
-    Replacement for the "open" function that can also open
-    files that have been compressed with gzip. If the filename ends with .gz,
-    the file is opened with gzip.open(). If it doesn't, the regular open()
-    is used. If the filename is '-', standard output (mode 'w') or input
-    (mode 'r') is returned.
-    """
-
+def xopen(filename: str, mode: str = "r") -> Any:
+    """Smart file opener that handles gzip and stdin/stdout."""
     if not isinstance(filename, str):
-        raise AssertionError
-    if filename == '-':
-        return sys.stdin if 'r' in mode else sys.stdout
-    if filename.endswith('.gz'):
-        return gzip.open(filename, mode)
-    return open(filename, mode)
+        raise TypeError("Filename must be a string")
+    if filename == "-":
+        return sys.stdin if "r" in mode else sys.stdout
+    opener = gzip.open if filename.endswith(".gz") else open
+    return opener(filename, mode)
 
 
 def check_exit_code(process, sting, results_dict, log):
-    log.log.info('Checking exit code for process %s' % string)
+    log.log.info("Checking exit code for process %s" % string)
     code = process.returncode
-    info = 'Process terminated, exit code: %s' % code
+    info = "Process terminated, exit code: %s" % code
     if code == 0:
         log.log.info(info)
     else:
         log.log.error(info)
-        log.log.warning('Removing results:')
+        log.log.warning("Removing results:")
         for result in results_dict:
             for res in results_dict[result]:
                 try:
-                    log.log.warning('Attempt to remove results: %s' % res)
+                    log.log.warning("Attempt to remove results: %s" % res)
                     os.remove(res)
                 except OSError as e:
-                    log.log.warning('Failed to remove results: %s; %s'
-                                    % (res, e))
-        log.log.warning('Terminate the process')
-        raise Exception('Process %s exited with code %s' % (string, code))
+                    log.log.warning("Failed to remove results: %s; %s" % (res, e))
+        log.log.warning("Terminate the process")
+        raise Exception("Process %s exited with code %s" % (string, code))
 
 
-def human_format(num, base=1000):
-    prefix_index = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
+def human_format(num: Union[int, float], base: int = 1000) -> str:
+    """Format numbers with human readable units."""
+    prefixes = ["", "K", "M", "G", "T", "P", "E", "Z", "Y"]
     magnitude = 0
-    orig = num
-    dec = 0
-    while abs(num) >= base:
+
+    while abs(num) >= base and magnitude < len(prefixes) - 1:
         magnitude += 1
-        num /= float(base)
-    try:
-        dec = str(num).split('.')[1]
-        dec = float('0.%s' % dec) * base**magnitude
-        dec = human_format(int(dec))
-        if dec == '0':
-            dec = ''
-    except IndexError:
-        dec = ''
-    try:
-        return '%i%s%s' % (num, prefix_index[magnitude], dec)
-    except IndexError:
-        return '%i' % orig
+        num /= base
+
+    if isinstance(num, float):
+        decimal_part = num - int(num)
+        if decimal_part:
+            decimal_str = human_format(int(decimal_part * base**magnitude))
+            return f"{int(num)}{prefixes[magnitude]}{decimal_str}"
+
+    return f"{int(num)}{prefixes[magnitude]}"
 
 
-def bases_format(string_unit, base=1000):
-    symbols = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
-    symbolsB = ['%sB' % x for x in symbols]
-    num = ''
-    while string_unit and \
-        string_unit[0:1].isdigit() or \
-            string_unit[0:1] == '.':
-        num += string_unit[0]
-        string_unit = string_unit[1:]
-    letter = string_unit.strip().upper()
-    if not (num.isdigit() and letter in symbols + symbolsB):
-        raise AssertionError
-    num = float(num)
-    if len(letter) <= 1 and letter != "B":
-        prefix = {symbols[0]: 1}
-        for i, unit in enumerate(symbols[1:]):
-            prefix[unit] = base**(i + 1)
-    else:
-        prefix = {symbolsB[0]: 1}
-        for i, unit in enumerate(symbolsB[1:]):
-            prefix[unit] = base**(i + 1)
-    return int(num * prefix[letter])
+def bases_format(string_unit: str, base: int = 1000) -> int:
+    """Convert string with units to number of bases."""
+    if not string_unit:
+        raise ValueError("Empty string provided")
+
+    symbols = ["", "K", "M", "G", "T", "P", "E", "Z", "Y"]
+    prefix_bytes = [f"{p}B" for p in symbols]
+
+    # Split number and unit
+    num = ""
+    i = 0
+    while i < len(string_unit) and (string_unit[i].isdigit() or string_unit[i] == "."):
+        num += string_unit[i]
+        i += 1
+
+    if not num:
+        raise ValueError("No number found in string")
+
+    unit = string_unit[i:].strip().upper()
+
+    if unit not in (symbols + prefix_bytes):
+        raise ValueError(f"Invalid unit: {unit}")
+
+    # Calculate multiplier
+    multiplier = base ** (
+        symbols.index(unit) if unit in symbols else prefix_bytes.index(unit)
+    )
+
+    return int(float(num) * multiplier)
 
 
-def basename_no_extension(file_name):
-    base_name = os.path.basename(file_name)
-    if '.' in base_name:
-        separator_index = base_name.index('.')
-        base_name = base_name[:separator_index]
-        return base_name
-    return base_name
+def basename_no_extension(file_name: str) -> str:
+    """Get basename without extension."""
+    return Path(file_name).stem
 
 
-class Tee():
+class Tee:
 
     def __init__(self, f1, f2):
         self.f1, self.f2 = f1, f2
@@ -230,6 +246,6 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
 class DefaultHelpParser(argparse.ArgumentParser):
 
     def error(self, message):
-        sys.stderr.write('error: %s\n' % message)
+        sys.stderr.write("error: %s\n" % message)
         self.print_help()
         sys.exit(2)

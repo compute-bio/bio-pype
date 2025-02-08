@@ -1,117 +1,152 @@
+"""Argument handling system for bio_pype.
+
+This module provides functionality for:
+- Processing command line arguments
+- Handling pipeline configuration arguments
+- Managing batch processing arguments
+- Converting between argument formats
+
+Key components:
+- PipelineItemArguments: Container for pipeline arguments
+- Argument: Base class for single arguments
+- CompositeArgument: Combined arguments from multiple sources
+- BatchFileArgument: Arguments from batch files
+- BatchListArgument: Arguments from list batches
+- ConstantArgument: Static argument values
+"""
+
 import re
 from copy import copy
+from typing import List, Dict, Any, Optional, Union
+from dataclasses import dataclass
+
 from pype.misc import xopen
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+from pype.exceptions import ArgumentError, BatchArgumentError
 
 
-def compose_batch_description(batch_descritpion, str_description):
-    columns_names = batch_descritpion['required']
+def compose_batch_description(
+    batch_description: Dict[str, Any], str_description: str
+) -> str:
+    """Create help text for batch arguments.
+
+    Args:
+        batch_description: Dictionary containing batch configuration
+        str_description: Base description string
+
+    Returns:
+        Formatted help text combining batch and base descriptions
+    """
+    columns_names = batch_description["required"]
     try:
-        optional_columns_names = batch_descritpion['optional']
+        optional_columns_names = batch_description["optional"]
     except KeyError:
         optional_columns_names = None
-    snippet = batch_descritpion['snippet']
+    snippet = batch_description["snippet"]
     if optional_columns_names:
         description = (
-            'A tab separated text file that needs to have %i column '
-            'headers:\n  %s\nAnd optionally the column headers:\n  %s\n'
-            'Each row in the batch file will be independently \nrun '
-            'by the ''snippet %s') % (
-                len(columns_names), '\n  '.join(columns_names),
-                '\n '.join(optional_columns_names), snippet
-            )
+            "A tab separated text file that needs to have %i column "
+            "headers:\n  %s\nAnd optionally the column headers:\n  %s\n"
+            "Each row in the batch file will be independently \nrun "
+            "by the "
+            "snippet %s"
+        ) % (
+            len(columns_names),
+            "\n  ".join(columns_names),
+            "\n ".join(optional_columns_names),
+            snippet,
+        )
     else:
         description = (
-            'A tab separated text file that needs to have %i column '
-            'headers:\n  %s\nEach row in the batch file will be '
-            'independently \nrun by the ''snippet %s') % (
-                len(columns_names), '\n  '.join(columns_names), snippet
-            )
-    description = ('%s\nFor more details on the batch file column names '
-                   'see the help message at:\n    pype snippets %s\n'
-                   'Where each argument corresponds to a column in the '
-                   'batch file' % (description, snippet))
-    return '%s\n%s' % (str_description, description)
+            "A tab separated text file that needs to have %i column "
+            "headers:\n  %s\nEach row in the batch file will be "
+            "independently \nrun by the "
+            "snippet %s"
+        ) % (len(columns_names), "\n  ".join(columns_names), snippet)
+    description = (
+        "%s\nFor more details on the batch file column names "
+        "see the help message at:\n    pype snippets %s\n"
+        "Where each argument corresponds to a column in the "
+        "batch file" % (description, snippet)
+    )
+    return "%s\n%s" % (str_description, description)
 
 
-def get_arg_from_string(arg_string):
-    types_dict = {'s': 'str', 'i': 'int', 'f': 'float'}
-    arg_tag_str = r'\%\(.+\)[s,i,f]'
+def get_arg_from_string(arg_string: str) -> Dict[str, Optional[str]]:
+    """Extract argument name and type from format string.
+
+    Args:
+        arg_string: Argument string in format '%(name)s' or similar
+
+    Returns:
+        Dict with 'arg' and 'arg_type' keys
+    """
+    types_dict = {"s": "str", "i": "int", "f": "float"}
+    arg_tag_str = r"\%\(.+\)[s,i,f]"
     if re.match(arg_tag_str, arg_string):
-        arg_type = types_dict[arg_string[arg_string.find(')') + 1]]
-        arg = arg_string[arg_string.find('%(') + 2:arg_string.find(')')]
+        arg_type = types_dict[arg_string[arg_string.find(")") + 1]]
+        arg = arg_string[arg_string.find("%(") + 2 : arg_string.find(")")]
     else:
         arg_type = None
         arg = None
-    return {'arg': arg, 'arg_type': arg_type}
+    return {"arg": arg, "arg_type": arg_type}
 
 
-def __add_argument_by_type__(argument_type):
+def __add_argument_by_type__(argument_type: str) -> Any:
     arg_type_fn_dict = {
-        'composite_arg': CompositeArgument,
-        'batch_list_arg': BatchListArgument,
-        'batch_file_arg': BatchFileArgument,
-        'constant_arg': ConstantArgument,
-        'argv_arg': Argument}
+        "composite_arg": CompositeArgument,
+        "batch_list_arg": BatchListArgument,
+        "batch_file_arg": BatchFileArgument,
+        "constant_arg": ConstantArgument,
+        "argv_arg": Argument,
+    }
     try:
         return arg_type_fn_dict[argument_type]
     except KeyError:
-        raise Exception(
-            'Wrong argument type %s' % argument_type)
+        raise ArgumentError(f"Invalid argument type: {argument_type}")
 
 
 class PipelineItemArguments:
+    """Container for pipeline item arguments.
 
-    """
-    An object to gather the :class:`Argument` of a :class:`PipelineItem`.
-
-    This is meant to collect the structure and the type of the
-    arguments defined in a pipeline yaml file.
+    Collects and manages arguments defined in pipeline YAML files.
+    Handles different argument types and their conversion to command line format.
     """
 
     def __init__(self):
-        self.arguments = []
+        self.arguments: List[Any] = []
 
-    def add_argument(self, argument, argument_type='argv_arg'):
+    def add_argument(
+        self, argument: Dict[str, Any], argument_type: str = "argv_arg"
+    ) -> None:
+        """Add argument of specified type.
 
+        Args:
+            argument: Argument definition dictionary
+            argument_type: Type of argument to create
+
+        Raises:
+            ArgumentError: If argument type is invalid
         """
-        Add the appropriate :class:`Argument` class to the
-        :class:`PipelineItemArguments` argument list
+        try:
+            self.arguments.append(__add_argument_by_type__(argument_type)(argument))
+        except KeyError as e:
+            raise ArgumentError(f"Invalid argument type: {argument_type}")
 
-        :param argument: An item from the list of arguments from the pipeline
-            yaml file. It should contain the keys `prefix` an `pipeline_arg`.
-            The key `prefix` indicate the flag usd in the snippet/pipeline to
-            which the :class:`PipelineItem` is configured to execute.
-            The key `pipeline_arg` indicate the keyword or object that the
-            pipeline engine need to interpret to convert into arguments and
-            also to construct the command line interface and.
-        :type argument: dict
-        :param argument_type: The type of argument, this parameter will select
-            which argument class would be used to parse the argument.
-            possible choices are composite_arg, batch_list_arg and
-            argv_arg. Default argv_arg.
-        :type argument_type: str
+    def to_dict(self, args_dict: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Convert arguments to dictionary format.
+
+        Args:
+            args_dict: Optional existing arguments dictionary
+
+        Returns:
+            Dictionary of processed arguments
         """
-
-        self.arguments.append(
-            __add_argument_by_type__(argument_type)(
-                argument))
-
-    def to_dict(self, args_dict=None):
-
-        """
-        Converts the argument in the :class:`PipelineItemArguments` into
-        dictionaries simlar to argparse
-
-        **Example**
-
-        """
-
         res_args = {}
         batch_argv = []
         for argument in self.arguments:
             arg_argv = argument.to_argv(args_dict)
-            if argument.type.startswith('batch_'):
+            if argument.type.startswith("batch_"):
                 batch_argv = arg_argv
             else:
                 if arg_argv[0] in res_args:
@@ -135,59 +170,62 @@ class PipelineItemArguments:
 
 
 class Argument:
-    def __init__(self, argument):
+    def __init__(self, argument: Dict[str, Any]):
         self.argument = argument
-        self.type = 'argv_arg'
-        self.value = argument['pipeline_arg']
-        self.key = argument['prefix']
+        self.type = "argv_arg"
+        self.value = argument["pipeline_arg"]
+        self.key = argument["prefix"]
         try:
-            self.action = argument['action']
+            self.action = argument["action"]
         except KeyError:
-            self.action = 'store'
+            self.action = "store"
         try:
-            self.nargs = argument['nargs']
+            self.nargs = argument["nargs"]
         except KeyError:
             self.nargs = None
 
-    def to_argv(self, args_dict=None):
-
+    def to_argv(
+        self, args_dict: Optional[Dict[str, Any]] = None
+    ) -> List[Union[str, Any]]:
         if args_dict is None:
             return [self.key, self.value]
         arg_key = get_arg_from_string(self.value)
-        value = args_dict[arg_key['arg']]
-        if self.action == 'store_false':
+        value = args_dict[arg_key["arg"]]
+        if self.action == "store_false":
             value = not value
         return [self.key, value]
 
 
 class CompositeArgument(Argument):
+    """Handle composite arguments built from multiple sources.
 
-    """
-    A CompositeArgument retrieve the results from the results method
-    of the specified snippet. It will not appear listed in the
-    arguments help message so it's value is None.
-    In itself it contains a :class:`PipelineItemArguments` object, defining the
-    argument to pass to the results method of the snippets
+    Retrieves results from a snippet's results method and processes them into
+    arguments. Does not appear in argument help messages.
+
+    Attributes:
+        arguments: PipelineItemArguments instance containing child arguments
+        type: Always 'composite_arg'
+        value: None (not displayed in help)
     """
 
-    def __init__(self, argument):
+    def __init__(self, argument: Dict[str, Any]):
         super().__init__(argument)
         self.arguments = PipelineItemArguments()
-        for argument_i in self.argument['pipeline_arg']['result_arguments']:
+        for argument_i in self.argument["pipeline_arg"]["result_arguments"]:
             try:
-                arg_type = argument_i['type']
+                arg_type = argument_i["type"]
             except KeyError:
-                arg_type = 'argv_arg'
-            arg_main = {
-                key: argument_i[key] for key in [
-                    'prefix', 'pipeline_arg']}
+                arg_type = "argv_arg"
+            arg_main = {key: argument_i[key] for key in ["prefix", "pipeline_arg"]}
             self.arguments.add_argument(arg_main, arg_type)
-        self.type = 'composite_arg'
+        self.type = "composite_arg"
         self.value = None
 
-    def to_argv(self, args_dict=None):
-        snippet = self.argument['pipeline_arg']['snippet_name']
-        res_key = self.argument['pipeline_arg']['result_key']
+    def to_argv(
+        self, args_dict: Optional[Dict[str, Any]] = None
+    ) -> List[Union[str, Any]]:
+        snippet = self.argument["pipeline_arg"]["snippet_name"]
+        res_key = self.argument["pipeline_arg"]["result_key"]
         if args_dict is None:
             value = self.value
         else:
@@ -197,34 +235,40 @@ class CompositeArgument(Argument):
             value = []
             for res_arg in res_args:
                 snippet_module = copy(PYPE_SNIPPETS_MODULES[snippet])
-                value.append(
-                    snippet_module.results(res_arg)[res_key])
-        return(self.key, value)
+                value.append(snippet_module.results(res_arg)[res_key])
+        return [self.key, value]
 
 
 class BatchFileArgument(Argument):
+    """Process arguments from a batch input file.
 
-    """
-    BatchFileArgument read the arguments from a file and return the list of
-    arguments.
-    It is required for the execution of a batch snippet or batch pipeline.
+    Reads arguments from a tab-separated file and converts them into
+    a list of argument dictionaries for batch processing. Required for
+    batch snippet/pipeline execution.
+
+    The input file must have:
+    - Tab-separated columns
+    - Header row with argument names
+    - One set of arguments per line
     """
 
-    def __init__(self, argument):
+    def __init__(self, argument: Dict[str, Any]):
         super().__init__(argument)
-        self.type = 'batch_arg'
+        self.type = "batch_arg"
 
-    def to_argv(self, args_dict=None):
+    def to_argv(
+        self, args_dict: Optional[Dict[str, Any]] = None
+    ) -> Optional[List[Dict[str, str]]]:
         if args_dict is None:
             batch_values = None
         else:
             batch_file = self.value % args_dict
             batch_values = []
-            with xopen(batch_file, 'rt') as input_list:
-                argument_keys = next(input_list).strip().split('\t')
+            with xopen(batch_file, "rt") as input_list:
+                argument_keys = next(input_list).strip().split("\t")
                 for line in input_list:
                     line_args = {}
-                    line = line.strip().split('\t')
+                    line = line.strip().split("\t")
                     for index in range(len(argument_keys)):
                         line_args[argument_keys[index]] = line[index]
                     batch_values.append(line_args)
@@ -232,37 +276,39 @@ class BatchFileArgument(Argument):
 
 
 class BatchListArgument(Argument):
-
     """
     BatchArgument read the arguments from a file and return the list of
     arguments.
     It is required for the execution of a batch snippet or batch pipeline.
     """
 
-    def __init__(self, argument):
+    def __init__(self, argument: Dict[str, Any]):
         super().__init__(argument)
-        self.type = 'batch_arg'
-        self.value = 'batch_list'
+        self.type = "batch_arg"
+        self.value = "batch_list"
 
-    def to_argv(self, args_dict=None):
+    def to_argv(
+        self, args_dict: Optional[Dict[str, Any]] = None
+    ) -> Optional[List[Dict[str, str]]]:
         if args_dict is None:
             batch_values = None
         else:
-            batch_values = self.argument['pipeline_arg']
+            batch_values = self.argument["pipeline_arg"]
         return batch_values
 
 
 class ConstantArgument(Argument):
-
     """
     xxxx
     """
 
-    def __init__(self, argument):
+    def __init__(self, argument: Dict[str, Any]):
         super().__init__(argument)
-        self.type = 'str_arg'
-        self.action = 'store'
+        self.type = "str_arg"
+        self.action = "store"
         self.nargs = None
 
-    def to_argv(self, args_dict=None):
+    def to_argv(
+        self, args_dict: Optional[Dict[str, Any]] = None
+    ) -> List[Union[str, Any]]:
         return [self.key, self.value]
