@@ -5,7 +5,7 @@ def read_version():
     version_file = os.path.join(
         os.path.dirname(__file__),
         'pype',
-        '_version.py'
+        '__version__.py'
     )
     with open(version_file, 'r') as f:
         exec(f.read())
