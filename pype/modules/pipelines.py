@@ -1,20 +1,63 @@
+"""Pipeline command-line interface module.
+
+This module provides the command-line interface for pipeline operations:
+- Pipeline listing and discovery
+- Pipeline execution and monitoring 
+- Queue system integration
+- Logging configuration
+
+The module serves as the entry point for the 'pype pipelines' command.
+
+Example:
+    pype pipelines rev_compl_low_fa --input_fa input.fasta
+    pype pipelines --queue slurm complex_pipeline --batch_file samples.txt
+"""
+
+from typing import Any, Optional, List, Dict
+from argparse import ArgumentParser, _SubParsersAction
+from pathlib import Path
+
 from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 from pype.logger import PypeLogger
-
 from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
 
 
-def add_parser(subparsers, module_name):
+def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+    """Add pipeline command parser.
+    
+    Args:
+        subparsers: Parent parser's subparsers
+        module_name: Name of this module
+        
+    Returns:
+        Parser for pipeline commands
+    """
     return subparsers.add_parser(
         module_name,
-        help=("Workflows built combining " "pipelines and snippets"),
-        add_help=False,
+        help="Execute pipeline workflows",
+        description="Run bioinformatics pipelines with queue system integration",
+        add_help=False
     )
 
 
-def pipelines_args(parser, argv, profile):
+def pipelines_args(parser: ArgumentParser, 
+                  argv: List[str], 
+                  profile: str) -> Optional[Any]:
+    """Process pipeline command arguments.
+    
+    Args:
+        parser: Command parser
+        argv: Command line arguments
+        profile: Profile name to use
+        
+    Returns:
+        None if pipeline executed successfully, parser namespace otherwise
+        
+    Raises:
+        Exception: If no queue systems are available
+    """
     queues = get_modules_names(PYPE_QUEUES)
     if len(queues) < 1:
         raise Exception(

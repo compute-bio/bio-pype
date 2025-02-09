@@ -1,7 +1,7 @@
 import os
 import unittest
 import sys
-import argparse
+from pype import argparse
 from pype import misc, modules
 from io import StringIO
 

@@ -1,16 +1,45 @@
+"""Profile command-line interface module.
+
+This module provides the command-line interface for profile management:
+- Profile validation and checking
+- Software/tool version verification  
+- Resource path validation
+- Profile information display
+
+The module serves as the entry point for the 'pype profiles' command.
+
+Example:
+    pype profiles info
+    pype profiles check my_profile
+    pype profiles check my_profile --files
+"""
+
+from typing import Any, Dict, List, Optional
+from argparse import ArgumentParser, _SubParsersAction
+
 from pype.utils.profiles import (
     get_profiles,
     check_profile_files,
-    check_programs_path2,
-    print_checks,
+    check_programs_path2, 
+    print_checks
 )
 
-
-def add_parser(subparsers, module_name):
+def add_parser(subparsers: _SubParsersAction, 
+              module_name: str) -> ArgumentParser:
+    """Add profile command parser.
+    
+    Args:
+        subparsers: Parent parser's subparsers
+        module_name: Name of this module
+        
+    Returns:
+        Parser for profile commands
+    """
     return subparsers.add_parser(
         module_name,
-        help=("Reference paths and softwares " "to use in snippets"),
-        add_help=False,
+        help="Manage execution profiles",
+        description="Configure and validate execution environments",
+        add_help=False
     )
 
 

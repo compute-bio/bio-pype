@@ -1,11 +1,59 @@
+"""Queue management system for bio_pype.
+
+Handles job submission and monitoring across different queueing systems:
+- Local execution
+- PBS/Torque
+- SLURM
+- SGE/UGE
+- Custom queue implementations
+
+Key features:
+- Queue selection and configuration
+- Job dependency management
+- Resource allocation
+- Job status tracking
+- Queue-specific command generation
+- Runtime environment setup
+
+Classes:
+    SnippetRuntime: Helper for queue implementations
+    
+Functions:
+    yaml_dump: Serialize job configuration
+"""
+
 import os
 import sys
 import yaml
 import shlex
 import subprocess
+from pathlib import Path
+from typing import Dict, List, Any, Optional, Union
+from dataclasses import dataclass
+
 from pype.misc import generate_uid
-from time import sleep
+from pype.exceptions import CommandError
 from distutils.spawn import find_executable
+from time import sleep
+
+@dataclass
+class QueueJob:
+    """Represents a job submitted to a queue.
+    
+    Attributes:
+        id: Queue-specific job identifier
+        name: Human readable job name
+        command: Command to execute
+        requirements: Resource requirements
+        dependencies: List of jobs this depends on
+        status: Current job status
+    """
+    id: str
+    name: str 
+    command: str
+    requirements: Dict[str, Any]
+    dependencies: List[str] = None
+    status: str = 'pending'
 
 
 def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
@@ -41,32 +89,37 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
 
 
 class SnippetRuntime:
+    """Helper class for building queue module implementations.
+    
+    Handles:
+    - Command preparation
+    - Job tracking
+    - Resource management
+    - Dependencies
+    - Queue status
+    
+    This provides a standard interface that queue implementations
+    can build upon to handle system-specific details.
     """
-    A class to help building queue modules implementation for `bio_pype`.
 
-    An helper class that generalize various tasks to build queues modules
-    and in the meantime creates a `yaml` file that records running jobs and
-    job dependencies, agnostic of the underlying queueing system used.
-    """
-
-    def __init__(self, command, log, profile):
+    def __init__(self, command: str, log: Any, profile: str):
+        """Initialize runtime for a snippet.
+        
+        Args:
+            command: Snippet command to execute
+            log: Logger instance
+            profile: Profile name/path
+            
+        Example queue implementation:
+            ```python
+            class PBSQueue(SnippetRuntime):
+                def submit(self):
+                    # PBS-specific submission logic
+                    qsub_cmd = f"qsub -N {self.name} {self.get_resource_args()}"
+                    job_id = self.submit_queue(qsub_cmd)
+                    self.add_queue_id(job_id)
+            ```
         """
-        :param command: The snippet name with valid arguments
-        :type command: str
-        :param log: Log object of the main pipeline
-        :type log: pype.logger.PypeLogger
-        :param profile: The name of the selected profile
-        :type profile: str
-
-        A Usage example of this class is the following
-        implementation of the pbs (torque) queue system:
-
-        .. literalinclude:: ../test/data/queues/pbs.py
-            :language: python
-            :caption:
-            :name: pbs
-        """
-
         pype_exec = find_executable("pype")
         self.log = log
         if pype_exec is None:

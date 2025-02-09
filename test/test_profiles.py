@@ -4,7 +4,7 @@
 
 import unittest
 import sys
-import argparse
+from pype import argparse
 from pype.modules import profiles
 from pype.utils.profiles import Profile, get_profiles
 from io import StringIO

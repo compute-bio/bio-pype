@@ -1,3 +1,22 @@
+"""Snippet command-line interface module.
+
+This module provides the command-line interface for snippet operations:
+- Individual snippet execution
+- Snippet discovery and listing
+- Argument parsing and validation
+- Logging configuration
+
+The module serves as the entry point for the 'pype snippets' command.
+
+Example:
+    pype snippets reverse_fa -i input.fa -o reversed.fa
+    pype snippets list
+    pype snippets --help
+"""
+
+from typing import Any, Optional, List, Dict
+from argparse import ArgumentParser, _SubParsersAction
+
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
 from pype.utils.snippets import snippets_modules_list
@@ -5,10 +24,23 @@ from pype.__config__ import PYPE_LOGDIR
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
-
-def add_parser(parser, module_name):
-    return parser.add_parser(module_name, help=("Execute tasks"), add_help=False)
-
+def add_parser(parser: _SubParsersAction, 
+              module_name: str) -> ArgumentParser:
+    """Add snippet command parser.
+    
+    Args:
+        parser: Parent parser's subparsers
+        module_name: Name of this module
+        
+    Returns:
+        Parser for snippet commands
+    """
+    return parser.add_parser(
+        module_name, 
+        help="Execute individual snippet tasks",
+        description="Run individual bioinformatics tasks as snippets",
+        add_help=False
+    )
 
 def snippets_args(parser, argv, profile):
     lastparsers = parser.add_subparsers(dest="snippet")

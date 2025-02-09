@@ -4,18 +4,11 @@
 import unittest
 import sys
 import os
-import argparse
+from pype import argparse
 from pype.modules import snippets
 from pype.misc import generate_uid
+from io import StringIO
 
-
-try:
-    from cStringIO import StringIO
-except ModuleNotFoundError:
-    try:
-        from StringIO import StringIO
-    except ModuleNotFoundError:
-        from io import StringIO
 
 
 class TestSnippets(unittest.TestCase):
