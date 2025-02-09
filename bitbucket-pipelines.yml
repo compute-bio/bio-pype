@@ -9,7 +9,8 @@ pipelines:
   default:
     - step:
         script: # Modify the commands below to build your repository.
-          - python setup.py install
+          - pip install --upgrade pip
+          - pip install ./
           - pip install coverage
           - echo $BITBUCKET_COMMIT
           - echo $BITBUCKET_BRANCH
