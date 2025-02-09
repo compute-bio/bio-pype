@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bio_pype"
+dynamic = ["version"]
 description = "Management and development framework for bioinformatics pipelines"
 readme = "README.rst"
 requires-python = ">=3.4"
-dynamic = ["version"]
 dependencies = [
     "PyYAML",
     "psutil",
@@ -50,3 +50,6 @@ addopts = "-ra -v"
 testpaths = ["test"]
 python_files = ["test_*.py"]
 norecursedirs = ["test/data"]
+
+[tool.setuptools]
+packages = ["pype"]

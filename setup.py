@@ -1,4 +1,14 @@
+import os
 from setuptools import setup
-from pype import __version__
 
-setup(version=__version__.VERSION)
+def read_version():
+    version_file = os.path.join(
+        os.path.dirname(__file__),
+        'pype',
+        '_version.py'
+    )
+    with open(version_file, 'r') as f:
+        exec(f.read())
+        return locals()['VERSION']
+
+setup(version=read_version())
