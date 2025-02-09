@@ -21,7 +21,7 @@ import yaml
 from argparse import ArgumentParser, RawTextHelpFormatter
 from pydoc import locate
 from copy import copy
-from typing import List, Dict, Any, Optional, Union, Set
+from typing import List, Dict, Any, Optional
 from pathlib import Path
 
 from pype.misc import package_files, get_module_method, generate_uid

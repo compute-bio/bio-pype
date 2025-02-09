@@ -27,8 +27,7 @@ import sys
 import yaml
 import shlex
 import subprocess
-from pathlib import Path
-from typing import Dict, List, Any, Optional, Union
+from typing import Dict, List, Any
 from dataclasses import dataclass
 
 from pype.misc import generate_uid

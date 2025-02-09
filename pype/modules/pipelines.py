@@ -13,9 +13,8 @@ Example:
     pype pipelines --queue slurm complex_pipeline --batch_file samples.txt
 """
 
-from typing import Any, Optional, List, Dict
+from typing import Any, Optional, List
 from argparse import ArgumentParser, _SubParsersAction
-from pathlib import Path
 
 from pype.misc import get_modules_names, get_module_method, generate_uid
 from pype.modules.profiles import get_profiles

@@ -14,7 +14,6 @@ Example:
     pype snippets --help
 """
 
-from typing import Any, Optional, List, Dict
 from argparse import ArgumentParser, _SubParsersAction
 
 from pype.modules.profiles import get_profiles

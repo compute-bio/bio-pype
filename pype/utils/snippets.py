@@ -17,13 +17,10 @@ import os
 import re
 import yaml
 import json
-from typing import Dict, List, Any, Optional, Union
-from pathlib import Path
-from argparse import ArgumentParser
+from typing import Dict, List, Any, Optional
 from subprocess import PIPE, Popen
-from dataclasses import dataclass
 
-from pype import argparse
+from pype.argparse import ArgumentParser
 from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
 from pype.misc import (
     package_modules,

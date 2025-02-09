@@ -18,7 +18,6 @@ Key components:
 import re
 from copy import copy
 from typing import List, Dict, Any, Optional, Union
-from dataclasses import dataclass
 
 from pype.misc import xopen
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES

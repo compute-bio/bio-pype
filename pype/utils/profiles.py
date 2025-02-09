@@ -16,7 +16,7 @@ Key functions:
 import os
 import yaml
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Union, Set
+from typing import Dict, Any, Optional, Union
 from dataclasses import dataclass
 
 from pype.misc import package_files

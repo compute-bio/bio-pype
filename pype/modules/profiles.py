@@ -14,7 +14,6 @@ Example:
     pype profiles check my_profile --files
 """
 
-from typing import Any, Dict, List, Optional
 from argparse import ArgumentParser, _SubParsersAction
 
 from pype.utils.profiles import (
