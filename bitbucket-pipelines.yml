@@ -11,10 +11,11 @@ pipelines:
         script: # Modify the commands below to build your repository.
           - pip install --upgrade pip
           - pip install ./
+          - pip install pytest
           - pip install coverage
           - echo $BITBUCKET_COMMIT
           - echo $BITBUCKET_BRANCH
           - echo $BITBUCKET_CLONE_DIR
-          - coverage run setup.py test
+          - coverage run -m pytest
           - coverage xml
           - bash <(curl -Ls https://coverage.codacy.com/get.sh) report -r coverage.xml
