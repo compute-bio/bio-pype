@@ -1,4 +1,4 @@
 """Bio_pype package initialization."""
-from pype._version import VERSION, PIPELINES_API
+from pype.__version__ import VERSION, PIPELINES_API
 
 __version__ = VERSION
