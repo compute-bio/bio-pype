@@ -3,6 +3,8 @@ API
 
 Utils
 -------------
+.. automodule:: pype.utils
+   :members:
 
 Pipelines
 _________
