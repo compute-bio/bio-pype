@@ -41,6 +41,11 @@ test = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
 ]
+docs = [
+    "sphinx>=4.0",
+    "sphinx-rtd-theme>=1.0",
+    "sphinxcontrib-programoutput",
+]
 
 [project.scripts]
 pype = "pype.commands:main"

@@ -49,15 +49,25 @@ source_suffix = {
 }
 
 # HTML Theme settings
-html_theme = 'sphinx_rtd_theme'
+on_rtd = os.environ.get('READTHEDOCS', None) == 'True'
+
+try:
+    import sphinx_rtd_theme
+    html_theme = 'sphinx_rtd_theme'
+    html_theme_path = [sphinx_rtd_theme.get_html_theme_path()]
+except ImportError:
+    html_theme = 'default'
+    if not on_rtd:
+        print("sphinx_rtd_theme not found, using default theme")
+
+# Theme options
 html_theme_options = {
     'navigation_depth': 4,
     'titles_only': False,
-    'logo_only': False,
     'display_version': True,
     'prev_next_buttons_location': 'bottom',
     'style_nav_header_background': '#2980B9',
-}
+} if html_theme == 'sphinx_rtd_theme' else {}
 
 # These folders are copied to the documentation's HTML output
 html_static_path = ['_static']
