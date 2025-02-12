@@ -33,6 +33,7 @@ release = '2.0.1'
 # General configuration
 extensions = [
     'sphinx.ext.autodoc',
+    'sphinx.ext.autosummary',  # Add autosummary
     'sphinx.ext.doctest',
     'sphinx.ext.intersphinx',
     'sphinx.ext.todo',
@@ -90,6 +91,17 @@ html_context = {
 autodoc_member_order = 'bysource'
 autodoc_typehints = 'description'
 todo_include_todos = True
+
+# Autosummary settings
+autosummary_generate = True
+autosummary_generate_overwrite = True
+autodoc_default_options = {
+    'members': True,
+    'member-order': 'bysource',
+    'special-members': '__init__',
+    'undoc-members': True,
+    'exclude-members': '__weakref__'
+}
 
 # Intersphinx mapping
 intersphinx_mapping = {

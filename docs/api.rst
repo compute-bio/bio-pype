@@ -1,46 +1,94 @@
-API
-===
+API Documentation
+===============
 
-Utils
+.. autosummary::
+   :toctree: _autosummary
+   :recursive:
+   :caption: API Reference
+
+   pype.utils
+   pype.utils.pipeline
+   pype.utils.arguments
+   pype.utils.profiles
+   pype.utils.snippets
+   pype.utils.queues
+   pype.process
+   pype.misc
+   pype.binfmisc
+   pype.logger
+   pype.exceptions
+
+Core Components
 -------------
-.. automodule:: pype.utils
-   :members:
 
-Pipelines
-_________
+Pipeline Management
+^^^^^^^^^^^^^^^^^
 
-.. automodule:: pype.utils.arguments
-   :members:
-.. automodule:: pype.utils.pipeline
-   :members:
+.. currentmodule:: pype.utils.pipeline
+.. autosummary::
+   :nosignatures:
 
-Queues
-______
-.. automodule:: pype.utils.queues
-   :members:
+   Pipeline
+   PipelineItem
+   get_pipelines
+   get_visible_pipelines
 
-Snippets and Profiles
-_____________________
-.. automodule:: pype.utils.profiles
-   :members:
-.. automodule:: pype.utils.snippets
-   :members:
+Snippet Management
+^^^^^^^^^^^^^^^
 
-Process
--------
-.. automodule:: pype.process
-   :members:
+.. currentmodule:: pype.utils.snippets
+.. autosummary::
+   :nosignatures:
 
-Misc
-----
-.. automodule:: pype.misc
-   :members:
-.. automodule:: pype.binfmisc
-   :members:
+   Snippet
+   SnippetArguments
+   snippets_modules_list
 
-Logging/Exceptions
-------------------
-.. automodule:: pype.logger
-   :members:
-.. automodule:: pype.exceptions
-   :members:
+Queue Management
+^^^^^^^^^^^^^
+
+.. currentmodule:: pype.utils.queues
+.. autosummary::
+   :nosignatures:
+
+   QueueJob
+   SnippetRuntime
+
+Profiles
+^^^^^^^
+
+.. currentmodule:: pype.utils.profiles
+.. autosummary::
+   :nosignatures:
+
+   Profile
+   check_profile_files
+   check_programs_env_module
+
+Utilities
+--------
+
+Process Management
+^^^^^^^^^^^^^^^
+
+.. currentmodule:: pype.process
+.. autosummary::
+   :nosignatures:
+
+   Command
+   Namespace
+   DockerConfig
+   Volume
+
+Error Handling
+^^^^^^^^^^^^
+
+.. currentmodule:: pype.exceptions
+.. autosummary::
+   :nosignatures:
+
+   PypeError
+   PipelineError
+   SnippetError
+   ProfileError
+   CommandError
