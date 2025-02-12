@@ -6,7 +6,6 @@ API Documentation
    :recursive:
    :caption: API Reference
 
-   pype.utils
    pype.utils.pipeline
    pype.utils.arguments
    pype.utils.profiles
