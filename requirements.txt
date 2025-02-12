@@ -1,2 +1,5 @@
+sphinx>=4.0
+sphinx-rtd-theme>=1.0
 sphinxcontrib-programoutput
-sphinx-rtd-theme
+myst-parser>=1.0.0
+-e ..
