@@ -14,6 +14,8 @@
 
 import sys
 import os
+import subprocess
+from sphinx.util import logging
 
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.abspath('../pype'))
@@ -93,6 +95,28 @@ intersphinx_mapping = {
     'python': ('https://docs.python.org/3', None),
     'sphinx': ('https://www.sphinx-doc.org/en/master/', None),
 }
+
+# Add handler for programoutput extension
+logger = logging.getLogger(__name__)
+
+def on_programoutput_error(command_failed):
+    """Handle command execution failures in documentation."""
+    logger.warning(
+        f"Command {command_failed.command} failed during documentation build. "
+        "Installing bio_pype in docs environment may fix this."
+    )
+    return "Command failed - package may need to be installed"
+
+# Add to extensions
+extensions.extend([
+    'sphinx.ext.autodoc',
+    'sphinxcontrib.programoutput'
+])
+
+# Configure programoutput
+programoutput_use_ansi = False
+programoutput_prompt_template = "$ {command}\n{output}"
+programoutput_error_handler = on_programoutput_error
 
 # -- Options for LaTeX/PDF output ------------------------------------------
 latex_elements = {
