@@ -1,0 +1,5 @@
+sphinx>=4.0
+sphinx-rtd-theme>=1.0
+sphinxcontrib-programoutput
+myst-parser>=1.0.0  # Add this line for Markdown support
+-e ..

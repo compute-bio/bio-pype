@@ -38,7 +38,8 @@ extensions = [
     'sphinx.ext.todo',
     'sphinx.ext.coverage',
     'sphinx.ext.viewcode',
-    'sphinxcontrib.programoutput'
+    'sphinxcontrib.programoutput',
+    'myst_parser'  # Add Markdown support
 ]
 
 templates_path = ['_templates']
@@ -47,7 +48,7 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 # Use new Markdown parser
 source_suffix = {
     '.rst': 'restructuredtext',
-    '.md': 'markdown',
+    '.md': 'myst',  # Use MyST parser for Markdown
 }
 
 # HTML Theme settings
