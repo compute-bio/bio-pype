@@ -18,6 +18,9 @@ import os
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.abspath('../pype'))
 
+# The master toctree document name
+master_doc = 'index'
+
 # Project information
 project = 'bio_pype'
 copyright = '2023, Francesco Favero'
