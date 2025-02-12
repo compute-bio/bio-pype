@@ -16,6 +16,12 @@ import sys
 import os
 import subprocess
 from sphinx.util import logging
+from pathlib import Path
+
+# Ensure pype package is in path
+doc_path = Path(__file__).parent
+repo_path = doc_path.parent
+sys.path.insert(0, str(repo_path))
 
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.abspath('../pype'))
@@ -95,6 +101,7 @@ todo_include_todos = True
 # Autosummary settings
 autosummary_generate = True
 autosummary_generate_overwrite = True
+autosummary_imported_members = True
 autodoc_default_options = {
     'members': True,
     'member-order': 'bysource',
@@ -102,6 +109,16 @@ autodoc_default_options = {
     'undoc-members': True,
     'exclude-members': '__weakref__'
 }
+
+autodoc_mock_imports = [
+    "yaml",
+    "psutil",
+    "semantic_version",
+]
+
+# Create API docs directory if it doesn't exist
+api_doc_path = doc_path / "_autosummary"
+api_doc_path.mkdir(exist_ok=True)
 
 # Intersphinx mapping
 intersphinx_mapping = {

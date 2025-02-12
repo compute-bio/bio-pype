@@ -1,19 +1,17 @@
 API Documentation
 ===============
 
+.. currentmodule:: pype
+
 .. autosummary::
    :toctree: _autosummary
    :recursive:
-   :caption: API Reference
+   :template: custom-module-template.rst
 
-   pype.utils.pipeline
-   pype.utils.arguments
-   pype.utils.profiles
-   pype.utils.snippets
-   pype.utils.queues
+   pype
+   pype.utils
    pype.process
    pype.misc
-   pype.binfmisc
    pype.logger
    pype.exceptions
 
@@ -25,6 +23,7 @@ Pipeline Management
 
 .. currentmodule:: pype.utils.pipeline
 .. autosummary::
+   :toctree: _autosummary
    :nosignatures:
 
    Pipeline
