@@ -5,53 +5,47 @@
 Configuration
 =============
 
-There are various aspect of `pype` that can be configured.
-Notably the installation paths of the modules are the most common
-variables that needs to be set.
+Configuration Overview
+-------------------
 
-By default the pype modules (`snippets`, `pipelines`, `profiles` and `queues`)
-are installed in the python library installation, within the package
-`site-packages` folder.
+Bio_pype uses a flexible configuration system that allows you to:
+- Customize module locations
+- Set system-specific parameters
+- Define execution environments
+- Manage resource limits
 
-Retrieving the modules in the installation folder can made unnecessarily
-cumbersome to add/edit/change modules.
+Module Paths
+----------
 
-Configuring different paths for the modules, it also makes possible to easily
-switch from a set of modules to another (eg from a "stable" to a "development"
-set of modules).
+By default, Bio_pype modules (snippets, pipelines, profiles, and queues) are installed
+in Python's site-packages directory. However, you can customize these locations to:
+- Make modules easier to edit and maintain
+- Switch between different module sets (e.g., stable vs. development)
+- Share modules across users or projects
 
-The set of configuration variables are listed in the section
-"`Available variables`_"
+Configuration Methods
+------------------
 
-Local configuration file
-________________________
+1. Local Configuration File
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
+The primary configuration file is located at ``~/.bio_pype/config``. Example::
 
-When a configuration file in `~/.bio_pype/config` exists, the program will read
-the configuration to set the variables.
+    PYPE_TMP=/tmp
+    PYPE_LOGDIR=/tmp/logs
+    PYPE_SNIPPETS=~/bio_pype/snippets
+    PYPE_PIPELINES=~/bio_pype/pipelines
 
+2. Environment Variables
+^^^^^^^^^^^^^^^^^^^^^
 
-The configuration file looks like this:
+Environment variables override settings in the configuration file::
 
-.. code-block:: bash
+    export PYPE_SNIPPETS=/custom/path/snippets
+    export PYPE_MEM="32GB"
 
-   PYPE_TMP=/tmp
-   PYPE_LOGDIR=/tmp/logs
-
-
-
-Environment variable
-____________________
-
-
-Variables can also be set as environment variables.
-Setting a variable in the environment will override the corresponding
-variable if also set in the configuration file.
-
-
-Available variables
-___________________
-
+Configuration Variables
+--------------------
 
 .. list-table::
    :widths: 33 66
@@ -60,30 +54,26 @@ ___________________
    * - Variable
      - Description
    * - PYPE_MODULES
-     - Sets the path of pipelines, profiles, queues and snippets at a prefix with
-       the specified folder. It also overrides the path variable for each separate module.
+     - Base path for all module types (overrides individual module paths)
    * - PYPE_SNIPPETS
-     - Sets the path for the snippets module to the specified folder
+     - Path to snippet modules
    * - PYPE_PROFILES
-     - Seta the path for the profiles module to the specified folder
+     - Path to profile configurations
    * - PYPE_PIPELINES
-     - Sets the path for the pipelines module to the specified folder
+     - Path to pipeline definitions
    * - PYPE_QUEUES
-     - Sets the path for the queues module to the specified folder
+     - Path to queue system adapters
    * - PYPE_REPOS
-     - Sets the path for the repos.yaml file to read
+     - Path to repository configuration file
    * - PYPE_NCPU
-     - It can be used to set the number of maximum CPUs to use when launching
-       jobs in parallel without using an external scheduler.
+     - Maximum CPUs for parallel local execution
    * - PYPE_MEM
-     - It can be used to set the maximum amount of memory to use, when launching
-       jobs in parallel without using an external scheduler
+     - Maximum memory for local execution
    * - PYPE_TMP
-     - Sets a temporary folder that can be used in snippets using the '%(pype_tmp)s' tag
-       (or by loading __config__.PYPE_CONFIG in python snippets)
+     - Temporary directory (available as %(pype_tmp)s)
    * - PYPE_LOGDIR
-     - Sets the path for the log files. By default is set to`~/.bio_pype/logs`
+     - Log file directory (default: ~/.bio_pype/logs)
    * - PYPE_DOCKER
-     - Sets the binary to launch docker or other container-based solution. The default value is `docker`. I also accepts full path of the binary. It support also `udocker` and `singularity`
+     - Container runtime path (docker/singularity/udocker)
    * - PYPE_SINGULARITY_CACHE
-     - Sets the path for the singularity sif images. There is no default path for this variable
+     - Singularity image cache directory

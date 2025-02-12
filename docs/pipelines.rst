@@ -5,72 +5,173 @@
 Pipelines
 =========
 
+Pipelines combine multiple snippets into reproducible workflows. They are defined
+using YAML files that specify execution order, dependencies, and resource requirements.
 
-Structure of Pipelines files:
------------------------------
+Pipeline Structure
+----------------
 
-The pipelines are YAML files located in the pipelines
-folder (see :ref:`configuration`).
+A pipeline YAML file has two main sections:
+- info: Contains metadata and documentation
+- items: Defines the workflow structure
 
-A `pipeline` YAML file is structured in two sections
-defined by the keys  *info* and  *items*.
+Basic Example
+^^^^^^^^^^^
 
-Info header
-"""""""""""
+.. code-block:: yaml
 
-The *info* section contains the following sub-keys
+    info:
+      description: Simple FASTA processing pipeline
+      date: 2023-12-01
+      api: 2.0.0
+      arguments:
+        input_fa: Input FASTA file
+        output_fa: Output FASTA file
 
+    items:
+      - name: process_fasta
+        type: snippet
+        arguments:
+          - prefix: -i
+            pipeline_arg: "%(input_fa)s"
+          - prefix: -o
+            pipeline_arg: "%(output_fa)s"
 
-.. list-table:: Pipeline Info
-   :widths: 33 66
-   :header-rows: 1
+Info Section
+-----------
 
-   * - keys
-     - values
-   * - `description`
-     - A quick description of the pipeline
-   * - `date`
-     - The date of writing/editing
-   * - `arguments`
-     - An optional key containing information used to customize
-       the description of the pipeline arguments
+Required Fields
+^^^^^^^^^^^^^
 
+- description: Brief explanation of pipeline purpose
+- api: API version (must match PIPELINES_API)
 
-Pipeline items
-""""""""""""""
+Optional Fields
+^^^^^^^^^^^^^
 
-The *items* section contains a hierarchical structure, constructed
-by combining multiple `items`.
+- arguments: Documentation for pipeline arguments
+- defaults: Default values for arguments
+- batches: Batch processing configurations
 
-Each element is composed by the following keys:
+Example with all fields:
 
+.. code-block:: yaml
 
-.. list-table:: Pipeline Item
-   :widths: 33 66
-   :header-rows: 1
+    info:
+      description: Process multiple FASTA files
+      date: 2023-12-01
+      api: 2.0.0
+      arguments:
+        input_dir: Directory containing FASTA files
+        output_dir: Output directory for results
+      defaults:
+        threads: 4
+        quality: "high"
+      batches:
+        sample_sheet:
+          required: ["sample_id", "fasta_file"]
+          optional: ["quality"]
+          snippet: process_fasta
 
-   * - key
-     - value
-   * - `name`
-     - The name of the pipeline or the snippet which the item represent
-   * - `type`
-     - Indicate if the item is a snippet or a pipeline. The value can be
-       any between the choices: `snippet`, `pipeline`, `batch_snippet` or
-       `batch_pipeline`
-   * - `arguments`
-     - The list of arguments of the pipeline/snippets with the template
-       variables used. See `Pipeline Item Arguments`_ section
-   * - `dependencies`
-     - Optional, Indicate the start of a child `items` structure
-       constructing a hierarchical dependency between `snippets`
-   * - `requirements`
-     - Optional, a dictionary used to alter the default`requirements`
-       defined in the snippet (it applies only for `snippets` and `batch_snippets`)
-   * - mute
-     - Optional, if set and its value is `true`, the item will not pass
-       any dependency on the parent items
+Pipeline Items
+------------
 
+Item Types
+^^^^^^^^^
 
-Pipeline Item Arguments
------------------------
+1. snippet: Single task execution
+2. pipeline: Nested pipeline execution
+3. batch_snippet: Parallel snippet execution
+4. batch_pipeline: Parallel pipeline execution
+
+Arguments
+^^^^^^^^
+
+Arguments connect inputs/outputs between steps:
+
+.. code-block:: yaml
+
+    arguments:
+      - prefix: "-i"  # Command-line flag
+        pipeline_arg: "%(input_file)s"  # Reference to pipeline argument
+        type: argv_arg  # Argument type (default)
+
+Available argument types:
+- argv_arg: Command-line argument
+- batch_file_arg: Arguments from batch file
+- batch_list_arg: Arguments from list
+- composite_arg: Arguments from snippet results
+- constant_arg: Fixed value
+
+Dependencies
+^^^^^^^^^^
+
+Control execution order and data flow:
+
+.. code-block:: yaml
+
+    items: 
+      - name: step2
+        type: snippet
+        arguments:
+          - prefix: -i
+            pipeline_arg: "%(intermediate)s"
+          - prefix: -o
+            pipeline_arg: "%(output)s"
+        dependencies:
+          items:
+            - name: step1
+              type: snippet
+              arguments:
+                - prefix: -i
+                  pipeline_arg: "%(input)s"
+                - prefix: -o
+                  pipeline_arg: "%(intermediate)s"
+
+Resource Management
+----------------
+
+Override snippet requirements:
+
+.. code-block:: yaml
+
+    items:
+      - name: intensive_step
+        type: snippet
+        requirements:
+          cpu: 8
+          mem: "16GB"
+          walltime: "12:00:00"
+
+Running Pipelines
+--------------
+
+Basic execution::
+
+    pype pipelines my_pipeline --input input.fa --output output.fa
+
+With specific queue::
+
+    pype pipelines --queue slurm my_pipeline --input input.fa --output output.fa
+
+Batch processing::
+
+    pype pipelines my_pipeline --sample_sheet samples.tsv
+
+Complete Example
+-------------
+
+Here's a tested example combining multiple features:
+
+.. literalinclude:: ../test/data/pipelines/rev_compl_low_fa.yaml
+   :language: yaml
+   :caption: Complete pipeline example
+   :name: complete-pipeline
+
+This pipeline:
+1. Takes a FASTA file as input
+2. Reverses the sequences
+3. Creates complement sequences
+4. Converts to lowercase
+5. Demonstrates dependency management
 
