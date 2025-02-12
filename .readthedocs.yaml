@@ -9,6 +9,10 @@ build:
   os: ubuntu-22.04
   tools:
     python: "3.9"
+  jobs:
+    pre_build:
+      # Set environment variables before build
+      - export PYPE_MODULES=test/data
 
 # Build documentation in the "docs/" directory with Sphinx
 sphinx:
@@ -27,3 +31,8 @@ python:
     - method: pip
       path: .
     - requirements: docs/requirements.txt
+
+# Add environment variables section
+env:
+  variables:
+    PYPE_MODULES: test/data

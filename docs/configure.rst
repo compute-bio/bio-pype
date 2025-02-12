@@ -44,6 +44,14 @@ Environment variables override settings in the configuration file::
     export PYPE_SNIPPETS=/custom/path/snippets
     export PYPE_MEM="32GB"
 
+Environment Configuration
+----------------------
+
+The current module path is set to::
+
+    $ echo $PYPE_MODULES
+    test/data
+
 Configuration Variables
 --------------------
 
