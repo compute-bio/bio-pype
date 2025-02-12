@@ -31,8 +31,3 @@ python:
     - method: pip
       path: .
     - requirements: docs/requirements.txt
-
-# Add environment variables section
-env:
-  variables:
-    PYPE_MODULES: test/data
