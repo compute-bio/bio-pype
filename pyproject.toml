@@ -58,4 +58,7 @@ python_files = ["test_*.py"]
 norecursedirs = ["test/data"]
 
 [tool.setuptools]
-packages = ["pype"]
+packages = ["pype", "pype.utils", "pype.modules", "pype.pype_modules"]
+
+[tool.setuptools.package-data]
+"*" = ["*.yaml", "*.yml", "*.json"]
