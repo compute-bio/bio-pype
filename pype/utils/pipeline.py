@@ -18,7 +18,7 @@ Key classes:
 import os
 import re
 import yaml
-from argparse import ArgumentParser, RawTextHelpFormatter
+from pype.argparse import ArgumentParser, RawTextHelpFormatter
 from pydoc import locate
 from copy import copy
 from typing import List, Dict, Any, Optional

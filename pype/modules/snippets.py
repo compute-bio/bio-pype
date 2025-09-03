@@ -14,7 +14,7 @@ Example:
     pype snippets --help
 """
 
-from argparse import ArgumentParser, _SubParsersAction
+from pype.argparse import ArgumentParser, _SubParsersAction
 
 from pype.modules.profiles import get_profiles
 from pype.logger import PypeLogger
