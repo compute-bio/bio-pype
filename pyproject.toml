@@ -11,7 +11,6 @@ requires-python = ">=3.4"
 dependencies = [
     "PyYAML",
     "psutil",
-    "argparse==1.4.0",  # Pin to last version with working nested subparsers
     "semantic-version>=2.10.0",  # Add this line
 ]
 authors = [
