@@ -206,7 +206,6 @@ class Command:
         """Add output file to track."""
         if out_file not in self.outputs:
             self.outputs.append(out_file)
-            self.add_volume(out_file, output=True)
 
     def add_input(self, in_file: str, match: str = "exact") -> None:
         """Add input file(s) to track."""
@@ -215,7 +214,6 @@ class Command:
                 self.add_input(file_in, "exact")
         elif in_file not in self.inputs:
             self.inputs.append(in_file)
-            self.add_volume(in_file)
 
     def add_volume(self, path: str, output: bool = False) -> None:
         """Add volume to track."""
