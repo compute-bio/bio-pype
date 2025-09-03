@@ -355,6 +355,7 @@ class Command:
         self.log.info(f'Prepare Docker command {" ".join(docker_cmd)}')
         self.log.info(f'Replace {" ".join(self.cmd)} with Docker command')
         self.cmd = docker_cmd
+        self.local_run()
 
     def local_run(self) -> None:
         """Execute command locally."""
@@ -370,6 +371,7 @@ class Command:
         for nm in self.namespace.list:
             self.log.info(f"Add env_module {nm}")
             module("add", nm)
+        self.local_run()
 
     def pipe_in(self, command: "Command", local_script: bool = False) -> None:
         """Pipe input from another command."""
