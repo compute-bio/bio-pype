@@ -425,6 +425,9 @@ class CodeChunk:
                     if item.endswith("*"):
                         item = item[:-1]
                         wildcard = "(*)"
+                    if item.endswith("~"):
+                        item = item[:-1]
+                        wildcard = "(~)"
                     elif item.endswith(".."):
                         item = item[:-2]
                         wildcard = "(..)"
@@ -639,7 +642,10 @@ class ChunksCommands:
                 if input_file.endswith("(*)"):
                     input_file = input_file[:-3]
                     self.commands[chunk.id].add_input(input_file, match="recursive")
-                if input_file.endswith("(..)"):
+                elif input_file.endswith("(~)"):
+                    input_path = os.path.dirname(input_file)
+                    self.commands[chunk.id].add_input(input_path)
+                elif input_file.endswith("(..)"):
                     input_file = input_file[:-4]
                     input_file = os.path.join(
                         os.path.dirname(input_file), basename_no_extension(input_file)
