@@ -127,6 +127,54 @@ class Volume:
         """Format for Singularity binding syntax."""
         self.volume_str = "--bind %(host_file)s:%(docker_file)s:%(mode)s"
 
+    def replace_bind_volume(self, bind_path):
+
+        """
+        Replaces the bind volume in the container environment
+        with the specified `bind path`.
+
+        This is useful to manage binding point to multiple
+        paths (defined in multiple `Volume` classes) that
+        are subfolders of another bind volume in the host system.
+
+        :param bind_path: Binding point to replace instead of the
+            current one randomly generated  by the class.
+        :type bind_path: str
+        """
+
+        bind_file_i = os.path.join(
+            bind_path, os.path.basename(self.bind_file))
+        self.bind_file = bind_file_i
+        if self.mode == 'rw':
+            self.bind_volume = os.path.dirname(bind_file_i)
+        else:
+            self.bind_volume = bind_file_i
+
+    def replace_bind_dirname(self, bind_path):
+
+        """
+        Replaces the bind volume in the container environment
+        with the `dirname` of the specified `bind path`.
+
+        This is useful to give the same binding point to multiple
+        paths (defined in multiple `Volume` classes) that
+        are in the same folder in the host system.
+
+        :param bind_path: Binding point to replace instead of the
+            current one randomly generated  by the class.
+        :type bind_path: str
+        """
+
+        bind_file_i = os.path.join(
+            os.path.dirname(
+                bind_path), os.path.basename(
+                    self.bind_file))
+        self.bind_file = bind_file_i
+        if self.mode == 'rw':
+            self.bind_volume = os.path.dirname(bind_file_i)
+        else:
+            self.bind_volume = bind_file_i
+
     def to_str(self) -> str:
         """Get formatted volume string."""
         return self.volume_str % {
@@ -291,20 +339,22 @@ class Command:
         if self.docker.is_udocker:
             docker_cmd = (
                 f"{docker_data['docker']} --quiet run -i --rm "
+                f"{self.namespace.docker_extra_args} "
                 f"--user={docker_data['user']}:{docker_data['group']} "
                 f"--workdir=/var/spool/pype "
                 f"--volume={docker_data['cwd']}:/var/spool/pype"
             )
-        elif self.docker.is_singularity:
+        elif self.docker.is_singularity:  
             docker_cmd = (
                 f"{docker_data['docker']} --quiet exec "
-                f"--contain --pid --ipc "
-                f"--pwd {docker_data['random_dir']} "
+                f"{self.namespace.docker_extra_args} --contain "
+                f"--pid --ipc --pwd {docker_data['random_dir']} "
                 f"--home {docker_data['cwd']}:{docker_data['random_dir']}"
             )
         else:
             docker_cmd = (
                 f"{docker_data['docker']} run -i --rm "
+                f"{self.namespace.docker_extra_args} "
                 f"--user={docker_data['user']}:{docker_data['group']} "
                 f"--workdir=/var/spool/pype "
                 f"--volume={docker_data['cwd']}:/var/spool/pype:rw"
@@ -462,6 +512,7 @@ class Namespace:
         """
         self.type: Optional[str] = None
         self.list: List[str] = []
+        self.docker_extra_args = ""
         self.log = log
         namespace_list = program_dict["namespace"].split("@")
         if len(namespace_list) == 2:
@@ -501,6 +552,10 @@ class Namespace:
         elif self.type == "docker":
             docker_cmd = PYPE_DOCKER
             docker_runtime = Path(docker_cmd).name
+            try:
+                self.docker_extra_args = program_dict["extra_args"]
+            except KeyError:
+                pass
             if docker_runtime == "singularity":
                 singularity_cache = PYPE_SINGULARITY_CACHE
                 sif_file = f'{namespace_item}_{program_dict["version"]}.sif'
