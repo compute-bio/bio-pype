@@ -271,9 +271,9 @@ class Command:
             path_i = self.volumes[i].to_bind
             mode_i = self.volumes[i].mode
             has_same_mode = mode_i == volume.mode
-            if is_in_directory(path_i, path) and has_same_mode:
+            if is_direct_child_of(path_i, path) and has_same_mode:
                 self.volumes[i].replace_bind_volume(volume.bind_volume)
-            elif is_in_directory(path, path_i) and has_same_mode:
+            elif is_direct_child_of(path, path_i) and has_same_mode:
                 volume.replace_bind_volume(self.volumes[i].bind_volume)
             elif has_same_basedir(path, path_i) and has_same_mode:
                 volume.replace_bind_dirname(self.volumes[i].bind_volume)
@@ -457,16 +457,11 @@ class Command:
         os.chmod(code_file, 0o760)
 
 
-def is_in_directory(x: str, y: str) -> bool:
-    """Check if x is in directory y."""
-    try:
-        path_b = os.path.realpath(y)
-        path_a = os.path.realpath(x)
-        # Check if path_a is inside path_b
-        relative = os.path.relpath(path_a, path_b)
-        return not relative.startswith("..")
-    except ValueError:
-        return False
+def is_direct_child_of(x: str, y: str) -> bool:
+    """Check if x is a direct child of directory y."""
+    path_a = Path(x).resolve()
+    path_b = Path(y).resolve()
+    return path_a.parent == path_b
 
 
 def has_same_basedir(x: str, y: str) -> bool:
