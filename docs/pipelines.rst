@@ -111,7 +111,9 @@ Steps/Items
         - A step can depend on multiple others to represent joins or merges.
 
       **Example:**
+
       .. code-block:: yaml
+
           depends_on: [step_2_prepare_data, step_3_generate_reference]
 
       **Arguments**
@@ -124,6 +126,7 @@ Steps/Items
         Most arguments are direct string references or expressions:
 
         .. code-block:: yaml
+
             arguments:
               -i: '%(bam_input)s'
               -o: '%(recalibrated_bam)s'
@@ -137,6 +140,7 @@ Steps/Items
           Use lists when the same argument appears multiple times:
 
           .. code-block:: yaml
+
               arguments:
                 -i:
                   - '%(tumor_bam)s'
@@ -147,6 +151,7 @@ Steps/Items
           Arguments may include metadata, such as type or special handling flags:
 
           .. code-block:: yaml
+
               arguments:
                 input_batch:
                   value: '%(intervals)s'
@@ -161,6 +166,7 @@ Steps/Items
           They allow dynamically generating intermediate files or results based on other steps.
 
           .. code-block:: yaml
+
               arguments:
                 -o: '%(pileup_summary_tumor)s'
                 -t: '%(tmp_dir)s'
@@ -185,6 +191,7 @@ Steps/Items
           Composite arguments enable reusable sub-snippets for preprocessing, filtering, or dynamic file generation.
 
       .. code-block:: yaml
+        
           Example: Combined Pipeline
           info:
             description: Somatic variant calling with pileup summaries
