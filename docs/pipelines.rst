@@ -11,144 +11,144 @@ using YAML files that specify execution order, dependencies, and resource requir
 .. tabs::
    .. tab:: API 2.1.0
 
-Pipeline Structure
-----------------
+      Pipeline Structure
+      ----------------
 
    .. tab:: API 2.0.0
-Pipeline Structure
-----------------
+      Pipeline Structure
+      ----------------
 
-A pipeline YAML file has two main sections:
-- info: Contains metadata and documentation
-- items: Defines the workflow structure
+      A pipeline YAML file has two main sections:
+      - info: Contains metadata and documentation
+      - items: Defines the workflow structure
 
-Basic Example
-^^^^^^^^^^^
+      Basic Example
+      ^^^^^^^^^^^
 
-.. code-block:: yaml
+      .. code-block:: yaml
 
-    info:
-      description: Simple FASTA processing pipeline
-      date: 2023-12-01
-      api: 2.0.0
-      arguments:
-        input_fa: Input FASTA file
-        output_fa: Output FASTA file
+          info:
+            description: Simple FASTA processing pipeline
+            date: 2023-12-01
+            api: 2.0.0
+            arguments:
+              input_fa: Input FASTA file
+              output_fa: Output FASTA file
 
-    items:
-      - name: process_fasta
-        type: snippet
-        arguments:
-          - prefix: -i
-            pipeline_arg: "%(input_fa)s"
-          - prefix: -o
-            pipeline_arg: "%(output_fa)s"
-
-Info Section
------------
-
-Required Fields
-^^^^^^^^^^^^^
-
-- description: Brief explanation of pipeline purpose
-- api: API version (must match PIPELINES_API)
-
-Optional Fields
-^^^^^^^^^^^^^
-
-- arguments: Documentation for pipeline arguments
-- defaults: Default values for arguments
-- batches: Batch processing configurations
-
-Example with all fields:
-
-.. code-block:: yaml
-
-    info:
-      description: Process multiple FASTA files
-      date: 2023-12-01
-      api: 2.0.0
-      arguments:
-        input_dir: Directory containing FASTA files
-        output_dir: Output directory for results
-      defaults:
-        threads: 4
-        quality: "high"
-      batches:
-        sample_sheet:
-          required: ["sample_id", "fasta_file"]
-          optional: ["quality"]
-          snippet: process_fasta
-
-Pipeline Items
-------------
-
-Item Types
-^^^^^^^^^
-
-1. snippet: Single task execution
-2. pipeline: Nested pipeline execution
-3. batch_snippet: Parallel snippet execution
-4. batch_pipeline: Parallel pipeline execution
-
-Arguments
-^^^^^^^^
-
-Arguments connect inputs/outputs between steps:
-
-.. code-block:: yaml
-
-    arguments:
-      - prefix: "-i"  # Command-line flag
-        pipeline_arg: "%(input_file)s"  # Reference to pipeline argument
-        type: argv_arg  # Argument type (default)
-
-Available argument types:
-- argv_arg: Command-line argument
-- batch_file_arg: Arguments from batch file
-- batch_list_arg: Arguments from list
-- composite_arg: Arguments from snippet results
-- constant_arg: Fixed value
-
-Dependencies
-^^^^^^^^^^
-
-Control execution order and data flow:
-
-.. code-block:: yaml
-
-    items: 
-      - name: step2
-        type: snippet
-        arguments:
-          - prefix: -i
-            pipeline_arg: "%(intermediate)s"
-          - prefix: -o
-            pipeline_arg: "%(output)s"
-        dependencies:
           items:
-            - name: step1
+            - name: process_fasta
               type: snippet
               arguments:
                 - prefix: -i
-                  pipeline_arg: "%(input)s"
+                  pipeline_arg: "%(input_fa)s"
                 - prefix: -o
+                  pipeline_arg: "%(output_fa)s"
+
+      Info Section
+      -----------
+
+      Required Fields
+      ^^^^^^^^^^^^^
+
+      - description: Brief explanation of pipeline purpose
+      - api: API version (must match PIPELINES_API)
+
+      Optional Fields
+      ^^^^^^^^^^^^^
+
+      - arguments: Documentation for pipeline arguments
+      - defaults: Default values for arguments
+      - batches: Batch processing configurations
+
+      Example with all fields:
+
+      .. code-block:: yaml
+
+          info:
+            description: Process multiple FASTA files
+            date: 2023-12-01
+            api: 2.0.0
+            arguments:
+              input_dir: Directory containing FASTA files
+              output_dir: Output directory for results
+            defaults:
+              threads: 4
+              quality: "high"
+            batches:
+              sample_sheet:
+                required: ["sample_id", "fasta_file"]
+                optional: ["quality"]
+                snippet: process_fasta
+
+      Pipeline Items
+      ------------
+
+      Item Types
+      ^^^^^^^^^
+
+      1. snippet: Single task execution
+      2. pipeline: Nested pipeline execution
+      3. batch_snippet: Parallel snippet execution
+      4. batch_pipeline: Parallel pipeline execution
+
+      Arguments
+      ^^^^^^^^
+
+      Arguments connect inputs/outputs between steps:
+
+      .. code-block:: yaml
+
+          arguments:
+            - prefix: "-i"  # Command-line flag
+              pipeline_arg: "%(input_file)s"  # Reference to pipeline argument
+              type: argv_arg  # Argument type (default)
+
+      Available argument types:
+      - argv_arg: Command-line argument
+      - batch_file_arg: Arguments from batch file
+      - batch_list_arg: Arguments from list
+      - composite_arg: Arguments from snippet results
+      - constant_arg: Fixed value
+
+      Dependencies
+      ^^^^^^^^^^
+
+      Control execution order and data flow:
+
+      .. code-block:: yaml
+
+          items: 
+            - name: step2
+              type: snippet
+              arguments:
+                - prefix: -i
                   pipeline_arg: "%(intermediate)s"
+                - prefix: -o
+                  pipeline_arg: "%(output)s"
+              dependencies:
+                items:
+                  - name: step1
+                    type: snippet
+                    arguments:
+                      - prefix: -i
+                        pipeline_arg: "%(input)s"
+                      - prefix: -o
+                        pipeline_arg: "%(intermediate)s"
 
-Resource Management
-----------------
+      Resource Management
+      ----------------
 
-Override snippet requirements:
+      Override snippet requirements:
 
-.. code-block:: yaml
+      .. code-block:: yaml
 
-    items:
-      - name: intensive_step
-        type: snippet
-        requirements:
-          cpu: 8
-          mem: "16GB"
-          walltime: "12:00:00"
+          items:
+            - name: intensive_step
+              type: snippet
+              requirements:
+                cpu: 8
+                mem: "16GB"
+                walltime: "12:00:00"
 
 Running Pipelines
 --------------
