@@ -100,6 +100,84 @@ def compare_version(version1: str, version2: str) -> int:
     return cmp(normalize(version1), normalize(version2))
 
 
+def normalize_arguments(arg_dict):
+    """
+    Convert compact arguments format into 2.0.0 API compatible
+    list of objects. Supports recursive composite arguments.
+    """
+    result = []
+    for prefix, value in arg_dict.items():
+        # Case 1: simple string
+        if isinstance(value, str):
+            result.append({"prefix": prefix, "pipeline_arg": value})
+
+        # Case 2: list of strings (multiple same-prefix args)
+        elif isinstance(value, list):
+            for v in value:
+                result.append({"prefix": prefix, "pipeline_arg": v})
+
+        # Case 3: dictionary with metadata (extended form)
+        elif isinstance(value, dict):
+            entry = {"prefix": prefix}
+
+            # composite arguments
+            if value.get("type") == "composite_arg" and isinstance(
+                value.get("value"), dict
+            ):
+                composite = value["value"].copy()
+                if "result_arguments" in composite:
+                    composite["result_arguments"] = normalize_arguments(
+                        composite["result_arguments"]
+                    )
+                entry["pipeline_arg"] = composite
+            elif "value" in value:
+                entry["pipeline_arg"] = value["value"]
+            else:
+                raise ValueError(f"Invalid argument object for {prefix}: {value}")
+
+            # copy over extra metadata (e.g., type, required)
+            entry.update({k: v for k, v in value.items() if k not in ("value")})
+            result.append(entry)
+
+        else:
+            raise ValueError(f"Unsupported argument format for {prefix}: {value}")
+
+    return result
+
+
+def build_nested_structure(steps):
+    """
+    Convert flattened steps into the API 2.0.0 nested structure.
+    Each step lists the steps it *depends on* as nested dependencies.
+    """
+    step_map = {k: v for k, v in steps.items()}
+
+    # Identify which steps are depended upon by others
+    all_steps = set(step_map.keys())
+    depended_on = {
+        dep for step in step_map.values() for dep in step.get("depends_on", [])
+    }
+    roots = list(all_steps - depended_on)  # top-level (final output) steps
+
+    def build_item(step_id):
+        step = step_map[step_id]
+        item = {
+            "name": step["name"],
+            "type": step["type"],
+            "arguments": normalize_arguments(step.get("arguments", {})),
+        }
+
+        # Steps it depends on should appear as nested dependencies
+        if step.get("depends_on"):
+            item["dependencies"] = {
+                "items": [build_item(dep) for dep in step["depends_on"]]
+            }
+
+        return item
+
+    return {"items": [build_item(r) for r in roots]}
+
+
 def dump_arguments(
     item_arguments: PipelineItemArguments, pipeline_item: Optional[Any] = None
 ) -> List[Any]:
@@ -219,18 +297,18 @@ class Pipeline:
             pipeline = yaml.safe_load(file)
             for key in pipeline:
                 setattr(self, key, pipeline[key])
-
-        self.pipelineitems = []
-        for x in self.items:
-            self.pipelineitems.append(PipelineItem(x))
         try:
             api_version = self.info["api"]
         except KeyError:
             raise Exception(
                 "Can't find the pipeline API " "version for pipeline %s" % self.__name__
             )
-        version_diff = compare_version(api_version, PIPELINES_API)
-        if version_diff != 0:
+        version_diffs = map(
+            compare_version,
+            PIPELINES_API,
+            [api_version for i in range(len(PIPELINES_API))],
+        )
+        if all([version_diff != 0 for version_diff in version_diffs]):
             raise Exception(
                 (
                     "%s pipeline API version - %s - differs from "
@@ -238,6 +316,13 @@ class Pipeline:
                 )
                 % (self.__name__, api_version, PIPELINES_API)
             )
+        self.pipelineitems = []
+        try:
+            self.items = build_nested_structure(self.steps)["items"]
+        except AttributeError:
+            pass
+        for x in self.items:
+            self.pipelineitems.append(PipelineItem(x))
 
     def submit(
         self,
