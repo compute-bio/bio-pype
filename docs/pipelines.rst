@@ -8,6 +8,13 @@ Pipelines
 Pipelines combine multiple snippets into reproducible workflows. They are defined
 using YAML files that specify execution order, dependencies, and resource requirements.
 
+.. tabs::
+   .. tab:: API 2.1.0
+
+Pipeline Structure
+----------------
+
+   .. tab:: API 2.0.0
 Pipeline Structure
 ----------------
 

@@ -46,6 +46,7 @@ extensions = [
     'sphinx.ext.coverage',
     'sphinx.ext.viewcode',
     'sphinxcontrib.programoutput',
+    'sphinx_tabs.tabs',
     'myst_parser'  # Add Markdown support
 ]
 

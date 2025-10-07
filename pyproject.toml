@@ -11,7 +11,8 @@ requires-python = ">=3.4"
 dependencies = [
     "PyYAML",
     "psutil",
-    "semantic-version>=2.10.0",  # Add this line
+    "rich",
+    "semantic-version>=2.10.0",
 ]
 authors = [
     {name = "Francesco Favero", email = "Francesco.Favero@bric.ku.dk"}
