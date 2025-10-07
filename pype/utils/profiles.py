@@ -20,31 +20,36 @@ from typing import Dict, Any, Optional, Union
 from dataclasses import dataclass
 
 from pype.misc import package_files
-from pype.process import module_avail, program_string 
+from pype.process import module_avail, program_string
 from pype.__config__ import PYPE_PROFILES
 from pype.exceptions import ProfileError
+
 
 @dataclass
 class ProfileInfo:
     """Profile metadata."""
+
     description: str
     date: str
     version: str = "1.0.0"
 
-@dataclass 
+
+@dataclass
 class ProfileProgram:
     """Software program configuration."""
+
     namespace: str
     path: str
     version: str
     modulepath: Optional[str] = None
 
-def check_profile_files(profile: 'Profile') -> Dict[str, bool]:
+
+def check_profile_files(profile: "Profile") -> Dict[str, bool]:
     """Validate all file paths in profile.
-    
+
     Args:
         profile: Profile to validate
-        
+
     Returns:
         Dict mapping file keys to validation status
     """
@@ -58,12 +63,12 @@ def check_profile_files(profile: 'Profile') -> Dict[str, bool]:
     return check_dict
 
 
-def check_programs_env_module(profile: 'Profile') -> Dict[str, bool]:
+def check_programs_env_module(profile: "Profile") -> Dict[str, bool]:
     """Verify environment modules in profile.
-    
+
     Args:
         profile: Profile to validate
-        
+
     Returns:
         Dict mapping program keys to validation status
     """
@@ -83,12 +88,12 @@ def check_programs_env_module(profile: 'Profile') -> Dict[str, bool]:
     return check_dict
 
 
-def check_programs_path2(profile: 'Profile') -> Dict[str, bool]:
+def check_programs_path2(profile: "Profile") -> Dict[str, bool]:
     """Validate program paths in profile.
-    
+
     Args:
         profile: Profile to validate
-        
+
     Returns:
         Dict mapping program keys to validation status
     """
@@ -115,10 +120,10 @@ def check_programs_path2(profile: 'Profile') -> Dict[str, bool]:
 
 def check_program(path: str) -> Dict[str, bool]:
     """Check if a program is installed and executable.
-    
+
     Args:
         path: Program path
-        
+
     Returns:
         Dict with keys 'is_file' and 'is_exec' indicating status
     """
@@ -143,7 +148,7 @@ def check_program(path: str) -> Dict[str, bool]:
 
 def print_checks(check: Dict[str, bool], profile_dict: Dict[str, Any]) -> None:
     """Print the results of profile checks.
-    
+
     Args:
         check: Dict of check results
         profile_dict: Profile data
@@ -170,12 +175,12 @@ def print_checks(check: Dict[str, bool], profile_dict: Dict[str, Any]) -> None:
         )
 
 
-def get_profiles(profs: Dict[str, 'Profile']) -> Dict[str, 'Profile']:
+def get_profiles(profs: Dict[str, "Profile"]) -> Dict[str, "Profile"]:
     """Load available profile configurations.
-    
+
     Args:
         profs: Dict to store loaded profiles
-        
+
     Returns:
         Dict of loaded profiles
     """
@@ -191,21 +196,21 @@ def get_profiles(profs: Dict[str, 'Profile']) -> Dict[str, 'Profile']:
 
 class Profile:
     """Profile configuration container.
-    
+
     Attributes:
         files: Dict of file/directory paths
-        programs: Dict of program configurations 
+        programs: Dict of program configurations
         info: Profile metadata
         build: Genome build info
     """
-    
+
     def __init__(self, path: Union[str, Path], name: str):
         """Initialize profile from YAML file.
-        
+
         Args:
             path: Path to profile YAML file
             name: Profile name
-            
+
         Raises:
             ProfileError: If profile is invalid
         """
@@ -214,15 +219,16 @@ class Profile:
         self.files: Dict[str, str] = {}
         self.programs: Dict[str, ProfileProgram] = {}
         self.info: ProfileInfo
-        
+
         try:
-            with open(self.__path__, 'rb') as f:
+            with open(self.__path__, "rb") as f:
                 profile = yaml.safe_load(f)
                 for key, value in profile.items():
                     setattr(self, key, value)
         except Exception as e:
-            raise ProfileError(f"Failed to load profile {name}", 
-                            profile_name=name) from e
+            raise ProfileError(
+                f"Failed to load profile {name}", profile_name=name
+            ) from e
 
     def describe(self) -> None:
         """Print human readable profile description."""

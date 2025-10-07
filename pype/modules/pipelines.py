@@ -2,7 +2,7 @@
 
 This module provides the command-line interface for pipeline operations:
 - Pipeline listing and discovery
-- Pipeline execution and monitoring 
+- Pipeline execution and monitoring
 - Queue system integration
 - Logging configuration
 
@@ -25,11 +25,11 @@ from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
     """Add pipeline command parser.
-    
+
     Args:
         subparsers: Parent parser's subparsers
         module_name: Name of this module
-        
+
     Returns:
         Parser for pipeline commands
     """
@@ -37,23 +37,23 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
         module_name,
         help="Execute pipeline workflows",
         description="Run bioinformatics pipelines with queue system integration",
-        add_help=False
+        add_help=False,
     )
 
 
-def pipelines_args(parser: ArgumentParser, 
-                  argv: List[str], 
-                  profile: str) -> Optional[Any]:
+def pipelines_args(
+    parser: ArgumentParser, argv: List[str], profile: str
+) -> Optional[Any]:
     """Process pipeline command arguments.
-    
+
     Args:
         parser: Command parser
         argv: Command line arguments
         profile: Profile name to use
-        
+
     Returns:
         None if pipeline executed successfully, parser namespace otherwise
-        
+
     Raises:
         Exception: If no queue systems are available
     """

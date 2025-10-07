@@ -128,7 +128,6 @@ class Volume:
         self.volume_str = "--bind %(host_file)s:%(docker_file)s:%(mode)s"
 
     def replace_bind_volume(self, bind_path):
-
         """
         Replaces the bind volume in the container environment
         with the specified `bind path`.
@@ -142,16 +141,14 @@ class Volume:
         :type bind_path: str
         """
 
-        bind_file_i = os.path.join(
-            bind_path, os.path.basename(self.bind_file))
+        bind_file_i = os.path.join(bind_path, os.path.basename(self.bind_file))
         self.bind_file = bind_file_i
-        if self.mode == 'rw':
+        if self.mode == "rw":
             self.bind_volume = os.path.dirname(bind_file_i)
         else:
             self.bind_volume = bind_file_i
 
     def replace_bind_dirname(self, bind_path):
-
         """
         Replaces the bind volume in the container environment
         with the `dirname` of the specified `bind path`.
@@ -166,11 +163,10 @@ class Volume:
         """
 
         bind_file_i = os.path.join(
-            os.path.dirname(
-                bind_path), os.path.basename(
-                    self.bind_file))
+            os.path.dirname(bind_path), os.path.basename(self.bind_file)
+        )
         self.bind_file = bind_file_i
-        if self.mode == 'rw':
+        if self.mode == "rw":
             self.bind_volume = os.path.dirname(bind_file_i)
         else:
             self.bind_volume = bind_file_i
@@ -344,7 +340,7 @@ class Command:
                 f"--workdir=/var/spool/pype "
                 f"--volume={docker_data['cwd']}:/var/spool/pype"
             )
-        elif self.docker.is_singularity:  
+        elif self.docker.is_singularity:
             docker_cmd = (
                 f"{docker_data['docker']} --quiet exec "
                 f"{self.namespace.docker_extra_args} --contain "

@@ -17,7 +17,7 @@ Key features:
 
 Classes:
     SnippetRuntime: Helper for queue implementations
-    
+
 Functions:
     yaml_dump: Serialize job configuration
 """
@@ -35,10 +35,11 @@ from pype.exceptions import CommandError
 from distutils.spawn import find_executable
 from time import sleep
 
+
 @dataclass
 class QueueJob:
     """Represents a job submitted to a queue.
-    
+
     Attributes:
         id: Queue-specific job identifier
         name: Human readable job name
@@ -47,12 +48,13 @@ class QueueJob:
         dependencies: List of jobs this depends on
         status: Current job status
     """
+
     id: str
-    name: str 
+    name: str
     command: str
     requirements: Dict[str, Any]
     dependencies: List[str] = None
-    status: str = 'pending'
+    status: str = "pending"
 
 
 def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
@@ -89,26 +91,26 @@ def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
 
 class SnippetRuntime:
     """Helper class for building queue module implementations.
-    
+
     Handles:
     - Command preparation
     - Job tracking
     - Resource management
     - Dependencies
     - Queue status
-    
+
     This provides a standard interface that queue implementations
     can build upon to handle system-specific details.
     """
 
     def __init__(self, command: str, log: Any, profile: str):
         """Initialize runtime for a snippet.
-        
+
         Args:
             command: Snippet command to execute
             log: Logger instance
             profile: Profile name/path
-            
+
         Example queue implementation:
             ```python
             class PBSQueue(SnippetRuntime):

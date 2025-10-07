@@ -23,23 +23,24 @@ from pype.__config__ import PYPE_LOGDIR
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
-def add_parser(parser: _SubParsersAction, 
-              module_name: str) -> ArgumentParser:
+
+def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
     """Add snippet command parser.
-    
+
     Args:
         parser: Parent parser's subparsers
         module_name: Name of this module
-        
+
     Returns:
         Parser for snippet commands
     """
     return parser.add_parser(
-        module_name, 
+        module_name,
         help="Execute individual snippet tasks",
         description="Run individual bioinformatics tasks as snippets",
-        add_help=False
+        add_help=False,
     )
+
 
 def snippets_args(parser, argv, profile):
     lastparsers = parser.add_subparsers(dest="snippet")
