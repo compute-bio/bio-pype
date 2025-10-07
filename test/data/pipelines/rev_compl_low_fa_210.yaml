@@ -1,0 +1,29 @@
+info:
+  description: Reverse Complement Lower case a fasta
+  date: 01/10/2020
+  api: 2.1.0
+steps:
+  step_reverse_fa:
+    name: reverse_fa
+    type: snippet
+    depends_on: []
+    arguments:
+      -i: '%(input_fa)s'
+      -o: '%(reverse_fa)s'
+  step_complement_fa:
+    name: complement_fa
+    type: snippet
+    depends_on:
+    - step_reverse_fa
+    arguments:
+      -i: '%(reverse_fa)s'
+      -o: '%(complement_fa)s'
+  step_lower_fa:
+    name: lower_fa
+    type: snippet
+    depends_on:
+    - step_complement_fa
+    arguments:
+      -i: '%(complement_fa)s'
+      -o: '%(output)s'
+

@@ -191,7 +191,7 @@ Steps/Items
           Composite arguments enable reusable sub-snippets for preprocessing, filtering, or dynamic file generation.
 
       .. code-block:: yaml
-        
+
           Example: Combined Pipeline
           info:
             description: Somatic variant calling with pileup summaries
@@ -349,10 +349,22 @@ Complete Example
 
 Here's a tested example combining multiple features:
 
-.. literalinclude:: ../test/data/pipelines/rev_compl_low_fa.yaml
-   :language: yaml
-   :caption: Complete pipeline example
-   :name: complete-pipeline
+
+.. tabs::
+
+   .. tab:: API 2.1.0
+
+      .. literalinclude:: ../test/data/pipelines/rev_compl_low_fa_210.yaml
+        :language: yaml
+        :caption: Complete pipeline example
+        :name: complete-pipeline
+
+   .. tab:: API 2.0.0
+
+      .. literalinclude:: ../test/data/pipelines/rev_compl_low_fa.yaml
+        :language: yaml
+        :caption: Complete pipeline example
+        :name: complete-pipeline
 
 This pipeline:
 1. Takes a FASTA file as input
