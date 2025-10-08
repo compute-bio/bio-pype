@@ -651,16 +651,24 @@ Profile Structure Summary
 Namespace Format Reference
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-================== ============================
-============================
-Type               Format                       Example
-================== ============================
-============================
-Path               ``path``                     ``path``
-Environment Module ``env_module@<module_name>`` ``env_module@bwa``
-Docker/Singularity ``docker@<img>``           ``docker@biocontainers/bwa``
-================== ============================
-============================
+
+.. list-table::
+   :widths: 33 33 33
+   :header-rows: 1
+
+   * - Type
+     - Format
+     - Example
+   * - Path
+     - ``path``
+     - ``path``
+   * - Environment Module
+     - ``env_module@<module_name>``
+     - ``env_module@bwa``
+   * - Docker/Singularity
+     - ``docker@<img>``
+     - ``docker@biocontainers/bwa``
+   
 
 Variable Access in Snippets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
