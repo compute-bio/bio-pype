@@ -303,12 +303,13 @@ Loads modules before execution (requires Environment Modules system).
 .. code:: yaml
 
    # In profile
-   namespace:
+   programs:         
      samtools_env:
-       type: modules
-       modules:
-         - samtools/1.15
-         - htslib/1.15
+       namespace: env_module@samtools
+       version: 1.14
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
 
 .. code:: markdown
 
