@@ -327,15 +327,15 @@ Executes chunk inside a container.
 .. code:: yaml
 
    # In profile
-   namespace:
-     biocontainer:
-       type: docker
-       image: quay.io/biocontainers/samtools:1.15
+   programs:
+     samtools_env:
+       namespace: docker@quay.io/biocontainers/samtools
+       version: 1.15
 
 .. code:: markdown
 
    ​```bash
-   @/bin/sh, chunk1, namespace=biocontainer
+   @/bin/sh, chunk1, namespace=samtools_env
 
    samtools view -h alignment.bam
    ​```
