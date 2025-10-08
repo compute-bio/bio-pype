@@ -64,7 +64,7 @@ Complete Example
 
    ## snippet
 
-   &gt; _input_: input profile_dummy_file*
+   > _input_: input profile_dummy_file*
 
    ​```bash
    @/bin/sh, chk1, stdout=chk2, namespace=alpine_3
@@ -75,12 +75,12 @@ Complete Example
    cat $files_input $dummy_file | awk '{ print toupper($0) }'
    ​```
 
-   &gt; _output_: results_file_out
+   > _output_: results_file_out
 
    ​```bash
    @/bin/sh, chk2, namespace=alpine_3
 
-   awk '{ print tolower($0) }' &gt; '%(output)s'
+   awk '{ print tolower($0) }' > '%(output)s'
    ​```
 
 Section Breakdown
@@ -197,7 +197,7 @@ input/output declarations.
 
    ## snippet
 
-   &gt; _input_: input_arg1 profile_config_file
+   > _input_: input_arg1 profile_config_file
 
    ​```bash
    @/bin/sh, chunk1, stdout=chunk2, namespace=docker_image
@@ -206,7 +206,7 @@ input/output declarations.
    # Variables available: %(input_arg1)s, %(profile_config_file)s
    ​```
 
-   &gt; _output_: results_output_file
+   > _output_: results_output_file
 
    ​```bash
    @/bin/sh, chunk2
@@ -256,13 +256,13 @@ Use blockquotes to declare dependencies:
 
 .. code:: markdown
 
-   &gt; _input_: var1 var2 var3*
+   > _input_: var1 var2 var3*
 
    ​```bash
    # Code chunk
    ​```
 
-   &gt; _output_: results_key1 results_key2
+   > _output_: results_key1 results_key2
 
 **Input declaration:** - Lists variables required by the chunk -
 Variables with ``*`` indicate profile or results variables (e.g.,
@@ -528,7 +528,7 @@ Complete Python Example
            
            fasta_parser = parse_fasta(input_file)
            for header, sequence in fasta_parser:
-               output.write(f'&gt;{header} reverse\n')
+               output.write(f'>{header} reverse\n')
                
                # Write reversed sequence in 60-char lines
                rev_seq = sequence[::-1]
@@ -540,7 +540,7 @@ Complete Python Example
        """Parse FASTA format file"""
        header, sequence = '', ''
        for line in file:
-           if line.startswith('&gt;'):
+           if line.startswith('>'):
                if sequence:
                    yield (header, sequence)
                header = line[1:].strip()
@@ -617,7 +617,7 @@ Chaining chunks with pipes
    ​```bash
    @/bin/sh, step3
 
-   grep "pattern" &gt; output.txt
+   grep "pattern" > output.txt
    ​```
 
 Using multiple inputs
@@ -639,12 +639,12 @@ Using multiple inputs
 
    ## snippet
 
-   &gt; _input_: forward_reads reverse_reads
+   > _input_: forward_reads reverse_reads
 
    ​```bash
    @/bin/sh, align
 
-   bwa mem reference.fa %(forward_reads)s %(reverse_reads)s &gt; aligned.sam
+   bwa mem reference.fa %(forward_reads)s %(reverse_reads)s > aligned.sam
    ​```
 
 Accessing profile variables
@@ -652,7 +652,7 @@ Accessing profile variables
 
 .. code:: markdown
 
-   &gt; _input_: profile_reference_genome profile_dbsnp*
+   > _input_: profile_reference_genome profile_dbsnp*
 
    ​```bash
    @/bin/sh, variant_call
@@ -704,4 +704,3 @@ Python Required Functions
 -  ``add_parser(subparsers, module_name)`` - Create parser
 -  ``<snippet_name>(...)`` - Main execution function
 -  ``friendly_name(argv)`` - Optional custom name
-</snippet_name></http:></https:></snippet_name>
