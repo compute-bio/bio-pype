@@ -232,7 +232,7 @@ order)
    ​```bash
    @/bin/sh, align, namespace=bwa
 
-   bwa mem %(profile_genome_fa)s read1.fq read2.fq &gt; aligned.sam
+   bwa mem %(profile_genome_fa)s read1.fq read2.fq > aligned.sam
    ​```
 
 The namespace system will: 1. Load all modules in the ``dependencies``
@@ -510,12 +510,12 @@ prefix:
 
    ## snippet
 
-   &gt; _input_: profile_genome_fa profile_dbSNP*
+   > _input_: profile_genome_fa profile_dbSNP*
 
    ​```bash
    @/bin/sh, align, namespace=bwa
 
-   bwa mem %(profile_genome_fa)s reads.fq &gt; aligned.sam
+   bwa mem %(profile_genome_fa)s reads.fq > aligned.sam
    ​```
 
    ​```bash
@@ -542,7 +542,7 @@ Reference program namespaces in chunk headers:
    ​```bash
    @/bin/sh, chunk1, namespace=samtools
 
-   samtools view -b input.sam &gt; output.bam
+   samtools view -b input.sam > output.bam
    ​```
 
    ​```bash

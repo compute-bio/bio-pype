@@ -20,10 +20,18 @@ scripts and analyses.
    snippets
    pipelines
    profiles
+   queues
 
 .. toctree::
    :maxdepth: 2
-   :caption: Usage & Troubleshooting
+   :caption: Advanced Features
+
+   progress
+   resume
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Reference & API
 
    logs
    api

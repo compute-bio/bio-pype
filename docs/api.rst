@@ -52,6 +52,18 @@ Queue Management
    QueueJob
    SnippetRuntime
 
+Progress Tracking
+^^^^^^^^^^^^^^^^^
+
+.. currentmodule:: pype.utils.queues
+.. autosummary::
+   :nosignatures:
+
+   JobStatus
+   JobRecord
+   GroupRecord
+   Progress
+
 Profiles
 ^^^^^^^
 

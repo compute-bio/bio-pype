@@ -10,12 +10,12 @@ connect data.
 Each step can be either a pipeline (complex multi-action unit) or a snippet (atomic reusable
 component).
 Dependencies between steps define their execution order.
-The file can be writeen using different API styles, which are described below
+The file can be written using different API styles, which are described below
 
 .. note::
   The API 2.1.0 pipeline structure is designed to be readable, declarative, and easy to write and parse, while
   preserving full expressiveness for complex workflows (including batched, composite, and dependent
-  pipeline steps) as API 2.0.0. In fact, the API 2.1.0 is the suggested format to use for all new piplines.
+  pipeline steps) as API 2.0.0. In fact, the API 2.1.0 is the suggested format to use for all new pipelines.
 
 Info Section
 ------------

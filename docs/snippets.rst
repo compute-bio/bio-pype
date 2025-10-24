@@ -603,23 +603,23 @@ Chaining chunks with pipes
 
 .. code:: markdown
 
-   ​```bash
+   ```bash
    @/bin/sh, step1, stdout=step2
 
    cat input.txt | awk '{print $1}'
-   ​```
+   ```
 
-   ​```bash
+   ```bash
    @/bin/sh, step2, stdout=step3
 
    sort -u
-   ​```
+   ```
 
-   ​```bash
+   ```bash
    @/bin/sh, step3
 
    grep "pattern" > output.txt
-   ​```
+   ```
 
 Using multiple inputs
 ~~~~~~~~~~~~~~~~~~~~~
@@ -642,11 +642,11 @@ Using multiple inputs
 
    > _input_: forward_reads reverse_reads
 
-   ​```bash
+   ```bash
    @/bin/sh, align
 
    bwa mem reference.fa %(forward_reads)s %(reverse_reads)s > aligned.sam
-   ​```
+   ```
 
 Accessing profile variables
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -655,25 +655,23 @@ Accessing profile variables
 
    > _input_: profile_reference_genome profile_dbsnp*
 
-   ​```bash
+   ```bash
    @/bin/sh, variant_call
 
    gatk HaplotypeCaller \
      -R %(profile_reference_genome)s \
      --dbsnp %(profile_dbsnp)s \
      -I input.bam -O output.vcf
-   ​```
+   ```
 
 --------------
 
 Additional Resources
 --------------------
 
--  Profile configuration: See Bio_pype profiles documentation
--  Variable substitution: `Python string
-   formatting <https: docs.python.org="" 3="" library="" stdtypes.html#printf-style-string-formatting="">`__
--  Environment Modules: `Environment Modules
-   Project <http: modules.sourceforge.net="">`__
+-  Profile configuration: See Bio_pype :ref:`profiles` documentation
+-  Variable substitution: `Python string formatting <https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting>`__
+-  Environment Modules: `Environment Modules Project <https://modules.sourceforge.net/>`__
 
 --------------
 
