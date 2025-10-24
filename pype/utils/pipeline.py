@@ -251,13 +251,32 @@ class PipelineItem:
             self.mute = False
 
     def run(
-        self, argv: List[str], queue: str, profile: str, log: Any, jobs: List[Any]
+        self,
+        argv: List[str],
+        queue: str,
+        profile: str,
+        log: Any,
+        jobs: List[Any],
+        progress: Optional[Any] = None,
     ) -> List[Any]:
+        """Run pipeline item and its dependencies.
+
+        Args:
+            argv: Command line arguments
+            queue: Queue system to use
+            profile: Profile name
+            log: Logger instance
+            jobs: List of submitted jobs
+            progress: Optional Progress tracker for resumable execution
+
+        Returns:
+            List of job results
+        """
         self.jobs = []
         item_run = None
         try:
             for dep in self.deps:
-                res = dep.run(argv, queue, profile, log, jobs)
+                res = dep.run(argv, queue, profile, log, jobs, progress)
                 if res:
                     self.jobs += res
 
@@ -267,16 +286,16 @@ class PipelineItem:
         possible_types = ("snippet", "pipeline", "batch_snippet", "batch_pipeline")
         if self.type in possible_types:
             if self.type == "snippet":
-                item_run = exec_snippet(self, argv, queue, profile, log)
+                item_run = exec_snippet(self, argv, queue, profile, log, progress)
             elif self.type == "pipeline":
-                item_run = exec_pipeline(self, argv, queue, profile, log)
+                item_run = exec_pipeline(self, argv, queue, profile, log, progress)
             elif self.type == "batch_snippet":
                 item_run = batch_exec_unit(
-                    self, argv, queue, profile, log, exec_snippet_unit
+                    self, argv, queue, profile, log, exec_snippet_unit, progress
                 )
             elif self.type == "batch_pipeline":
                 item_run = batch_exec_unit(
-                    self, argv, queue, profile, log, exec_pipeline_unit
+                    self, argv, queue, profile, log, exec_pipeline_unit, progress
                 )
             if self.mute is True:
                 return self.jobs
@@ -331,8 +350,20 @@ class Pipeline:
         queue: str,
         profile: str,
         log: Any,
+        progress: Optional[Any] = None,
         jobs: Optional[List[Any]] = None,
     ):
+        """Submit pipeline for execution.
+
+        Args:
+            parser: Argument parser
+            argv: Command line arguments
+            queue: Queue system to use
+            profile: Profile name
+            log: Logger instance
+            progress: Optional Progress tracker for resumable execution
+            jobs: Optional list of jobs
+        """
         if jobs is None:
             jobs = []
         log.log.info("Prepare argument parser for pipeline")
@@ -342,7 +373,7 @@ class Pipeline:
         args = vars(args)
         log.log.info("Run all snippets with arguments %s" % args)
         for item in self.pipelineitems:
-            self.__results__ += item.run(args, queue, profile, log, jobs)
+            self.__results__ += item.run(args, queue, profile, log, jobs, progress)
 
 
 def pipeline_argparse_ui(
@@ -476,8 +507,30 @@ def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
 
 
 def exec_snippet_unit(
-    item: PipelineItem, arg_dict: Dict[str, Any], queue: str, profile: str, log: Any
+    item: PipelineItem,
+    arg_dict: Dict[str, Any],
+    queue: str,
+    profile: str,
+    log: Any,
+    progress: Optional[Any] = None,
 ) -> List[Any]:
+    """Execute a single snippet with two-layer skip strategy.
+
+    Two-layer skip strategy:
+    1. Layer 1 (Progress): Check if snippet completed in previous run
+    2. Layer 2 (Files): Check if result files exist
+
+    Args:
+        item: Pipeline item to execute
+        arg_dict: Argument dictionary
+        queue: Queue system
+        profile: Profile name
+        log: Logger instance
+        progress: Optional Progress tracker
+
+    Returns:
+        List of job results
+    """
     arg_str = []
     results = None
     snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
@@ -488,21 +541,70 @@ def exec_snippet_unit(
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     log.log.info("Snippet %s relevant item.arguments: %s" % (item.name, arg_dict))
     friendly_name = snippet.friendly_name(arg_dict)
+
+    # Generate unique job ID for this snippet execution
+    job_id = "%s_%s" % (item.name, generate_uid(10)[-10:])
+
     try:
         results = snippet.results(arg_dict)
         results = flat_list(list(results.values()))
-        completed = all(os.path.isfile(x) for x in results)
         log.log.info(
             "Results file(s) for snippet %s: %s" % (item.name, ", ".join(results))
         )
     except AttributeError:
-        completed = False
-    if completed:
+        results = []
+
+    # LAYER 1: Check Progress history
+    if progress:
+        # Ensure job is tracked
+        if job_id not in progress.jobs:
+            # Try to find existing job by name
+            existing_job = None
+            for jid, job in progress.jobs.items():
+                if job.name == friendly_name:
+                    existing_job = jid
+                    job_id = jid
+                    break
+
+            if not existing_job:
+                # Add new job to progress
+                from pype.utils.queues import JobStatus
+
+                progress.add_job(
+                    job_id=job_id,
+                    name=friendly_name,
+                    command=" ".join(arg_str) if arg_str else item.name,
+                    requirements=item.requirements,
+                    dependencies=[],  # Dependencies handled by pipeline structure
+                    validate_deps=False,
+                )
+
+        # Check if should skip based on Progress
+        should_skip, reason = progress.should_skip_job(job_id)
+        if should_skip:
+            log.log.info(f"[SKIP-PROGRESS] {friendly_name}: {reason}")
+            return []
+
+    # LAYER 2: Check if result files exist
+    files_exist = all(os.path.isfile(x) for x in results) if results else False
+    if files_exist:
         log.log.info(
             ("Found results file(s) %s: " "skipping execution of snippet %s")
             % (", ".join(results), item.name)
         )
+
+        # Backfill Progress - mark as completed since files exist
+        if progress:
+            from pype.utils.queues import JobStatus
+
+            if progress.get_job(job_id).status != JobStatus.COMPLETED:
+                log.log.info(f"[SKIP-FILES] {friendly_name}: Backfilling progress")
+                progress.complete_job(job_id)
+                progress.save()
+
         return []
+
+    # Neither layer says skip - execute the snippet
     log.log.info("Submit Snippet %s with queue : %s" % (item.name, queue))
     queue_name = "%s_%s_%s" % (generate_uid(), friendly_name, queue)
     log.add_log(queue_name)
@@ -527,12 +629,51 @@ def exec_snippet_unit(
         profile,
     )
     log.log.info("Snippets %s returned %s" % (item.name, res_queue))
+
+    # Track submission in Progress
+    if progress:
+        from pype.utils.queues import JobStatus
+
+        # Submit job with queue ID
+        if res_queue:
+            progress.submit_job(job_id, str(res_queue))
+            # Set log paths
+            progress.set_log_paths(
+                job_id,
+                stdout_log=f"{queuelog.__path__}/{queue_name}.out",
+                stderr_log=f"{queuelog.__path__}/{queue_name}.err",
+            )
+        else:
+            # Job submission failed or returned empty
+            progress.update_status(job_id, JobStatus.RUNNING)
+
+        progress.save()
+        log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
+
     return [res_queue]
 
 
 def exec_pipeline_unit(
-    item: PipelineItem, arg_dict: Dict[str, Any], queue: str, profile: str, log: Any
+    item: PipelineItem,
+    arg_dict: Dict[str, Any],
+    queue: str,
+    profile: str,
+    log: Any,
+    progress: Optional[Any] = None,
 ) -> List[Any]:
+    """Execute sub-pipeline unit.
+
+    Args:
+        item: Pipeline item
+        arg_dict: Argument dictionary
+        queue: Queue system
+        profile: Profile name
+        log: Logger
+        progress: Optional Progress tracker
+
+    Returns:
+        List of pipeline results
+    """
     parser = ArgumentParser(prog="pype", description="exec_pipeline")
     subparsers = parser.add_subparsers(dest="modules")
     this_pipeline = get_pipelines(subparsers, {})[item.name]
@@ -546,23 +687,59 @@ def exec_pipeline_unit(
     # may as well try to change pype.utils.arguments.Argument.to_argv
     # return in case of store_true/false
     log.log.info("Pipeline %s relevant item.arguments: %s" % (item.name, arg_dict))
-    this_pipeline.submit(subparsers, arg_str, queue, profile, log, item.jobs)
+    this_pipeline.submit(subparsers, arg_str, queue, profile, log, progress, item.jobs)
     return this_pipeline.__results__
 
 
 def exec_snippet(
-    item: PipelineItem, argv: List[str], queue: str, profile: str, log: Any
+    item: PipelineItem,
+    argv: List[str],
+    queue: str,
+    profile: str,
+    log: Any,
+    progress: Optional[Any] = None,
 ) -> List[Any]:
+    """Execute snippet with Progress tracking.
+
+    Args:
+        item: Pipeline item
+        argv: Arguments
+        queue: Queue system
+        profile: Profile name
+        log: Logger
+        progress: Optional Progress tracker
+
+    Returns:
+        List of job results
+    """
     arg_dict = item.arguments.to_dict(argv)
-    results = exec_snippet_unit(item, arg_dict, queue, profile, log)
+    results = exec_snippet_unit(item, arg_dict, queue, profile, log, progress)
     return results
 
 
 def exec_pipeline(
-    item: PipelineItem, argv: List[str], queue: str, profile: str, log: Any
+    item: PipelineItem,
+    argv: List[str],
+    queue: str,
+    profile: str,
+    log: Any,
+    progress: Optional[Any] = None,
 ) -> List[Any]:
+    """Execute sub-pipeline with Progress tracking.
+
+    Args:
+        item: Pipeline item
+        argv: Arguments
+        queue: Queue system
+        profile: Profile name
+        log: Logger
+        progress: Optional Progress tracker
+
+    Returns:
+        List of pipeline results
+    """
     arg_dict = item.arguments.to_dict(argv)
-    results = exec_pipeline_unit(item, arg_dict, queue, profile, log)
+    results = exec_pipeline_unit(item, arg_dict, queue, profile, log, progress)
     return results
 
 
@@ -573,9 +750,24 @@ def batch_exec_unit(
     profile: str,
     log: Any,
     exec_unit: Any,
+    progress: Optional[Any] = None,
 ) -> List[Any]:
+    """Execute batch unit.
+
+    Args:
+        item: Pipeline item
+        argv: Arguments
+        queue: Queue system
+        profile: Profile name
+        log: Logger
+        exec_unit: Execution function
+        progress: Optional Progress tracker
+
+    Returns:
+        List of results
+    """
     results = []
     arg_dict = item.arguments.to_dict(argv)
     for tmp_argv in arg_dict:
-        results += exec_unit(item, tmp_argv, queue, profile, log)
+        results += exec_unit(item, tmp_argv, queue, profile, log, progress)
     return results
