@@ -150,10 +150,21 @@ class PipelineItemArguments:
             else:
                 if arg_argv[0] in res_args:
                     arg_val = res_args[arg_argv[0]]
-                    if isinstance(arg_val, list):
-                        res_args[arg_argv[0]] = arg_val + [arg_argv[1]]
+                    arg_new = arg_argv[1]
+
+                    # Handle combination of existing and new values
+                    if isinstance(arg_val, list) and isinstance(arg_new, list):
+                        # Both are lists: extend to flatten
+                        res_args[arg_argv[0]] = arg_val + arg_new
+                    elif isinstance(arg_val, list):
+                        # arg_val is list, arg_new is single item
+                        res_args[arg_argv[0]] = arg_val + [arg_new]
+                    elif isinstance(arg_new, list):
+                        # arg_val is single item, arg_new is list
+                        res_args[arg_argv[0]] = [arg_val] + arg_new
                     else:
-                        res_args[arg_argv[0]] = [arg_val, arg_argv[1]]
+                        # Both are single items
+                        res_args[arg_argv[0]] = [arg_val, arg_new]
                 else:
                     res_args[arg_argv[0]] = arg_argv[1]
 
@@ -188,8 +199,17 @@ class Argument:
     ) -> List[Union[str, Any]]:
         if args_dict is None:
             return [self.key, self.value]
+
+        # Check if value is a variable reference like %(variable)s
         arg_key = get_arg_from_string(self.value)
-        value = args_dict[arg_key["arg"]]
+
+        # If arg_key["arg"] is None, it's a literal value, not a variable
+        if arg_key["arg"] is None:
+            value = self.value
+        else:
+            # It's a variable reference, look it up in args_dict
+            value = args_dict[arg_key["arg"]]
+
         if self.action == "store_false":
             value = not value
         return [self.key, value]

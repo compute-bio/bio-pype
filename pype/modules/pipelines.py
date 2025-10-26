@@ -97,8 +97,9 @@ def pipelines_args(
         action="store_true",
         default=False,
         help=(
-            "Restart pipeline from scratch, ignoring existing progress. "
-            "By default, pipelines automatically resume from where they left off."
+            "Restart pipeline from scratch, ignoring existing progress file. "
+            "Only relevant when used with --progress-file. "
+            "By default, each run starts fresh with isolated progress tracking."
         ),
     )
     parser.add_argument(
@@ -107,8 +108,9 @@ def pipelines_args(
         type=str,
         default=None,
         help=(
-            "Custom path for progress tracking file. "
-            "Default: <log_dir>/<pipeline_name>_progress.json"
+            "Path to existing progress file for resuming a previous run. "
+            "If not specified, a fresh run is started with isolated progress tracking. "
+            "Example: --progress-file logs/<UUID>_pipeline_name/progress.json"
         ),
     )
     pipelines_list = get_pipelines(lastparsers, {})
@@ -125,47 +127,55 @@ def pipelines_args(
                 "%s_%s" % (generate_uid(), used_pipeline), args.log, profile
             )
 
-            # Initialize Progress tracker with automatic resume
-            # Progress file is stored at pipeline level (not per-run) to enable resume
-            # Location: <log_base_dir>/<pipeline_name>_progress.json
+            # Initialize Progress tracker
+            # Each run gets isolated progress tracking in its own log folder
+            # Only resume from previous runs when explicitly specified with --progress-file
             if args.progress_file:
+                # Explicit resume: user specified a progress file
                 progress_file = args.progress_file
-            else:
-                # Default: store in log base directory with pipeline name
-                # This is OUTSIDE the unique run folder so it persists across runs
-                progress_file = os.path.join(args.log, f"{used_pipeline}_progress.json")
+                log.log.info(f"Using explicit progress file: {progress_file}")
 
-            if args.restart:
-                # Explicit restart - create fresh Progress
-                log.log.info("Starting pipeline from scratch (--restart flag)")
-                progress = Progress(used_pipeline, progress_file)
-            else:
-                # Automatic resume - load existing or create new
-                progress = Progress.load(progress_file)
-                if progress:
-                    log.log.info(
-                        f"Resuming pipeline from existing progress: {progress_file}"
-                    )
-                    log.log.info(f"Pipeline status: {progress.get_stats()}")
-                    if progress.can_resume():
-                        log.log.info(
-                            "Pipeline can be resumed - continuing from where it left off"
-                        )
-                    elif progress.is_complete():
-                        log.log.info(
-                            "Pipeline already completed. Use --restart to run again."
-                        )
-                        return None
-                    else:
-                        log.log.warning(
-                            "Pipeline has running jobs. Resume may not be possible."
-                        )
-                else:
-                    log.log.info(f"Starting new pipeline: {used_pipeline}")
+                if args.restart:
+                    # User requested restart despite providing progress file
+                    log.log.info("Starting pipeline from scratch (--restart flag)")
                     progress = Progress(used_pipeline, progress_file)
+                else:
+                    # Attempt to resume from the specified progress file
+                    progress = Progress.load(progress_file)
+                    if progress:
+                        log.log.info(
+                            f"Resuming pipeline from existing progress: {progress_file}"
+                        )
+                        log.log.info(f"Pipeline status: {progress.get_stats()}")
+                        if progress.can_resume():
+                            log.log.info(
+                                "Pipeline can be resumed - continuing from where it left off"
+                            )
+                        elif progress.is_complete():
+                            log.log.info(
+                                "Pipeline already completed. Use --restart to run again."
+                            )
+                            return None
+                        else:
+                            log.log.warning(
+                                "Pipeline has running jobs. Resume may not be possible."
+                            )
+                    else:
+                        # Progress file doesn't exist - create new one at specified location
+                        log.log.info(f"Creating new progress file: {progress_file}")
+                        progress = Progress(used_pipeline, progress_file)
+            else:
+                # Default: no explicit progress file - start fresh run with isolated progress
+                # Progress is stored in the run-specific log folder
+                progress_file = os.path.join(log.__path__, "progress.json")
+                log.log.info(
+                    f"Starting new pipeline run (progress tracking: {progress_file})"
+                )
+                progress = Progress(used_pipeline, progress_file)
 
-            # Save initial progress
-            progress.save()
+            # NOTE: Do NOT save progress before pipeline execution
+            # The pipeline/queue system will save progress as jobs are tracked
+            # This ensures only runs with actual work have persistent state
 
             pipelines_list[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log, progress

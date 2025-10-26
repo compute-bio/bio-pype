@@ -107,14 +107,42 @@ def normalize_arguments(arg_dict):
     """
     result = []
     for prefix, value in arg_dict.items():
-        # Case 1: simple string
+        # Case 1: simple string/number
         if isinstance(value, str):
             result.append({"prefix": prefix, "pipeline_arg": value})
-
-        # Case 2: list of strings (multiple same-prefix args)
+        elif isinstance(value, int):
+            result.append({"prefix": prefix, "pipeline_arg": str(value)})
+        elif isinstance(value, float):
+            result.append({"prefix": prefix, "pipeline_arg": str(value)})
+        # Case 2: list of values (multiple same-prefix args)
+        # Can contain strings, numbers, or composite arguments (dicts)
         elif isinstance(value, list):
             for v in value:
-                result.append({"prefix": prefix, "pipeline_arg": v})
+                # Handle dict items in list (composite arguments)
+                if isinstance(v, dict):
+                    entry = {"prefix": prefix}
+
+                    # composite arguments
+                    if v.get("type") == "composite_arg" and isinstance(
+                        v.get("value"), dict
+                    ):
+                        composite = v["value"].copy()
+                        if "result_arguments" in composite:
+                            composite["result_arguments"] = normalize_arguments(
+                                composite["result_arguments"]
+                            )
+                        entry["pipeline_arg"] = composite
+                    elif "value" in v:
+                        entry["pipeline_arg"] = v["value"]
+                    else:
+                        raise ValueError(f"Invalid argument object in list for {prefix}: {v}")
+
+                    # copy over extra metadata (e.g., type, required)
+                    entry.update({k: val for k, val in v.items() if k not in ("value")})
+                    result.append(entry)
+                # Handle simple values in list (strings, numbers)
+                else:
+                    result.append({"prefix": prefix, "pipeline_arg": v})
 
         # Case 3: dictionary with metadata (extended form)
         elif isinstance(value, dict):
@@ -145,9 +173,84 @@ def normalize_arguments(arg_dict):
     return result
 
 
+def topological_sort(steps_dict: Dict[str, Any]) -> List[str]:
+    """Perform topological sort on pipeline steps.
+
+    Args:
+        steps_dict: Dictionary of step_id -> step definition
+
+    Returns:
+        List of step IDs in execution order (dependencies before dependents)
+    """
+    # Build adjacency list and in-degree map
+    graph = {step_id: [] for step_id in steps_dict}
+    in_degree = {step_id: 0 for step_id in steps_dict}
+
+    for step_id, step_def in steps_dict.items():
+        for dep_id in step_def.get("depends_on", []):
+            if dep_id in graph:
+                graph[dep_id].append(step_id)
+                in_degree[step_id] += 1
+
+    # Kahn's algorithm
+    queue = [step_id for step_id in steps_dict if in_degree[step_id] == 0]
+    sorted_steps = []
+
+    while queue:
+        current = queue.pop(0)
+        sorted_steps.append(current)
+
+        for neighbor in graph[current]:
+            in_degree[neighbor] -= 1
+            if in_degree[neighbor] == 0:
+                queue.append(neighbor)
+
+    if len(sorted_steps) != len(steps_dict):
+        raise ValueError("Circular dependency detected in pipeline")
+
+    return sorted_steps
+
+
+def build_dag_structure(steps: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build flat DAG structure for pipeline execution.
+
+    Instead of nested dependencies, creates a flat list of steps
+    with explicit dependency tracking. Each step appears exactly once.
+
+    Args:
+        steps: Dictionary of step_id -> step definition from YAML
+
+    Returns:
+        List of step items in topological order (ready for execution)
+    """
+    step_map = {k: v for k, v in steps.items()}
+    sorted_steps = topological_sort(step_map)
+
+    items = []
+    for step_id in sorted_steps:
+        step = step_map[step_id]
+        item = {
+            "step_id": step_id,  # Track original step ID
+            "name": step["name"],
+            "type": step["type"],
+            "arguments": normalize_arguments(step.get("arguments", {})),
+            "depends_on": step.get("depends_on", []),  # Store as flat list
+        }
+        # Copy optional fields
+        if "requirements" in step:
+            item["requirements"] = step["requirements"]
+        if "mute" in step:
+            item["mute"] = step["mute"]
+
+        items.append(item)
+
+    return items
+
+
 def build_nested_structure(steps):
     """
-    Convert flattened steps into the API 2.0.0 nested structure.
+    DEPRECATED: Convert flattened steps into the API 2.0.0 nested structure.
+    Kept for backwards compatibility, but build_dag_structure is preferred.
     Each step lists the steps it *depends on* as nested dependencies.
     """
     step_map = {k: v for k, v in steps.items()}
@@ -196,6 +299,12 @@ def dump_arguments(
     try:
         arguments = []
         for argument in item_arguments.arguments:
+            # Skip composite arguments - their internal arguments shouldn't be
+            # extracted to pipeline level (they may contain literals or embedded defs)
+            if hasattr(argument, 'type') and argument.type == 'composite_arg':
+                arguments.append(argument)
+                continue
+
             try:
                 arguments += dump_arguments(argument.arguments)
             except AttributeError:
@@ -215,6 +324,7 @@ class PipelineItem:
 
     def __init__(self, item: Dict[str, Any]):
         self.name = item["name"]
+        self.step_id = item.get("step_id")  # For DAG execution tracking
         self.arguments = PipelineItemArguments()
         for argument in item["arguments"]:
             try:
@@ -226,6 +336,8 @@ class PipelineItem:
         self.type = item["type"]
         self.jobs = []
         self.requirements = {}
+        self.depends_on = item.get("depends_on", [])  # Flat list of dependency step IDs
+
         try:
             self.requirements = item["requirements"]
         except KeyError:
@@ -237,10 +349,14 @@ class PipelineItem:
                     self.requirements = snippet.requirements()
                 except KeyError:
                     raise Exception("Could not find a snippet named " "%s" % self.name)
+
+        # Support deprecated nested dependencies (for backwards compatibility)
+        self.deps = []
         try:
             self.deps = [PipelineItem(x) for x in item["dependencies"]["items"]]
         except KeyError:
             pass
+
         try:
             self.mute = item["mute"]
             if self.mute is True:
@@ -259,14 +375,19 @@ class PipelineItem:
         jobs: List[Any],
         progress: Optional[Any] = None,
     ) -> List[Any]:
-        """Run pipeline item and its dependencies.
+        """Run pipeline item (without recursively running dependencies).
+
+        In DAG execution model, dependencies are handled by Pipeline.submit(),
+        so this method just executes the current step.
+
+        For backwards compatibility, still supports deprecated nested deps.
 
         Args:
             argv: Command line arguments
             queue: Queue system to use
             profile: Profile name
             log: Logger instance
-            jobs: List of submitted jobs
+            jobs: List of submitted jobs (job IDs of dependencies)
             progress: Optional Progress tracker for resumable execution
 
         Returns:
@@ -274,15 +395,19 @@ class PipelineItem:
         """
         self.jobs = []
         item_run = None
+
+        # Support deprecated nested dependencies (for backwards compatibility)
         try:
             for dep in self.deps:
                 res = dep.run(argv, queue, profile, log, jobs, progress)
                 if res:
                     self.jobs += res
-
         except AttributeError:
             pass
+
+        # jobs parameter contains dependency job IDs from DAG execution
         self.jobs += jobs
+
         possible_types = ("snippet", "pipeline", "batch_snippet", "batch_pipeline")
         if self.type in possible_types:
             if self.type == "snippet":
@@ -336,12 +461,26 @@ class Pipeline:
                 % (self.__name__, api_version, PIPELINES_API)
             )
         self.pipelineitems = []
-        try:
-            self.items = build_nested_structure(self.steps)["items"]
-        except AttributeError:
-            pass
+        self.step_map = {}  # Map of step_id -> PipelineItem for DAG execution
+
+        # Handle both API 2.1.0 (steps with depends_on) and API 2.0.0 (items with nested dependencies)
+        if hasattr(self, 'steps'):
+            # API 2.1.0: Use DAG structure for proper execution ordering
+            self.items = build_dag_structure(self.steps)
+        elif hasattr(self, 'items'):
+            # API 2.0.0: items are already in the correct nested structure, keep as-is
+            pass  # self.items is already set from YAML loading
+        else:
+            raise Exception(
+                f"Pipeline {self.__name__} has neither 'steps' (API 2.1.0) nor 'items' (API 2.0.0)"
+            )
+
         for x in self.items:
-            self.pipelineitems.append(PipelineItem(x))
+            item = PipelineItem(x)
+            self.pipelineitems.append(item)
+            # Track by step_id for DAG dependency resolution
+            if hasattr(item, 'step_id') and item.step_id:
+                self.step_map[item.step_id] = item
 
     def submit(
         self,
@@ -353,7 +492,7 @@ class Pipeline:
         progress: Optional[Any] = None,
         jobs: Optional[List[Any]] = None,
     ):
-        """Submit pipeline for execution.
+        """Submit pipeline for execution using DAG-based dependency ordering.
 
         Args:
             parser: Argument parser
@@ -366,14 +505,37 @@ class Pipeline:
         """
         if jobs is None:
             jobs = []
+
         log.log.info("Prepare argument parser for pipeline")
         parse_snippets = pipeline_argparse_ui(self, parser, log)
         log.log.info("Parse arguments %s" % ", ".join(argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
         log.log.info("Run all snippets with arguments %s" % args)
+
+        # DAG-based execution: execute items in order with proper dependency tracking
+        step_results = {}  # Map of step_id -> job_ids
         for item in self.pipelineitems:
-            self.__results__ += item.run(args, queue, profile, log, jobs, progress)
+            # Collect job IDs from dependencies
+            dep_jobs = []
+            if hasattr(item, 'depends_on') and item.depends_on:
+                for dep_step_id in item.depends_on:
+                    if dep_step_id in step_results:
+                        # dep_results could be a list of job IDs
+                        dep_job_ids = step_results[dep_step_id]
+                        if isinstance(dep_job_ids, list):
+                            dep_jobs.extend(dep_job_ids)
+                        else:
+                            dep_jobs.append(dep_job_ids)
+
+            # Execute step with dependency job IDs
+            results = item.run(args, queue, profile, log, dep_jobs, progress)
+
+            # Track results for this step
+            if hasattr(item, 'step_id') and item.step_id:
+                step_results[item.step_id] = results if results else []
+
+            self.__results__ += results if results else []
 
 
 def pipeline_argparse_ui(
@@ -399,6 +561,9 @@ def pipeline_argparse_ui(
         except AttributeError:
             pass
     for arg in arguments_items:
+        # Skip composite arguments (they have value=None and shouldn't be counted as pipeline args)
+        if hasattr(arg, 'type') and arg.type == 'composite_arg':
+            continue
         if arg.value not in arguments_values:
             arguments_values.append(arg.value)
             arguments.append(arg)
@@ -497,12 +662,19 @@ def flat_list(S: List[Any]) -> List[Any]:
 def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
     for key in arg_dict:
         if isinstance(arg_dict[key], list):
-            arg_dict[key] = " ".join(arg_dict[key])
+            # Only join if all items are strings/numbers (not dicts/composite args)
+            if all(isinstance(item, (str, int, float)) for item in arg_dict[key]):
+                arg_dict[key] = " ".join(str(item) for item in arg_dict[key])
+            # Otherwise keep as list (for composite arguments or other complex types)
     for key in arg_dict:
         if arg_dict[key] is not False:
             arg_str.append(key)
             if arg_dict[key] is not True:
-                arg_str.append(arg_dict[key])
+                # Handle both string values and lists (for repeated args)
+                if isinstance(arg_dict[key], list):
+                    arg_str.extend(arg_dict[key])
+                else:
+                    arg_str.append(arg_dict[key])
     return arg_str
 
 
@@ -556,12 +728,23 @@ def exec_snippet_unit(
 
     # LAYER 1: Check Progress history
     if progress:
+        # Build the command string for this execution
+        command = " ".join(map(str, [item.name] + arg_str)) if arg_str else item.name
+
         # Ensure job is tracked
         if job_id not in progress.jobs:
-            # Try to find existing job by name
+            # Try to find existing job by name AND command
+            # This handles two cases:
+            # 1. Deduplication: avoid re-executing same step (same name + same command)
+            #    e.g., prepare_data appearing in multiple dependencies
+            # 2. Resume: reuse jobs from previous run with same arguments
+            # For batch items with different arguments, they have different commands,
+            # so each gets a new job entry
             existing_job = None
             for jid, job in progress.jobs.items():
-                if job.name == friendly_name:
+                # Only match jobs with same name AND same command
+                # This ensures batch items with different args don't incorrectly match
+                if job.name == friendly_name and job.command == command:
                     existing_job = jid
                     job_id = jid
                     break
@@ -573,11 +756,16 @@ def exec_snippet_unit(
                 progress.add_job(
                     job_id=job_id,
                     name=friendly_name,
-                    command=" ".join(arg_str) if arg_str else item.name,
+                    command=command,
                     requirements=item.requirements,
                     dependencies=[],  # Dependencies handled by pipeline structure
                     validate_deps=False,
                 )
+            else:
+                # Existing job found (same name and command)
+                # This typically happens when a step appears in multiple dependencies
+                # (e.g., prepare_data in DAG structure) - now properly handled by DAG
+                log.log.info(f"[DEDUPLICATE] Reusing existing job: {friendly_name}")
 
         # Check if should skip based on Progress
         should_skip, reason = progress.should_skip_job(job_id)

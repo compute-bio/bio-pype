@@ -436,6 +436,7 @@ class Progress:
         self.progress_file = progress_file or f"{pipeline_name}.json"
         self.created_at = datetime.now().isoformat()
         self.updated_at = self.created_at
+        self.is_resumed = False  # Track if this is a resumed run (loaded from existing file)
 
         self.jobs: Dict[str, JobRecord] = {}
         self.groups: Dict[str, GroupRecord] = {}
@@ -820,6 +821,7 @@ class Progress:
 
         progress = Progress.from_dict(data)
         progress.progress_file = filepath
+        progress.is_resumed = True  # Mark as resumed since loaded from file
         return progress
 
     @staticmethod
