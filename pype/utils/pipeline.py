@@ -823,16 +823,23 @@ def exec_snippet_unit(
         from pype.utils.queues import JobStatus
 
         if res_queue:
+            # Queue submitted immediately - mark as SUBMITTED
             progress.submit_job(job_id, str(res_queue))
             progress.set_log_paths(
                 job_id,
                 stdout_log=f"{queuelog.__path__}/{queue_name}.out",
                 stderr_log=f"{queuelog.__path__}/{queue_name}.err",
             )
+            log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
         else:
-            progress.update_status(job_id, JobStatus.RUNNING)
-
-        log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
+            # Queue defers submission to post_run (e.g., slurm_monitor, parallel)
+            # Job stays in PENDING state for post_run() monitoring loop to submit
+            progress.set_log_paths(
+                job_id,
+                stdout_log=f"{queuelog.__path__}/{queue_name}.out",
+                stderr_log=f"{queuelog.__path__}/{queue_name}.err",
+            )
+            log.log.info(f"[PROGRESS] Job {job_id} queued for deferred submission in post_run()")
 
         progress.save()
 
