@@ -822,10 +822,15 @@ def exec_snippet_unit(
     if progress:
         from pype.utils.queues import JobStatus
 
-        # For slurm_monitor queue, don't submit during pipeline execution
-        # Let the monitoring loop handle it. Just queue the job as PENDING.
-        # For other queues, submit immediately.
-        if queue == "slurm_monitor":
+        # Check if queue module defers submission to post_run
+        # This is determined by the queue module's SUBMIT_JOBS_DURING_EXECUTION flag
+        queue_module = getattr(PYPE_QUEUES, queue, None)
+        should_submit_now = True
+        if queue_module:
+            should_submit_now = getattr(queue_module, 'SUBMIT_JOBS_DURING_EXECUTION', True)
+
+        if not should_submit_now:
+            # Queue defers submission to post_run (e.g., slurm_monitor)
             # Leave job in PENDING state for monitoring loop to submit
             # Just set log paths for when it does get submitted
             progress.set_log_paths(
@@ -833,9 +838,9 @@ def exec_snippet_unit(
                 stdout_log=f"{queuelog.__path__}/{queue_name}.out",
                 stderr_log=f"{queuelog.__path__}/{queue_name}.err",
             )
-            log.log.info(f"[PROGRESS] Queued job {job_id} for SLURM submission in post_run()")
+            log.log.info(f"[PROGRESS] Queued job {job_id} for submission in post_run()")
         else:
-            # For other queues, submit immediately with queue ID
+            # Submit immediately (default for most queues)
             if res_queue:
                 progress.submit_job(job_id, str(res_queue))
                 # Set log paths
