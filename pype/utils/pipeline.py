@@ -822,38 +822,17 @@ def exec_snippet_unit(
     if progress:
         from pype.utils.queues import JobStatus
 
-        # Check if queue module defers submission to post_run
-        # This is determined by the queue module's SUBMIT_JOBS_DURING_EXECUTION flag
-        queue_module = getattr(PYPE_QUEUES, queue, None)
-        should_submit_now = True
-        if queue_module:
-            should_submit_now = getattr(queue_module, 'SUBMIT_JOBS_DURING_EXECUTION', True)
-
-        if not should_submit_now:
-            # Queue defers submission to post_run (e.g., slurm_monitor)
-            # Leave job in PENDING state for monitoring loop to submit
-            # Just set log paths for when it does get submitted
+        if res_queue:
+            progress.submit_job(job_id, str(res_queue))
             progress.set_log_paths(
                 job_id,
                 stdout_log=f"{queuelog.__path__}/{queue_name}.out",
                 stderr_log=f"{queuelog.__path__}/{queue_name}.err",
             )
-            log.log.info(f"[PROGRESS] Queued job {job_id} for submission in post_run()")
         else:
-            # Submit immediately (default for most queues)
-            if res_queue:
-                progress.submit_job(job_id, str(res_queue))
-                # Set log paths
-                progress.set_log_paths(
-                    job_id,
-                    stdout_log=f"{queuelog.__path__}/{queue_name}.out",
-                    stderr_log=f"{queuelog.__path__}/{queue_name}.err",
-                )
-            else:
-                # Job submission failed or returned empty
-                progress.update_status(job_id, JobStatus.RUNNING)
+            progress.update_status(job_id, JobStatus.RUNNING)
 
-            log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
+        log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
 
         progress.save()
 
