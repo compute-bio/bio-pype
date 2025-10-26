@@ -822,21 +822,35 @@ def exec_snippet_unit(
     if progress:
         from pype.utils.queues import JobStatus
 
-        # Submit job with queue ID
-        if res_queue:
-            progress.submit_job(job_id, str(res_queue))
-            # Set log paths
+        # For slurm_monitor queue, don't submit during pipeline execution
+        # Let the monitoring loop handle it. Just queue the job as PENDING.
+        # For other queues, submit immediately.
+        if queue == "slurm_monitor":
+            # Leave job in PENDING state for monitoring loop to submit
+            # Just set log paths for when it does get submitted
             progress.set_log_paths(
                 job_id,
                 stdout_log=f"{queuelog.__path__}/{queue_name}.out",
                 stderr_log=f"{queuelog.__path__}/{queue_name}.err",
             )
+            log.log.info(f"[PROGRESS] Queued job {job_id} for SLURM submission in post_run()")
         else:
-            # Job submission failed or returned empty
-            progress.update_status(job_id, JobStatus.RUNNING)
+            # For other queues, submit immediately with queue ID
+            if res_queue:
+                progress.submit_job(job_id, str(res_queue))
+                # Set log paths
+                progress.set_log_paths(
+                    job_id,
+                    stdout_log=f"{queuelog.__path__}/{queue_name}.out",
+                    stderr_log=f"{queuelog.__path__}/{queue_name}.err",
+                )
+            else:
+                # Job submission failed or returned empty
+                progress.update_status(job_id, JobStatus.RUNNING)
+
+            log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
 
         progress.save()
-        log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
 
     return [res_queue]
 
