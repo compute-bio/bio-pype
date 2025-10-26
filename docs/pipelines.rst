@@ -329,8 +329,153 @@ Steps/Items
                 mem: "16GB"
                 walltime: "12:00:00"
 
+DAG Execution Model
+-------------------
+
+Bio_pype uses a Directed Acyclic Graph (DAG) model to execute pipeline steps efficiently and correctly.
+
+**How It Works**
+
+Instead of nested dependencies (which caused duplicate execution), Bio_pype:
+
+1. **Builds a flat DAG**: All steps exist at the same hierarchical level
+2. **Topological sorting**: Orders steps using Kahn's algorithm based on dependencies
+3. **Single execution**: Each step executes exactly once, regardless of how many other steps depend on it
+
+**Why This Matters**
+
+Consider this scenario with the old nested model::
+
+    prepare_data (root)
+        ├── process_samples (depends on prepare_data)
+        └── process_heavy_samples (also depends on prepare_data)
+
+    # Old behavior: prepare_data runs TWICE (once for each dependent)
+    # New behavior: prepare_data runs ONCE, results passed to both dependents
+
+**Topological Sorting Example**
+
+For this dependency structure::
+
+    steps:
+      step_1_prepare:         # No dependencies - runs first
+        depends_on: []
+      step_2_process_a:       # Depends on step_1
+        depends_on: [step_1_prepare]
+      step_2_process_b:       # Also depends on step_1
+        depends_on: [step_1_prepare]
+      step_3_aggregate:       # Depends on both step_2s
+        depends_on: [step_2_process_a, step_2_process_b]
+
+Execution order is determined by topological sorting::
+
+    Execution Order:
+    1. step_1_prepare          (no dependencies, start)
+    2. step_2_process_a        (after step_1 completes)
+    3. step_2_process_b        (after step_1 completes)
+    4. step_3_aggregate        (after both step_2s complete)
+
+**Benefits**
+
+- No duplicate execution of shared dependencies
+- Correct execution order guaranteed
+- Support for complex dependency graphs
+- Proper data flow between steps
+
+See :ref:`progress` for details on the deduplication strategy.
+
+Job Deduplication and Batch Items
+----------------------------------
+
+Bio_pype uses an intelligent deduplication strategy that enables proper batch processing
+while preventing accidental re-execution of the same work.
+
+**Smart Matching: Name AND Command**
+
+Jobs are matched by **both their name and their command string**, not just the name::
+
+    # Scenario: Batch processing 3 samples with same step
+    prepare_sample:
+      name: "process_sample"
+      command: "bash process.sh --sample sample1.txt"
+
+    prepare_sample:
+      name: "process_sample"
+      command: "bash process.sh --sample sample2.txt"
+
+    prepare_sample:
+      name: "process_sample"
+      command: "bash process.sh --sample sample3.txt"
+
+    # Each gets a separate progress entry because commands differ
+    # This allows batch items to track independently
+
+**Implementation**
+
+When executing a step, the pipeline:
+
+1. Builds a command string from the step name and arguments
+2. Searches for existing jobs with matching name AND command
+3. Reuses existing job if both match (skip execution)
+4. Creates new job if no match found
+
+Code reference (pype/utils/pipeline.py)::
+
+    command = " ".join(map(str, [item.name] + arg_str)) if arg_str else item.name
+
+    # Try to find existing job matching BOTH name and command
+    existing_job = None
+    for jid, job in progress.jobs.items():
+        if job.name == friendly_name and job.command == command:
+            existing_job = jid
+            break
+
+    if not existing_job:
+        progress.add_job(job_id, friendly_name, command, ...)
+    else:
+        job_id = existing_job  # Reuse existing
+
+**Benefits**
+
+- **Batch differentiation**: Batch items with different arguments each get unique job entries
+- **Proper resume**: Resume correctly distinguishes between different parameterizations
+- **No false positives**: Same-named steps with different arguments are properly tracked
+- **Progress accuracy**: Progress file accurately reflects which specific jobs have completed
+
+**Example: Batch Processing Pipeline**
+
+.. code-block:: yaml
+
+    steps:
+      step_1_prepare:
+        name: prepare_data
+        type: snippet
+        depends_on: []
+        arguments:
+          -i: raw_data.txt
+          -o: '%(prepared_data)s'
+
+      step_2_process_batch:
+        name: process_sample
+        type: batch_snippet
+        depends_on: [step_1_prepare]
+        arguments:
+          batch_snippet: process_snippet
+          input_batch:
+            value: '%(sample_list)s'
+            type: batch_file_arg
+          -o: '%(output_prefix)s_%(batch_item)s.txt'
+
+    # When executed with 3 samples:
+    # - step_1_prepare: 1 job entry (prepare_data with command "prepare_data...")
+    # - step_2_process_batch: 3 job entries (process_sample for each sample with unique commands)
+    #
+    # Progress tracks all 4 separately:
+    # - If step_1_prepare completes, it won't rerun when executing step_2
+    # - Each batch item in step_2 has separate progress
+
 Running Pipelines
---------------
+-----------------
 
 Basic execution::
 

@@ -5,35 +5,41 @@
 Pipeline Resume
 ===============
 
-Bio_pype pipelines automatically save their progress and can resume from where they left off if interrupted.
-This feature is enabled by default and requires no configuration.
+Bio_pype pipelines save their progress to enable resuming from where they left off.
+Each run gets isolated progress tracking, and resuming requires explicit indication via the ``--progress-file`` flag.
 
 How It Works
 ------------
 
-Automatic Resume (Default Behavior)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Explicit Resume Model (Default Behavior)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-When you run a pipeline, Bio_pype automatically:
+When you run a pipeline, Bio_pype:
 
-1. Creates a progress file to track job execution
-2. Updates progress as each job completes
-3. Checks for existing progress when restarted
-4. Resumes from the last completed job
+1. Creates isolated progress file in the run's log folder
+2. Saves progress as each job completes
+3. **Does NOT automatically resume** - each run starts fresh by default
+4. Resumes **only when explicitly specified** with ``--progress-file``
 
 Example workflow::
 
-    # First run - pipeline starts normally
-    $ pype pipeline --queue slurm genomic_analysis --input sample.fq
+    # First run - pipeline starts fresh
+    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
+    INFO: Starting new pipeline run (progress tracking: .../a1b2c3d4_genomic_analysis/progress.json)
 
     # Pipeline runs for a while...
     # Job 1/5 completed
     # Job 2/5 completed
     # [Interrupted by Ctrl+C, system crash, etc.]
 
-    # Resume - just run the same command again
-    $ pype pipeline --queue slurm genomic_analysis --input sample.fq
-    INFO: Resuming pipeline from existing progress
+    # Second run with SAME sample - starts FRESH (no resume)
+    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
+    INFO: Starting new pipeline run (progress tracking: .../e5f6g7h8_genomic_analysis/progress.json)
+    # Restarts from job 1, runs all jobs again
+
+    # To resume from previous run, use --progress-file flag
+    $ pype pipeline --progress-file .../a1b2c3d4_genomic_analysis/progress.json --queue slurm genomic_analysis --input sample1.fq
+    INFO: Resuming pipeline from existing progress: .../a1b2c3d4_genomic_analysis/progress.json
     INFO: Pipeline status: {'completed_jobs': 2, 'pending_jobs': 3}
     [SKIP-PROGRESS] Job 1: Already completed in previous run
     [SKIP-PROGRESS] Job 2: Already completed in previous run
@@ -43,27 +49,62 @@ Example workflow::
 Progress File Location
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-Progress files are stored **outside** the unique run log folders to persist across runs:
+Progress files are stored **inside** each run's unique log folder for isolation:
 
 .. code-block:: none
 
     /path/to/logs/
-    ├── genomic_analysis_progress.json  ← Progress file (shared across runs)
-    ├── a1b2c3d4_genomic_analysis/      ← Run 1 logs
+    ├── a1b2c3d4_genomic_analysis/      ← Run 1 (sample1)
     │   ├── genomic_analysis.log
-    │   └── align_reads.out
-    ├── e5f6g7h8_genomic_analysis/      ← Run 2 logs (resume)
+    │   ├── align_reads.out
+    │   └── progress.json               ← Run 1 progress (isolated)
+    ├── e5f6g7h8_genomic_analysis/      ← Run 2 (sample2, different sample)
     │   ├── genomic_analysis.log
-    │   └── sort_bam.out
-    └── x9y8z7w6_genomic_analysis/      ← Run 3 logs (another resume)
+    │   ├── align_reads.out
+    │   └── progress.json               ← Run 2 progress (isolated)
+    └── x9y8z7w6_genomic_analysis/      ← Run 3 (resume of sample1)
         ├── genomic_analysis.log
-        └── call_variants.out
+        ├── sort_bam.out
+        └── progress.json               ← Run 3 progress (isolated)
 
 **Key points:**
 
-- Progress file: ``<log_base_dir>/<pipeline_name>_progress.json``
+- Progress file: ``<log_base_dir>/<uid>_<pipeline_name>/progress.json``
 - Run logs: ``<log_base_dir>/<uid>_<pipeline_name>/``
-- Each run gets a unique log folder, but all share the same progress file
+- Each run gets isolated progress tracking
+- Different samples run independently without interference
+- Resume requires explicit ``--progress-file`` flag pointing to a previous run
+
+Isolated Progress Files
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Each pipeline run gets its own isolated progress file in its unique log folder. This design provides:
+
+**Benefits:**
+
+- **Independence**: Running the same pipeline on different samples doesn't interfere
+- **Clean state**: No stale progress from unrelated runs
+- **Explicit resume**: Resume requires intentional action (``--progress-file`` flag)
+- **Multiple instances**: Run same pipeline on many samples in parallel safely
+
+**Example scenario:**
+
+.. code-block:: bash
+
+    # Run on sample 1 (creates isolated progress file)
+    $ pype pipeline --queue slurm analysis --input sample1.fq
+    # Creates: /logs/a1b2c3d4.../progress.json
+    # Progress only tracks sample1's jobs
+
+    # Run on sample 2 (creates new isolated progress file)
+    $ pype pipeline --queue slurm analysis --input sample2.fq
+    # Creates: /logs/e5f6g7h8.../progress.json
+    # Progress only tracks sample2's jobs
+    # No interaction with sample1's progress
+
+    # If sample1 run is interrupted, resume explicitly
+    $ pype pipeline --progress-file /logs/a1b2c3d4.../progress.json --queue slurm analysis --input sample1.fq
+    # Resumes ONLY the sample1 run from where it left off
 
 Two-Layer Skip Strategy
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -191,22 +232,29 @@ When a job is submitted::
 Usage Examples
 --------------
 
-Example 1: Basic Resume After Interruption
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Example 1: Resume After Interruption Using --progress-file
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # Start pipeline
+    # Start pipeline - note the log folder in the output
     $ pype pipeline --queue slurm genomic_analysis --input sample1.fq --output results/
+    INFO: Starting new pipeline run (progress tracking: /logs/a1b2c3d4_genomic_analysis/progress.json)
 
     # Pipeline runs for a while...
     # Job 1/5 completed
     # Job 2/5 completed
     # [System crash or Ctrl+C]
 
-    # Resume by running the same command
+    # Without --progress-file: STARTS FRESH (new run)
     $ pype pipeline --queue slurm genomic_analysis --input sample1.fq --output results/
-    INFO: Resuming pipeline from existing progress
+    INFO: Starting new pipeline run (progress tracking: /logs/e5f6g7h8_genomic_analysis/progress.json)
+    # Reruns all jobs from the beginning
+
+    # With --progress-file: RESUMES the interrupted run
+    $ pype pipeline --progress-file /logs/a1b2c3d4_genomic_analysis/progress.json \
+        --queue slurm genomic_analysis --input sample1.fq --output results/
+    INFO: Resuming pipeline from existing progress: /logs/a1b2c3d4_genomic_analysis/progress.json
     INFO: Pipeline status: {'completed_jobs': 2, 'pending_jobs': 3}
     INFO: Pipeline can be resumed - continuing from where it left off
     [SKIP-PROGRESS] Job 1: Already completed in previous run
@@ -228,7 +276,28 @@ Example 2: Restart From Scratch
     INFO: Starting pipeline from scratch (--restart flag)
     # Runs all steps from the beginning
 
-Example 3: Files Exist But No Progress
+Example 3: Starting Fresh Runs (Multiple Samples)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. code-block:: bash
+
+    # Run pipeline on sample 1 (creates isolated progress)
+    $ pype pipeline --queue slurm analysis --input sample1.fq
+    INFO: Starting new pipeline run (progress tracking: /logs/a1b2c3d4_analysis/progress.json)
+    # Job 1, 2, 3... are processed
+
+    # Run same pipeline on sample 2 (completely independent)
+    $ pype pipeline --queue slurm analysis --input sample2.fq
+    INFO: Starting new pipeline run (progress tracking: /logs/e5f6g7h8_analysis/progress.json)
+    # Separate progress tracking, no interaction with sample1
+
+    # Run on sample 3 in parallel (also independent)
+    $ pype pipeline --queue slurm analysis --input sample3.fq &
+    INFO: Starting new pipeline run (progress tracking: /logs/x9y8z7w6_analysis/progress.json)
+
+    # All three runs proceed independently without interference
+
+Example 4: Files Exist But No Progress
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
@@ -239,38 +308,38 @@ Example 3: Files Exist But No Progress
 
     # Run pipeline - files are detected and backfilled
     $ pype pipeline --queue slurm genomic_analysis --input sample1.fq --output results/
-    INFO: Starting new pipeline: genomic_analysis
+    INFO: Starting new pipeline run (progress tracking: /logs/a1b2c3d4_genomic_analysis/progress.json)
     [SKIP-FILES] Align reads: Backfilling progress
     [SKIP-FILES] Sort BAM: Backfilling progress
     [SKIP-FILES] Call variants: Backfilling progress
     INFO: Pipeline genomic_analysis terminated
 
-Example 4: Multiple Pipeline Instances
+Example 5: Multiple Pipeline Instances with Custom Progress Files
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. code-block:: bash
+
+    # Run pipeline for sample1 with explicit progress file
+    $ pype pipeline --progress-file ./samples/sample1_progress.json --queue slurm analysis --input sample1.fq
+
+    # Run pipeline for sample2 with different progress file
+    $ pype pipeline --progress-file ./samples/sample2_progress.json --queue slurm analysis --input sample2.fq
+
+    # Resume sample1 from its progress file
+    $ pype pipeline --progress-file ./samples/sample1_progress.json --queue slurm analysis --input sample1.fq
+
+Example 6: Resume with Different Queue
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # Run pipeline for sample1
-    $ pype pipeline --progress-file sample1_progress.json --queue slurm analysis --input sample1.fq
-
-    # Run pipeline for sample2 (different progress file)
-    $ pype pipeline --progress-file sample2_progress.json --queue slurm analysis --input sample2.fq
-
-    # Resume sample1
-    $ pype pipeline --progress-file sample1_progress.json --queue slurm analysis --input sample1.fq
-
-Example 5: Resume with Different Queue
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: bash
-
-    # Start with SLURM
+    # Start with SLURM (creates progress in /logs/a1b2c3d4.../progress.json)
     $ pype pipeline --queue slurm genomic_analysis --input sample.fq
 
-    # Resume with local queue (e.g., for debugging)
-    $ pype pipeline --queue none genomic_analysis --input sample.fq
+    # Resume with local queue for debugging (same progress file)
+    $ pype pipeline --progress-file /logs/a1b2c3d4.../progress.json --queue none genomic_analysis --input sample.fq
     INFO: Resuming pipeline from existing progress
-    # Progress is preserved, but new jobs run locally
+    # Progress is preserved, but remaining jobs run locally for testing
 
 Integration with Queue Systems
 -------------------------------
@@ -400,30 +469,42 @@ Progress File Corruption
 Best Practices
 --------------
 
-1. **Let it auto-resume**: Don't add extra options unless needed. The default behavior is smart.
+1. **Each run is isolated by default**: No automatic resume means different samples don't interfere. This is intentional!
 
-2. **Use ``--restart`` sparingly**: Only use when you truly want to start fresh.
+2. **Explicitly resume only when needed**: Use ``--progress-file`` only if you want to continue a previous run::
 
-3. **Check progress files**: Inspect JSON files to see what's been completed::
+    # Default: fresh run on same sample data (restarts from job 1)
+    $ pype pipeline --queue slurm analysis --input sample1.fq
 
-    $ cat /path/to/logs/pipeline_progress.json | python -m json.tool | less
+    # Explicit: resume previous run (continue from last completed job)
+    $ pype pipeline --progress-file /logs/uuid1_analysis/progress.json --queue slurm analysis --input sample1.fq
 
-4. **Backup progress files**: For long-running pipelines, consider backing up::
+3. **Use ``--restart`` to force fresh start**: Useful when progress file is stale or you want to completely redo::
 
-    $ cp /path/to/logs/pipeline_progress.json /path/to/backups/
+    $ pype pipeline --restart --queue slurm analysis --input sample.fq
 
-5. **Clean up completed pipelines**: Remove progress files for pipelines you won't resume::
+4. **Check progress files**: Inspect JSON files to see what's been completed::
 
-    $ rm /path/to/logs/pipeline_progress.json
+    $ cat /path/to/logs/uuid_analysis/progress.json | python -m json.tool | less
 
-6. **Use custom progress files for parallel runs**: Avoid conflicts when running multiple instances::
+5. **Backup progress files**: For long-running pipelines, consider backing up critical progress files::
 
-    $ pype pipeline --progress-file run1_progress.json ...
-    $ pype pipeline --progress-file run2_progress.json ...
+    $ cp /path/to/logs/uuid_analysis/progress.json /path/to/backups/
 
-7. **Monitor progress**: Check progress file periodically for long-running pipelines
+6. **Archive old runs**: Move completed run folders to archive after confirmation::
 
-8. **Don't manually edit progress files**: Use the API if you need to modify progress
+    $ mkdir /archive/runs && mv /logs/uuid1_analysis /archive/runs/
+
+7. **Multiple samples in parallel**: Leverage isolation to run many samples safely::
+
+    $ for sample in sample1.fq sample2.fq sample3.fq; do
+        pype pipeline --queue slurm analysis --input "$sample" &
+      done
+    # All run independently with their own progress tracking
+
+8. **Monitor progress**: Check progress file periodically for long-running pipelines
+
+9. **Don't manually edit progress files**: Use the API if you need to modify progress. Manual edits may cause inconsistencies.
 
 Migration from Old Pipelines
 -----------------------------

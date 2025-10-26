@@ -100,14 +100,18 @@ Main class for tracking pipeline execution state::
 
     from pype.utils.queues import Progress
 
-    # Create new progress tracker
+    # Create new progress tracker (fresh run)
     progress = Progress(
         pipeline_name="genomic_analysis",
-        progress_file="/path/to/logs/genomic_analysis_progress.json"
+        progress_file="/path/to/logs/a1b2c3d4_genomic_analysis/progress.json"
     )
 
-    # Load existing progress
-    progress = Progress.load("/path/to/logs/genomic_analysis_progress.json")
+    # Load existing progress (resume from previous run)
+    progress = Progress.load("/path/to/logs/previous_run_id/progress.json")
+    if progress and progress.is_resumed:
+        print("Loaded from existing progress - resuming previous run")
+    else:
+        print("Starting fresh run")
 
 Basic Usage
 -----------
@@ -209,6 +213,79 @@ Array Job Groups
 
 Resume Functionality
 --------------------
+
+The is_resumed Flag
+^^^^^^^^^^^^^^^^^^^
+
+The Progress class tracks whether it was loaded from an existing progress file or created fresh:
+
+.. code-block:: python
+
+    from pype.utils.queues import Progress
+
+    # Fresh run: is_resumed = False
+    progress = Progress("my_pipeline", "progress.json")
+    print(progress.is_resumed)  # False
+
+    # Resumed run: is_resumed = True
+    loaded_progress = Progress.load("previous_progress.json")
+    if loaded_progress:
+        print(loaded_progress.is_resumed)  # True
+
+**Use case:** Pipelines can check this flag to decide whether to initialize fresh state or continue from previous state.
+
+Job Deduplication: Name and Command Matching
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Bio_pype uses a smart deduplication strategy that matches jobs by **both name and command**, not just name.
+This is critical for batch processing where the same step runs with different arguments.
+
+**How it works:**
+
+When a job is submitted, the pipeline checks if an existing job matches:
+
+.. code-block:: python
+
+    # Both must match to skip/reuse a job:
+    # 1. friendly_name: the human-readable job name
+    # 2. command: the actual command string executed
+
+    # Example: Batch processing with 3 samples
+    # All three have same name "process_sample" but different commands
+    job_id="process_sample_001" name="process_sample" command="bash script.sh --sample sample1.txt"
+    job_id="process_sample_002" name="process_sample" command="bash script.sh --sample sample2.txt"
+    job_id="process_sample_003" name="process_sample" command="bash script.sh --sample sample3.txt"
+
+    # Each gets a separate job entry despite same name
+    # Because they have different commands
+
+**Benefits:**
+
+- Batch items with different arguments each get their own job entry
+- Proper deduplication: only skip if BOTH name and command match
+- No false positives from items with same name but different parameters
+- Enables resume to work correctly with parametric jobs
+
+**Implementation detail** (from pype/utils/pipeline.py):
+
+When executing a step, the pipeline builds the command string and checks for existing jobs::
+
+    command = " ".join(map(str, [item.name] + arg_str)) if arg_str else item.name
+
+    # Try to find existing job by name AND command
+    existing_job = None
+    for jid, job in progress.jobs.items():
+        # Only match jobs with same name AND same command
+        if job.name == friendly_name and job.command == command:
+            existing_job = jid
+            break
+
+    if not existing_job:
+        # Add new job (first time with this name+command combination)
+        progress.add_job(...)
+    else:
+        # Reuse existing job
+        job_id = existing_job
 
 The Two-Layer Skip Strategy
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
