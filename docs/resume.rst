@@ -6,20 +6,20 @@ Pipeline Resume
 ===============
 
 Bio_pype pipelines save their progress to enable resuming from where they left off.
-Each run gets isolated progress tracking, and resuming requires explicit indication via the ``--progress-file`` flag.
+Each run gets isolated progress tracking, and resuming is controlled via the ``--progress-file`` flag.
 
-How It Works
-------------
+How Resume Works
+----------------
 
-Explicit Resume Model (Default Behavior)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Progress File Isolation and Explicit Resume
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 When you run a pipeline, Bio_pype:
 
-1. Creates isolated progress file in the run's log folder
+1. Creates an isolated progress file in the run's unique log folder
 2. Saves progress as each job completes
-3. **Does NOT automatically resume** - each run starts fresh by default
-4. Resumes **only when explicitly specified** with ``--progress-file``
+3. Each new pipeline invocation starts fresh (no automatic resume between runs)
+4. To continue a previous run, explicitly provide its progress file with ``--progress-file``
 
 Example workflow::
 
@@ -78,33 +78,33 @@ Progress files are stored **inside** each run's unique log folder for isolation:
 Isolated Progress Files
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-Each pipeline run gets its own isolated progress file in its unique log folder. This design provides:
+Each pipeline run gets its own isolated progress file stored in its unique log folder.
+This design ensures:
 
-**Benefits:**
+- **Separate tracking per run**: Each pipeline execution has independent progress state
+- **No cross-contamination**: Running pipeline X won't affect progress tracking of pipeline Y
+- **Clean archives**: Each run is self-contained and can be archived independently
+- **Safe parallel execution**: Multiple pipeline instances can run simultaneously without conflicts
+- **Explicit control**: Only access the progress you specifically request
 
-- **Independence**: Running the same pipeline on different samples doesn't interfere
-- **Clean state**: No stale progress from unrelated runs
-- **Explicit resume**: Resume requires intentional action (``--progress-file`` flag)
-- **Multiple instances**: Run same pipeline on many samples in parallel safely
-
-**Example scenario:**
+**Concrete example:**
 
 .. code-block:: bash
 
-    # Run on sample 1 (creates isolated progress file)
-    $ pype pipeline --queue slurm analysis --input sample1.fq
-    # Creates: /logs/a1b2c3d4.../progress.json
-    # Progress only tracks sample1's jobs
+    # Pipeline run 1 gets its own progress
+    $ pype pipeline --queue slurm analysis --input data1.fq
+    # Creates unique folder: /logs/a1b2c3d4_analysis/
+    # Progress file: /logs/a1b2c3d4_analysis/progress.json
 
-    # Run on sample 2 (creates new isolated progress file)
-    $ pype pipeline --queue slurm analysis --input sample2.fq
-    # Creates: /logs/e5f6g7h8.../progress.json
-    # Progress only tracks sample2's jobs
-    # No interaction with sample1's progress
+    # Pipeline run 2 gets completely separate progress
+    $ pype pipeline --queue slurm analysis --input data2.fq
+    # Creates different folder: /logs/e5f6g7h8_analysis/
+    # Progress file: /logs/e5f6g7h8_analysis/progress.json
+    # Completely independent from run 1
 
-    # If sample1 run is interrupted, resume explicitly
-    $ pype pipeline --progress-file /logs/a1b2c3d4.../progress.json --queue slurm analysis --input sample1.fq
-    # Resumes ONLY the sample1 run from where it left off
+    # To resume run 1 after interruption
+    $ pype pipeline --progress-file /logs/a1b2c3d4_analysis/progress.json --queue slurm analysis --input data1.fq
+    # Loads progress from run 1 only - continues that specific execution
 
 Two-Layer Skip Strategy
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -469,9 +469,10 @@ Progress File Corruption
 Best Practices
 --------------
 
-1. **Each run is isolated by default**: No automatic resume means different samples don't interfere. This is intentional!
+1. **Understand run isolation**: Each pipeline invocation gets its own progress file and log folder.
+   Running the same pipeline multiple times creates separate execution records.
 
-2. **Explicitly resume only when needed**: Use ``--progress-file`` only if you want to continue a previous run::
+2. **Explicitly resume when continuing work**: Use ``--progress-file`` to resume a previous run::
 
     # Default: fresh run on same sample data (restarts from job 1)
     $ pype pipeline --queue slurm analysis --input sample1.fq
@@ -505,17 +506,6 @@ Best Practices
 8. **Monitor progress**: Check progress file periodically for long-running pipelines
 
 9. **Don't manually edit progress files**: Use the API if you need to modify progress. Manual edits may cause inconsistencies.
-
-Migration from Old Pipelines
------------------------------
-
-If you have existing pipelines without progress tracking:
-
-1. **First run with Progress enabled**: Will start fresh
-2. **Existing files detected**: Will be backfilled automatically
-3. **Subsequent runs**: Will use both progress and file checking
-
-No changes needed to your pipeline definitions!
 
 See Also
 --------

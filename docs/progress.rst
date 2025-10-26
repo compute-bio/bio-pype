@@ -214,57 +214,56 @@ Array Job Groups
 Resume Functionality
 --------------------
 
-The is_resumed Flag
-^^^^^^^^^^^^^^^^^^^
+Understanding Progress State
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The Progress class tracks whether it was loaded from an existing progress file or created fresh:
+The Progress class provides an ``is_resumed`` flag that indicates whether progress is being loaded from a previous run:
 
 .. code-block:: python
 
     from pype.utils.queues import Progress
 
-    # Fresh run: is_resumed = False
+    # Starting a fresh run
     progress = Progress("my_pipeline", "progress.json")
-    print(progress.is_resumed)  # False
+    print(progress.is_resumed)  # False - this is a new run
 
-    # Resumed run: is_resumed = True
+    # Resuming from a previous run
     loaded_progress = Progress.load("previous_progress.json")
     if loaded_progress:
-        print(loaded_progress.is_resumed)  # True
+        print(loaded_progress.is_resumed)  # True - continuing previous work
 
-**Use case:** Pipelines can check this flag to decide whether to initialize fresh state or continue from previous state.
+This flag helps pipelines and queue systems understand whether they're initializing fresh work or continuing from an interruption.
 
-Job Deduplication: Name and Command Matching
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Job Deduplication: Matching by Name and Command
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Bio_pype uses a smart deduplication strategy that matches jobs by **both name and command**, not just name.
-This is critical for batch processing where the same step runs with different arguments.
+When tracking job execution, Bio_pype matches jobs using **both the job name and the exact command executed**.
+This ensures accurate tracking of which work has been completed.
 
 **How it works:**
 
-When a job is submitted, the pipeline checks if an existing job matches:
+When a job is submitted, the progress system checks if a job with the same name and command already exists:
 
 .. code-block:: python
 
-    # Both must match to skip/reuse a job:
-    # 1. friendly_name: the human-readable job name
-    # 2. command: the actual command string executed
+    # A job is considered a duplicate only when BOTH match:
+    # 1. job name: human-readable identifier
+    # 2. command: the exact command being executed
 
-    # Example: Batch processing with 3 samples
-    # All three have same name "process_sample" but different commands
-    job_id="process_sample_001" name="process_sample" command="bash script.sh --sample sample1.txt"
-    job_id="process_sample_002" name="process_sample" command="bash script.sh --sample sample2.txt"
-    job_id="process_sample_003" name="process_sample" command="bash script.sh --sample sample3.txt"
+    # Example: Processing 3 different samples
+    process_sample_001: name="process_sample" command="bash script.sh --sample sample1.txt"
+    process_sample_002: name="process_sample" command="bash script.sh --sample sample2.txt"
+    process_sample_003: name="process_sample" command="bash script.sh --sample sample3.txt"
 
-    # Each gets a separate job entry despite same name
-    # Because they have different commands
+    # Each is tracked separately - different commands = different jobs
+    # Not skipped despite same name
 
-**Benefits:**
+**Why this matters:**
 
-- Batch items with different arguments each get their own job entry
-- Proper deduplication: only skip if BOTH name and command match
-- No false positives from items with same name but different parameters
-- Enables resume to work correctly with parametric jobs
+- Batch processing runs each item with different parameters
+- Each variation needs separate progress tracking (different samples, different files, etc.)
+- Only identical work (same name + same command) is skipped on resume
+- Enables accurate progress for parametric pipelines
 
 **Implementation detail** (from pype/utils/pipeline.py):
 
@@ -287,41 +286,41 @@ When executing a step, the pipeline builds the command string and checks for exi
         # Reuse existing job
         job_id = existing_job
 
-The Two-Layer Skip Strategy
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Two-Layer Skip Strategy for Resumable Pipelines
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Bio_pype uses a two-layer approach to determine if a job should be skipped:
+Bio_pype uses a two-layer approach to determine if a job should be skipped during resume:
 
-**Layer 1: Progress History** (New)
+**Layer 1: Progress History**
 
-Checks if the job was successfully completed in a previous run::
+Checks if the job was successfully completed in a previous run by examining the progress file::
 
     should_skip, reason = progress.should_skip_job("job_id")
     if should_skip:
         print(f"Skipping: {reason}")
-        # Typical reason: "Already completed in previous run"
+        # Reason: "Already completed in previous run"
 
-**Benefits:**
+**When to use:**
 
-- Skips jobs even if output files were moved or deleted
-- Respects user's work history
-- Prevents redundant computation
+- When you want to rely on explicit execution history
+- When resuming an interrupted run with the same parameters
+- Safe even if output files were moved or deleted
 
-**Layer 2: File Existence** (Existing)
+**Layer 2: File Existence**
 
-Checks if expected output files exist::
+Checks if expected output files exist and automatically records their completion::
 
     files_exist = all(os.path.isfile(f) for f in expected_outputs)
     if files_exist:
-        # Backfill progress
+        # Mark job as complete
         progress.mark_completed_if_files_exist("job_id", expected_outputs)
         progress.save()
 
-**Benefits:**
+**When to use:**
 
-- Works with existing pipelines
-- Handles manual file creation
-- Integrates external results
+- When working with existing output from previous runs
+- When output files exist but progress wasn't tracked
+- To integrate external results without re-running jobs
 
 Backfilling from Files
 ^^^^^^^^^^^^^^^^^^^^^^^

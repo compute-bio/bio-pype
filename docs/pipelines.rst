@@ -336,22 +336,26 @@ Bio_pype uses a Directed Acyclic Graph (DAG) model to execute pipeline steps eff
 
 **How It Works**
 
-Instead of nested dependencies (which caused duplicate execution), Bio_pype:
+Bio_pype builds a flat dependency graph where:
 
-1. **Builds a flat DAG**: All steps exist at the same hierarchical level
-2. **Topological sorting**: Orders steps using Kahn's algorithm based on dependencies
-3. **Single execution**: Each step executes exactly once, regardless of how many other steps depend on it
+1. **All steps coexist at the same level**: No nested hierarchies of dependencies
+2. **Topological ordering**: Steps execute in the order determined by their dependencies using Kahn's algorithm
+3. **Single execution guarantee**: Each step runs exactly once, regardless of how many downstream steps depend on it
 
-**Why This Matters**
+**Why This Design**
 
-Consider this scenario with the old nested model::
+When a step has multiple downstream dependencies, it needs to run only once with results available to all dependents.
+This prevents redundant computation and ensures efficient resource usage.
+
+**Example:**
+
+Consider a pipeline where multiple processing steps both depend on data preparation::
 
     prepare_data (root)
-        ├── process_samples (depends on prepare_data)
-        └── process_heavy_samples (also depends on prepare_data)
+        ├── process_type_a (depends on prepare_data)
+        └── process_type_b (also depends on prepare_data)
 
-    # Old behavior: prepare_data runs TWICE (once for each dependent)
-    # New behavior: prepare_data runs ONCE, results passed to both dependents
+With DAG execution: **prepare_data runs once**, and both type_a and type_b use the same prepared data.
 
 **Topological Sorting Example**
 
@@ -387,12 +391,16 @@ See :ref:`progress` for details on the deduplication strategy.
 Job Deduplication and Batch Items
 ----------------------------------
 
-Bio_pype uses an intelligent deduplication strategy that enables proper batch processing
-while preventing accidental re-execution of the same work.
+Bio_pype tracks and deduplicates jobs intelligently to handle both:
+- Resuming previously completed work
+- Tracking each item in batch processing separately
 
-**Smart Matching: Name AND Command**
+**How Job Matching Works**
 
-Jobs are matched by **both their name and their command string**, not just the name::
+Jobs are matched by **both their name and their command string**.
+This ensures precise tracking of which specific work has completed.
+
+For example::
 
     # Scenario: Batch processing 3 samples with same step
     prepare_sample:
@@ -435,12 +443,12 @@ Code reference (pype/utils/pipeline.py)::
     else:
         job_id = existing_job  # Reuse existing
 
-**Benefits**
+**Design Benefits**
 
-- **Batch differentiation**: Batch items with different arguments each get unique job entries
-- **Proper resume**: Resume correctly distinguishes between different parameterizations
-- **No false positives**: Same-named steps with different arguments are properly tracked
-- **Progress accuracy**: Progress file accurately reflects which specific jobs have completed
+- **Precise batch tracking**: Each batch item is tracked independently based on what it actually executes
+- **Correct resume behavior**: On resume, identical work is skipped while variations are re-evaluated
+- **Accurate progress files**: Progress reflects exactly which commands have completed, not just names
+- **Parametric pipeline support**: Pipelines with varying arguments are properly handled
 
 **Example: Batch Processing Pipeline**
 
@@ -467,12 +475,13 @@ Code reference (pype/utils/pipeline.py)::
           -o: '%(output_prefix)s_%(batch_item)s.txt'
 
     # When executed with 3 samples:
-    # - step_1_prepare: 1 job entry (prepare_data with command "prepare_data...")
-    # - step_2_process_batch: 3 job entries (process_sample for each sample with unique commands)
+    # - step_1_prepare: Creates 1 job (prepare_data command)
+    # - step_2_process_batch: Creates 3 jobs (one for each sample)
     #
-    # Progress tracks all 4 separately:
-    # - If step_1_prepare completes, it won't rerun when executing step_2
-    # - Each batch item in step_2 has separate progress
+    # Progress tracking:
+    # - 4 separate job entries in progress file
+    # - step_1_prepare: runs once, results available to all batch items
+    # - Each batch item: tracks independently on resume
 
 Running Pipelines
 -----------------
