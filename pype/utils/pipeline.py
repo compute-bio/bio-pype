@@ -61,6 +61,8 @@ def get_visible_pipelines() -> List[str]:
                 visible_pipelines.append(pipe_name)
         return visible_pipelines
     except Exception as e:
+        # Catches FileNotFoundError, PermissionError, and other I/O errors
+        # when accessing pipeline package files
         raise PipelineError(f"Failed to list pipelines: {str(e)}") from e
 
 
@@ -318,6 +320,8 @@ def dump_arguments(
                     pass
         return arguments
     except Exception as e:
+        # Catches KeyError, ValueError, TypeError, and other processing errors
+        # during argument extraction and normalization
         raise PipelineError(f"Failed to process arguments: {str(e)}") from e
 
 

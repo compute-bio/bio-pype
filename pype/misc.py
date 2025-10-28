@@ -8,7 +8,7 @@ import types
 from pathlib import Path
 from pype import argparse
 from importlib.util import spec_from_file_location, module_from_spec
-from typing import Set, Dict, Any, Optional, Union, List
+from typing import Set, Dict, Any, Optional, Union, List, TextIO
 from pype.exceptions import CommandError
 
 
@@ -226,18 +226,43 @@ def basename_no_extension(file_name: str) -> str:
 
 
 class Tee:
+    """File-like object that writes to two output streams simultaneously."""
 
-    def __init__(self, f1, f2):
-        self.f1, self.f2 = f1, f2
+    def __init__(self, f1: TextIO, f2: TextIO) -> None:
+        """Initialize Tee with two output streams.
 
-    def write(self, msg):
+        Args:
+            f1: First output stream
+            f2: Second output stream
+        """
+        self.f1 = f1
+        self.f2 = f2
+
+    def write(self, msg: str) -> int:
+        """Write message to both streams.
+
+        Args:
+            msg: Message string to write
+
+        Returns:
+            Number of characters written (from first stream)
+        """
         self.f1.write(msg)
-        self.f2.write(msg)
+        return self.f2.write(msg)
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Custom formatter that suppresses subparser action help text headers."""
 
-    def _format_action(self, action):
+    def _format_action(self, action: argparse.Action) -> str:
+        """Format action, skipping the first line for PARSER type actions.
+
+        Args:
+            action: ArgumentParser action to format
+
+        Returns:
+            Formatted action help text
+        """
         parts = super()._format_action(action)
         if action.nargs == argparse.PARSER:
             parts = "\n".join(parts.split("\n")[1:])
@@ -245,8 +270,17 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
 
 
 class DefaultHelpParser(argparse.ArgumentParser):
+    """ArgumentParser that prints help before exiting on errors."""
 
-    def error(self, message):
+    def error(self, message: str) -> None:
+        """Handle parse errors by printing help and exiting.
+
+        Args:
+            message: Error message to display
+
+        Raises:
+            SystemExit: Always exits with code 2
+        """
         sys.stderr.write("error: %s\n" % message)
         self.print_help()
         sys.exit(2)
