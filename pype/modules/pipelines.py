@@ -23,6 +23,7 @@ from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 from pype.utils.queues import Progress
 from pype.logger import PypeLogger
 from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
+from pype.exceptions import PypeError
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -61,9 +62,8 @@ def pipelines_args(
     """
     queues = get_modules_names(PYPE_QUEUES)
     if len(queues) < 1:
-        raise Exception(
-            ("There are no queues in %s " "to run a pipeline!!")
-            % PYPE_QUEUES.__path__[0]
+        raise PypeError(
+            f"There are no queues in {PYPE_QUEUES.__path__[0]} to run a pipeline!!"
         )
     try:
         default_q = PYPE_QUEUES.default

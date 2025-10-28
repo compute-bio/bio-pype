@@ -9,6 +9,7 @@ from pathlib import Path
 from pype import argparse
 from importlib.util import spec_from_file_location, module_from_spec
 from typing import Set, Dict, Any, Optional, Union, List
+from pype.exceptions import CommandError
 
 
 def import_module(module_name: str, module_path: str) -> types.ModuleType:
@@ -167,7 +168,7 @@ def check_exit_code(process, sting, results_dict, log):
                 except OSError as e:
                     log.log.warning("Failed to remove results: %s; %s" % (res, e))
         log.log.warning("Terminate the process")
-        raise Exception("Process %s exited with code %s" % (string, code))
+        raise CommandError(f"Process exited with code {code}", command=string, exit_code=code)
 
 
 def human_format(num: Union[int, float], base: int = 1000) -> str:

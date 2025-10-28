@@ -181,8 +181,6 @@ class SnippetMd:
                 self.cached_name = self.name_chunk.run()
             except KeyError:
                 self.cached_name = self.module_name
-        else:
-            pass
         return self.cached_name
 
     def results(self, args: Dict[str, Any]) -> Any:
@@ -192,8 +190,6 @@ class SnippetMd:
             self.parse_results_chunks(PYPE_TMP)
             self.results_chunk.write_code(args)
             self.cached_results = self.results_chunk.run()
-        else:
-            pass
         return self.cached_results
 
     def add_parser(self, subparsers: Any) -> Any:

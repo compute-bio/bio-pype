@@ -1,5 +1,6 @@
 import os
 from pype.misc import try_import
+from pype.exceptions import ProfileError
 
 
 def load_config(config_file):
@@ -108,7 +109,7 @@ if env_dict["PYPE_REPOS"] is None:
 else:
     PYPE_REPOS = env_dict["PYPE_REPOS"]
     if not os.path.isfile(PYPE_REPOS):
-        raise Exception("File %s does not exits" % PYPE_REPOS)
+        raise ProfileError(f"Repository file {PYPE_REPOS} does not exist")
 
 if env_dict["PYPE_DOCKER"] is None:
     PYPE_DOCKER = "docker"

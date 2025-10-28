@@ -318,7 +318,10 @@ class BatchListArgument(Argument):
 
 class ConstantArgument(Argument):
     """
-    xxxx
+    Represents a constant argument with a fixed key-value pair.
+
+    This argument type holds a constant key and value that will always be
+    included in command-line arguments, regardless of runtime inputs.
     """
 
     def __init__(self, argument: Dict[str, Any]):

@@ -39,6 +39,7 @@ from pype.exceptions import (
     PipelineItemError,
     SnippetError,
     SnippetNotFoundError,
+    ArgumentError,
 )
 
 
@@ -100,7 +101,7 @@ def compare_version(version1: str, version2: str) -> int:
     return cmp(normalize(version1), normalize(version2))
 
 
-def normalize_arguments(arg_dict):
+def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     Convert compact arguments format into 2.0.0 API compatible
     list of objects. Supports recursive composite arguments.
@@ -348,7 +349,7 @@ class PipelineItem:
                     snippet = copy(PYPE_SNIPPETS_MODULES[self.name])
                     self.requirements = snippet.requirements()
                 except KeyError:
-                    raise Exception("Could not find a snippet named " "%s" % self.name)
+                    raise SnippetNotFoundError(self.name)
 
         # Support deprecated nested dependencies (for backwards compatibility)
         self.deps = []
@@ -425,9 +426,10 @@ class PipelineItem:
             if self.mute is True:
                 return self.jobs
             return item_run
-        raise Exception(
-            "PipelineItem %s is not in the possible types %s"
-            % (self.type, possible_types)
+        raise PipelineItemError(
+            f"Item type '{self.type}' is not in the possible types {possible_types}",
+            self.name,
+            self.type
         )
 
 
@@ -444,8 +446,8 @@ class Pipeline:
         try:
             api_version = self.info["api"]
         except KeyError:
-            raise Exception(
-                "Can't find the pipeline API " "version for pipeline %s" % self.__name__
+            raise PipelineVersionError(
+                "unknown", PIPELINES_API[0], self.__name__
             )
         version_diffs = map(
             compare_version,
@@ -453,12 +455,8 @@ class Pipeline:
             [api_version for i in range(len(PIPELINES_API))],
         )
         if all([version_diff != 0 for version_diff in version_diffs]):
-            raise Exception(
-                (
-                    "%s pipeline API version - %s - differs from "
-                    "the supported API version - %s -"
-                )
-                % (self.__name__, api_version, PIPELINES_API)
+            raise PipelineVersionError(
+                api_version, PIPELINES_API[0], self.__name__
             )
         self.pipelineitems = []
         self.step_map = {}  # Map of step_id -> PipelineItem for DAG execution
@@ -471,8 +469,9 @@ class Pipeline:
             # API 2.0.0: items are already in the correct nested structure, keep as-is
             pass  # self.items is already set from YAML loading
         else:
-            raise Exception(
-                f"Pipeline {self.__name__} has neither 'steps' (API 2.1.0) nor 'items' (API 2.0.0)"
+            raise PipelineError(
+                "Pipeline must have either 'steps' (API 2.1.0) or 'items' (API 2.0.0)",
+                self.__name__
             )
 
         for x in self.items:
@@ -652,6 +651,21 @@ def pipeline_argparse_ui(
 
 
 def flat_list(S: List[Any]) -> List[Any]:
+    """Flatten a nested list structure into a single-level list.
+
+    Recursively flattens lists that may contain nested lists, returning
+    a single flat list containing all non-list elements.
+
+    Args:
+        S: A list that may contain nested lists and other elements.
+
+    Returns:
+        A flattened list with all nested lists expanded into a single level.
+
+    Example:
+        >>> flat_list([[1, 2], 3, [4, [5, 6]]])
+        [1, 2, 3, 4, 5, 6]
+    """
     if S == []:
         return S
     if isinstance(S[0], list):
@@ -660,6 +674,28 @@ def flat_list(S: List[Any]) -> List[Any]:
 
 
 def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
+    """Convert an argument dictionary to command-line argument list.
+
+    Transforms a dictionary of arguments into a flat list suitable for shell
+    command execution. Handles various argument types including booleans,
+    strings, numbers, and lists. Boolean values are handled specially:
+    - False values are skipped entirely
+    - True values are added as flags (key only, no value)
+    - Other values are added as key-value pairs
+
+    Args:
+        arg_dict: Dictionary where keys are argument names (e.g., '-o', '--param')
+            and values can be strings, numbers, booleans, or lists.
+        arg_str: Existing argument list to append to (typically starts as []).
+
+    Returns:
+        The modified arg_str list with all arguments appended.
+
+    Example:
+        >>> arg_dict = {'-o': 'output.txt', '-v': True, '--skip': False}
+        >>> arg_dict_to_str(arg_dict, [])
+        ['-o', 'output.txt', '-v']
+    """
     for key in arg_dict:
         if isinstance(arg_dict[key], list):
             # Only join if all items are strings/numbers (not dicts/composite args)
@@ -708,7 +744,10 @@ def exec_snippet_unit(
     snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
 
     if not isinstance(arg_dict, dict):
-        raise Exception("More then one set of argument %ss" % arg_dict)
+        raise ArgumentError(
+            f"Argument must be a dictionary, got {type(arg_dict).__name__}",
+            argument="arg_dict"
+        )
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     log.log.info("Snippet %s relevant item.arguments: %s" % (item.name, arg_dict))
@@ -871,10 +910,12 @@ def exec_pipeline_unit(
     subparsers = parser.add_subparsers(dest="modules")
     this_pipeline = get_pipelines(subparsers, {})[item.name]
     arg_str = []
-    arg_str = []
 
     if not isinstance(arg_dict, dict):
-        raise Exception("More then one set of argument %ss" % arg_dict)
+        raise ArgumentError(
+            f"Argument must be a dictionary, got {type(arg_dict).__name__}",
+            argument="arg_dict"
+        )
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     # may as well try to change pype.utils.arguments.Argument.to_argv

@@ -27,13 +27,13 @@ import sys
 import yaml
 import json
 import shlex
+import shutil
 import subprocess
 import fcntl
 from typing import Dict, List, Any, Optional, Tuple
 from dataclasses import dataclass, asdict, field
 from pype.misc import generate_uid
 from pype.exceptions import CommandError
-from distutils.spawn import find_executable
 from time import sleep
 from datetime import datetime
 from enum import Enum
@@ -139,8 +139,8 @@ class GroupRecord:
         return GroupRecord(**data)
 
 
-def yaml_dump(command, snippet_name, requirements, dependencies, log, profile):
-    pype_exec = find_executable("pype")
+def yaml_dump(command: str, snippet_name: str, requirements: Dict[str, Any], dependencies: List[str], log: Any, profile: str) -> str:
+    pype_exec = shutil.which("pype")
     if pype_exec is None:
         pype_exec = "%s -m pype.commands" % sys.executable
     command = "%s --profile %s snippets --log %s %s" % (
@@ -203,7 +203,7 @@ class SnippetRuntime:
                     self.add_queue_id(job_id)
             ```
         """
-        pype_exec = find_executable("pype")
+        pype_exec = shutil.which("pype")
         self.log = log
         if pype_exec is None:
             pype_exec = "%s -m pype.commands" % sys.executable
@@ -219,16 +219,17 @@ class SnippetRuntime:
         self.submit_attempts = 0
         self.sleep = 1
 
-    def get_runtime(self, requirements, dependencies):
-        """
-        Load the runtime object, if does not exists
-        initiate a new runtime dictionary.
+    def get_runtime(self, requirements: Dict[str, Any], dependencies: List[str]) -> None:
+        """Load or initialize the runtime configuration.
 
-        :param requirements: Dictionary specifying the snippet requirements
-        :type requirements: dict
-        :param dependencies: List of other snippets ids to which this snippets
-            depends (it will run if/when the other job are terminated)
-        :type dependencies: list
+        Loads the existing runtime object from file if it exists, otherwise
+        initializes a new runtime dictionary with the provided requirements
+        and dependencies.
+
+        Args:
+            requirements: Dictionary specifying the snippet resource requirements.
+            dependencies: List of job IDs this snippet depends on. The snippet
+                will only run after these dependent jobs are terminated.
         """
 
         if os.path.isfile(self.runtime_file):
@@ -241,46 +242,41 @@ class SnippetRuntime:
         self.runtime[self.run_id]["requirements"] = requirements
         self.runtime[self.run_id]["dependencies"] = dependencies
 
-    def add_queue_id(self, queue_id):
-        """
-        Add a job ID for the snippet.
+    def add_queue_id(self, queue_id: str) -> None:
+        """Register a queue system job ID for this snippet.
 
-        This is useful when the queue command is not submitted using
-        :meth:`SnippetRuntime.submit_queue`, so the job id
-        is not automatically registered in the runtime object.
+        Use this method when the queue command is not submitted using
+        submit_queue(), to manually register the job ID in the runtime object.
 
-        :param queue_id: Job id string
-        :type queue_id: str
+        Args:
+            queue_id: The job ID assigned by the queue system.
         """
 
         self.runtime[self.run_id]["queue_id"] = queue_id
 
-    def add_queue_commands(self, commands):
-        """
-        Add the list of commands to launch the job in the queue
-        system.
+    def add_queue_commands(self, commands: List[str]) -> None:
+        """Register the queue submission commands for this job.
 
-        The commands will be run in a pipe, so the output of the first
-        item in the command list will be `stdin` of the second item,
-        and so on.
+        The commands will be executed in a pipeline, where the output of each
+        command becomes the stdin of the next command in the list.
 
-        :param commands: List of string with the commands
-        :type commands: list
+        Args:
+            commands: List of shell commands to execute in order.
         """
 
         self.runtime[self.run_id]["queue_commands"] = commands
 
-    def submit_queue(self, retry=1):
-        """
-        Execute the queue commands, and add the resulting job id in the
-        runtime dictionary.
+    def submit_queue(self, retry: int = 1) -> None:
+        """Execute the queue submission commands and register the job ID.
 
-        The method accepts a number of `retry` attempts, which will enable
-        to reiterate the specified number of time in case of failure, before
-        failing the pipeline
+        Runs the queue commands and extracts the resulting job ID from the
+        output. Supports automatic retry on failure.
 
-        :param retry: Number of attempts before failing, defaults to 1
-        :type retry: int, optional
+        Args:
+            retry: Number of retry attempts on failure (default: 1).
+
+        Raises:
+            CommandError: If all submission attempts fail.
         """
 
         submit_cmd = []
@@ -308,29 +304,27 @@ class SnippetRuntime:
         self.runtime[self.run_id]["queue_id"] = out
         sleep(self.sleep)
         self.submit_attempts += 1
-        if out == str() and self.submit_attempts <= retry:
+        if not out and self.submit_attempts <= retry:
             self.log.log.info(
                 "New attempt to submit the job on the queue, %i" % retry + 1
             )
             self.submit_queue(retry)
-        if out == str():
+        if not out:
             error_msg = (
                 "Command %s could not be submitted to the" " queue" % self.command
             )
             self.log.log.error(error_msg)
-            raise Exception(error_msg)
+            raise CommandError(error_msg, command=self.command)
         self.log.log.info("Command result with job ID: %s" % out)
 
-    def queue_depends(self):
-        """
-        Returns the list of queue ids to which this command depends
+    def queue_depends(self) -> List[str]:
+        """Get the list of queue job IDs this job depends on.
 
-        The list in the runtime dictionary, in the key `dependencies`
-        consinst on unique ids of the runtime object, this methods
-        simply converts the runtime ids into queue ids.
+        Converts the internal runtime dependency IDs to queue system job IDs
+        for proper dependency specification in queue submission.
 
-        :return: Queue id dependency list
-        :rtype: list
+        Returns:
+            List of queue system job IDs that this job depends on.
         """
 
         dependencies = []
@@ -338,28 +332,25 @@ class SnippetRuntime:
             dependencies.append(self.runtime[dep]["queue_id"])
         return dependencies
 
-    def commit_runtime(self):
-        """
-        Save the runtime dictionary in the `pipeline_runtime.yaml` file
+    def commit_runtime(self) -> None:
+        """Persist the runtime configuration to file.
 
-        The path of `pipeline_runtime.yaml` is the parent directory of the
-        snippet log.
+        Saves the current runtime dictionary to pipeline_runtime.yaml in the
+        parent directory of the snippet log.
         """
 
         if self.runtime_file:
             with open(self.runtime_file, "wt") as pipeline_runtime:
                 yaml.dump(self.runtime, pipeline_runtime, default_flow_style=False)
 
-    def change_sleep(self, sleep_sec):
-        """
-        Change the number of seconds to wait after submitting a job in the
-        queue system.
+    def change_sleep(self, sleep_sec: int) -> None:
+        """Set the sleep duration after queue submission.
 
-        It is used in :meth:`SnippetRuntime.submit_queue`.
-        It alters the attribute :attr:`SnippetRuntime.sleep`
+        Configures the number of seconds to wait after submitting a job to the
+        queue system. This delay is used in submit_queue().
 
-        :param sleep_sec: Number of seconds
-        :type sleep_sec: int
+        Args:
+            sleep_sec: Number of seconds to sleep after submission.
         """
 
         self.sleep = sleep_sec

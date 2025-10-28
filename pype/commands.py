@@ -6,6 +6,7 @@ import pype.modules
 from pype.__version__ import VERSION, DATE, AUTHOR
 from pype.__config__ import PYPE_PROFILES
 from pype.utils.profiles import get_profiles
+from pype.exceptions import ProfileError
 
 
 def main():
@@ -20,7 +21,7 @@ def main():
             default_p = "default"
         else:
             if len(profiles) > 2:
-                raise Exception(
+                raise ProfileError(
                     'no "default" profile set in profiles/__init__.py '
                     "nor a profile named default.yaml was found"
                 )

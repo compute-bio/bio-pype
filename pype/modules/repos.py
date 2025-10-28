@@ -6,6 +6,7 @@ import sys
 from io import BytesIO
 import tarfile
 from urllib.request import urlopen
+from pype.exceptions import PypeError
 
 
 def add_parser(subparsers, module_name):
@@ -67,7 +68,7 @@ def load_repos(repo_list):
         try:
             repo = yaml.safe_load(repo_yaml.read())
         except yaml.scanner.ScannerError:
-            raise Exception("No repo file available or not in YAML format")
+            raise PypeError("No repo file available or not in YAML format")
     return repo
 
 
@@ -168,7 +169,7 @@ def init(parser, extra):
     module_path = os.path.realpath(args.path)
     if not os.path.isdir(module_path):
         if os.path.exists(module_path):
-            raise Exception("%s is not a folder" % module_path)
+            raise PypeError(f"{module_path} is not a folder")
         os.makedirs(module_path)
     for module in ("profiles", "pipelines", "snippets", "queues"):
         module_dir = os.path.join(module_path, module)

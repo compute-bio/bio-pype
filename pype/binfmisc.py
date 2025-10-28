@@ -1,4 +1,5 @@
 from pype.misc import xopen
+from pype.exceptions import SnippetError
 
 
 class fastq:
@@ -131,6 +132,6 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                 all_same = False
         if all_same:
             return info
-        raise Exception("Unsuccessful fastq parsing")
+        raise SnippetError("Unsuccessful fastq parsing")
 
     return info
