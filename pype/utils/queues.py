@@ -50,6 +50,23 @@ class JobStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+def _deserialize_with_status(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Helper for deserializing record objects with JobStatus field.
+
+    Safely converts status string to JobStatus enum while preserving
+    other dictionary fields.
+
+    Args:
+        data: Dictionary with 'status' field as string value
+
+    Returns:
+        Modified dictionary with status as JobStatus enum
+    """
+    data = data.copy()
+    data["status"] = JobStatus(data["status"])
+    return data
+
+
 @dataclass
 class JobRecord:
     """Individual job tracking record. replacing QueueJob
@@ -96,9 +113,7 @@ class JobRecord:
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "JobRecord":
         """Create from dictionary (JSON deserialization)."""
-        data = data.copy()
-        data["status"] = JobStatus(data["status"])
-        return JobRecord(**data)
+        return JobRecord(**_deserialize_with_status(data))
 
 
 @dataclass
@@ -134,9 +149,7 @@ class GroupRecord:
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "GroupRecord":
         """Create from dictionary (JSON deserialization)."""
-        data = data.copy()
-        data["status"] = JobStatus(data["status"])
-        return GroupRecord(**data)
+        return GroupRecord(**_deserialize_with_status(data))
 
 
 def yaml_dump(command: str, snippet_name: str, requirements: Dict[str, Any], dependencies: List[str], log: Any, profile: str) -> str:
@@ -1057,7 +1070,7 @@ class Progress:
         submitted = self.get_jobs_by_status(JobStatus.SUBMITTED)
 
         # Can resume if there are unfinished jobs but nothing actively running
-        return len(unfinished) > 0 and len(running) == 0 and len(submitted) == 0
+        return unfinished and not running and not submitted
 
     def is_complete(self) -> bool:
         """Check if all jobs have completed successfully.

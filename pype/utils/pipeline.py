@@ -360,9 +360,7 @@ class PipelineItem:
 
         try:
             self.mute = item["mute"]
-            if self.mute is True:
-                pass
-            else:
+            if not self.mute:
                 self.mute = False
         except KeyError:
             self.mute = False
@@ -423,7 +421,7 @@ class PipelineItem:
                 item_run = batch_exec_unit(
                     self, argv, queue, profile, log, exec_pipeline_unit, progress
                 )
-            if self.mute is True:
+            if self.mute:
                 return self.jobs
             return item_run
         raise PipelineItemError(
@@ -618,8 +616,8 @@ def pipeline_argparse_ui(
                 parser_req.add_argument(
                     "--%s" % arg, dest=arg, help=description, action=arg_obj.action
                 )
-            elif default_val is False:
-                if batch_description is False:
+            elif not default_val:
+                if not batch_description:
                     parser_req.add_argument(
                         "--%s" % arg,
                         dest=arg,
@@ -842,7 +840,7 @@ def exec_snippet_unit(
     )
     queuelog.log.info("Execute snippet %s with queue %s" % (item.name, queue))
     queue_exec = get_module_method(PYPE_QUEUES, queue, "submit")
-    if len(item.jobs) > 0:
+    if item.jobs:
         log.log.info(
             "Snippets %s on queue %s depends on jobs: %s"
             % (item.name, queue, ", ".join(map(str, item.jobs)))

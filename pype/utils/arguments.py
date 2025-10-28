@@ -27,14 +27,36 @@ from pype.exceptions import ArgumentError, BatchArgumentError
 def compose_batch_description(
     batch_description: Dict[str, Any], str_description: str
 ) -> str:
-    """Create help text for batch arguments.
+    """Create help text for batch arguments describing file format and columns.
+
+    Generates user-friendly help text that explains the structure of batch
+    input files, including required and optional column headers, and how
+    they map to snippet arguments.
 
     Args:
-        batch_description: Dictionary containing batch configuration
-        str_description: Base description string
+        batch_description: Dictionary with keys:
+            - 'required': List of required column names
+            - 'optional': (Optional) List of optional column names
+            - 'snippet': Name of the snippet being executed
+        str_description: Base description string to prepend to the output
 
     Returns:
-        Formatted help text combining batch and base descriptions
+        Formatted help text combining batch configuration details and
+        instructions for using the batch file.
+
+    Example:
+        batch_desc = {
+            'required': ['sample_id', 'input_file'],
+            'optional': ['output_dir'],
+            'snippet': 'process_sample'
+        }
+        help_text = compose_batch_description(
+            batch_desc,
+            'Process multiple samples from a batch file'
+        )
+        # Returns text explaining the tab-separated format with 2 required
+        # columns, 1 optional column, and instructions to check the snippet
+        # help for full argument details.
     """
     columns_names = batch_description["required"]
     try:
@@ -168,7 +190,7 @@ class PipelineItemArguments:
                 else:
                     res_args[arg_argv[0]] = arg_argv[1]
 
-        if len(batch_argv) > 0:
+        if batch_argv:
             res_args_batch = []
             for item in batch_argv:
                 temp_item = item.copy()
