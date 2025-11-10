@@ -106,10 +106,42 @@ def yaml_dump(
 
 # ========== YAML Runtime Status Tracking ==========
 # Minimal helpers for resume/skip logic and array job grouping
+# All functions use file locking to ensure thread-safe access
+
+
+def _read_runtime_file_locked(runtime_file: str) -> Dict[str, Any]:
+    """Read runtime YAML file with shared lock.
+
+    Helper to ensure consistent locking behavior across all read operations.
+
+    Args:
+        runtime_file: Path to pipeline_runtime.yaml
+
+    Returns:
+        Parsed YAML dict or empty dict if file not found
+    """
+    if not os.path.isfile(runtime_file):
+        return {}
+
+    lock_file = runtime_file + ".lock"
+
+    with open(lock_file, "a") as lockf:
+        # Acquire shared lock (multiple readers allowed, blocks writers)
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_SH)
+
+        try:
+            with open(runtime_file, "rt") as f:
+                runtime = yaml.safe_load(f)
+            return runtime or {}
+        finally:
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
 
 
 def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:
-    """Get status of a job from runtime YAML.
+    """Get status of a job from runtime YAML with file locking.
+
+    Uses shared file lock to ensure we don't read while another process
+    is writing, which could give us corrupted/partial data.
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml
@@ -119,13 +151,8 @@ def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:
         Status string ('pending', 'submitted', 'running', 'completed', 'failed')
         or None if job not found
     """
-    if not os.path.isfile(runtime_file):
-        return None
-
-    with open(runtime_file, "rt") as f:
-        runtime = yaml.safe_load(f)
-
-    if runtime and run_id in runtime:
+    runtime = _read_runtime_file_locked(runtime_file)
+    if run_id in runtime:
         return runtime[run_id].get("status", JobStatus.PENDING.value)
     return None
 
@@ -147,7 +174,15 @@ def should_skip_job(runtime_file: str, run_id: str) -> Tuple[bool, str]:
 
 
 def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> None:
-    """Update job status in runtime YAML.
+    """Update job status in runtime YAML with file locking.
+
+    Uses fcntl file locking to ensure safe concurrent access from multiple
+    processes (e.g., worker processes updating status simultaneously).
+
+    This prevents:
+    - Data corruption from concurrent writes
+    - Lost updates when multiple processes write at same time
+    - Reads of partial/corrupted YAML files
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml
@@ -155,31 +190,64 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
         status: New status ('pending', 'submitted', 'running', 'completed', 'failed')
         **kwargs: Additional fields to update (queue_id, error_msg, etc.)
     """
-    if os.path.isfile(runtime_file):
-        with open(runtime_file, "rt") as f:
-            runtime = yaml.safe_load(f)
-    else:
-        runtime = {}
+    # Ensure directory exists
+    runtime_dir = os.path.dirname(runtime_file)
+    if runtime_dir and not os.path.exists(runtime_dir):
+        try:
+            os.makedirs(runtime_dir, exist_ok=True)
+        except OSError:
+            pass  # May have been created by another process
 
-    if runtime and run_id in runtime:
-        runtime[run_id]["status"] = status
+    # Open with exclusive lock during read-modify-write
+    # Use 'a+' mode to create file if needed, but also allow reading
+    lock_file = runtime_file + ".lock"
 
-        # Add timestamps
-        if (
-            status == JobStatus.SUBMITTED.value
-            and "submitted_at" not in runtime[run_id]
-        ):
-            runtime[run_id]["submitted_at"] = datetime.now().isoformat()
+    with open(lock_file, "a") as lockf:
+        # Acquire exclusive lock (blocks other processes)
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
 
-        if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
-            runtime[run_id]["completed_at"] = datetime.now().isoformat()
+        try:
+            # Read current state
+            if os.path.isfile(runtime_file):
+                with open(runtime_file, "rt") as f:
+                    runtime = yaml.safe_load(f)
+            else:
+                runtime = {}
 
-        # Update additional fields
-        for key, value in kwargs.items():
-            runtime[run_id][key] = value
+            # Update job entry
+            if not runtime:
+                runtime = {}
 
-        with open(runtime_file, "wt") as f:
-            yaml.dump(runtime, f, default_flow_style=False)
+            if run_id not in runtime:
+                runtime[run_id] = {}
+
+            runtime[run_id]["status"] = status
+
+            # Add timestamps
+            if (
+                status == JobStatus.SUBMITTED.value
+                and "submitted_at" not in runtime[run_id]
+            ):
+                runtime[run_id]["submitted_at"] = datetime.now().isoformat()
+
+            if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+                runtime[run_id]["completed_at"] = datetime.now().isoformat()
+
+            # Update additional fields
+            for key, value in kwargs.items():
+                runtime[run_id][key] = value
+
+            # Write atomically: write to temp file, then rename
+            temp_file = runtime_file + ".tmp"
+            with open(temp_file, "wt") as f:
+                yaml.dump(runtime, f, default_flow_style=False)
+
+            # Atomic rename (POSIX)
+            os.replace(temp_file, runtime_file)
+
+        finally:
+            # Release lock
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
 
 
 def group_jobs_for_arrays(
@@ -189,6 +257,8 @@ def group_jobs_for_arrays(
 
     Groups jobs that have identical dependencies and requirements, allowing
     them to be submitted as array jobs to SLURM/PBS.
+
+    Uses file locking to ensure consistent reads.
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml
@@ -205,11 +275,7 @@ def group_jobs_for_arrays(
             # Submit as array job
         ```
     """
-    if not os.path.isfile(runtime_file):
-        return {}
-
-    with open(runtime_file, "rt") as f:
-        runtime = yaml.safe_load(f)
+    runtime = _read_runtime_file_locked(runtime_file)
 
     if not runtime:
         return {}
@@ -236,17 +302,15 @@ def group_jobs_for_arrays(
 def get_ready_jobs(runtime_file: str) -> List[str]:
     """Get pending jobs whose dependencies are all completed.
 
+    Uses file locking to ensure consistent reads during concurrent access.
+
     Args:
         runtime_file: Path to pipeline_runtime.yaml
 
     Returns:
         List of run_ids ready for submission
     """
-    if not os.path.isfile(runtime_file):
-        return []
-
-    with open(runtime_file, "rt") as f:
-        runtime = yaml.safe_load(f)
+    runtime = _read_runtime_file_locked(runtime_file)
 
     if not runtime:
         return []
@@ -274,17 +338,15 @@ def get_ready_jobs(runtime_file: str) -> List[str]:
 def is_pipeline_complete(runtime_file: str) -> bool:
     """Check if all jobs in pipeline are completed.
 
+    Uses file locking to ensure consistent reads during concurrent access.
+
     Args:
         runtime_file: Path to pipeline_runtime.yaml
 
     Returns:
         True if all jobs have status 'completed'
     """
-    if not os.path.isfile(runtime_file):
-        return False
-
-    with open(runtime_file, "rt") as f:
-        runtime = yaml.safe_load(f)
+    runtime = _read_runtime_file_locked(runtime_file)
 
     if not runtime:
         return False
@@ -545,3 +607,241 @@ class SnippetRuntime:
         self.runtime[self.run_id]["status"] = JobStatus.FAILED.value
         self.runtime[self.run_id]["error_msg"] = error_msg
         self.runtime[self.run_id]["completed_at"] = datetime.now().isoformat()
+
+
+# ========== Resource Management Abstraction ==========
+# Queue-specific resource constraints are managed by implementations
+
+
+class ResourceManager:
+    """Abstract base class for managing queue-specific resource constraints.
+
+    Different queue systems have different resource models:
+    - Local execution (parallel): CPU and memory limits
+    - SLURM/PBS with quota: Job count limits in queue
+    - SLURM/PBS unlimited: No enforcement needed
+
+    Each queue module implements this interface to handle its specific
+    resource constraints. TaskScheduler remains queue-agnostic by
+    delegating to ResourceManager.
+
+    Example implementations:
+        LocalResourceManager: Track CPU/memory per running task
+        SlurmQuotaManager: Monitor job count in squeue
+        PBSQuotaManager: Monitor job count in qstat
+    """
+
+    def can_allocate(self, *args, **kwargs) -> bool:
+        """Check if resources are available to allocate.
+
+        Signature varies by queue system:
+        - Local: can_allocate(cpus: int, mem: int) -> bool
+        - SLURM quota: can_allocate(job_count: int) -> bool
+        - PBS quota: can_allocate(job_count: int) -> bool
+
+        Args:
+            *args: Queue-specific allocation parameters
+            **kwargs: Queue-specific options
+
+        Returns:
+            bool: True if resources are available, False otherwise
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} must implement can_allocate()"
+        )
+
+    def allocate(self, *args, **kwargs) -> None:
+        """Reserve resources for a task/job.
+
+        Called when submitting a task. Queue system records the allocation.
+
+        Args:
+            *args: Queue-specific allocation parameters
+            **kwargs: Queue-specific options
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} must implement allocate()"
+        )
+
+    def release(self, *args, **kwargs) -> None:
+        """Free up resources after task/job completes.
+
+        Called when a task finishes successfully or fails.
+
+        Args:
+            *args: Task/job identifiers
+            **kwargs: Queue-specific options
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} must implement release()")
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Return current resource utilization statistics.
+
+        Used for logging and progress reporting.
+
+        Returns:
+            dict: Queue-specific statistics (e.g., CPU%, memory%, queue depth)
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} must implement get_stats()"
+        )
+
+
+class TaskScheduler:
+    """Generic task scheduler that works with any ResourceManager.
+
+    Manages job scheduling based on:
+    - Dependency satisfaction
+    - Resource availability (via ResourceManager)
+    - Overall pipeline progress
+
+    This class is queue-agnostic. Resource enforcement is delegated
+    to the ResourceManager implementation provided by each queue module.
+    """
+
+    def __init__(
+        self,
+        runtime_file: str,
+        resource_manager: ResourceManager,
+        log: Any = None,
+    ):
+        """Initialize task scheduler.
+
+        Args:
+            runtime_file: Path to pipeline_runtime.yaml
+            resource_manager: Implementation handling queue-specific constraints
+            log: Logger object for output
+        """
+        self.runtime_file = runtime_file
+        self.resource_manager = resource_manager
+        self.log = log
+        self.runtime = {}
+        self._load_runtime()
+
+    def _load_runtime(self) -> None:
+        """Load runtime configuration from YAML file."""
+        if os.path.isfile(self.runtime_file):
+            with open(self.runtime_file, "rt") as f:
+                self.runtime = yaml.safe_load(f) or {}
+        else:
+            self.runtime = {}
+
+    def get_pending_jobs(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Get all jobs that haven't been submitted yet.
+
+        Returns:
+            List of (run_id, job_data) tuples with status='pending'
+        """
+        pending = []
+        for run_id, job_data in self.runtime.items():
+            status = job_data.get("status", JobStatus.PENDING.value)
+            if status == JobStatus.PENDING.value:
+                pending.append((run_id, job_data))
+        return pending
+
+    def get_ready_jobs(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Get jobs ready to submit (dependencies satisfied, status='pending').
+
+        A job is ready when:
+        1. Status is 'pending' (not yet submitted)
+        2. All dependencies are 'completed'
+
+        Returns:
+            List of (run_id, job_data) tuples ready for submission
+        """
+        ready = []
+
+        for run_id, job_data in self.get_pending_jobs():
+            dependencies = job_data.get("dependencies", [])
+
+            # Check if all dependencies are completed
+            all_deps_complete = True
+            for dep_id in dependencies:
+                if dep_id not in self.runtime:
+                    # Dependency not found - error in pipeline
+                    if self.log:
+                        self.log.log.error(
+                            f"Dependency {dep_id} not found in runtime for job {run_id}"
+                        )
+                    all_deps_complete = False
+                    break
+
+                dep_status = self.runtime[dep_id].get("status", JobStatus.PENDING.value)
+                if dep_status != JobStatus.COMPLETED.value:
+                    all_deps_complete = False
+                    break
+
+            if all_deps_complete:
+                ready.append((run_id, job_data))
+
+        return ready
+
+    def get_submitted_jobs(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Get all jobs currently in queue or running.
+
+        Returns:
+            List of (run_id, job_data) with status in (submitted, running)
+        """
+        submitted = []
+        for run_id, job_data in self.runtime.items():
+            status = job_data.get("status", JobStatus.PENDING.value)
+            if status in (JobStatus.SUBMITTED.value, JobStatus.RUNNING.value):
+                submitted.append((run_id, job_data))
+        return submitted
+
+    def is_complete(self) -> bool:
+        """Check if all jobs have completed.
+
+        Returns:
+            True if all jobs have status='completed' or 'failed'
+        """
+        if not self.runtime:
+            return True
+
+        for job_data in self.runtime.values():
+            status = job_data.get("status", JobStatus.PENDING.value)
+            if status not in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+                return False
+
+        return True
+
+    def get_job_data(self, run_id: str) -> Optional[Dict[str, Any]]:
+        """Get data for a specific job.
+
+        Args:
+            run_id: Job run ID
+
+        Returns:
+            Job data dict or None if not found
+        """
+        return self.runtime.get(run_id)
+
+    def reload(self) -> None:
+        """Reload runtime from disk (for monitoring changes).
+
+        Call this periodically in post_run() loops to pick up
+        status changes from executed jobs.
+        """
+        self._load_runtime()
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Get overall pipeline statistics.
+
+        Returns:
+            dict with counts of jobs by status
+        """
+        stats = {
+            "pending": 0,
+            "submitted": 0,
+            "running": 0,
+            "completed": 0,
+            "failed": 0,
+            "total": len(self.runtime),
+        }
+
+        for job_data in self.runtime.values():
+            status = job_data.get("status", JobStatus.PENDING.value)
+            if status in stats:
+                stats[status] += 1
+
+        return stats
