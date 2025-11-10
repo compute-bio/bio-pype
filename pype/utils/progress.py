@@ -88,35 +88,49 @@ class ProgressDisplay:
         table.add_column("Status", style="green")
         table.add_column("Queue ID", style="yellow")
 
-        # Add running and submitted jobs
+        # Add all jobs with appropriate status colors
         for run_id, job_data in jobs:
             status = job_data.get("status", "pending")
-            if status in ("running", "submitted"):
-                friendly_name = job_data.get("name", run_id[:8])
-                queue_id = job_data.get("queue_id", "")
+            friendly_name = job_data.get("name", run_id[:8])
+            queue_id = job_data.get("queue_id", "")
 
-                # Color by status
-                status_color = "green" if status == "running" else "yellow"
-                table.add_row(
-                    run_id[:12],
-                    friendly_name,
-                    f"[{status_color}]{status}[/{status_color}]",
-                    queue_id or "-",
-                )
+            # Color by status
+            if status == "completed":
+                status_color = "green"
+                status_display = f"[{status_color}]{status}[/{status_color}]"
+            elif status == "failed":
+                status_color = "red"
+                status_display = f"[{status_color}]{status}[/{status_color}]"
+            elif status == "running":
+                status_color = "blue"
+                status_display = f"[{status_color}]{status}[/{status_color}]"
+            elif status == "submitted":
+                status_color = "yellow"
+                status_display = f"[{status_color}]{status}[/{status_color}]"
+            else:  # pending
+                status_color = "dim"
+                status_display = f"[{status_color}]{status}[/{status_color}]"
+
+            table.add_row(
+                run_id[:12],
+                friendly_name,
+                status_display,
+                queue_id or "-",
+            )
 
         self.console.print(table)
 
         # Print summary
         percent = 100.0 * stats["completed"] / max(stats["total"], 1)
         summary = (
-            f"\n📊 Progress: [{stats['completed']}/{stats['total']}] "
+            f"\n[cyan]Progress:[/cyan] [{stats['completed']}/{stats['total']}] "
             f"{percent:.1f}% | "
-            f"🔄 {stats['running']} running | "
-            f"⏳ {stats['submitted']} submitted | "
-            f"⌛ {stats['pending']} pending"
+            f"[blue]{stats['running']} running[/blue] | "
+            f"[yellow]{stats['submitted']} submitted[/yellow] | "
+            f"[dim]{stats['pending']} pending[/dim]"
         )
         if stats["failed"] > 0:
-            summary += f" | ❌ {stats['failed']} failed"
+            summary += f" | [red]{stats['failed']} failed[/red]"
 
         self.console.print(summary)
 
@@ -173,8 +187,8 @@ class ProgressDisplay:
         lines.append("PIPELINE EXECUTION COMPLETE")
         lines.append("=" * 80)
         lines.append(f"Total jobs: {total_jobs}")
-        lines.append(f"Completed:  {completed} ✓")
-        lines.append(f"Failed:     {failed} ✗")
+        lines.append(f"[green]Completed:[/green]  {completed}")
+        lines.append(f"[red]Failed:[/red]     {failed}")
 
         if elapsed_time:
             hours = int(elapsed_time // 3600)
@@ -184,9 +198,11 @@ class ProgressDisplay:
             lines.append(f"Time:       {time_str}")
 
         if failed == 0:
-            lines.append("\n✓ All jobs completed successfully!")
+            lines.append("\n[green]All jobs completed successfully![/green]")
         else:
-            lines.append(f"\n⚠ {failed} job(s) failed - see logs for details")
+            lines.append(
+                f"\n[yellow]WARNING:[/yellow] {failed} job(s) failed - see logs for details"
+            )
 
         lines.append("=" * 80)
 
