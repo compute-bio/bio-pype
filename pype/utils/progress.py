@@ -8,6 +8,7 @@ Provides:
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from rich.box import ASCII
 from rich.console import Console
 from rich.table import Table
 
@@ -80,8 +81,8 @@ class ProgressDisplay:
         Returns:
             Summary string (also prints to console)
         """
-        # Create job table
-        table = Table(title="Pipeline Job Status", show_header=True)
+        # Create job table with ASCII box style for better compatibility
+        table = Table(title="Pipeline Job Status", show_header=True, box=ASCII)
         table.add_column("Job ID", style="cyan")
         table.add_column("Name", style="magenta")
         table.add_column("Status", style="green")
@@ -135,6 +136,12 @@ class ProgressDisplay:
                 lines.append(f"  {key}: {value:.1f}%")
             elif key.endswith("_count") or key.endswith("_tasks"):
                 lines.append(f"  {key}: {value}")
+            elif (
+                key.startswith("used_mem") or key.startswith("max_mem")
+            ) and not key.endswith("_pct"):
+                # Convert bytes to GB for memory values (but not percentages)
+                value_gb = value / (1024**3)
+                lines.append(f"  {key}: {value_gb:.2f} GB")
             elif isinstance(value, (int, float)):
                 if isinstance(value, float):
                     lines.append(f"  {key}: {value:.2f}")
