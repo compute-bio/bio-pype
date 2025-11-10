@@ -17,30 +17,32 @@ Key classes:
 
 import os
 import re
-import yaml
-from pype.argparse import ArgumentParser, RawTextHelpFormatter
-from pydoc import locate
 from copy import copy
-from typing import List, Dict, Any, Optional
 from pathlib import Path
+from pydoc import locate
+from typing import Any, Dict, List, Optional
 
-from pype.misc import package_files, get_module_method, generate_uid
-from pype.utils.arguments import (
-    compose_batch_description,
-    PipelineItemArguments,
-    get_arg_from_string,
-)
-from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+import yaml
+
 from pype.__config__ import PYPE_PIPELINES, PYPE_QUEUES
 from pype.__version__ import PIPELINES_API
+from pype.argparse import ArgumentParser, RawTextHelpFormatter
 from pype.exceptions import (
+    ArgumentError,
     PipelineError,
-    PipelineVersionError,
     PipelineItemError,
+    PipelineVersionError,
     SnippetError,
     SnippetNotFoundError,
-    ArgumentError,
 )
+from pype.misc import generate_uid, get_module_method, package_files
+from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+from pype.utils.arguments import (
+    PipelineItemArguments,
+    compose_batch_description,
+    get_arg_from_string,
+)
+from pype.utils.queues import JobStatus
 
 
 def get_visible_pipelines() -> List[str]:
@@ -138,7 +140,9 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
                     elif "value" in v:
                         entry["pipeline_arg"] = v["value"]
                     else:
-                        raise ValueError(f"Invalid argument object in list for {prefix}: {v}")
+                        raise ValueError(
+                            f"Invalid argument object in list for {prefix}: {v}"
+                        )
 
                     # copy over extra metadata (e.g., type, required)
                     entry.update({k: val for k, val in v.items() if k not in ("value")})
@@ -304,7 +308,7 @@ def dump_arguments(
         for argument in item_arguments.arguments:
             # Skip composite arguments - their internal arguments shouldn't be
             # extracted to pipeline level (they may contain literals or embedded defs)
-            if hasattr(argument, 'type') and argument.type == 'composite_arg':
+            if hasattr(argument, "type") and argument.type == "composite_arg":
                 arguments.append(argument)
                 continue
 
@@ -326,7 +330,6 @@ def dump_arguments(
 
 
 class PipelineItem:
-
     def __init__(self, item: Dict[str, Any]):
         self.name = item["name"]
         self.step_id = item.get("step_id")  # For DAG execution tracking
@@ -431,12 +434,11 @@ class PipelineItem:
         raise PipelineItemError(
             f"Item type '{self.type}' is not in the possible types {possible_types}",
             self.name,
-            self.type
+            self.type,
         )
 
 
 class Pipeline:
-
     def __init__(self, path: str, name: str):
         self.__path__ = path
         self.__name__ = name
@@ -448,39 +450,35 @@ class Pipeline:
         try:
             api_version = self.info["api"]
         except KeyError:
-            raise PipelineVersionError(
-                "unknown", PIPELINES_API[0], self.__name__
-            )
+            raise PipelineVersionError("unknown", PIPELINES_API[0], self.__name__)
         version_diffs = map(
             compare_version,
             PIPELINES_API,
             [api_version for i in range(len(PIPELINES_API))],
         )
         if all([version_diff != 0 for version_diff in version_diffs]):
-            raise PipelineVersionError(
-                api_version, PIPELINES_API[0], self.__name__
-            )
+            raise PipelineVersionError(api_version, PIPELINES_API[0], self.__name__)
         self.pipelineitems = []
         self.step_map = {}  # Map of step_id -> PipelineItem for DAG execution
 
         # Handle both API 2.1.0 (steps with depends_on) and API 2.0.0 (items with nested dependencies)
-        if hasattr(self, 'steps'):
+        if hasattr(self, "steps"):
             # API 2.1.0: Use DAG structure for proper execution ordering
             self.items = build_dag_structure(self.steps)
-        elif hasattr(self, 'items'):
+        elif hasattr(self, "items"):
             # API 2.0.0: items are already in the correct nested structure, keep as-is
             pass  # self.items is already set from YAML loading
         else:
             raise PipelineError(
                 "Pipeline must have either 'steps' (API 2.1.0) or 'items' (API 2.0.0)",
-                self.__name__
+                self.__name__,
             )
 
         for x in self.items:
             item = PipelineItem(x)
             self.pipelineitems.append(item)
             # Track by step_id for DAG dependency resolution
-            if hasattr(item, 'step_id') and item.step_id:
+            if hasattr(item, "step_id") and item.step_id:
                 self.step_map[item.step_id] = item
 
     def submit(
@@ -519,7 +517,7 @@ class Pipeline:
         for item in self.pipelineitems:
             # Collect job IDs from dependencies
             dep_jobs = []
-            if hasattr(item, 'depends_on') and item.depends_on:
+            if hasattr(item, "depends_on") and item.depends_on:
                 for dep_step_id in item.depends_on:
                     if dep_step_id in step_results:
                         # dep_results could be a list of job IDs
@@ -533,7 +531,7 @@ class Pipeline:
             results = item.run(args, queue, profile, log, dep_jobs, progress)
 
             # Track results for this step
-            if hasattr(item, 'step_id') and item.step_id:
+            if hasattr(item, "step_id") and item.step_id:
                 step_results[item.step_id] = results if results else []
 
             self.__results__ += results if results else []
@@ -563,13 +561,13 @@ def pipeline_argparse_ui(
             pass
     for arg in arguments_items:
         # Skip composite arguments (they have value=None and shouldn't be counted as pipeline args)
-        if hasattr(arg, 'type') and arg.type == 'composite_arg':
+        if hasattr(arg, "type") and arg.type == "composite_arg":
             continue
         if arg.value not in arguments_values:
             arguments_values.append(arg.value)
             arguments.append(arg)
     log.log.info(
-        ("Use unique tags %s with specified " "type to the pipeline argument parser")
+        ("Use unique tags %s with specified type to the pipeline argument parser")
         % ", ".join([a.value for a in arguments])
     )
     parser_req = parse_snippets.add_argument_group(
@@ -748,7 +746,7 @@ def exec_snippet_unit(
     if not isinstance(arg_dict, dict):
         raise ArgumentError(
             f"Argument must be a dictionary, got {type(arg_dict).__name__}",
-            argument="arg_dict"
+            argument="arg_dict",
         )
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
@@ -767,70 +765,19 @@ def exec_snippet_unit(
     except AttributeError:
         results = []
 
-    # LAYER 1: Check Progress history
-    if progress:
-        # Build the command string for this execution
-        command = " ".join(map(str, [item.name] + arg_str)) if arg_str else item.name
-
-        # Ensure job is tracked
-        if job_id not in progress.jobs:
-            # Try to find existing job by name AND command
-            # This handles two cases:
-            # 1. Deduplication: avoid re-executing same step (same name + same command)
-            #    e.g., prepare_data appearing in multiple dependencies
-            # 2. Resume: reuse jobs from previous run with same arguments
-            # For batch items with different arguments, they have different commands,
-            # so each gets a new job entry
-            existing_job = None
-            for jid, job in progress.jobs.items():
-                # Only match jobs with same name AND same command
-                # This ensures batch items with different args don't incorrectly match
-                if job.name == friendly_name and job.command == command:
-                    existing_job = jid
-                    job_id = jid
-                    break
-
-            if not existing_job:
-                # Add new job to progress
-                from pype.utils.queues import JobStatus
-
-                progress.add_job(
-                    job_id=job_id,
-                    name=friendly_name,
-                    command=command,
-                    requirements=item.requirements,
-                    dependencies=[],  # Dependencies handled by pipeline structure
-                    validate_deps=False,
-                )
-            else:
-                # Existing job found (same name and command)
-                # This typically happens when a step appears in multiple dependencies
-                # (e.g., prepare_data in DAG structure) - now properly handled by DAG
-                log.log.info(f"[DEDUPLICATE] Reusing existing job: {friendly_name}")
-
-        # Check if should skip based on Progress
-        should_skip, reason = progress.should_skip_job(job_id)
-        if should_skip:
-            log.log.info(f"[SKIP-PROGRESS] {friendly_name}: {reason}")
-            return []
+    # NOTE: Progress tracking is deprecated and no longer supported
+    # Job resumption and state tracking is now handled by queue modules via pipeline_runtime.yaml
+    # The progress parameter is kept for backwards compatibility but not used
 
     # LAYER 2: Check if result files exist
     files_exist = all(os.path.isfile(x) for x in results) if results else False
     if files_exist:
         log.log.info(
-            ("Found results file(s) %s: " "skipping execution of snippet %s")
+            ("Found results file(s) %s: skipping execution of snippet %s")
             % (", ".join(results), item.name)
         )
 
-        # Backfill Progress - mark as completed since files exist
-        if progress:
-            from pype.utils.queues import JobStatus
-
-            if progress.get_job(job_id).status != JobStatus.COMPLETED:
-                log.log.info(f"[SKIP-FILES] {friendly_name}: Backfilling progress")
-                progress.complete_job(job_id)
-                progress.save()
-
+        # Files exist - skip execution
         return []
 
     # Neither layer says skip - execute the snippet
@@ -839,7 +786,7 @@ def exec_snippet_unit(
     log.add_log(queue_name)
     queuelog = log.programs_logs[queue_name]
     log.log.info(
-        ("Add log information for snippets %s " "(for results %s) to folder %s")
+        ("Add log information for snippets %s (for results %s) to folder %s")
         % (item.name, ", ".join(results), queuelog.__path__)
     )
     queuelog.log.info("Execute snippet %s with queue %s" % (item.name, queue))
@@ -858,31 +805,6 @@ def exec_snippet_unit(
         profile,
     )
     log.log.info("Snippets %s returned %s" % (item.name, res_queue))
-
-    # Track submission in Progress
-    if progress:
-        from pype.utils.queues import JobStatus
-
-        if res_queue:
-            # Queue submitted immediately - mark as SUBMITTED
-            progress.submit_job(job_id, str(res_queue))
-            progress.set_log_paths(
-                job_id,
-                stdout_log=f"{queuelog.__path__}/{queue_name}.out",
-                stderr_log=f"{queuelog.__path__}/{queue_name}.err",
-            )
-            log.log.info(f"[PROGRESS] Tracked job {job_id} with queue ID {res_queue}")
-        else:
-            # Queue defers submission to post_run (e.g., slurm_monitor, parallel)
-            # Job stays in PENDING state for post_run() monitoring loop to submit
-            progress.set_log_paths(
-                job_id,
-                stdout_log=f"{queuelog.__path__}/{queue_name}.out",
-                stderr_log=f"{queuelog.__path__}/{queue_name}.err",
-            )
-            log.log.info(f"[PROGRESS] Job {job_id} queued for deferred submission in post_run()")
-
-        progress.save()
 
     return [res_queue]
 
@@ -916,7 +838,7 @@ def exec_pipeline_unit(
     if not isinstance(arg_dict, dict):
         raise ArgumentError(
             f"Argument must be a dictionary, got {type(arg_dict).__name__}",
-            argument="arg_dict"
+            argument="arg_dict",
         )
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)

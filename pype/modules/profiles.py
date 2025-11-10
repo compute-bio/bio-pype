@@ -15,11 +15,11 @@ Example:
 """
 
 from pype.argparse import ArgumentParser, _SubParsersAction
-
+from pype.modules import create_module_parser
 from pype.utils.profiles import (
-    get_profiles,
     check_profile_files,
     check_programs_path2,
+    get_profiles,
     print_checks,
 )
 
@@ -34,12 +34,7 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
     Returns:
         Parser for profile commands
     """
-    return subparsers.add_parser(
-        module_name,
-        help="Manage execution profiles",
-        description="Configure and validate execution environments",
-        add_help=False,
-    )
+    return create_module_parser(subparsers, module_name)
 
 
 def profiles_args(parser, argv):

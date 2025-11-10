@@ -14,16 +14,16 @@ Example:
 """
 
 import os
-from typing import Any, Optional, List
-from pype.argparse import ArgumentParser, _SubParsersAction
+from typing import Any, List, Optional
 
-from pype.misc import get_modules_names, get_module_method, generate_uid
+from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
+from pype.argparse import ArgumentParser, _SubParsersAction
+from pype.exceptions import PypeError
+from pype.logger import PypeLogger
+from pype.misc import generate_uid, get_module_method, get_modules_names
+from pype.modules import create_module_parser
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
-from pype.utils.queues import Progress
-from pype.logger import PypeLogger
-from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
-from pype.exceptions import PypeError
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -36,12 +36,7 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
     Returns:
         Parser for pipeline commands
     """
-    return subparsers.add_parser(
-        module_name,
-        help="Execute pipeline workflows",
-        description="Run bioinformatics pipelines with queue system integration",
-        add_help=False,
-    )
+    return create_module_parser(subparsers, module_name)
 
 
 def pipelines_args(
@@ -78,18 +73,14 @@ def pipelines_args(
         action="store",
         choices=queues,
         default=default_q,
-        help=(
-            "Select the queuing system "
-            "to run the pipeline. "
-            "Default %s" % default_q
-        ),
+        help=("Select the queuing system to run the pipeline. Default %s" % default_q),
     )
     parser.add_argument(
         "--log",
         dest="log",
         type=str,
         default=PYPE_LOGDIR,
-        help=("Path used to write the pipeline logs. " "Default %s" % PYPE_LOGDIR),
+        help=("Path used to write the pipeline logs. Default %s" % PYPE_LOGDIR),
     )
     parser.add_argument(
         "--restart",
@@ -127,58 +118,25 @@ def pipelines_args(
                 "%s_%s" % (generate_uid(), used_pipeline), args.log, profile
             )
 
-            # Initialize Progress tracker
-            # Each run gets isolated progress tracking in its own log folder
-            # Only resume from previous runs when explicitly specified with --progress-file
-            if args.progress_file:
-                # Explicit resume: user specified a progress file
-                progress_file = args.progress_file
-                log.log.info(f"Using explicit progress file: {progress_file}")
+            # The pipeline/queue system uses YAML-based progress tracking
+            # Progress is tracked in pipeline_runtime.yaml in the log directory
+            # Resume from previous runs is supported via explicit --progress-file flag
 
-                if args.restart:
-                    # User requested restart despite providing progress file
-                    log.log.info("Starting pipeline from scratch (--restart flag)")
-                    progress = Progress(used_pipeline, progress_file)
-                else:
-                    # Attempt to resume from the specified progress file
-                    progress = Progress.load(progress_file)
-                    if progress:
-                        log.log.info(
-                            f"Resuming pipeline from existing progress: {progress_file}"
-                        )
-                        log.log.info(f"Pipeline status: {progress.get_stats()}")
-                        if progress.can_resume():
-                            log.log.info(
-                                "Pipeline can be resumed - continuing from where it left off"
-                            )
-                        elif progress.is_complete():
-                            log.log.info(
-                                "Pipeline already completed. Use --restart to run again."
-                            )
-                            return None
-                        else:
-                            log.log.warning(
-                                "Pipeline has running jobs. Resume may not be possible."
-                            )
-                    else:
-                        # Progress file doesn't exist - create new one at specified location
-                        log.log.info(f"Creating new progress file: {progress_file}")
-                        progress = Progress(used_pipeline, progress_file)
+            if args.progress_file and not args.restart:
+                # Explicit resume: user specified a progress file to resume from
+                log.log.info(f"Resuming pipeline from: {args.progress_file}")
+                # Note: The actual resume logic is handled by queue modules
+                # which check the pipeline_runtime.yaml for job status
+            elif args.restart:
+                log.log.info("Starting pipeline from scratch (--restart flag)")
             else:
-                # Default: no explicit progress file - start fresh run with isolated progress
-                # Progress is stored in the run-specific log folder
-                progress_file = os.path.join(log.__path__, "progress.json")
+                # Default: fresh run with isolated progress in log folder
                 log.log.info(
-                    f"Starting new pipeline run (progress tracking: {progress_file})"
+                    f"Starting new pipeline run with progress tracking in: {log.__path__}"
                 )
-                progress = Progress(used_pipeline, progress_file)
-
-            # NOTE: Do NOT save progress before pipeline execution
-            # The pipeline/queue system will save progress as jobs are tracked
-            # This ensures only runs with actual work have persistent state
 
             pipelines_list[used_pipeline].submit(
-                lastparsers, extra, args.queue, profile.__name__, log, progress
+                lastparsers, extra, args.queue, profile.__name__, log
             )
             log.log.info("Pipeline %s terminated" % log.__name__)
             log.log.info("Execute post run processes of queue %s, if any" % args.queue)

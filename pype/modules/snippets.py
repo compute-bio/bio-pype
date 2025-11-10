@@ -14,12 +14,12 @@ Example:
     pype snippets --help
 """
 
-from pype.argparse import ArgumentParser, _SubParsersAction
-
-from pype.modules.profiles import get_profiles
-from pype.logger import PypeLogger
-from pype.utils.snippets import snippets_modules_list
 from pype.__config__ import PYPE_LOGDIR
+from pype.argparse import ArgumentParser, _SubParsersAction
+from pype.logger import PypeLogger
+from pype.modules import create_module_parser
+from pype.modules.profiles import get_profiles
+from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
@@ -34,12 +34,7 @@ def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
     Returns:
         Parser for snippet commands
     """
-    return parser.add_parser(
-        module_name,
-        help="Execute individual snippet tasks",
-        description="Run individual bioinformatics tasks as snippets",
-        add_help=False,
-    )
+    return create_module_parser(parser, module_name)
 
 
 def snippets_args(parser, argv, profile):
