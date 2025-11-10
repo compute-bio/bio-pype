@@ -90,6 +90,9 @@ def yaml_dump(
     # Build complete runtime structure with all required fields
     runtime.get_runtime(requirements, dependencies)
 
+    # Store friendly name in runtime for better progress display
+    runtime.runtime[runtime.run_id]["name"] = snippet_name
+
     # Log submission details
     log.log.info(f"Queue yaml_dump, snippet: {snippet_name}")
     log.log.info(f"Queue yaml_dump, command: {runtime.command}")

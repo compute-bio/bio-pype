@@ -1,0 +1,188 @@
+"""Progress tracking and display utilities for queue modules.
+
+Provides:
+- ProgressDisplay: Format and display job progress with rich formatting
+- Works with ResourceManager + TaskScheduler paradigm
+"""
+
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from rich.console import Console
+from rich.table import Table
+
+
+@dataclass
+class JobProgress:
+    """Information about a single job for display."""
+
+    run_id: str
+    friendly_name: str
+    status: str
+    queue_id: Optional[str] = None
+
+
+@dataclass
+class PipelineProgress:
+    """Overall pipeline progress statistics."""
+
+    total_jobs: int
+    completed: int
+    running: int
+    submitted: int
+    pending: int
+    failed: int
+
+    @property
+    def percent_complete(self) -> float:
+        """Percentage of jobs completed."""
+        if self.total_jobs == 0:
+            return 100.0
+        return 100.0 * self.completed / self.total_jobs
+
+    @property
+    def summary(self) -> str:
+        """One-line summary of progress."""
+        return (
+            f"[{self.completed}/{self.total_jobs}] {self.percent_complete:.1f}% complete | "
+            f"{self.running} running | {self.submitted} submitted | "
+            f"{self.pending} pending | {self.failed} failed"
+        )
+
+
+class ProgressDisplay:
+    """Display job progress with rich formatting.
+
+    Example usage:
+        progress = ProgressDisplay()
+        stats = scheduler.get_stats()
+        jobs = [(run_id, job_data) for run_id, job_data in scheduler.runtime.items()]
+        progress.show_pipeline_status(jobs, stats, resource_stats)
+    """
+
+    def __init__(self):
+        """Initialize progress display with rich console."""
+        self.console = Console()
+
+    def show_pipeline_status(
+        self,
+        jobs: List[tuple],
+        stats: Dict[str, int],
+        resource_stats: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Display pipeline execution status.
+
+        Args:
+            jobs: List of (run_id, job_data) tuples
+            stats: Job statistics from TaskScheduler.get_stats()
+            resource_stats: Optional resource statistics from ResourceManager.get_stats()
+
+        Returns:
+            Summary string (also prints to console)
+        """
+        # Create job table
+        table = Table(title="Pipeline Job Status", show_header=True)
+        table.add_column("Job ID", style="cyan")
+        table.add_column("Name", style="magenta")
+        table.add_column("Status", style="green")
+        table.add_column("Queue ID", style="yellow")
+
+        # Add running and submitted jobs
+        for run_id, job_data in jobs:
+            status = job_data.get("status", "pending")
+            if status in ("running", "submitted"):
+                friendly_name = job_data.get("name", run_id[:8])
+                queue_id = job_data.get("queue_id", "")
+
+                # Color by status
+                status_color = "green" if status == "running" else "yellow"
+                table.add_row(
+                    run_id[:12],
+                    friendly_name,
+                    f"[{status_color}]{status}[/{status_color}]",
+                    queue_id or "-",
+                )
+
+        self.console.print(table)
+
+        # Print summary
+        percent = 100.0 * stats["completed"] / max(stats["total"], 1)
+        summary = (
+            f"\n📊 Progress: [{stats['completed']}/{stats['total']}] "
+            f"{percent:.1f}% | "
+            f"🔄 {stats['running']} running | "
+            f"⏳ {stats['submitted']} submitted | "
+            f"⌛ {stats['pending']} pending"
+        )
+        if stats["failed"] > 0:
+            summary += f" | ❌ {stats['failed']} failed"
+
+        self.console.print(summary)
+
+        # Resource stats if available
+        if resource_stats:
+            resource_summary = self._format_resource_stats(resource_stats)
+            self.console.print(resource_summary)
+
+        return summary
+
+    def _format_resource_stats(self, stats: Dict[str, Any]) -> str:
+        """Format resource statistics for display."""
+        lines = ["RESOURCE USAGE:"]
+
+        for key, value in stats.items():
+            if key.endswith("_percent") or key.endswith("_pct"):
+                lines.append(f"  {key}: {value:.1f}%")
+            elif key.endswith("_count") or key.endswith("_tasks"):
+                lines.append(f"  {key}: {value}")
+            elif isinstance(value, (int, float)):
+                if isinstance(value, float):
+                    lines.append(f"  {key}: {value:.2f}")
+                else:
+                    lines.append(f"  {key}: {value}")
+
+        return "\n".join(lines)
+
+    def show_summary(
+        self,
+        total_jobs: int,
+        completed: int,
+        failed: int,
+        elapsed_time: Optional[float] = None,
+    ) -> str:
+        """Display final summary.
+
+        Args:
+            total_jobs: Total number of jobs
+            completed: Jobs completed successfully
+            failed: Jobs that failed
+            elapsed_time: Optional execution time in seconds
+
+        Returns:
+            Summary text
+        """
+        lines = []
+        lines.append("\n" + "=" * 80)
+        lines.append("PIPELINE EXECUTION COMPLETE")
+        lines.append("=" * 80)
+        lines.append(f"Total jobs: {total_jobs}")
+        lines.append(f"Completed:  {completed} ✓")
+        lines.append(f"Failed:     {failed} ✗")
+
+        if elapsed_time:
+            hours = int(elapsed_time // 3600)
+            minutes = int((elapsed_time % 3600) // 60)
+            seconds = int(elapsed_time % 60)
+            time_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+            lines.append(f"Time:       {time_str}")
+
+        if failed == 0:
+            lines.append("\n✓ All jobs completed successfully!")
+        else:
+            lines.append(f"\n⚠ {failed} job(s) failed - see logs for details")
+
+        lines.append("=" * 80)
+
+        result = "\n".join(lines)
+        self.console.print(result)
+        return result
