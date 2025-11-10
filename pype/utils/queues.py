@@ -107,12 +107,49 @@ def yaml_dump(
 # ========== YAML Runtime Status Tracking ==========
 # Minimal helpers for resume/skip logic and array job grouping
 # All functions use file locking to ensure thread-safe access
+# With retry logic and fallback for systems with lock limits (e.g., NFS)
+
+_LOCK_RETRY_ATTEMPTS = 5
+_LOCK_RETRY_DELAY = 0.1  # seconds
+
+
+def _try_acquire_lock(
+    lockf, lock_type: int, max_retries: int = _LOCK_RETRY_ATTEMPTS
+) -> bool:
+    """Try to acquire a lock with retries.
+
+    Handles "No locks available" error by retrying with backoff.
+
+    Args:
+        lockf: Open lock file
+        lock_type: fcntl.LOCK_EX or fcntl.LOCK_SH
+        max_retries: Number of retry attempts
+
+    Returns:
+        True if lock acquired, False if all retries exhausted
+    """
+    import time
+
+    for attempt in range(max_retries):
+        try:
+            fcntl.flock(lockf.fileno(), lock_type)
+            return True
+        except OSError as e:
+            if e.errno == 37:  # "No locks available"
+                if attempt < max_retries - 1:
+                    time.sleep(_LOCK_RETRY_DELAY * (attempt + 1))
+                    continue
+            # On final attempt or other errors, re-raise
+            raise
+
+    return False
 
 
 def _read_runtime_file_locked(runtime_file: str) -> Dict[str, Any]:
     """Read runtime YAML file with shared lock.
 
     Helper to ensure consistent locking behavior across all read operations.
+    Uses retry logic for systems with lock limits (e.g., NFS).
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml
@@ -125,16 +162,31 @@ def _read_runtime_file_locked(runtime_file: str) -> Dict[str, Any]:
 
     lock_file = runtime_file + ".lock"
 
-    with open(lock_file, "a") as lockf:
-        # Acquire shared lock (multiple readers allowed, blocks writers)
-        fcntl.flock(lockf.fileno(), fcntl.LOCK_SH)
+    try:
+        with open(lock_file, "a") as lockf:
+            # Try to acquire shared lock with retries
+            if not _try_acquire_lock(lockf, fcntl.LOCK_SH):
+                # If retries exhausted, read without lock (less safe but better than failure)
+                pass
 
+            try:
+                with open(runtime_file, "rt") as f:
+                    runtime = yaml.safe_load(f)
+                return runtime or {}
+            finally:
+                try:
+                    fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+                except (OSError, ValueError):
+                    pass  # Lock wasn't acquired or already released
+    except (OSError, IOError) as e:
+        # If lock file operations fail, try to read without locking
+        # This is less safe but better than crashing
         try:
             with open(runtime_file, "rt") as f:
                 runtime = yaml.safe_load(f)
             return runtime or {}
-        finally:
-            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+        except (OSError, IOError):
+            return {}
 
 
 def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:
@@ -199,23 +251,71 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
             pass  # May have been created by another process
 
     # Open with exclusive lock during read-modify-write
-    # Use 'a+' mode to create file if needed, but also allow reading
     lock_file = runtime_file + ".lock"
 
-    with open(lock_file, "a") as lockf:
-        # Acquire exclusive lock (blocks other processes)
-        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+    lock_acquired = False
+    try:
+        with open(lock_file, "a") as lockf:
+            # Try to acquire exclusive lock with retries
+            lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
 
+            if not lock_acquired:
+                # Lock unavailable even after retries - use fallback without lock
+                pass
+
+            try:
+                # Read current state
+                if os.path.isfile(runtime_file):
+                    with open(runtime_file, "rt") as f:
+                        runtime = yaml.safe_load(f)
+                else:
+                    runtime = {}
+
+                # Update job entry
+                if not runtime:
+                    runtime = {}
+
+                if run_id not in runtime:
+                    runtime[run_id] = {}
+
+                runtime[run_id]["status"] = status
+
+                # Add timestamps
+                if (
+                    status == JobStatus.SUBMITTED.value
+                    and "submitted_at" not in runtime[run_id]
+                ):
+                    runtime[run_id]["submitted_at"] = datetime.now().isoformat()
+
+                if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+                    runtime[run_id]["completed_at"] = datetime.now().isoformat()
+
+                # Update additional fields
+                for key, value in kwargs.items():
+                    runtime[run_id][key] = value
+
+                # Write atomically: write to temp file, then rename
+                temp_file = runtime_file + ".tmp"
+                with open(temp_file, "wt") as f:
+                    yaml.dump(runtime, f, default_flow_style=False)
+
+                # Atomic rename (POSIX)
+                os.replace(temp_file, runtime_file)
+
+            finally:
+                # Release lock if acquired
+                if lock_acquired:
+                    try:
+                        fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+                    except (OSError, ValueError):
+                        pass  # Lock already released
+    except (OSError, IOError):
+        # Lock file operations failed - try write without lock as fallback
         try:
-            # Read current state
             if os.path.isfile(runtime_file):
                 with open(runtime_file, "rt") as f:
                     runtime = yaml.safe_load(f)
             else:
-                runtime = {}
-
-            # Update job entry
-            if not runtime:
                 runtime = {}
 
             if run_id not in runtime:
@@ -223,31 +323,16 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
 
             runtime[run_id]["status"] = status
 
-            # Add timestamps
-            if (
-                status == JobStatus.SUBMITTED.value
-                and "submitted_at" not in runtime[run_id]
-            ):
-                runtime[run_id]["submitted_at"] = datetime.now().isoformat()
-
-            if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
-                runtime[run_id]["completed_at"] = datetime.now().isoformat()
-
-            # Update additional fields
             for key, value in kwargs.items():
                 runtime[run_id][key] = value
 
-            # Write atomically: write to temp file, then rename
             temp_file = runtime_file + ".tmp"
             with open(temp_file, "wt") as f:
                 yaml.dump(runtime, f, default_flow_style=False)
-
-            # Atomic rename (POSIX)
             os.replace(temp_file, runtime_file)
-
-        finally:
-            # Release lock
-            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+        except Exception:
+            # Best-effort - don't crash on lock failure
+            pass
 
 
 def group_jobs_for_arrays(
