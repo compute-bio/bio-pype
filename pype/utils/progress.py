@@ -8,7 +8,7 @@ Provides:
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from rich.box import ASCII
+from rich import box
 from rich.console import Console
 from rich.table import Table
 
@@ -82,7 +82,7 @@ class ProgressDisplay:
             Summary string (also prints to console)
         """
         # Create job table with ASCII box style for better compatibility
-        table = Table(title="Pipeline Job Status", show_header=True, box=ASCII)
+        table = Table(title="Pipeline Job Status", show_header=True, box=box.ASCII)
         table.add_column("Job ID", style="cyan")
         table.add_column("Name", style="magenta")
         table.add_column("Status", style="green")
