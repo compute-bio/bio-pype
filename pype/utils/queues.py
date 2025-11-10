@@ -61,38 +61,57 @@ def yaml_dump(
     log: Any,
     profile: str,
 ) -> str:
+    """Dump job configuration to YAML using SnippetRuntime for consistency.
+
+    This function wraps the provided command in a pype snippets call
+    and uses SnippetRuntime to generate the complete YAML structure.
+    This ensures all queue modules (yaml_dump, slurm_mock, etc.) generate
+    the same YAML format with all required fields.
+
+    Args:
+        command: Snippet command to execute
+        snippet_name: Human-readable name for the job
+        requirements: Resource requirements dict
+        dependencies: List of job IDs this depends on
+        log: Logger object
+        profile: Profile name
+
+    Returns:
+        str: Job run_id
+    """
+    # Wrap command in pype snippets call (same as before)
     pype_exec = shutil.which("pype")
     if pype_exec is None:
         pype_exec = "%s -m pype.commands" % sys.executable
-    command = "%s --profile %s snippets --log %s %s" % (
+    wrapped_command = "%s --profile %s snippets --log %s %s" % (
         pype_exec,
         profile,
         log.__path__,
         command,
     )
-    run_id = generate_uid(10)[-10:]
-    log.log.info("Queue yaml_dump, command: %s" % command)
-    log.log.info("Queue yaml_dump, requirements: %s" % requirements)
-    log.log.info("Queue yaml_dump, dependencies: %s" % dependencies)
-    log.log.info("Queue yaml_dump, run ID: %s_%s" % (snippet_name, run_id))
-    root_dir = os.path.dirname(log.__path__)
-    yaml_file = os.path.join(root_dir, "pipeline_runtime.yaml")
-    if os.path.isfile(yaml_file):
-        with open(yaml_file, "rt") as pipeline_runtime:
-            runtime = yaml.safe_load(pipeline_runtime)
-    else:
-        runtime = {}
-    runtime[run_id] = {}
-    runtime[run_id]["command"] = command
-    runtime[run_id]["requirements"] = requirements
-    runtime[run_id]["dependencies"] = dependencies
-    runtime[run_id]["status"] = (
-        JobStatus.PENDING.value
-    )  # Initialize with pending status
-    with open(yaml_file, "wt") as pipeline_runtime:
-        yaml.dump(runtime, pipeline_runtime, default_flow_style=False)
+
+    # Use SnippetRuntime for consistent YAML format with all fields
+    # This ensures yaml_dump() produces the same format as slurm_mock.py
+    runtime = SnippetRuntime(wrapped_command, log, profile)
+
+    # Set the human-readable snippet name
+    runtime.snippet_name = snippet_name
+
+    # Build complete runtime structure with all required fields
+    runtime.get_runtime(requirements, dependencies)
+
+    # Log submission details
+    log.log.info(f"Queue yaml_dump, snippet: {snippet_name}")
+    log.log.info(f"Queue yaml_dump, command: {wrapped_command}")
+    log.log.info(f"Queue yaml_dump, requirements: {requirements}")
+    log.log.info(f"Queue yaml_dump, dependencies: {dependencies}")
+    log.log.info(f"Queue yaml_dump, run ID: {runtime.run_id}")
+
+    # Commit to YAML file with complete structure
+    runtime.commit_runtime()
+
     sleep(1)
-    return run_id
+    return runtime.run_id
 
 
 # ========== YAML Runtime Status Tracking ==========
