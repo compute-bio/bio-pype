@@ -63,13 +63,13 @@ def yaml_dump(
 ) -> str:
     """Dump job configuration to YAML using SnippetRuntime for consistency.
 
-    This function wraps the provided command in a pype snippets call
-    and uses SnippetRuntime to generate the complete YAML structure.
-    This ensures all queue modules (yaml_dump, slurm_mock, etc.) generate
-    the same YAML format with all required fields.
+    This function uses SnippetRuntime to generate the complete YAML structure
+    including command wrapping. SnippetRuntime handles wrapping the command
+    in a pype snippets call and generates the same YAML format as other
+    queue modules (slurm_mock, etc.).
 
     Args:
-        command: Snippet command to execute
+        command: Bare snippet command to execute (e.g., "snippet_name --arg val")
         snippet_name: Human-readable name for the job
         requirements: Resource requirements dict
         dependencies: List of job IDs this depends on
@@ -79,20 +79,10 @@ def yaml_dump(
     Returns:
         str: Job run_id
     """
-    # Wrap command in pype snippets call (same as before)
-    pype_exec = shutil.which("pype")
-    if pype_exec is None:
-        pype_exec = "%s -m pype.commands" % sys.executable
-    wrapped_command = "%s --profile %s snippets --log %s %s" % (
-        pype_exec,
-        profile,
-        log.__path__,
-        command,
-    )
-
     # Use SnippetRuntime for consistent YAML format with all fields
+    # SnippetRuntime handles command wrapping internally
     # This ensures yaml_dump() produces the same format as slurm_mock.py
-    runtime = SnippetRuntime(wrapped_command, log, profile)
+    runtime = SnippetRuntime(command, log, profile)
 
     # Set the human-readable snippet name
     runtime.snippet_name = snippet_name
@@ -102,7 +92,7 @@ def yaml_dump(
 
     # Log submission details
     log.log.info(f"Queue yaml_dump, snippet: {snippet_name}")
-    log.log.info(f"Queue yaml_dump, command: {wrapped_command}")
+    log.log.info(f"Queue yaml_dump, command: {runtime.command}")
     log.log.info(f"Queue yaml_dump, requirements: {requirements}")
     log.log.info(f"Queue yaml_dump, dependencies: {dependencies}")
     log.log.info(f"Queue yaml_dump, run ID: {runtime.run_id}")
