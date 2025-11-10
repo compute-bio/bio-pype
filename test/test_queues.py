@@ -120,17 +120,22 @@ class TestYamlRuntimeTracking(unittest.TestCase):
         self.assertIn("completed_at", runtime["job1"])
 
     def test_update_job_status_creates_file(self):
-        """Test that updating status works with new jobs."""
+        """Test that updating status creates the file and job entry."""
         # File doesn't exist yet
         self.assertFalse(os.path.exists(self.runtime_file))
 
-        # update_job_status doesn't create file if job doesn't exist
-        # This is by design - yaml_dump or get_runtime creates the file first
-        # This test just verifies the behavior
+        # update_job_status creates file and job entry if needed
+        # This ensures we can always record job status
         update_job_status(self.runtime_file, "job1", "submitted")
 
-        # If file doesn't exist, update_job_status still returns gracefully
-        self.assertFalse(os.path.exists(self.runtime_file))
+        # File should now exist
+        self.assertTrue(os.path.exists(self.runtime_file))
+
+        # Job entry should be created
+        with open(self.runtime_file, "rt") as f:
+            runtime = yaml.safe_load(f)
+        self.assertIn("job1", runtime)
+        self.assertEqual(runtime["job1"]["status"], "submitted")
 
     def test_group_jobs_for_arrays(self):
         """Test grouping jobs by dependencies and requirements."""
