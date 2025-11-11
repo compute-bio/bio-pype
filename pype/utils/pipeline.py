@@ -334,6 +334,7 @@ class PipelineItem:
         self.name = item["name"]
         self.step_id = item.get("step_id")  # For DAG execution tracking
         self.arguments = PipelineItemArguments()
+        self.batch_id = None
         for argument in item["arguments"]:
             try:
                 arg_type = argument["type"]
@@ -371,6 +372,11 @@ class PipelineItem:
                 self.mute = False
         except KeyError:
             self.mute = False
+
+    def generate_batch_id(
+        self,
+    ):
+        self.batch_id = generate_uid(10)[-10:]
 
     def run(
         self,
@@ -425,6 +431,7 @@ class PipelineItem:
                     self, argv, queue, profile, log, exec_snippet_unit, progress
                 )
             elif self.type == "batch_pipeline":
+                self.batch_id = None
                 item_run = batch_exec_unit(
                     self, argv, queue, profile, log, exec_pipeline_unit, progress
                 )
@@ -796,14 +803,32 @@ def exec_snippet_unit(
             "Snippets %s on queue %s depends on jobs: %s"
             % (item.name, queue, ", ".join(map(str, item.jobs)))
         )
-    res_queue = queue_exec(
-        " ".join(map(str, [item.name] + arg_str)),
-        friendly_name,
-        item.requirements,
-        item.jobs,
-        queuelog,
-        profile,
-    )
+    try:
+        res_queue = queue_exec(
+            " ".join(map(str, [item.name] + arg_str)),
+            friendly_name,
+            item.requirements,
+            item.jobs,
+            queuelog,
+            profile,
+            batch_id=item.batch_id,
+        )
+    except TypeError as e:
+        if "batch_id" in str(e):
+            # Old queue module without batch_id support
+            log.log.warning(
+                f"Queue module doesn't support batch_id, retrying without it"
+            )
+            res_queue = queue_exec(
+                " ".join(map(str, [item.name] + arg_str)),
+                friendly_name,
+                item.requirements,
+                item.jobs,
+                queuelog,
+                profile,
+            )
+        else:
+            raise
     log.log.info("Snippets %s returned %s" % (item.name, res_queue))
 
     return [res_queue]
@@ -926,6 +951,7 @@ def batch_exec_unit(
     """
     results = []
     arg_dict = item.arguments.to_dict(argv)
+    item.generate_batch_id()
     for tmp_argv in arg_dict:
         results += exec_unit(item, tmp_argv, queue, profile, log, progress)
     return results

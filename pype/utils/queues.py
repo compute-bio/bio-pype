@@ -60,6 +60,7 @@ def yaml_dump(
     dependencies: List[str],
     log: Any,
     profile: str,
+    batch_id: Optional[str] = None,
 ) -> str:
     """Dump job configuration to YAML using SnippetRuntime for consistency.
 
@@ -75,6 +76,7 @@ def yaml_dump(
         dependencies: List of job IDs this depends on
         log: Logger object
         profile: Profile name
+        batch_id: Optional batch identifier for grouping related jobs (batch_snippets only)
 
     Returns:
         str: Job run_id
@@ -93,12 +95,18 @@ def yaml_dump(
     # Store friendly name in runtime for better progress display
     runtime.runtime[runtime.run_id]["name"] = snippet_name
 
+    # Store batch_id if provided (used for grouping batch_snippet jobs into arrays)
+    if batch_id:
+        runtime.runtime[runtime.run_id]["batch_id"] = batch_id
+
     # Log submission details
     log.log.info(f"Queue yaml_dump, snippet: {snippet_name}")
     log.log.info(f"Queue yaml_dump, command: {runtime.command}")
     log.log.info(f"Queue yaml_dump, requirements: {requirements}")
     log.log.info(f"Queue yaml_dump, dependencies: {dependencies}")
     log.log.info(f"Queue yaml_dump, run ID: {runtime.run_id}")
+    if batch_id:
+        log.log.info(f"Queue yaml_dump, batch_id: {batch_id}")
 
     # Commit to YAML file with complete structure
     runtime.commit_runtime()
