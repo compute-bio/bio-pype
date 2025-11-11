@@ -346,55 +346,6 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
             pass
 
 
-def group_jobs_for_arrays(
-    runtime_file: str, status_filter: str = JobStatus.PENDING.value
-) -> Dict[Tuple, List[str]]:
-    """Group jobs by dependencies + requirements for array submission.
-
-    Groups jobs that have identical dependencies and requirements, allowing
-    them to be submitted as array jobs to SLURM/PBS.
-
-    Uses file locking to ensure consistent reads.
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-        status_filter: Only group jobs with this status (default: 'pending')
-
-    Returns:
-        Dict mapping (deps_tuple, reqs_tuple) -> list of run_ids
-
-    Example:
-        ```python
-        groups = group_jobs_for_arrays("pipeline_runtime.yaml")
-        for (deps, reqs), run_ids in groups.items():
-            print(f"Group with {len(run_ids)} jobs")
-            # Submit as array job
-        ```
-    """
-    runtime = _read_runtime_file_locked(runtime_file)
-
-    if not runtime:
-        return {}
-
-    groups = defaultdict(list)
-
-    for run_id, job_data in runtime.items():
-        # Only group jobs with matching status
-        job_status = job_data.get("status", JobStatus.PENDING.value)
-        if job_status != status_filter:
-            continue
-
-        # Create group key from requirements and dependencies
-        deps = tuple(sorted(job_data.get("dependencies", [])))
-        reqs_dict = job_data.get("requirements", {})
-        reqs = tuple(sorted(reqs_dict.items())) if reqs_dict else ()
-
-        group_key = (deps, reqs)
-        groups[group_key].append(run_id)
-
-    return dict(groups)
-
-
 def get_ready_jobs(runtime_file: str) -> List[str]:
     """Get pending jobs whose dependencies are all completed.
 

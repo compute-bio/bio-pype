@@ -20,7 +20,6 @@ from pype.utils.queues import (
     SnippetRuntime,
     get_job_status,
     get_ready_jobs,
-    group_jobs_for_arrays,
     is_pipeline_complete,
     update_job_status,
 )
@@ -136,58 +135,6 @@ class TestYamlRuntimeTracking(unittest.TestCase):
             runtime = yaml.safe_load(f)
         self.assertIn("job1", runtime)
         self.assertEqual(runtime["job1"]["status"], "submitted")
-
-    def test_group_jobs_for_arrays(self):
-        """Test grouping jobs by dependencies and requirements."""
-        self._create_runtime(
-            {
-                "job1": {
-                    "status": JobStatus.PENDING.value,
-                    "dependencies": [],
-                    "requirements": {"ncpu": 4},
-                },
-                "job2": {
-                    "status": JobStatus.PENDING.value,
-                    "dependencies": [],
-                    "requirements": {"ncpu": 4},
-                },
-                "job3": {
-                    "status": JobStatus.PENDING.value,
-                    "dependencies": ["job1"],
-                    "requirements": {"ncpu": 2},
-                },
-                "job4": {"status": JobStatus.COMPLETED.value},  # Should be excluded
-            }
-        )
-
-        groups = group_jobs_for_arrays(
-            self.runtime_file, status_filter=JobStatus.PENDING.value
-        )
-
-        # Should have 2 groups: (deps=[], reqs={ncpu:4}) and (deps=[job1], reqs={ncpu:2})
-        self.assertEqual(len(groups), 2)
-
-        # Find group with 2 jobs
-        two_job_group = [g for g in groups.values() if len(g) == 2][0]
-        self.assertEqual(set(two_job_group), {"job1", "job2"})
-
-        # Find group with 1 job
-        one_job_group = [g for g in groups.values() if len(g) == 1][0]
-        self.assertEqual(one_job_group, ["job3"])
-
-    def test_group_jobs_for_arrays_empty(self):
-        """Test grouping with no pending jobs."""
-        self._create_runtime(
-            {
-                "job1": {"status": JobStatus.COMPLETED.value},
-                "job2": {"status": JobStatus.RUNNING.value},
-            }
-        )
-
-        groups = group_jobs_for_arrays(
-            self.runtime_file, status_filter=JobStatus.PENDING.value
-        )
-        self.assertEqual(len(groups), 0)
 
     def test_get_ready_jobs(self):
         """Test getting ready jobs (pending with completed dependencies)."""
