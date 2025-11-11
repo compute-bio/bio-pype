@@ -1,16 +1,38 @@
+"""Improved parallel queue using ResourceManager and TaskScheduler.
+
+This is a refactored version of parallel.py that uses the new queue
+architecture (ResourceManager + TaskScheduler) while maintaining
+identical functionality.
+
+Features:
+- Local execution with CPU/memory limits
+- Multiprocessing pool for parallel task execution
+- Dependency tracking via pipeline_runtime.yaml
+- Better code organization and testability
+"""
+
 import os
-import sys
-import yaml
-import datetime
-import time
 import shlex
 import subprocess
-from multiprocessing import Queue, Pool
-from psutil import cpu_count, virtual_memory
-from pype.utils.queues import yaml_dump
-from pype.misc import bases_format
-from pype.__config__ import PYPE_NCPU, PYPE_MEM
+import sys
+import time
+from multiprocessing import Pool, Queue
+from typing import Any, Dict, Optional, Tuple
 
+import yaml
+from psutil import cpu_count, virtual_memory
+
+from pype.__config__ import PYPE_MEM, PYPE_NCPU
+from pype.misc import bases_format
+from pype.utils.progress import ProgressDisplay
+from pype.utils.queues import (
+    ResourceManager,
+    TaskScheduler,
+    update_job_status,
+    yaml_dump,
+)
+
+# Configuration
 if PYPE_NCPU:
     MAX_CPU = int(PYPE_NCPU)
 else:
@@ -21,161 +43,349 @@ if PYPE_MEM:
 else:
     MAX_MEM = virtual_memory()[1]
 
-
-def submit(command, snippet_name, requirements, dependencies, log, profile):
-    run_id = yaml_dump(command, snippet_name, requirements,
-                       dependencies, log, profile)
-    return(run_id)
+POLL_INTERVAL = 1  # seconds
 
 
-def post_run(log):
-    log.add_log('parallel_run')
-    queuelog = log.programs_logs['parallel_run']
-    root_dir = log.__path__
-    queuelog.log.info('Creating yaml_db folder in %s' % root_dir)
-    db_dir = os.path.join(queuelog.__path__, 'yaml_db')
-    if not os.path.exists(db_dir):
-        os.makedirs(db_dir)
-    yaml_file = os.path.join(root_dir, 'pipeline_runtime.yaml')
-    if os.path.isfile(yaml_file):
-        with open(yaml_file, 'rt') as pipeline_runtime:
-            runtime = yaml.safe_load(pipeline_runtime)
-    else:
-        runtime = dict()
-    tasks = list(runtime.keys())
-    tasks_running = list()
+class LocalResourceManager(ResourceManager):
+    """Manage local CPU and memory resources for parallel execution.
 
-    queue = Queue()
-    queuelog.log.info('Start queue pool of %i cpu(s)' % MAX_CPU)
-    pool = Pool(MAX_CPU, mp_worker, (queue,))
+    Tracks CPU and memory allocation for tasks running in the local
+    multiprocessing pool.
+    """
 
-    init_tasks = len(tasks)
-    task_index = 0
-    used_cpus = 0
-    used_mem = 0
-    while len(tasks) > 0:
-        task = tasks[task_index]
-        task_data = runtime[task]
-        task_status = record_read(task, db_dir)
+    def __init__(self, max_cpus: int, max_mem: int):
+        """Initialize resource manager.
+
+        Args:
+            max_cpus: Maximum CPUs to use
+            max_mem: Maximum memory in bytes
+        """
+        self.max_cpus = max_cpus
+        self.max_mem = max_mem
+        self.allocated = {}  # task_id -> (cpus, mem)
+
+    def can_allocate(self, cpus: int, mem: int) -> bool:
+        """Check if we have CPU and memory available.
+
+        Args:
+            cpus: CPUs required for task
+            mem: Memory required in bytes
+
+        Returns:
+            True if resources are available
+        """
+        used_cpu = sum(c for c, m in self.allocated.values())
+        used_mem = sum(m for c, m in self.allocated.values())
+
+        return used_cpu + cpus <= self.max_cpus and used_mem + mem <= self.max_mem
+
+    def allocate(self, task_id: str, cpus: int, mem: int) -> None:
+        """Reserve resources for a task.
+
+        Args:
+            task_id: Task identifier
+            cpus: CPUs to allocate
+            mem: Memory to allocate in bytes
+        """
+        if not self.can_allocate(cpus, mem):
+            raise RuntimeError(
+                f"Cannot allocate {cpus} CPUs and {mem} bytes for {task_id}"
+            )
+        self.allocated[task_id] = (cpus, mem)
+
+    def release(self, task_id: str) -> None:
+        """Free resources used by a task.
+
+        Args:
+            task_id: Task identifier
+        """
+        if task_id in self.allocated:
+            del self.allocated[task_id]
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Get current resource utilization.
+
+        Returns:
+            dict with CPU and memory statistics
+        """
+        used_cpu = sum(c for c, m in self.allocated.values())
+        used_mem = sum(m for c, m in self.allocated.values())
+
+        return {
+            "used_cpus": used_cpu,
+            "max_cpus": self.max_cpus,
+            "pct_cpu": 100.0 * used_cpu / self.max_cpus if self.max_cpus > 0 else 0,
+            "used_mem": used_mem,
+            "max_mem": self.max_mem,
+            "pct_mem": 100.0 * used_mem / self.max_mem if self.max_mem > 0 else 0,
+            "running_tasks": len(self.allocated),
+        }
+
+
+def submit(
+    command: str,
+    snippet_name: str,
+    requirements: Dict[str, Any],
+    dependencies: list,
+    log: Any,
+    profile: str,
+    batch_id: Optional[str] = None,
+) -> str:
+    """Queue a job for local execution.
+
+    Args:
+        command: Bare snippet command
+        snippet_name: Human-readable job name
+        requirements: Resource requirements dict
+        dependencies: List of job IDs to depend on
+        log: Logger object
+        profile: Profile name
+        batch_id: Optional batch identifier for grouping related jobs
+
+    Returns:
+        Job run_id
+    """
+    run_id = yaml_dump(
+        command, snippet_name, requirements, dependencies, log, profile, batch_id
+    )
+    return run_id
+
+
+def _get_task_requirements(task_data: Dict[str, Any]) -> Tuple[int, int]:
+    """Extract CPU and memory requirements from task.
+
+    Args:
+        task_data: Task data dict from runtime.yaml
+
+    Returns:
+        Tuple of (cpus, mem_bytes)
+    """
+    requirements = task_data.get("requirements", {})
+
+    try:
+        cpus = int(requirements.get("ncpu", 1))
+    except (ValueError, TypeError):
+        cpus = 1
+
+    try:
+        mem = bases_format(requirements.get("mem", "1gb"), 1024)
+    except (ValueError, TypeError):
+        mem = 1024**3  # Default 1GB
+
+    return cpus, mem
+
+
+def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
+    """Worker process that executes queued tasks.
+
+    Args:
+        queue: Multiprocessing queue with tasks
+        runtime_file: Path to pipeline_runtime.yaml
+        log_parent: Parent logger for status updates
+    """
+    while True:
+        task_id, task_data = queue.get(True)
+
+        # Mark as running
+        update_job_status(runtime_file, task_id, "running")
+
+        # Execute command
+        command_str = task_data["command"]
+        command_list = shlex.split(command_str)
+
+        # Extract log directory from command
         try:
-            task_cpus = int(task_data['requirements']['ncpu'])
-        except KeyError:
-            task_cpus = 1
+            log_index = command_list.index("--log")
+            log_path = command_list[log_index + 1]
+        except (ValueError, IndexError):
+            log_parent.log.error(
+                f"Could not extract log path from command: {command_str}"
+            )
+            update_job_status(
+                runtime_file, task_id, "failed", error_msg="Could not extract log path"
+            )
+            continue
+
+        # Prepare stdout/stderr paths
+        stdout = os.path.join(log_path, "stdout")
+        stderr = os.path.join(log_path, "stderr")
+
+        # Execute with output redirection
         try:
-            task_mem = bases_format(task_data['requirements']['mem'], 1024)
-        except KeyError:
-            task_mem = 1024 ** 3
-        if task_status is None:
-            run_task = True
-            for dep in task_data['dependencies']:
-                if dep in tasks:
-                    run_task = False
-            if run_task is True:
-                if task_cpus + used_cpus > MAX_CPU:
-                    run_task = False
-                if task_mem + used_mem > MAX_MEM:
-                    if task_mem > MAX_MEM:
-                        queuelog.log.error(('Not enough memory for the job: '
-                                            '%i needed, %i total, %1.f%%') %
-                                           (task_mem, MAX_MEM,
-                                            float(task_mem) / MAX_MEM * 100))
-                        break
-                    run_task = False
-            if run_task:
-                if task in tasks_running:
-                    queuelog.log.warning('Job %s should be already running' %
-                                         task)
-                else:
-                    used_cpus += task_cpus
-                    used_mem += task_mem
-                    tasks_running.append(task)
-                    queue.put((task, db_dir, task_data))
-        else:
-            if 'end' in task_status.keys():
-                used_cpus -= task_cpus
-                used_mem -= task_mem
-                tasks.remove(task)
-                tasks_running.remove(task)
+            with open(stdout, "wt") as out, open(stderr, "wt") as err:
+                proc = subprocess.Popen(command_list, stdout=out, stderr=err)
+                exit_code = proc.wait()
+
+            # Update status based on exit code
+            if exit_code == 0:
+                update_job_status(runtime_file, task_id, "completed")
             else:
-                pass
+                update_job_status(
+                    runtime_file, task_id, "failed", error_msg=f"Exit code: {exit_code}"
+                )
+        except Exception as e:
+            update_job_status(runtime_file, task_id, "failed", error_msg=str(e))
 
-        if task_index >= (len(tasks) - 1):
-            task_index = 0
-        else:
-            task_index += 1
-        q_msg = ('%i job(s) running, %i jobs(s) left, '
-                 '%i cpu(s) of %i used, %.1f%% memory used') % (
-                    len(tasks_running), len(tasks), used_cpus,
-                    MAX_CPU, float(used_mem) / MAX_MEM * 100)
-        progress(init_tasks - len(tasks), init_tasks, q_msg, 20)
 
-        time.sleep(1)
+def _show_progress(
+    scheduler: TaskScheduler,
+    resources: LocalResourceManager,
+    log: Any,
+    total: int,
+    progress_display: Optional[ProgressDisplay] = None,
+) -> None:
+    """Display progress information.
+
+    Args:
+        scheduler: TaskScheduler instance
+        resources: LocalResourceManager instance
+        log: Logger object
+        total: Total number of tasks
+        progress_display: Optional ProgressDisplay for rich output
+    """
+    stats = scheduler.get_stats()
+    res_stats = resources.get_stats()
+
+    # Use progress display if available (shows job names + colors)
+    if progress_display:
+        jobs = list(scheduler.runtime.items())
+        progress_display.show_pipeline_status(jobs, stats, res_stats)
+    else:
+        # Fallback to simple text progress
+        completed = stats["completed"]
+        pending = stats["pending"]
+        running = res_stats["running_tasks"]
+
+        pct_complete = 100.0 * completed / total if total > 0 else 0
+
+        msg = (
+            f"[{completed}/{total}] {pct_complete:.1f}% | "
+            f"{running} running | "
+            f"CPU {res_stats['pct_cpu']:.1f}% ({res_stats['used_cpus']}/{res_stats['max_cpus']}) | "
+            f"Mem {res_stats['pct_mem']:.1f}% ({res_stats['used_mem']}/{res_stats['max_mem']} bytes)"
+        )
+
+        log.log.info(msg)
+        progress(completed, total, msg)
+
+
+def post_run(log: Any) -> None:
+    """Execute all queued jobs with resource management.
+
+    Main loop that:
+    1. Gets ready jobs (dependencies satisfied)
+    2. Checks if resources are available
+    3. Submits to worker pool
+    4. Monitors for completion
+    5. Repeats until all jobs done
+
+    Args:
+        log: Logger object with __path__ attribute
+    """
+    log.add_log("parallel_run")
+    queuelog = log.programs_logs["parallel_run"]
+
+    root_dir = log.__path__
+    runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
+
+    queuelog.log.info("=" * 80)
+    queuelog.log.info("Parallel Queue Execution")
+    queuelog.log.info("=" * 80)
+    queuelog.log.info(f"Max CPUs: {MAX_CPU}")
+    queuelog.log.info(f"Max Memory: {MAX_MEM} bytes")
+
+    # Initialize components
+    resources = LocalResourceManager(MAX_CPU, MAX_MEM)
+    scheduler = TaskScheduler(runtime_file, resources, queuelog)
+    progress_display = ProgressDisplay()
+
+    if scheduler.is_complete():
+        queuelog.log.info("No jobs to execute")
+        return
+
+    total_jobs = len(scheduler.runtime)
+    queuelog.log.info(f"Total jobs: {total_jobs}")
+
+    # Create worker pool
+    task_queue = Queue()
+    queuelog.log.info(f"Starting worker pool with {MAX_CPU} processes")
+    pool = Pool(MAX_CPU, _worker_process, (task_queue, runtime_file, queuelog))
+
+    # Main execution loop
+    iteration = 0
+    while not scheduler.is_complete():
+        iteration += 1
+
+        # Reload runtime to pick up job completions from workers
+        scheduler.reload()
+
+        # Get jobs ready to submit
+        ready_jobs = scheduler.get_ready_jobs()
+
+        # Submit those that have resources available
+        if ready_jobs:
+            submitted_this_iter = 0
+            for task_id, task_data in ready_jobs:
+                cpus, mem = _get_task_requirements(task_data)
+
+                # Check if we have resources
+                if resources.can_allocate(cpus, mem):
+                    try:
+                        resources.allocate(task_id, cpus, mem)
+                        task_queue.put((task_id, task_data))
+                        submitted_this_iter += 1
+                        queuelog.log.info(
+                            f"Submitted {task_id} ({cpus} CPU, {mem} bytes)"
+                        )
+                    except RuntimeError as e:
+                        queuelog.log.error(f"Failed to submit {task_id}: {e}")
+
+            if submitted_this_iter > 0:
+                queuelog.log.info(
+                    f"Submitted {submitted_this_iter} jobs this iteration"
+                )
+
+        # Check for completed jobs and release resources
+        submitted = scheduler.get_submitted_jobs()
+        for task_id, task_data in submitted:
+            status = task_data.get("status")
+            if status in ("completed", "failed"):
+                resources.release(task_id)
+                queuelog.log.info(f"Job {task_id} {status}")
+
+        # Show progress with friendly names and optional rich formatting
+        _show_progress(scheduler, resources, queuelog, total_jobs, progress_display)
+
+        time.sleep(POLL_INTERVAL)
+
+    # Cleanup
     pool.close()
     pool.terminate()
-    queuelog.log.info('Parallel run terminated %i job(s)' % len(tasks))
+
+    # Show final summary with friendly job information
+    final_stats = scheduler.get_stats()
+    progress_display.show_summary(
+        total_jobs=total_jobs,
+        completed=final_stats["completed"],
+        failed=final_stats["failed"],
+    )
 
 
-def mp_worker(queue):
-    while True:
-        task, db_dir, data = queue.get(True)
-        record_start(task, db_dir)
-        command = shlex.split(data['command'])
-        log_index = command.index('--log')
-        path = command[log_index + 1]
-        stdout = os.path.join(path, 'stdout')
-        stderr = os.path.join(path, 'stderr')
-        with open(stdout, 'wt') as std_out, open(stderr, 'wt') as std_err:
-            command_proc = subprocess.Popen(command,  stdout=std_out,
-                                            stderr=std_err)
-            command_proc.communicate()[0]
-        time.sleep(1)
-        record_end(task, db_dir)
+def progress(count: int, total: int, status: str = "", bar_len: int = 60) -> None:
+    """Display progress bar.
 
-
-def record_read(task, db_dir):
-    yaml_file = os.path.join(db_dir, '%s_db.yaml' % task)
-    if os.path.isfile(yaml_file):
-        with open(yaml_file, 'rt') as task_file:
-            record = yaml.safe_load(task_file)
-        return record
-    else:
-        return None
-
-
-def record_start(task, db_dir):
-    start_time = datetime.datetime.now()
-    record = dict()
-    record['start'] = start_time
-    yaml_file = os.path.join(db_dir, '%s_db.yaml' % task)
-    if not os.path.isfile(yaml_file):
-        with open(yaml_file, 'wt') as task_file:
-            yaml.dump(record, task_file,
-                      default_flow_style=False)
-    else:
-        raise Exception('File %s already exists' % yaml_file)
-
-
-def record_end(task, db_dir):
-    end_time = datetime.datetime.now()
-    yaml_file = os.path.join(db_dir, '%s_db.yaml' % task)
-    if os.path.isfile(yaml_file):
-        with open(yaml_file, 'rt') as task_file:
-            record = yaml.safe_load(task_file)
-    else:
-        raise Exception('File %s does not exists' % yaml_file)
-    record['end'] = end_time
-    with open(yaml_file, 'wt') as task_file:
-        yaml.dump(record, task_file,
-                  default_flow_style=False)
-
-
-def progress(count, total, status='', bar_len=60):
+    Args:
+        count: Current progress
+        total: Total items
+        status: Status message
+        bar_len: Length of progress bar
+    """
     filled_len = int(round(bar_len * count / float(total)))
-
     percents = round(100.0 * count / float(total), 1)
-    bar = '=' * filled_len + '-' * (bar_len - filled_len)
+    bar = "=" * filled_len + "-" * (bar_len - filled_len)
+
     if percents < 100:
-        sys.stdout.write('[%s] %s%s ...%s\r' % (bar, percents, '%', status))
+        sys.stdout.write(f"[{bar}] {percents}% ...{status}\r")
         sys.stdout.flush()
     else:
-        sys.stdout.write('[%s] %s%s ...%s\n' % (bar, percents, '%', status))
+        sys.stdout.write(f"[{bar}] {percents}% ...{status}\n")
