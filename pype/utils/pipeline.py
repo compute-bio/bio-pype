@@ -533,6 +533,14 @@ class Pipeline:
                             dep_jobs.extend(dep_job_ids)
                         else:
                             dep_jobs.append(dep_job_ids)
+            else:
+                # If this item has no internal dependencies (root item in this pipeline),
+                # inherit external dependencies from parent pipeline (if nested)
+                if jobs:
+                    if isinstance(jobs, list):
+                        dep_jobs.extend(jobs)
+                    else:
+                        dep_jobs.append(jobs)
 
             # Execute step with dependency job IDs
             results = item.run(args, queue, profile, log, dep_jobs, progress)
