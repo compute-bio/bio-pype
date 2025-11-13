@@ -35,6 +35,10 @@ MODULE_METADATA: Dict[str, Dict[str, str]] = {
         "help": "Manage execution profiles",
         "description": "Configure and validate execution environments",
     },
+    "resume": {
+        "help": "Resume a previous pipeline run",
+        "description": "Resume pipeline execution from runtime YAML with environment restoration",
+    },
 }
 
 

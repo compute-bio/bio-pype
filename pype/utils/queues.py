@@ -773,6 +773,20 @@ class TaskScheduler:
         else:
             self.runtime = {}
 
+    def _is_job_entry(self, key: str) -> bool:
+        """Check if a runtime key is a job entry (not metadata).
+
+        Metadata entries are keys starting with '__' (e.g., '__pipeline_metadata__').
+        Regular job entries have status and command fields.
+
+        Args:
+            key: Runtime dictionary key
+
+        Returns:
+            True if this is a job entry, False if metadata
+        """
+        return not key.startswith("__")
+
     def get_pending_jobs(self) -> List[Tuple[str, Dict[str, Any]]]:
         """Get all jobs that haven't been submitted yet.
 
@@ -781,6 +795,9 @@ class TaskScheduler:
         """
         pending = []
         for run_id, job_data in self.runtime.items():
+            # Skip metadata entries (keys starting with __)
+            if not self._is_job_entry(run_id):
+                continue
             status = job_data.get("status", JobStatus.PENDING.value)
             if status == JobStatus.PENDING.value:
                 pending.append((run_id, job_data))
@@ -831,6 +848,9 @@ class TaskScheduler:
         """
         submitted = []
         for run_id, job_data in self.runtime.items():
+            # Skip metadata entries (keys starting with __)
+            if not self._is_job_entry(run_id):
+                continue
             status = job_data.get("status", JobStatus.PENDING.value)
             if status in (JobStatus.SUBMITTED.value, JobStatus.RUNNING.value):
                 submitted.append((run_id, job_data))
@@ -845,7 +865,10 @@ class TaskScheduler:
         if not self.runtime:
             return True
 
-        for job_data in self.runtime.values():
+        for run_id, job_data in self.runtime.items():
+            # Skip metadata entries (keys starting with __)
+            if not self._is_job_entry(run_id):
+                continue
             status = job_data.get("status", JobStatus.PENDING.value)
             if status not in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                 return False
@@ -877,16 +900,19 @@ class TaskScheduler:
         Returns:
             dict with counts of jobs by status
         """
+        # Filter out metadata entries (keys starting with __)
+        job_entries = {k: v for k, v in self.runtime.items() if self._is_job_entry(k)}
+
         stats = {
             "pending": 0,
             "submitted": 0,
             "running": 0,
             "completed": 0,
             "failed": 0,
-            "total": len(self.runtime),
+            "total": len(job_entries),
         }
 
-        for job_data in self.runtime.values():
+        for job_data in job_entries.values():
             status = job_data.get("status", JobStatus.PENDING.value)
             if status in stats:
                 stats[status] += 1

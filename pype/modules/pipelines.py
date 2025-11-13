@@ -14,7 +14,11 @@ Example:
 """
 
 import os
+import sys
+from datetime import datetime
 from typing import Any, List, Optional
+
+import yaml
 
 from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
 from pype.argparse import ArgumentParser, _SubParsersAction
@@ -24,6 +28,129 @@ from pype.misc import generate_uid, get_module_method, get_modules_names
 from pype.modules import create_module_parser
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
+
+
+def _write_pipeline_environment(log: Any) -> None:
+    """Write pipeline environment variables to runtime YAML.
+
+    Appends __pipeline_environment__ section to existing pipeline_runtime.yaml
+    with all PYPE_* environment variables. This ensures reproducibility when
+    resuming pipelines or debugging issues, especially important for PBS and
+    other queue systems that don't share environment by default.
+
+    Args:
+        log: PypeLogger instance
+    """
+    runtime_file = os.path.join(log.__path__, "pipeline_runtime.yaml")
+
+    try:
+        # Read existing runtime YAML
+        if os.path.isfile(runtime_file):
+            with open(runtime_file, "rt") as f:
+                runtime = yaml.safe_load(f) or {}
+        else:
+            runtime = {}
+
+        # Capture PYPE_* environment variables (following pattern from pbs_runtime.py)
+        pype_env = [x for x in os.environ.keys() if x.startswith("PYPE")]
+
+        # Create environment dictionary
+        environment = {k: os.environ[k] for k in pype_env}
+
+        runtime["__pipeline_environment__"] = environment
+
+        # Write back to file
+        with open(runtime_file, "wt") as f:
+            yaml.dump(runtime, f, default_flow_style=False, sort_keys=False)
+
+        log.log.info(f"Pipeline environment written: {len(environment)} variables")
+
+    except Exception as e:
+        log.log.warning(f"Failed to write pipeline environment: {e}")
+
+
+def _write_pipeline_metadata(
+    log: Any,
+    used_pipeline: str,
+    run_name: Optional[str],
+    args: Any,
+    queue: str,
+    profile_name: str,
+    pipeline_obj: Optional[Any] = None,
+    run_id: Optional[int] = None,
+    run_hash: Optional[str] = None,
+) -> None:
+    """Write pipeline metadata to runtime YAML.
+
+    Appends __pipeline_metadata__ section to existing pipeline_runtime.yaml
+    with pipeline identification and execution context information.
+
+    Args:
+        log: PypeLogger instance
+        used_pipeline: Pipeline template name from YAML definition
+        run_name: Optional user-provided display name for this run
+        args: Parsed arguments dict
+        queue: Queue system name
+        profile_name: Profile name
+        pipeline_obj: Optional Pipeline object (to extract description and YAML path)
+        run_id: Optional compute.bio run ID (saved after API registration)
+        run_hash: Optional compute.bio run hash (saved after API registration)
+    """
+    runtime_file = os.path.join(log.__path__, "pipeline_runtime.yaml")
+
+    try:
+        # Read existing runtime YAML
+        if os.path.isfile(runtime_file):
+            with open(runtime_file, "rt") as f:
+                runtime = yaml.safe_load(f) or {}
+        else:
+            runtime = {}
+
+        # Get existing metadata to preserve run_id/run_hash if already set
+        existing_metadata = runtime.get("__pipeline_metadata__", {})
+
+        # Create metadata section
+        metadata = {
+            "pipeline_name": used_pipeline,  # Actual pipeline template name
+            "run_name": run_name or used_pipeline,  # User-friendly run name
+            "submission_time": datetime.now().isoformat(),
+            "queue_system": queue,
+            "profile": profile_name,
+            "log_directory": os.path.abspath(log.__path__),
+            "pipeline_runtime_yaml_path": os.path.abspath(runtime_file),
+        }
+
+        # Add compute.bio IDs if provided (or preserve existing ones)
+        if run_id is not None:
+            metadata["run_id"] = run_id
+        elif "run_id" in existing_metadata:
+            metadata["run_id"] = existing_metadata["run_id"]
+
+        if run_hash is not None:
+            metadata["run_hash"] = run_hash
+        elif "run_hash" in existing_metadata:
+            metadata["run_hash"] = existing_metadata["run_hash"]
+
+        # Add pipeline description if available from Pipeline object
+        if pipeline_obj and hasattr(pipeline_obj, "info"):
+            description = pipeline_obj.info.get("description", "")
+            if description:
+                metadata["pipeline_description"] = description
+
+        # Add pipeline YAML path if available from pipeline object
+        if pipeline_obj and hasattr(pipeline_obj, "__path__"):
+            metadata["pipeline_yaml_path"] = os.path.abspath(pipeline_obj.__path__)
+
+        runtime["__pipeline_metadata__"] = metadata
+
+        # Write back to file
+        with open(runtime_file, "wt") as f:
+            yaml.dump(runtime, f, default_flow_style=False, sort_keys=False)
+
+        log.log.info(f"Pipeline metadata written: {metadata['run_name']}")
+
+    except Exception as e:
+        log.log.warning(f"Failed to write pipeline metadata: {e}")
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -83,25 +210,14 @@ def pipelines_args(
         help=("Path used to write the pipeline logs. Default %s" % PYPE_LOGDIR),
     )
     parser.add_argument(
-        "--restart",
-        dest="restart",
-        action="store_true",
-        default=False,
-        help=(
-            "Restart pipeline from scratch, ignoring existing progress file. "
-            "Only relevant when used with --progress-file. "
-            "By default, each run starts fresh with isolated progress tracking."
-        ),
-    )
-    parser.add_argument(
-        "--progress-file",
-        dest="progress_file",
+        "--run-name",
+        dest="run_name",
         type=str,
         default=None,
         help=(
-            "Path to existing progress file for resuming a previous run. "
-            "If not specified, a fresh run is started with isolated progress tracking. "
-            "Example: --progress-file logs/<UUID>_pipeline_name/progress.json"
+            "Display name for this pipeline run (for tracking/reporting in compute.bio). "
+            "If not specified, the pipeline name from the definition will be used. "
+            "Example: --run-name 'Alignment Sample GBM00409N'"
         ),
     )
     pipelines_list = get_pipelines(lastparsers, {})
@@ -120,25 +236,32 @@ def pipelines_args(
 
             # The pipeline/queue system uses YAML-based progress tracking
             # Progress is tracked in pipeline_runtime.yaml in the log directory
-            # Resume from previous runs is supported via explicit --progress-file flag
+            # Resume from previous runs is supported via --resume flag (see above)
 
-            if args.progress_file and not args.restart:
-                # Explicit resume: user specified a progress file to resume from
-                log.log.info(f"Resuming pipeline from: {args.progress_file}")
-                # Note: The actual resume logic is handled by queue modules
-                # which check the pipeline_runtime.yaml for job status
-            elif args.restart:
-                log.log.info("Starting pipeline from scratch (--restart flag)")
-            else:
-                # Default: fresh run with isolated progress in log folder
-                log.log.info(
-                    f"Starting new pipeline run with progress tracking in: {log.__path__}"
-                )
+            log.log.info(
+                f"Starting new pipeline run with progress tracking in: {log.__path__}"
+            )
 
             pipelines_list[used_pipeline].submit(
                 lastparsers, extra, args.queue, profile.__name__, log
             )
             log.log.info("Pipeline %s terminated" % log.__name__)
+
+            # Write pipeline metadata to runtime YAML before post_run
+            # Note: run_id and run_hash will be added by post_run() after API registration
+            _write_pipeline_metadata(
+                log,
+                used_pipeline,
+                args.run_name,  # This becomes run_name
+                vars(args),
+                args.queue,
+                profile.__name__,
+                pipeline_obj=pipelines_list[used_pipeline],
+            )
+
+            # Write pipeline environment variables to runtime YAML
+            _write_pipeline_environment(log)
+
             log.log.info("Execute post run processes of queue %s, if any" % args.queue)
             post_run = get_module_method(PYPE_QUEUES, args.queue, "post_run")
             if post_run is not None:

@@ -248,7 +248,8 @@ def _show_progress(
 
     # Use progress display if available (shows job names + colors)
     if progress_display:
-        jobs = list(scheduler.runtime.items())
+        # Filter out metadata entries (keys starting with __)
+        jobs = [(k, v) for k, v in scheduler.runtime.items() if not k.startswith("__")]
         progress_display.show_pipeline_status(jobs, stats, res_stats)
     else:
         # Fallback to simple text progress
@@ -303,7 +304,8 @@ def post_run(log: Any) -> None:
         queuelog.log.info("No jobs to execute")
         return
 
-    total_jobs = len(scheduler.runtime)
+    # Count actual jobs, excluding metadata entries (keys starting with __)
+    total_jobs = len([k for k in scheduler.runtime.keys() if not k.startswith("__")])
     queuelog.log.info(f"Total jobs: {total_jobs}")
 
     # Create worker pool
@@ -318,6 +320,15 @@ def post_run(log: Any) -> None:
 
         # Reload runtime to pick up job completions from workers
         scheduler.reload()
+
+        # Check for completed jobs and release resources FIRST
+        # This must happen before trying to allocate resources for new jobs
+        submitted = scheduler.get_submitted_jobs()
+        for task_id, task_data in submitted:
+            status = task_data.get("status")
+            if status in ("completed", "failed"):
+                resources.release(task_id)
+                queuelog.log.info(f"Job {task_id} {status}")
 
         # Get jobs ready to submit
         ready_jobs = scheduler.get_ready_jobs()
@@ -344,14 +355,6 @@ def post_run(log: Any) -> None:
                 queuelog.log.info(
                     f"Submitted {submitted_this_iter} jobs this iteration"
                 )
-
-        # Check for completed jobs and release resources
-        submitted = scheduler.get_submitted_jobs()
-        for task_id, task_data in submitted:
-            status = task_data.get("status")
-            if status in ("completed", "failed"):
-                resources.release(task_id)
-                queuelog.log.info(f"Job {task_id} {status}")
 
         # Show progress with friendly names and optional rich formatting
         _show_progress(scheduler, resources, queuelog, total_jobs, progress_display)

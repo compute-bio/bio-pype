@@ -1,12 +1,12 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-from pype.misc import get_modules, DefaultHelpParser, SubcommandHelpFormatter
 import pype.modules
-from pype.__version__ import VERSION, DATE, AUTHOR
 from pype.__config__ import PYPE_PROFILES
-from pype.utils.profiles import get_profiles
+from pype.__version__ import AUTHOR, DATE, VERSION
 from pype.exceptions import ProfileError
+from pype.misc import DefaultHelpParser, SubcommandHelpFormatter, get_modules
+from pype.utils.profiles import get_profiles
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
         formatter_class=lambda prog: SubcommandHelpFormatter(
             prog, max_help_position=20, width=75
         ),
-        description=("A python pipeliens manager " "oriented for bioinformatics"),
+        description=("A python pipeliens manager oriented for bioinformatics"),
         add_help=False,
         epilog="This is version %s - %s - %s" % (VERSION, AUTHOR, DATE),
     )

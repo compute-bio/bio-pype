@@ -1,6 +1,7 @@
 import os
-from pype.misc import try_import
+
 from pype.exceptions import ProfileError
+from pype.misc import try_import
 
 
 def load_config(config_file):
@@ -11,7 +12,10 @@ def load_config(config_file):
                 if line.startswith("#"):
                     continue
                 key, val = line.split("=")
-                res[key.strip()] = val.strip()
+                # Strip whitespace and quotes from value
+                val = val.strip()
+                val = val.strip('"').strip("'")
+                res[key.strip()] = val
     return res
 
 
@@ -37,6 +41,8 @@ env_vars = [
     "PYPE_LOGDIR",
     "PYPE_DOCKER",
     "PYPE_SINGULARITY_CACHE",
+    "COMPUTE_BIO_API_URL",
+    "COMPUTE_BIO_TOKEN",
 ]
 env_dict = {}
 
@@ -123,3 +129,31 @@ else:
 
 PYPE_MEM = env_dict["PYPE_MEM"]
 PYPE_NCPU = env_dict["PYPE_NCPU"]
+
+# compute.bio API integration (optional)
+# Set these environment variables or add to ~/.bio_pype/config to enable API monitoring
+COMPUTE_BIO_API_URL = env_dict["COMPUTE_BIO_API_URL"]
+COMPUTE_BIO_TOKEN = env_dict["COMPUTE_BIO_TOKEN"]
+
+
+def reload_pype_queues():
+    """Reload PYPE_QUEUES module after environment variable changes.
+
+    This is useful when environment variables (like PYPE_MODULES) are changed
+    after initial import, such as during pipeline resume operations.
+
+    Returns:
+        Reloaded PYPE_QUEUES module
+    """
+    global PYPE_QUEUES
+
+    pype_modules = os.environ.get("PYPE_MODULES")
+
+    if pype_modules:
+        PYPE_QUEUES = try_import(pype_modules, "queues")
+    else:
+        PYPE_QUEUES = import_or_default(
+            os.environ.get("PYPE_QUEUES"), "queues", DEFAULT_PYPE_MODULES_PATH
+        )
+
+    return PYPE_QUEUES

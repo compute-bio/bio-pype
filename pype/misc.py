@@ -1,14 +1,15 @@
-import os
-import sys
-import gzip
 import datetime
+import gzip
+import os
 import secrets
 import string
+import sys
 import types
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, TextIO, Union
+
 from pype import argparse
-from importlib.util import spec_from_file_location, module_from_spec
-from typing import Set, Dict, Any, Optional, Union, List, TextIO
 from pype.exceptions import CommandError
 
 
@@ -133,11 +134,32 @@ def get_modules_names(parent: types.ModuleType) -> List[str]:
 def get_module_method(
     parent: types.ModuleType, module: str, method: str
 ) -> Optional[Any]:
-    """Get a specific method from a module."""
+    """Get a specific method from a module.
+
+    Args:
+        parent: Parent module package
+        module: Name of submodule within parent
+        method: Name of method/function to retrieve
+
+    Returns:
+        The method/function if found, None otherwise
+    """
     try:
-        mod = getattr(parent, module)
+        # First try to get the submodule as an attribute (if already imported)
+        mod = getattr(parent, module, None)
+
+        # If not found, try to import it dynamically
+        if mod is None:
+            import importlib
+
+            # Construct full module path: parent.__name__.module
+            full_module_name = f"{parent.__name__}.{module}"
+            mod = importlib.import_module(full_module_name)
+            # Cache it in parent for future access
+            setattr(parent, module, mod)
+
         return getattr(mod, method)
-    except AttributeError:
+    except (AttributeError, ImportError, ModuleNotFoundError):
         return None
 
 
@@ -168,7 +190,9 @@ def check_exit_code(process, sting, results_dict, log):
                 except OSError as e:
                     log.log.warning("Failed to remove results: %s; %s" % (res, e))
         log.log.warning("Terminate the process")
-        raise CommandError(f"Process exited with code {code}", command=string, exit_code=code)
+        raise CommandError(
+            f"Process exited with code {code}", command=string, exit_code=code
+        )
 
 
 def human_format(num: Union[int, float], base: int = 1000) -> str:
