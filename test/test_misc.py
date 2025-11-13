@@ -1,17 +1,16 @@
 import os
-import unittest
 import sys
-from pype import argparse
-from pype import misc, modules
+import unittest
 from io import StringIO
+
+from pype import argparse, misc, modules
 
 
 class TestMisc(unittest.TestCase):
-
     def setUp(self):
         self.held, sys.stdout = sys.stdout, StringIO()
-        self.parser = argparse.ArgumentParser(prog='pype', description='Test')
-        self.subparsers = self.parser.add_subparsers(dest='modules')
+        self.parser = argparse.ArgumentParser(prog="pype", description="Test")
+        self.subparsers = self.parser.add_subparsers(dest="modules")
 
     def test_generate_uid(self):
         n = 10000
@@ -20,15 +19,15 @@ class TestMisc(unittest.TestCase):
 
     def test_package_modules(self):
         mods = misc.package_modules(modules)
-        self.assertEqual(len(mods), 4)
+        self.assertEqual(len(mods), 5)
         self.assertEqual(type(mods), set)
-        self.assertTrue('pype.modules.snippets' in mods)
+        self.assertTrue("pype.modules.snippets" in mods)
 
     def test_package_files(self):
-        files = misc.package_files(modules, '.py')
-        self.assertEqual(len(files), 5)
+        files = misc.package_files(modules, ".py")
+        self.assertEqual(len(files), 6)
         self.assertEqual(type(files), set)
-        init_file = '%s/pype/modules/__init__.py' % os.getcwd()
+        init_file = "%s/pype/modules/__init__.py" % os.getcwd()
         self.assertTrue(init_file in files)
 
     # def test_get_modules(self):
@@ -42,22 +41,22 @@ class TestMisc(unittest.TestCase):
 
     def test_get_modules_names(self):
         names = misc.get_modules_names(modules)
-        self.assertEqual(len(names), 4)
+        self.assertEqual(len(names), 5)
         self.assertEqual(type(names), list)
-        self.assertTrue('profiles' in names)
-        self.assertTrue('snippets' in names)
-        self.assertTrue('pipelines' in names)
+        self.assertTrue("profiles" in names)
+        self.assertTrue("snippets" in names)
+        self.assertTrue("pipelines" in names)
 
     def test_get_modules_method(self):
-        method = misc.get_module_method(modules, 'snippets', 'random')
+        method = misc.get_module_method(modules, "snippets", "random")
         self.assertFalse(callable(method))
         self.assertTrue(method is None)
-        method = misc.get_module_method(modules, 'snippets', 'add_parser')
+        method = misc.get_module_method(modules, "snippets", "add_parser")
         self.assertTrue(callable(method))
 
     def tearDown(self):
         sys.stdout = self.held
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()
