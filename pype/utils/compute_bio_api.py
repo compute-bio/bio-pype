@@ -126,25 +126,30 @@ def initialize_api_watcher(
         )
 
         # Start progress watcher (sends updates every 30s)
+        progress_interval = int(os.environ.get("PYPE_API_PROGRESS_INTERVAL", "30"))
         progress_watcher = ProgressWatcher(
             api_client=api_client,
             runtime_file=runtime_file,
             queuelog=queuelog,
-            update_interval=30,
+            update_interval=progress_interval,
         )
         progress_watcher.start()
 
-        queuelog.log.info("Started progress watcher (updates every 30s)")
+        queuelog.log.info(
+            f"Started progress watcher (updates every {progress_interval}s)"
+        )
 
         # Start command watcher (polls every 60s)
+        command_interval = int(os.environ.get("PYPE_API_COMMAND_INTERVAL", "60"))
         command_watcher = CommandWatcher(
             api_client=api_client,
             queuelog=queuelog,
-            poll_interval=60,
+            poll_interval=command_interval,
+            runtime_file=runtime_file,
         )
         command_watcher.start()
 
-        queuelog.log.info("Started command watcher (polls every 60s)")
+        queuelog.log.info(f"Started command watcher (polls every {command_interval}s)")
 
         return api_client, progress_watcher, command_watcher, True
 
@@ -219,6 +224,10 @@ class ComputeBioAPIClient:
         self.worker_id: Optional[str] = None
         self.pipeline_id: Optional[int] = None
         self.pipeline_hash: Optional[str] = None
+
+        # Track active log follows for streaming: {snippet_run_id: {"log_file": str, "started_at": float}}
+        self.active_log_follows: Dict[str, Dict[str, Any]] = {}
+        self.follow_timeout_seconds = 300  # Stop following after 5 minutes
 
         # Try to get worker_id from hostname or generate random
         self.worker_id = self._generate_worker_id()
@@ -391,6 +400,133 @@ class ComputeBioAPIClient:
 
         return context
 
+    def _get_snippet_log_content(
+        self,
+        snippet_run_id: str,
+        log_file: str,
+        runtime_file: Path,
+        tail_lines: int = 500,
+    ) -> Dict[str, Any]:
+        """Read log file content for a specific snippet."""
+        try:
+            with open(runtime_file, "r") as f:
+                runtime_data = yaml.safe_load(f) or {}
+            if snippet_run_id not in runtime_data:
+                return {
+                    "logs": "",
+                    "status": "not_found",
+                    "lines": 0,
+                    "file_size": 0,
+                    "message": f"Snippet {snippet_run_id} not found",
+                }
+            snippet_entry = runtime_data[snippet_run_id]
+            command = snippet_entry.get("command", "")
+            if not command or "--log" not in command.split():
+                return {
+                    "logs": "",
+                    "status": "not_found",
+                    "lines": 0,
+                    "file_size": 0,
+                    "message": "No --log path in command",
+                }
+            command_parts = command.split()
+            log_index = command_parts.index("--log")
+            if log_index + 1 >= len(command_parts):
+                return {
+                    "logs": "",
+                    "status": "not_found",
+                    "lines": 0,
+                    "file_size": 0,
+                    "message": "Invalid --log path",
+                }
+            log_dir = command_parts[log_index + 1]
+            log_path = Path(log_dir) / log_file
+            if not log_path.exists():
+                return {"logs": "", "status": "empty", "lines": 0, "file_size": 0}
+            with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                lines_data = f.readlines()
+            if not lines_data:
+                return {
+                    "logs": "<no output>",
+                    "status": "empty",
+                    "lines": 0,
+                    "file_size": log_path.stat().st_size,
+                }
+            tail_content = (
+                lines_data[-tail_lines:] if len(lines_data) > tail_lines else lines_data
+            )
+            return {
+                "logs": "".join(tail_content),
+                "status": "ok",
+                "lines": len(tail_content),
+                "file_size": log_path.stat().st_size,
+                "total_lines": len(lines_data),
+            }
+        except Exception as e:
+            self.queuelog.log.error(f"Error reading log file: {e}")
+            return {
+                "logs": "",
+                "status": "not_found",
+                "lines": 0,
+                "file_size": 0,
+                "message": f"Error: {e}",
+            }
+
+    def process_log_command(
+        self, command: Dict[str, Any], runtime_file: Path
+    ) -> Dict[str, Any]:
+        """Process a log command from the API."""
+        snippet_run_id = command.get("snippet_run_id") or command.get("task_id")
+        log_file = command.get("log_file") or command.get("log_type", "stderr")
+        follow_mode = command.get("follow_mode", False)
+        tail_lines = command.get("tail_lines", 500)
+        if not snippet_run_id:
+            return {
+                "logs": "",
+                "status": "error",
+                "message": "Missing snippet_run_id",
+            }
+        try:
+            with open(runtime_file, "r") as f:
+                runtime_data = yaml.safe_load(f) or {}
+            if snippet_run_id not in runtime_data:
+                return {
+                    "logs": "",
+                    "status": "not_found",
+                    "message": f"Snippet {snippet_run_id} not found",
+                }
+            snippet_entry = runtime_data[snippet_run_id]
+            snippet_status = snippet_entry.get("status", "unknown")
+            snippet_name = snippet_entry.get("name", snippet_run_id)
+            is_running = snippet_status == "running"
+            if follow_mode and is_running:
+                self.active_log_follows[snippet_run_id] = {
+                    "log_file": log_file,
+                    "last_sent_size": 0,
+                    "started_at": time.time(),
+                }
+                self.queuelog.log.info(
+                    f"Started following logs for snippet {snippet_name} ({snippet_run_id}) - {log_file}"
+                )
+                return {
+                    "logs": "",
+                    "status": "following",
+                    "message": f"Now following {log_file} for {snippet_name}",
+                }
+            else:
+                log_content = self._get_snippet_log_content(
+                    snippet_run_id, log_file, runtime_file, tail_lines
+                )
+                if not is_running and snippet_run_id in self.active_log_follows:
+                    del self.active_log_follows[snippet_run_id]
+                # Rename 'content' to 'logs' for API consistency
+                if isinstance(log_content, dict) and "content" in log_content:
+                    log_content["logs"] = log_content.pop("content")
+                return log_content
+        except Exception as e:
+            self.queuelog.log.error(f"Error processing log command: {e}")
+            return {"logs": "", "status": "error", "message": f"Error: {e}"}
+
     def send_progress(self, runtime_file: Path) -> bool:
         """
         Send pipeline progress to compute.bio API.
@@ -418,6 +554,43 @@ class ComputeBioAPIClient:
             "runtime_data": runtime_data,
             "worker_id": self.worker_id,
         }
+
+        # Add log updates for actively followed snippets
+        if self.active_log_follows:
+            log_updates = []
+            snippets_to_remove = []
+            for snippet_run_id, follow_info in self.active_log_follows.items():
+                if snippet_run_id not in runtime_data:
+                    snippets_to_remove.append(snippet_run_id)
+                    continue
+                snippet_entry = runtime_data[snippet_run_id]
+                snippet_status = snippet_entry.get("status", "unknown")
+                if snippet_status != "running":
+                    snippets_to_remove.append(snippet_run_id)
+                    continue
+                started_at = follow_info.get("started_at", time.time())
+                if time.time() - started_at > self.follow_timeout_seconds:
+                    snippets_to_remove.append(snippet_run_id)
+                    continue
+                log_file = follow_info.get("log_file", "stderr")
+                log_content = self._get_snippet_log_content(
+                    snippet_run_id, log_file, runtime_file, tail_lines=500
+                )
+                log_updates.append(
+                    {
+                        "snippet_run_id": snippet_run_id,
+                        "log_file": log_file,
+                        "content": log_content.get("content", ""),
+                        "status": log_content.get("status", "unknown"),
+                        "lines": log_content.get("lines", 0),
+                        "total_lines": log_content.get("total_lines", 0),
+                    }
+                )
+            for snippet_run_id in snippets_to_remove:
+                if snippet_run_id in self.active_log_follows:
+                    del self.active_log_follows[snippet_run_id]
+            if log_updates:
+                payload["log_updates"] = log_updates
 
         endpoint = f"pipelines/{self.pipeline_id}/progress/"
         response = self._make_request("POST", endpoint, payload)
@@ -468,7 +641,11 @@ class ComputeBioAPIClient:
         return response is not None
 
     def complete_command(
-        self, command_id: int, success: bool = True, message: str = ""
+        self,
+        command_id: int,
+        success: bool = True,
+        message: str = "",
+        result: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """
         Report command completion.
@@ -485,6 +662,8 @@ class ComputeBioAPIClient:
             "success": success,
             "message": message,
         }
+        if result:
+            payload["result"] = result
 
         endpoint = f"workers/{self.worker_id}/commands/{command_id}/complete/"
         response = self._make_request("POST", endpoint, payload)
@@ -494,6 +673,7 @@ class ComputeBioAPIClient:
 class ProgressWatcher(threading.Thread):
     """
     Background thread that periodically sends progress to compute.bio API.
+    Only sends when pipeline state actually changes (optimization).
     """
 
     def __init__(
@@ -510,7 +690,7 @@ class ProgressWatcher(threading.Thread):
             api_client: ComputeBioAPIClient instance
             runtime_file: Path to pipeline_runtime.yaml
             queuelog: Logger object for recording progress updates
-            update_interval: Seconds between progress updates
+            update_interval: Seconds between progress checks
         """
         super().__init__(daemon=True)
         self.api_client = api_client
@@ -518,17 +698,47 @@ class ProgressWatcher(threading.Thread):
         self.queuelog = queuelog
         self.update_interval = update_interval
         self._stop_event = threading.Event()
+        self.last_runtime_data = None  # Track previous state for change detection
 
         self.queuelog.log.info(
-            f"Progress watcher initialized. Will update every {update_interval} seconds"
+            f"Progress watcher initialized. Will check every {update_interval} seconds (only send on state changes)"
         )
 
+    def _has_state_changed(self, current_data):
+        """Check if runtime state changed since last report."""
+        if self.last_runtime_data is None:
+            return True  # First report, always send
+        
+        # Compare task statuses (ignore timestamps and other changing fields)
+        # Extract only task entries (skip metadata starting with __)
+        def extract_task_states(data):
+            return {
+                k: v.get('status') 
+                for k, v in data.items() 
+                if not k.startswith('__') and isinstance(v, dict) and 'status' in v
+            }
+        
+        current_states = extract_task_states(current_data)
+        last_states = extract_task_states(self.last_runtime_data)
+        
+        return current_states != last_states
+
     def run(self):
-        """Main watcher loop."""
+        """Main watcher loop - only sends progress when state changes."""
         while not self._stop_event.is_set():
             try:
                 if self.runtime_file.exists():
-                    self.api_client.send_progress(self.runtime_file)
+                    # Read current runtime data
+                    with open(self.runtime_file, 'r') as f:
+                        current_data = yaml.safe_load(f) or {}
+                    
+                    # Only send if state changed
+                    if self._has_state_changed(current_data):
+                        self.api_client.send_progress(self.runtime_file)
+                        self.last_runtime_data = current_data
+                        self.queuelog.log.debug("Progress sent (state changed)")
+                    else:
+                        self.queuelog.log.debug("Progress skipped (no state change)")
 
                 # Sleep in small increments so we can stop quickly
                 for _ in range(self.update_interval):
@@ -556,6 +766,7 @@ class CommandWatcher(threading.Thread):
         api_client: ComputeBioAPIClient,
         queuelog,
         poll_interval: int = 60,
+        runtime_file: Optional[Path] = None,
     ):
         """
         Initialize command watcher.
@@ -564,11 +775,13 @@ class CommandWatcher(threading.Thread):
             api_client: ComputeBioAPIClient instance
             queuelog: Logger object for recording command polling
             poll_interval: Seconds between polls
+            runtime_file: Path to pipeline_runtime.yaml (for processing log commands)
         """
         super().__init__(daemon=True)
         self.api_client = api_client
         self.queuelog = queuelog
         self.poll_interval = poll_interval
+        self.runtime_file = Path(runtime_file) if runtime_file else None
         self._stop_event = threading.Event()
         self.pending_commands: list = []
 
@@ -582,6 +795,57 @@ class CommandWatcher(threading.Thread):
             try:
                 commands = self.api_client.poll_commands()
                 self.pending_commands = commands
+
+                # Process commands
+                for cmd in commands:
+                    try:
+                        cmd_type = cmd.get("type") or cmd.get("command_type", "unknown")
+                        cmd_id = cmd.get("id")
+                        if cmd_type == "get_snippet_logs" and self.runtime_file:
+                            self.api_client.acknowledge_command(cmd_id)
+                            cmd_params = cmd.copy()
+                            if "message" in cmd and isinstance(cmd["message"], str):
+                                try:
+                                    import json as json_module
+
+                                    try:
+                                        parsed_msg = json_module.loads(cmd["message"])
+                                    except:
+                                        import ast
+
+                                        parsed_msg = ast.literal_eval(cmd["message"])
+                                    cmd_params.update(parsed_msg)
+                                except:
+                                    pass
+                            if (
+                                "task_id" in cmd_params
+                                and "snippet_run_id" not in cmd_params
+                            ):
+                                cmd_params["snippet_run_id"] = cmd_params["task_id"]
+                            log_result = self.api_client.process_log_command(
+                                cmd_params, self.runtime_file
+                            )
+                            self.api_client.complete_command(
+                                cmd_id, success=True, result=log_result
+                            )
+                        elif cmd_type == "stop_following_logs":
+                            snippet_run_id = cmd.get("snippet_run_id")
+                            if snippet_run_id in self.api_client.active_log_follows:
+                                del self.api_client.active_log_follows[snippet_run_id]
+                                self.queuelog.log.info(
+                                    f"Stopped following logs for snippet {snippet_run_id}"
+                                )
+                                self.api_client.complete_command(cmd_id, success=True)
+                            else:
+                                self.api_client.complete_command(
+                                    cmd_id,
+                                    success=False,
+                                    message="Snippet not being followed",
+                                )
+                    except Exception as e:
+                        self.queuelog.log.error(
+                            f"Error processing command {cmd.get('id')}: {e}"
+                        )
 
                 # Sleep in small increments
                 for _ in range(self.poll_interval):

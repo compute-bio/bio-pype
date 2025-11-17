@@ -64,6 +64,7 @@ class ProgressDisplay:
     def __init__(self):
         """Initialize progress display with rich console."""
         self.console = Console()
+        self._last_display = None  # Cache last display to avoid redundant output
 
     def show_pipeline_status(
         self,
@@ -73,14 +74,26 @@ class ProgressDisplay:
     ) -> str:
         """Display pipeline execution status.
 
+        Only displays if content has changed since last call.
+
         Args:
             jobs: List of (run_id, job_data) tuples
             stats: Job statistics from TaskScheduler.get_stats()
             resource_stats: Optional resource statistics from ResourceManager.get_stats()
 
         Returns:
-            Summary string (also prints to console)
+            Summary string (also prints to console if changed)
         """
+        # Create a hashable representation of the current state
+        import hashlib
+        state_str = str((jobs, stats, resource_stats))
+        state_hash = hashlib.md5(state_str.encode()).hexdigest()
+        
+        # Skip if nothing changed
+        if state_hash == self._last_display:
+            return ""
+        
+        self._last_display = state_hash
         # Create job table with ASCII box style for better compatibility
         table = Table(title="Pipeline Job Status", show_header=True, box=box.ASCII)
         table.add_column("Job ID", style="cyan")

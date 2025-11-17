@@ -5,507 +5,480 @@
 Pipeline Resume
 ===============
 
-Bio_pype pipelines save their progress to enable resuming from where they left off.
-Each run gets isolated progress tracking, and resuming is controlled via the ``--progress-file`` flag.
+Bio_pype provides a dedicated ``resume`` command to continue previously-started pipelines from
+their runtime YAML files. The resume command automatically restores the pipeline environment
+and continues execution from where it left off.
+
+Overview
+--------
+
+The resume functionality enables:
+
+- **Automatic continuation**: Resume interrupted pipelines with a single command
+- **Environment restoration**: Automatically restores all PYPE_* environment variables
+- **Status inspection**: Check pipeline status without executing
+- **Selective re-execution**: Re-run failed jobs or force re-run all jobs
+- **Queue override**: Change queue system when resuming
 
 How Resume Works
 ----------------
 
-Progress File Isolation and Explicit Resume
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Pipeline Runtime Tracking
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-When you run a pipeline, Bio_pype:
+Each pipeline run creates a ``pipeline_runtime.yaml`` file in its log directory that tracks:
 
-1. Creates an isolated progress file in the run's unique log folder
-2. Saves progress as each job completes
-3. Each new pipeline invocation starts fresh (no automatic resume between runs)
-4. To continue a previous run, explicitly provide its progress file with ``--progress-file``
+1. **Job status**: Current state of each job (pending, running, completed, failed)
+2. **Pipeline metadata**: Run name, pipeline name, submission time, run ID
+3. **Environment variables**: All PYPE_* configuration used for the run
+4. **Job details**: Commands, queue IDs, timestamps, log paths
 
-Example workflow::
+Example runtime YAML location::
 
-    # First run - pipeline starts fresh
+    /path/to/logs/251112224941_genomic_analysis/
+    ├── pipeline_runtime.yaml          ← Resume from this file
+    ├── genomic_analysis.log
+    ├── align_reads.out
+    └── sort_bam.err
+
+Resume Process
+^^^^^^^^^^^^^^
+
+When you resume a pipeline:
+
+1. Runtime YAML is read to extract environment and metadata
+2. All PYPE_* environment variables are restored
+3. Job statuses are checked to determine what needs to run
+4. Queue system's ``post_run`` method continues execution
+5. Only incomplete jobs are executed (completed jobs are skipped)
+
+Basic Resume Workflow
+^^^^^^^^^^^^^^^^^^^^^
+
+.. code-block:: bash
+
+    # Start pipeline
     $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
-    INFO: Starting new pipeline run (progress tracking: .../a1b2c3d4_genomic_analysis/progress.json)
-
-    # Pipeline runs for a while...
+    # Pipeline runs, creates: logs/251112224941_genomic_analysis/pipeline_runtime.yaml
     # Job 1/5 completed
     # Job 2/5 completed
-    # [Interrupted by Ctrl+C, system crash, etc.]
+    # [Interrupted by Ctrl+C, system crash, cluster maintenance, etc.]
 
-    # Second run with SAME sample - starts FRESH (no resume)
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
-    INFO: Starting new pipeline run (progress tracking: .../e5f6g7h8_genomic_analysis/progress.json)
-    # Restarts from job 1, runs all jobs again
+    # Resume from the runtime YAML
+    $ pype resume logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    # Automatically restores environment
+    # Continues from job 3 (jobs 1-2 already completed)
+    # Job 3/5 running...
+    # Job 4/5 running...
+    # Job 5/5 running...
 
-    # To resume from previous run, use --progress-file flag
-    $ pype pipeline --progress-file .../a1b2c3d4_genomic_analysis/progress.json --queue slurm genomic_analysis --input sample1.fq
-    INFO: Resuming pipeline from existing progress: .../a1b2c3d4_genomic_analysis/progress.json
-    INFO: Pipeline status: {'completed_jobs': 2, 'pending_jobs': 3}
-    [SKIP-PROGRESS] Job 1: Already completed in previous run
-    [SKIP-PROGRESS] Job 2: Already completed in previous run
-    INFO: Submit Snippet job3 with queue: slurm
-    # Continues from job 3...
+Command Line Usage
+------------------
 
-Progress File Location
-^^^^^^^^^^^^^^^^^^^^^^^
-
-Progress files are stored **inside** each run's unique log folder for isolation:
-
-.. code-block:: none
-
-    /path/to/logs/
-    ├── a1b2c3d4_genomic_analysis/      ← Run 1 (sample1)
-    │   ├── genomic_analysis.log
-    │   ├── align_reads.out
-    │   └── progress.json               ← Run 1 progress (isolated)
-    ├── e5f6g7h8_genomic_analysis/      ← Run 2 (sample2, different sample)
-    │   ├── genomic_analysis.log
-    │   ├── align_reads.out
-    │   └── progress.json               ← Run 2 progress (isolated)
-    └── x9y8z7w6_genomic_analysis/      ← Run 3 (resume of sample1)
-        ├── genomic_analysis.log
-        ├── sort_bam.out
-        └── progress.json               ← Run 3 progress (isolated)
-
-**Key points:**
-
-- Progress file: ``<log_base_dir>/<uid>_<pipeline_name>/progress.json``
-- Run logs: ``<log_base_dir>/<uid>_<pipeline_name>/``
-- Each run gets isolated progress tracking
-- Different samples run independently without interference
-- Resume requires explicit ``--progress-file`` flag pointing to a previous run
-
-Isolated Progress Files
-^^^^^^^^^^^^^^^^^^^^^^^
-
-Each pipeline run gets its own isolated progress file stored in its unique log folder.
-This design ensures:
-
-- **Separate tracking per run**: Each pipeline execution has independent progress state
-- **No cross-contamination**: Running pipeline X won't affect progress tracking of pipeline Y
-- **Clean archives**: Each run is self-contained and can be archived independently
-- **Safe parallel execution**: Multiple pipeline instances can run simultaneously without conflicts
-- **Explicit control**: Only access the progress you specifically request
-
-**Concrete example:**
+Basic Syntax
+^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # Pipeline run 1 gets its own progress
-    $ pype pipeline --queue slurm analysis --input data1.fq
-    # Creates unique folder: /logs/a1b2c3d4_analysis/
-    # Progress file: /logs/a1b2c3d4_analysis/progress.json
+    pype resume <runtime_yaml> [options]
 
-    # Pipeline run 2 gets completely separate progress
-    $ pype pipeline --queue slurm analysis --input data2.fq
-    # Creates different folder: /logs/e5f6g7h8_analysis/
-    # Progress file: /logs/e5f6g7h8_analysis/progress.json
-    # Completely independent from run 1
+**Required Arguments:**
 
-    # To resume run 1 after interruption
-    $ pype pipeline --progress-file /logs/a1b2c3d4_analysis/progress.json --queue slurm analysis --input data1.fq
-    # Loads progress from run 1 only - continues that specific execution
+- ``runtime_yaml``: Path to the ``pipeline_runtime.yaml`` file from a previous run
 
-Two-Layer Skip Strategy
-^^^^^^^^^^^^^^^^^^^^^^^^
+**Optional Arguments:**
 
-Bio_pype uses a smart two-layer approach to determine which jobs to skip:
-
-**Layer 1: Progress History (NEW)**
-
-Checks if the job was successfully completed in a previous run::
-
-    [SKIP-PROGRESS] Align reads: Already completed in previous run
-
-**Benefits:**
-
-- Skips even if output files have been moved or deleted
-- Respects your execution history
-- Prevents redundant computation
-
-**Layer 2: File Existence (EXISTING)**
-
-Checks if expected output files exist::
-
-    [SKIP-FILES] Sort BAM: Backfilling progress
-
-**Benefits:**
-
-- Works with existing pipelines
-- Handles manually created files
-- Integrates external results
-
-**Example scenario:**
-
-.. code-block:: bash
-
-    # Run pipeline, generate aligned.bam
-    $ pype pipeline --queue slurm align_pipeline --input reads.fq
-
-    # Move the file to archive
-    $ mv aligned.bam /archive/aligned.bam
-
-    # Rerun pipeline (e.g., with different downstream steps)
-    $ pype pipeline --queue slurm align_pipeline --input reads.fq
-    [SKIP-PROGRESS] Align reads: Already completed in previous run
-    # Alignment step is skipped even though file is missing
+- ``--queue QUEUE``: Override the original queue system
+- ``--status``: Print pipeline status and exit (no execution)
+- ``--force-errors``: Re-run failed jobs
+- ``--force-all``: Re-run all jobs regardless of status
 
 Command Line Options
 --------------------
 
---restart: Force Fresh Start
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+--status: Check Pipeline Status
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Use ``--restart`` to ignore existing progress and start from scratch::
+Print a summary of the pipeline status without executing::
 
-    $ pype pipeline --restart --queue slurm genomic_analysis --input sample.fq
+    $ pype resume --status logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-This will:
+**Example output**::
 
-- Ignore any existing progress file
-- Start the pipeline fresh
-- Create new progress tracking
+    ================================================================================
+    Pipeline Status Summary
+    ================================================================================
+    Run Name: sample1_analysis
+    Pipeline: genomic_analysis
+    Submitted: 2025-01-15 10:00:00
+    Queue: slurm
+    Run ID: 251112224941
+    Log: /path/to/logs/251112224941_genomic_analysis
+    --------------------------------------------------------------------------------
+    Total jobs: 10
+
+      Completed  :    7 ( 70.0%)
+      Running    :    1 ( 10.0%)
+      Pending    :    2 ( 20.0%)
+      Failed     :    0 (  0.0%)
+    ================================================================================
+
+--queue: Override Queue System
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Change the queue system when resuming::
+
+    $ pype resume --queue local logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
 **When to use:**
 
-- Rerun completed pipeline
-- Reset after failures
-- Test pipeline changes
+- Debug locally after cluster interruption
+- Switch from SLURM to PBS
+- Run remaining jobs without queue system
 
---progress-file: Custom Progress Location
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+**Default:** Uses the original queue system from pipeline metadata
 
-Specify a custom location for the progress file::
+--force-errors: Re-run Failed Jobs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-    $ pype pipeline --progress-file /custom/path/progress.json --queue slurm genomic_analysis --input sample.fq
+Reset failed jobs to pending and re-execute them::
 
-**Default location:** ``<log_dir>/<pipeline_name>_progress.json``
+    $ pype resume --force-errors logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-**Use cases:**
+**Effect:**
 
-- Running multiple instances of the same pipeline
-- Organizing progress files in a specific location
-- Sharing progress across different log directories
+- All jobs with ``status: failed`` are reset to ``status: pending``
+- Completed and running jobs are untouched
+- Pipeline resumes and re-executes the failed jobs
 
-Log Messages
-------------
+**When to use:**
 
-Progress Status Messages
-^^^^^^^^^^^^^^^^^^^^^^^^^
+- Transient failures (network issues, temp files)
+- After fixing input data or configuration
+- Cluster node failures
 
-When starting a pipeline::
+--force-all: Re-run All Jobs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-    INFO: Starting new pipeline: genomic_analysis
+Reset all jobs to pending and re-execute the entire pipeline::
 
-When resuming::
+    $ pype resume --force-all logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-    INFO: Resuming pipeline from existing progress: /logs/genomic_analysis_progress.json
-    INFO: Pipeline status: {'total_jobs': 10, 'completed_jobs': 5, 'pending_jobs': 5}
-    INFO: Pipeline can be resumed - continuing from where it left off
+**Effect:**
 
-When already complete::
+- All jobs are reset to ``status: pending``
+- Everything runs again from scratch
+- Original environment is preserved
 
-    INFO: Pipeline already completed. Use --restart to run again.
+**When to use:**
 
-Warning about running jobs::
+- Complete pipeline re-execution needed
+- Testing after significant changes
+- Regenerating all outputs
 
-    WARNING: Pipeline has running jobs. Resume may not be possible.
+Environment Restoration
+-----------------------
 
-Skip Messages
-^^^^^^^^^^^^^
+Automatic Variable Restoration
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Progress-based skip::
+The resume command automatically restores all ``PYPE_*`` environment variables from the
+``__pipeline_environment__`` section of the runtime YAML. This ensures the resumed pipeline
+uses the exact same configuration as the original run.
 
-    [SKIP-PROGRESS] Align reads: Already completed in previous run
+**Restored variables include:**
 
-File-based skip (with backfill)::
+- ``PYPE_MODULES``: Module path (snippets, pipelines, profiles, queues)
+- ``PYPE_LOGDIR``: Log directory location
+- ``PYPE_TMP``: Temporary directory
+- ``PYPE_NCPU``: CPU limits
+- ``PYPE_MEM``: Memory limits
+- And any other PYPE_* variables
 
-    [SKIP-FILES] Sort BAM: Backfilling progress
+**Example:**
 
-Job Tracking Messages
-^^^^^^^^^^^^^^^^^^^^^
+If the original pipeline was run with ``PYPE_MODULES=custom_modules``, the resume command
+automatically sets this environment variable before continuing execution.
 
-When a job is submitted::
+Why This Matters
+^^^^^^^^^^^^^^^^^
 
-    [PROGRESS] Tracked job align_reads_a1b2c3d4 with queue ID 12345
+Environment restoration is critical for:
+
+- **Module consistency**: Ensures the same snippets/queues are used
+- **Path consistency**: Finds resources in the same locations
+- **Configuration consistency**: Uses the same limits and settings
+- **Reproducibility**: Guarantees identical execution environment
 
 Usage Examples
 --------------
 
-Example 1: Resume After Interruption Using --progress-file
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Example 1: Basic Resume After Interruption
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # Start pipeline - note the log folder in the output
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq --output results/
-    INFO: Starting new pipeline run (progress tracking: /logs/a1b2c3d4_genomic_analysis/progress.json)
-
-    # Pipeline runs for a while...
+    # Start pipeline
+    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
+    # Creates: logs/251112224941_genomic_analysis/pipeline_runtime.yaml
     # Job 1/5 completed
     # Job 2/5 completed
-    # [System crash or Ctrl+C]
+    # [Interrupted - Ctrl+C, system crash, cluster downtime]
 
-    # Without --progress-file: STARTS FRESH (new run)
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq --output results/
-    INFO: Starting new pipeline run (progress tracking: /logs/e5f6g7h8_genomic_analysis/progress.json)
-    # Reruns all jobs from the beginning
-
-    # With --progress-file: RESUMES the interrupted run
-    $ pype pipeline --progress-file /logs/a1b2c3d4_genomic_analysis/progress.json \
-        --queue slurm genomic_analysis --input sample1.fq --output results/
-    INFO: Resuming pipeline from existing progress: /logs/a1b2c3d4_genomic_analysis/progress.json
-    INFO: Pipeline status: {'completed_jobs': 2, 'pending_jobs': 3}
-    INFO: Pipeline can be resumed - continuing from where it left off
-    [SKIP-PROGRESS] Job 1: Already completed in previous run
-    [SKIP-PROGRESS] Job 2: Already completed in previous run
-    INFO: Submit Snippet job3 with queue: slurm
+    # Resume the pipeline
+    $ pype resume logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    # Restored 5 environment variable(s) from pipeline runtime
+    # INFO: Resuming from: logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    # INFO: Using queue: slurm
     # Continues from job 3...
 
-Example 2: Restart From Scratch
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Example 2: Check Status Before Resuming
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # Pipeline completed but you want to rerun everything
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
-    INFO: Pipeline already completed. Use --restart to run again.
+    # Check what's been completed
+    $ pype resume --status logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-    # Force restart
-    $ pype pipeline --restart --queue slurm genomic_analysis --input sample1.fq
-    INFO: Starting pipeline from scratch (--restart flag)
-    # Runs all steps from the beginning
+    ================================================================================
+    Pipeline Status Summary
+    ================================================================================
+    Run Name: sample1_genomic_analysis
+    Pipeline: genomic_analysis
+    Total jobs: 10
 
-Example 3: Starting Fresh Runs (Multiple Samples)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      Completed  :    7 ( 70.0%)
+      Pending    :    3 ( 30.0%)
+    ================================================================================
 
-.. code-block:: bash
+    # Now resume if needed
+    $ pype resume logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-    # Run pipeline on sample 1 (creates isolated progress)
-    $ pype pipeline --queue slurm analysis --input sample1.fq
-    INFO: Starting new pipeline run (progress tracking: /logs/a1b2c3d4_analysis/progress.json)
-    # Job 1, 2, 3... are processed
-
-    # Run same pipeline on sample 2 (completely independent)
-    $ pype pipeline --queue slurm analysis --input sample2.fq
-    INFO: Starting new pipeline run (progress tracking: /logs/e5f6g7h8_analysis/progress.json)
-    # Separate progress tracking, no interaction with sample1
-
-    # Run on sample 3 in parallel (also independent)
-    $ pype pipeline --queue slurm analysis --input sample3.fq &
-    INFO: Starting new pipeline run (progress tracking: /logs/x9y8z7w6_analysis/progress.json)
-
-    # All three runs proceed independently without interference
-
-Example 4: Files Exist But No Progress
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Example 3: Re-run Failed Jobs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # You have output files from a previous run
-    $ ls results/
-    aligned.sam  sorted.bam  variants.vcf
+    # Check status to see failures
+    $ pype resume --status logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    Total jobs: 10
+      Completed  :    8 ( 80.0%)
+      Failed     :    2 ( 20.0%)
 
-    # Run pipeline - files are detected and backfilled
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq --output results/
-    INFO: Starting new pipeline run (progress tracking: /logs/a1b2c3d4_genomic_analysis/progress.json)
-    [SKIP-FILES] Align reads: Backfilling progress
-    [SKIP-FILES] Sort BAM: Backfilling progress
-    [SKIP-FILES] Call variants: Backfilling progress
-    INFO: Pipeline genomic_analysis terminated
+    # Re-run only the failed jobs
+    $ pype resume --force-errors logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    # INFO: Reset 2 job(s) to pending status
+    # Executes only the 2 failed jobs
 
-Example 5: Multiple Pipeline Instances with Custom Progress Files
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: bash
-
-    # Run pipeline for sample1 with explicit progress file
-    $ pype pipeline --progress-file ./samples/sample1_progress.json --queue slurm analysis --input sample1.fq
-
-    # Run pipeline for sample2 with different progress file
-    $ pype pipeline --progress-file ./samples/sample2_progress.json --queue slurm analysis --input sample2.fq
-
-    # Resume sample1 from its progress file
-    $ pype pipeline --progress-file ./samples/sample1_progress.json --queue slurm analysis --input sample1.fq
-
-Example 6: Resume with Different Queue
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Example 4: Switch Queue System
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-    # Start with SLURM (creates progress in /logs/a1b2c3d4.../progress.json)
-    $ pype pipeline --queue slurm genomic_analysis --input sample.fq
+    # Original run was on SLURM, but cluster is down
+    $ pype resume --queue local logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    # INFO: Using queue: local
+    # Runs remaining jobs locally instead of on SLURM
 
-    # Resume with local queue for debugging (same progress file)
-    $ pype pipeline --progress-file /logs/a1b2c3d4.../progress.json --queue none genomic_analysis --input sample.fq
-    INFO: Resuming pipeline from existing progress
-    # Progress is preserved, but remaining jobs run locally for testing
+Example 5: Complete Re-execution
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Integration with Queue Systems
--------------------------------
+.. code-block:: bash
 
-Resume functionality works with all queue systems:
+    # Need to regenerate all outputs after fixing an issue
+    $ pype resume --force-all logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    # INFO: Reset 10 job(s) to pending status
+    # Re-executes the entire pipeline from start to finish
 
-- **Local** (``--queue none``): Jobs tracked, full resume support
-- **SLURM** (``--queue slurm``): Queue IDs tracked, full resume support
-- **PBS/Torque** (``--queue pbs``): Queue IDs tracked, full resume support
-- **SGE** (``--queue sge``): Queue IDs tracked, full resume support
+Queue System Integration
+-------------------------
 
-Inspecting Progress Files
---------------------------
+The resume command works with all queue systems by calling their ``post_run`` method:
 
-Progress files are JSON format and can be inspected::
+- **SLURM** (``--queue slurm``): Monitors job queue and continues execution
+- **PBS/Torque** (``--queue pbs``): Monitors job queue and continues execution
+- **Local** (``--queue local``): Runs remaining jobs locally without queueing
+- **None** (``--queue none``): Direct execution without queue system
 
-    $ cat /path/to/logs/pipeline_progress.json | python -m json.tool
+The queue system can be overridden using ``--queue`` to switch between systems when resuming.
 
-Example output::
+Inspecting Runtime Files
+-------------------------
 
-    {
-      "version": "1.0",
-      "pipeline_name": "genomic_analysis",
-      "created_at": "2025-01-24T10:00:00",
-      "updated_at": "2025-01-24T11:30:00",
-      "jobs": {
-        "align_reads_a1b2c3d4": {
-          "job_id": "align_reads_a1b2c3d4",
-          "name": "Align reads to reference",
-          "status": "COMPLETED",
-          "queue_id": "12345",
-          "completed_at": "2025-01-24T10:30:00"
-        }
-      }
-    }
+Runtime YAML files can be inspected directly::
+
+    $ cat logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+
+Example content::
+
+    __pipeline_metadata__:
+      pipeline_name: genomic_analysis
+      run_name: sample1_analysis
+      submission_time: '2025-01-15 10:00:00'
+      queue_system: slurm
+      run_id: '251112224941'
+
+    __pipeline_environment__:
+      PYPE_MODULES: /path/to/custom_modules
+      PYPE_LOGDIR: /path/to/logs
+
+    align_reads_abc123:
+      name: Align reads
+      status: completed
+      command: bwa mem ref.fa sample1.fq
+      queue_id: '12345'
+      started_at: '2025-01-15 10:05:00'
+      completed_at: '2025-01-15 10:30:00'
+
+    sort_bam_def456:
+      name: Sort BAM
+      status: pending
+      command: samtools sort aligned.bam
 
 Troubleshooting
 ---------------
 
-Pipeline Won't Resume
-^^^^^^^^^^^^^^^^^^^^^
+Runtime YAML Not Found
+^^^^^^^^^^^^^^^^^^^^^^^
 
-**Symptom:** Pipeline starts from the beginning even though progress file exists
-
-**Solutions:**
-
-1. Check that you're using the same log directory::
-
-    $ ls <log_dir>/pipeline_progress.json
-
-2. Verify progress file exists::
-
-    $ cat <log_dir>/<pipeline_name>_progress.json
-
-3. Check progress file is valid JSON::
-
-    $ python -m json.tool < <log_dir>/pipeline_progress.json
-
-4. Ensure you're using the same pipeline name
-
-Pipeline Has Running Jobs
-^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Symptom:** Warning message about running jobs
-
-**Message:**
-
-.. code-block:: none
-
-    WARNING: Pipeline has running jobs. Resume may not be possible.
-
-**Cause:** Progress file shows jobs in SUBMITTED or RUNNING state
+**Symptom:** ``FileNotFoundError: Runtime YAML not found``
 
 **Solutions:**
 
-1. Wait for running jobs to complete::
+1. Verify the file path is correct::
 
-    $ squeue -u $USER  # For SLURM
-    $ qstat -u $USER   # For PBS/Torque
+    $ ls logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-2. Check if jobs are actually running or stale
+2. Check you're in the correct directory
 
-3. If jobs are stale, use ``--restart`` to start fresh::
+3. Use absolute path if relative path doesn't work::
 
-    $ pype pipeline --restart --queue slurm ...
+    $ pype resume /full/path/to/logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-   .. warning::
-      Using ``--restart`` while jobs are running may create duplicate jobs!
+Environment Variables Not Restored
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Job Runs Even Though Files Exist
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+**Symptom:** Pipeline behaves differently than original run
 
-**Symptom:** Snippet executes even though output files are present
-
-**Possible causes:**
-
-1. Output files are being generated by current execution
-2. Progress was reset with ``--restart``
-3. Job ID changed (rare)
-4. Files don't match expected paths in snippet results
+**Cause:** Missing ``__pipeline_environment__`` section in runtime YAML
 
 **Solutions:**
 
-- Let the pipeline complete normally
-- Files will be detected on next run
-- Check snippet results section for expected file paths
+1. Check runtime YAML contains environment section::
 
-Progress File Corruption
-^^^^^^^^^^^^^^^^^^^^^^^^^
+    $ grep -A 5 "__pipeline_environment__" pipeline_runtime.yaml
 
-**Symptom:** JSON parsing errors when loading progress
+2. Manually set environment variables before resuming::
+
+    $ export PYPE_MODULES=/path/to/modules
+    $ pype resume pipeline_runtime.yaml
+
+Queue System Mismatch
+^^^^^^^^^^^^^^^^^^^^^^
+
+**Symptom:** ``Queue system not found in metadata``
 
 **Solutions:**
 
-1. Backup the corrupted file::
+1. Specify queue explicitly with ``--queue``::
 
-    $ cp progress.json progress.json.backup
+    $ pype resume --queue slurm pipeline_runtime.yaml
 
-2. Try to recover with Python::
+2. Check metadata in runtime YAML::
 
-    $ python -c "import json; json.load(open('progress.json'))"
+    $ grep "queue_system" pipeline_runtime.yaml
 
-3. If unrecoverable, start fresh::
+Jobs Still Show as Running
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-    $ pype pipeline --restart ...
+**Symptom:** Jobs stuck in "running" status but actually completed/failed
+
+**Solutions:**
+
+1. Check actual job status in queue system::
+
+    $ squeue -u $USER        # SLURM
+    $ qstat -u $USER         # PBS/Torque
+
+2. Manually update status in YAML if jobs are dead::
+
+    # Edit pipeline_runtime.yaml
+    # Change: status: running
+    # To: status: failed  (or pending to retry)
+
+3. Use ``--force-errors`` or ``--force-all`` to reset statuses
+
+YAML Parsing Errors
+^^^^^^^^^^^^^^^^^^^^
+
+**Symptom:** ``Failed to parse runtime YAML``
+
+**Solutions:**
+
+1. Validate YAML syntax::
+
+    $ python -c "import yaml; yaml.safe_load(open('pipeline_runtime.yaml'))"
+
+2. Check for special characters in job commands that need quoting
+
+3. Restore from backup if available
+
+Post-run Method Not Found
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**Symptom:** ``Queue module does not have post_run method``
+
+**Cause:** Custom queue module missing required method
+
+**Solutions:**
+
+1. Verify queue module exists::
+
+    $ ls $PYPE_MODULES/queues/
+
+2. Check queue module has ``post_run`` function
+
+3. Use different queue system::
+
+    $ pype resume --queue local pipeline_runtime.yaml
 
 Best Practices
 --------------
 
-1. **Understand run isolation**: Each pipeline invocation gets its own progress file and log folder.
-   Running the same pipeline multiple times creates separate execution records.
+1. **Use --status first**: Check pipeline status before resuming to understand what needs to run::
 
-2. **Explicitly resume when continuing work**: Use ``--progress-file`` to resume a previous run::
+    $ pype resume --status pipeline_runtime.yaml
 
-    # Default: fresh run on same sample data (restarts from job 1)
-    $ pype pipeline --queue slurm analysis --input sample1.fq
+2. **Keep runtime YAML files**: Don't delete pipeline_runtime.yaml until you're certain the run is complete
+   and you won't need to resume.
 
-    # Explicit: resume previous run (continue from last completed job)
-    $ pype pipeline --progress-file /logs/uuid1_analysis/progress.json --queue slurm analysis --input sample1.fq
+3. **Backup long-running pipelines**: For critical or long-running pipelines, periodically backup the
+   runtime YAML file::
 
-3. **Use ``--restart`` to force fresh start**: Useful when progress file is stale or you want to completely redo::
+    $ cp logs/251112224941_analysis/pipeline_runtime.yaml backups/
 
-    $ pype pipeline --restart --queue slurm analysis --input sample.fq
+4. **Environment consistency**: The resume command automatically restores environment variables,
+   ensuring consistent execution. Don't manually override unless necessary.
 
-4. **Check progress files**: Inspect JSON files to see what's been completed::
+5. **Use --force-errors for transient failures**: If jobs failed due to temporary issues (network, disk),
+   use ``--force-errors`` to retry only the failed jobs.
 
-    $ cat /path/to/logs/uuid_analysis/progress.json | python -m json.tool | less
+6. **Use --force-all sparingly**: Only use ``--force-all`` when you truly need to regenerate all outputs.
+   It will re-execute everything, wasting time on already-completed work.
 
-5. **Backup progress files**: For long-running pipelines, consider backing up critical progress files::
+7. **Archive completed runs**: Once a pipeline completes successfully, move the entire log directory to
+   an archive location::
 
-    $ cp /path/to/logs/uuid_analysis/progress.json /path/to/backups/
+    $ mv logs/251112224941_analysis /archive/completed_runs/
 
-6. **Archive old runs**: Move completed run folders to archive after confirmation::
+8. **Check queue status manually**: If resume seems stuck, check the queue system directly to see if
+   jobs are actually running::
 
-    $ mkdir /archive/runs && mv /logs/uuid1_analysis /archive/runs/
+    $ squeue -u $USER        # SLURM
+    $ qstat -u $USER         # PBS/Torque
 
-7. **Multiple samples in parallel**: Leverage isolation to run many samples safely::
-
-    $ for sample in sample1.fq sample2.fq sample3.fq; do
-        pype pipeline --queue slurm analysis --input "$sample" &
-      done
-    # All run independently with their own progress tracking
-
-8. **Monitor progress**: Check progress file periodically for long-running pipelines
-
-9. **Don't manually edit progress files**: Use the API if you need to modify progress. Manual edits may cause inconsistencies.
+9. **Don't manually edit runtime YAML**: Manual edits can cause inconsistencies. Use the command-line
+   flags (--force-errors, --force-all) instead.
 
 See Also
 --------

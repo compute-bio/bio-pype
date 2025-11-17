@@ -85,3 +85,87 @@ Configuration Variables
      - Container runtime path (docker/singularity/udocker)
    * - PYPE_SINGULARITY_CACHE
      - Singularity image cache directory
+   * - COMPUTE_BIO_API_URL
+     - compute.bio API endpoint for web monitoring (optional)
+   * - COMPUTE_BIO_TOKEN
+     - API authentication token for compute.bio (optional)
+
+Compute.bio API Integration
+----------------------------
+
+Bio_pype can optionally integrate with compute.bio for web-based pipeline monitoring and control.
+
+Setup
+^^^^^
+
+To enable compute.bio integration:
+
+1. Obtain an API token from your compute.bio account
+
+2. Add configuration to ``~/.bio_pype/config``::
+
+    COMPUTE_BIO_API_URL=https://api.compute.bio
+    COMPUTE_BIO_TOKEN=your_api_token_here
+
+Or set environment variables::
+
+    export COMPUTE_BIO_API_URL=https://api.compute.bio
+    export COMPUTE_BIO_TOKEN=your_api_token_here
+
+Features
+^^^^^^^^
+
+When configured, Bio_pype automatically:
+
+- **Registers workers**: Each pipeline run registers with a unique worker ID
+- **Sends progress updates**: Pipeline status sent every 30 seconds (default)
+- **Tracks jobs**: Job status, queue IDs, and timestamps synced to API
+- **Supports log streaming**: Real-time log viewing through web interface
+- **Receives commands**: API can request logs and other information
+
+Configuration Options
+^^^^^^^^^^^^^^^^^^^^^
+
+Fine-tune API integration with environment variables:
+
+.. list-table::
+   :widths: 40 60
+   :header-rows: 1
+
+   * - Variable
+     - Description
+   * - PYPE_API_PROGRESS_INTERVAL
+     - Seconds between progress updates (default: 30)
+   * - PYPE_API_COMMAND_INTERVAL
+     - Seconds between command polls (default: 60)
+
+Example::
+
+    export PYPE_API_PROGRESS_INTERVAL=60
+    export PYPE_API_COMMAND_INTERVAL=120
+
+Verification
+^^^^^^^^^^^^
+
+To verify API integration is working:
+
+1. Run a pipeline with API configured
+2. Check logs for registration message::
+
+    INFO: Worker registered: worker-hostname-abc123 (Pipeline ID: 12345)
+    INFO: Started progress watcher (updates every 30s)
+    INFO: Started command watcher (polls every 60s)
+
+3. View pipeline progress on compute.bio web interface
+
+Disabling API Integration
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+API integration is disabled by default. If you want to ensure it's disabled:
+
+- Don't set ``COMPUTE_BIO_API_URL`` or ``COMPUTE_BIO_TOKEN``
+- Or remove them from ``~/.bio_pype/config``
+
+If API credentials are not configured, pipelines run normally without web monitoring::
+
+    WARNING: compute.bio API not configured. Pipeline progress will not be sent to API.
