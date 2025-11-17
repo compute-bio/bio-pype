@@ -296,7 +296,7 @@ For each snippet in the pipeline:
 1. Checks if job should be skipped (via progress tracking)
 2. Prepares job script with appropriate environment
 3. Submits to queue system
-4. Records queue ID in progress file
+4. Records queue ID in pipeline_runtime.yaml
 5. Sets up log files
 6. Moves to next job
 
@@ -343,15 +343,13 @@ Checking Job Status
 
 Bio_pype progress tracking provides job status::
 
-    # View progress file
-    cat /path/to/logs/pipeline_progress.json | python -m json.tool
+    # View runtime file
+    cat /path/to/logs/<run_id>_<pipeline>/pipeline_runtime.yaml
 
     # Look for job status
-    {
-      "jobs": {
-        "align_reads_abc123": {
-          "status": "COMPLETED",
-          "queue_id": "12345",
+    align_reads_abc123:
+      status: completed
+      queue_id: '12345'
           "submitted_at": "2025-01-24T10:00:00",
           "completed_at": "2025-01-24T10:30:00"
         }
@@ -473,7 +471,7 @@ Best Practices
 
 8. **Use job arrays**: For batch processing, submit array jobs
 
-9. **Track progress**: Monitor progress files for long-running pipelines
+9. **Track progress**: Monitor pipeline_runtime.yaml for long-running pipelines
 
 10. **Clean up**: Remove completed jobs and old log files
 
@@ -581,7 +579,8 @@ Dependencies Not Working
 
 2. Verify job IDs are tracked::
 
-    # Check progress file for queue_ids
+    # Check runtime file for queue_ids
+    grep "queue_id" pipeline_runtime.yaml
 
 3. Test without queue::
 
@@ -592,10 +591,10 @@ Integration with Progress Tracking
 
 Queue systems integrate seamlessly with Bio_pype's progress tracking:
 
-- **Job submission**: Queue ID recorded in progress file
-- **Status tracking**: Job status updated (SUBMITTED, RUNNING, COMPLETED, FAILED)
+- **Job submission**: Queue ID recorded in pipeline_runtime.yaml
+- **Status tracking**: Job status updated (pending, running, completed, failed)
 - **Resume**: Failed or cancelled jobs can be rerun
-- **Monitoring**: Progress file shows queue IDs for all jobs
+- **Monitoring**: pipeline_runtime.yaml shows queue IDs for all jobs
 
 See :ref:`progress` and :ref:`resume` for more details.
 

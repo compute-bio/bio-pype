@@ -9,27 +9,34 @@ Log Structure
 -----------
 
 Bio_pype organizes logs hierarchically in PYPE_LOGDIR (default: ~/.bio_pype/logs).
-Each pipeline run creates a unique log folder, while progress files persist across runs::
+Each pipeline run creates a unique log folder containing runtime state and nested logs::
 
-    logs/
-    ├── genomic_analysis_progress.json  # Progress file (shared across runs)
-    ├── a1b2c3d4_genomic_analysis/      # Run 1: unique ID + pipeline name
-    │   ├── genomic_analysis.log        # Main pipeline log
-    │   ├── abc123_align_slurm.out      # Job stdout
-    │   ├── abc123_align_slurm.err      # Job stderr
-    │   └── xyz789_sort_slurm.out
-    ├── e5f6g7h8_genomic_analysis/      # Run 2: resume (new unique ID)
-    │   ├── genomic_analysis.log
-    │   ├── def456_call_vars_slurm.out
-    │   └── def456_call_vars_slurm.err
-    └── another_pipeline_progress.json  # Progress file for different pipeline
+    ~/.bio_pype/logs/
+    └── 251114144825.886245_6TEJ_genomic_analysis/    # Main run: timestamp_runid_name
+        ├── 251114144825.886245_6TEJ_genomic_analysis.log  # Main pipeline log
+        ├── pipeline_runtime.yaml                      # Runtime state (jobs, status)
+        ├── pipeline_runtime.yaml.lock                 # Lock file for concurrent access
+        ├── profile.yaml                               # Profile snapshot
+        ├── parallel_run/                              # Queue-specific directory
+        │   └── parallel_run.log
+        ├── 251114144826_XXXX_align_reads/             # Nested pipeline step
+        │   ├── 251114144826_XXXX_align_reads.log
+        │   ├── stdout                                 # Job stdout
+        │   ├── stderr                                 # Job stderr
+        │   └── align_reads/                           # Snippet outputs
+        │       ├── align_reads.log
+        │       └── profile.yaml
+        └── 251114144827_YYYY_sort_bam/                # Another nested step
+            └── (similar structure)
 
-**Key points:**
+**Key components:**
 
-- **Unique run folders**: Each run gets a unique identifier (UID) + pipeline name
-- **Progress files**: Stored at base level (``<pipeline_name>_progress.json``)
-- **Separate logs per run**: Each run's logs are isolated for debugging
-- **Shared progress**: All runs of the same pipeline share one progress file
+- **Run directory name**: ``<timestamp>_<run_id>_<pipeline_name>``
+- **Main log**: ``<timestamp>_<run_id>_<pipeline_name>.log``
+- **Runtime state**: ``pipeline_runtime.yaml`` tracks all jobs and their status
+- **Profile snapshot**: ``profile.yaml`` preserves profile used for this run
+- **Nested pipelines**: Steps that are pipelines get their own subdirectories
+- **Queue directories**: Queue systems may create working directories (e.g., ``parallel_run/``)
 
 Log File Types
 ------------
@@ -81,66 +88,102 @@ Example stdout file (SLURM)::
     ...
     slurmstepd: Job 123456 completed with exit code 0
 
-progress.json
-^^^^^^^^^^^^^
-Contains pipeline execution state (see :ref:`progress` for details):
-- Job status tracking
-- Queue IDs
-- Timestamps
-- Dependencies
+pipeline_runtime.yaml
+^^^^^^^^^^^^^^^^^^^^^
+
+Tracks pipeline execution state with job metadata and status.
+
+**Location**: ``<run_directory>/pipeline_runtime.yaml``
+
+Contains:
+- Job status tracking (pending, running, completed, failed)
+- Queue IDs for submitted jobs
+- Execution timestamps
+- Job dependencies
 - Resource requirements
+- Pipeline metadata and environment variables
 
-Example progress file::
+Example runtime file::
 
-    {
-      "version": "1.0",
-      "pipeline_name": "genomic_analysis",
-      "created_at": "2025-01-24T10:00:00",
-      "jobs": {
-        "align_reads_abc123": {
-          "status": "COMPLETED",
-          "queue_id": "12345",
-          "completed_at": "2025-01-24T10:30:00"
-        }
-      }
-    }
+    I8R579WD35:
+      command: python -m pype.commands snippets test_step1 -i input.txt -o output.txt
+      name: test_step1
+      status: completed
+      completed_at: '2025-11-14T14:48:29.865717'
+      dependencies: []
+      requirements:
+        mem: 1gb
+        ncpu: 1
+        time: 00:02:00
 
-**Note:** Progress files are stored at the base log directory level, not inside individual run folders.
+    YT0IGXG2FZ:
+      command: python -m pype.commands snippets test_step2 -i output.txt
+      name: test_step2
+      status: running
+      dependencies:
+      - I8R579WD35
+      requirements:
+        mem: 1gb
+        ncpu: 1
+        time: 00:03:00
+
+    __pipeline_environment__:
+      PYPE_MODULES: /path/to/modules
+      PYPE_LOGDIR: /path/to/logs
+
+    __pipeline_metadata__:
+      log_directory: /Users/user/.bio_pype/logs/251114144825_6TEJ_pipeline
+      pipeline_name: genomic_analysis
+
+**Usage:** The ``pype resume`` command uses this file to continue interrupted pipelines.
+See :ref:`resume` for details.
 
 Useful Log Commands
 ----------------
 
+List all pipeline runs::
+
+    ls -d ~/.bio_pype/logs/*/
+
 Find recent pipeline runs::
 
-    ls -ltr ~/.bio_pype/logs/*_*/
+    ls -ltr ~/.bio_pype/logs/
 
-Find progress files::
+View runtime state for a specific run::
 
-    ls ~/.bio_pype/logs/*_progress.json
-
-View progress file (formatted)::
-
-    cat ~/.bio_pype/logs/pipeline_progress.json | python -m json.tool | less
+    cat ~/.bio_pype/logs/251114144825.886245_6TEJ_genomic_analysis/pipeline_runtime.yaml
 
 Monitor active pipeline::
 
-    tail -f ~/.bio_pype/logs/<latest_run_folder>/pipeline.log
+    tail -f ~/.bio_pype/logs/<run_directory>/<run_id>_<pipeline_name>.log
 
-Check completed jobs in progress::
+Check job statuses::
 
-    cat ~/.bio_pype/logs/pipeline_progress.json | python -m json.tool | grep '"status": "COMPLETED"' | wc -l
+    grep "status:" ~/.bio_pype/logs/251114144825_6TEJ_genomic_analysis/pipeline_runtime.yaml
 
-Check failed jobs::
+Count completed jobs::
 
-    grep -r "ERROR" ~/.bio_pype/logs/*/pipeline.log
+    grep "status: completed" pipeline_runtime.yaml | wc -l
 
-Check resume messages::
+View pipeline metadata::
 
-    grep -r "SKIP-PROGRESS\|SKIP-FILES" ~/.bio_pype/logs/*/pipeline.log
+    grep -A 5 "__pipeline_metadata__" pipeline_runtime.yaml
+
+View environment used::
+
+    grep -A 10 "__pipeline_environment__" pipeline_runtime.yaml
+
+Find all failed jobs across runs::
+
+    grep -r "status: failed" ~/.bio_pype/logs/
+
+Check failed jobs in logs::
+
+    grep -r "ERROR" ~/.bio_pype/logs/*/
 
 Get resource usage::
 
-    grep "memory usage" ~/.bio_pype/logs/*/pipeline.log
+    grep "memory usage" ~/.bio_pype/logs/*/*.log
 
 Debug Tips
 ---------

@@ -187,7 +187,7 @@ Steps/Items
           - result_key defines which output from that snippet should be used.
           - result_arguments provides the snippet’s own arguments, written using the same compact syntax.
           - type: composite_arg indicates this argument triggers an internal subtask.
-          
+
           Composite arguments enable reusable sub-snippets for preprocessing, filtering, or dynamic file generation.
 
       .. code-block:: yaml
@@ -296,7 +296,7 @@ Steps/Items
 
       .. code-block:: yaml
 
-          items: 
+          items:
             - name: step2
               type: snippet
               arguments:
@@ -447,7 +447,7 @@ Code reference (pype/utils/pipeline.py)::
 
 - **Precise batch tracking**: Each batch item is tracked independently based on what it actually executes
 - **Correct resume behavior**: On resume, identical work is skipped while variations are re-evaluated
-- **Accurate progress files**: Progress reflects exactly which commands have completed, not just names
+- **Accurate runtime tracking**: pipeline_runtime.yaml reflects exactly which commands have completed, not just names
 - **Parametric pipeline support**: Pipelines with varying arguments are properly handled
 
 **Example: Batch Processing Pipeline**
@@ -479,7 +479,7 @@ Code reference (pype/utils/pipeline.py)::
     # - step_2_process_batch: Creates 3 jobs (one for each sample)
     #
     # Progress tracking:
-    # - 4 separate job entries in progress file
+    # - 4 separate job entries in pipeline_runtime.yaml
     # - step_1_prepare: runs once, results available to all batch items
     # - Each batch item: tracks independently on resume
 
@@ -526,4 +526,3 @@ This pipeline:
 3. Creates complement sequences
 4. Converts to lowercase
 5. Demonstrates dependency management
-

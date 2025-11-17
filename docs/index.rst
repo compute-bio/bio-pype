@@ -24,6 +24,12 @@ scripts and analyses.
 
 .. toctree::
    :maxdepth: 2
+   :caption: Detailed Guides
+
+   composite_arguments_guide
+
+.. toctree::
+   :maxdepth: 2
    :caption: Advanced Features
 
    progress
