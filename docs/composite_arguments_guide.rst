@@ -5,7 +5,7 @@
 Composite Arguments and Snippet Results Pattern
 ===============================================
 
-This guide explains how snippet **results** (outputs) connect to pipeline **composite arguments** (inputs), 
+This guide explains how snippet **results** (outputs) connect to pipeline **composite arguments** (inputs),
 enabling data flow between snippet steps and supporting complex pipelines with multiple interdependent tasks.
 
 Quick Concept
@@ -35,6 +35,26 @@ Quick Concept
 
 ---
 
+Argument Value Syntax Rules
+----------------------------
+
+Before diving into composite arguments, understand how pipeline arguments work:
+
+**Allowed patterns:**
+
+1. **Pure variable:** ``--output: "%(variable)s"`` - references a pipeline argument
+2. **Pure fixed string:** ``--output: "fixed_output"`` - literal constant value
+3. **Composite argument:** Uses special ``composite_arg`` type to reference snippet results
+
+**NOT allowed:**
+
+- **Mixed syntax:** ``--output: "%(variable)s/fixed"`` - cannot mix variables and fixed strings
+
+This design enforces clean data dependencies: every value comes from exactly one source
+(user input, previous snippet output, or constant), never a combination.
+
+---
+
 Understanding Snippet Results
 -----------------------------
 
@@ -61,7 +81,7 @@ This declares two outputs:
 - ``bam`` → the BAM file path
 - ``index`` → the BAM index file path
 
-When the snippet runs with arguments ``--output_bam results/sample.bam``, 
+When the snippet runs with arguments ``--output_bam results/sample.bam``,
 the results become:
 - ``bam: results/sample.bam``
 - ``index: results/sample.bam.bai``
@@ -95,7 +115,7 @@ Understanding Composite Arguments
 What are Composite Arguments?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Composite arguments are **input connections** in pipeline steps that pull outputs 
+Composite arguments are **input connections** in pipeline steps that pull outputs
 from previous steps instead of using pipeline-level arguments.
 
 **Structure:**
@@ -136,7 +156,7 @@ In complex pipelines, you might call the same snippet **multiple times with diff
       depends_on: []
       arguments:
         --fastq: "%(tumor_reads)s"
-        --output_bam: "%(outdir)s/tumor.bam"
+        --output_bam: "%(tumor_bam)s"
 
     # Normal alignment (same snippet, different input)
     step_normal_align:
@@ -145,7 +165,7 @@ In complex pipelines, you might call the same snippet **multiple times with diff
       depends_on: []
       arguments:
         --fastq: "%(normal_reads)s"
-        --output_bam: "%(outdir)s/normal.bam"
+        --output_bam: "%(normal_bam)s"
 
     # Variant calling that needs the TUMOR BAM specifically
     step_call_somatic:
@@ -155,13 +175,13 @@ In complex pipelines, you might call the same snippet **multiple times with diff
       arguments:
         --bam: ???  # Which BAM? tumor or normal?
 
-When you reference ``minimap2_align``, the system has **two different outputs** 
+When you reference ``minimap2_align``, the system has **two different outputs**
 (one from tumor, one from normal).
 
 The Solution: result_arguments
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``result_arguments`` field specifies **which execution** of the snippet 
+The ``result_arguments`` field specifies **which execution** of the snippet
 by matching its input arguments:
 
 .. code-block:: yaml
@@ -244,12 +264,18 @@ If a snippet is **called only once** in the pipeline, you don't need to disambig
 
 .. code-block:: yaml
 
+    info:
+      arguments:
+        reads: Input FASTQ file
+        output_bam: Output BAM file path
+        outdir: Output directory
+
     steps:
       step_align:
         name: minimap2_align
         arguments:
           --fastq: "%(reads)s"
-          --output_bam: "%(outdir)s/sample.bam"
+          --output_bam: "%(output_bam)s"
 
       step_call_variants:
         name: clair3_call
@@ -261,6 +287,10 @@ If a snippet is **called only once** in the pipeline, you don't need to disambig
               result_key: bam
               result_arguments: {}
             type: composite_arg
+
+Note: The pipeline passes pure variables (``%(reads)s``, ``%(output_bam)s``) to the snippet.
+The snippet's ``results`` section then determines the actual file structure.
+Downstream steps use ``composite_arg`` to access those snippet-defined results.
 
 ---
 
@@ -278,9 +308,10 @@ Somatic variant calling with tumor-normal paired samples:
         tumor_reads: Tumor FASTQ files
         normal_reads: Normal FASTQ files
         sample_name: Sample identifier
-        outdir: Output directory
-      defaults:
-        outdir: results
+        tumor_bam: Output BAM path for tumor
+        normal_bam: Output BAM path for normal
+        output_vcf: Output VCF file path
+      defaults: {}
 
     steps:
       step_tumor_align:
@@ -289,7 +320,7 @@ Somatic variant calling with tumor-normal paired samples:
         depends_on: []
         arguments:
           --fastq: "%(tumor_reads)s"
-          --output_bam: "%(outdir)s/tumor.bam"
+          --output_bam: "%(tumor_bam)s"
 
       step_normal_align:
         name: minimap2_align
@@ -297,7 +328,7 @@ Somatic variant calling with tumor-normal paired samples:
         depends_on: []
         arguments:
           --fastq: "%(normal_reads)s"
-          --output_bam: "%(outdir)s/normal.bam"
+          --output_bam: "%(normal_bam)s"
 
       step_somatic_call:
         name: deepsomatic
@@ -318,7 +349,14 @@ Somatic variant calling with tumor-normal paired samples:
               result_arguments:
                 --fastq: "%(normal_reads)s"
             type: composite_arg
-          --output_vcf: "%(outdir)s/somatic.vcf"
+          --output_vcf: "%(output_vcf)s"
+
+**Key points:**
+
+- ``step_tumor_align`` and ``step_normal_align`` pass **pure variables** to the snippet
+- The minimap2_align snippet's ``results`` section defines the actual BAM file locations
+- ``step_somatic_call`` uses **composite arguments** to pull those BAM results from the previous steps
+- All argument values follow the rules: pure variable, pure string, or composite_arg - never mixed
 
 ---
 
