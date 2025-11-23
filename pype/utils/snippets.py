@@ -13,24 +13,26 @@ Key classes:
 - ChunksCommands: Manages code chunk execution
 """
 
+import importlib
+import json
 import os
 import re
-import yaml
-import json
-from typing import Dict, List, Any, Optional
 from subprocess import PIPE, Popen
+from typing import Any, Dict, List, Optional
 
-from pype.argparse import ArgumentParser
+import yaml
+
 from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
+from pype.argparse import ArgumentParser
+from pype.exceptions import SnippetError, SnippetExecutionError, SnippetNotFoundError
 from pype.misc import (
-    package_modules,
-    package_files,
-    generate_uid,
     basename_no_extension,
     bases_format,
+    generate_uid,
+    package_files,
+    package_modules,
 )
 from pype.process import Command
-from pype.exceptions import SnippetError, SnippetNotFoundError, SnippetExecutionError
 
 
 def snippets_modules_list(snippets_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -99,9 +101,16 @@ class Snippet:
             SnippetNotFoundError: If module cannot be loaded
         """
         try:
-            __import__(module_def)
             self.module_name = module_name
-            self.mod = getattr(parent, self.module_name)
+
+            # Try to get as attribute first (if already cached)
+            self.mod = getattr(parent, self.module_name, None)
+
+            # If not found, try dynamic import with full module path
+            if self.mod is None:
+                self.mod = importlib.import_module(module_def)
+                # Cache it in parent for future access
+                setattr(parent, self.module_name, self.mod)
         except Exception as e:
             raise SnippetNotFoundError(module_name)
 

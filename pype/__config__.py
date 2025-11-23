@@ -67,35 +67,47 @@ def get_default_base():
 DEFAULT_PYPE_MODULES_PATH = os.path.join(get_default_base(), "pype_modules")
 
 
-def import_or_default(module_path, module_name, default_base):
+def import_and_default(module_path, module_name, default_base):
+    mod = try_import(default_base, module_name)
     if module_path:
         base, name = os.path.split(os.path.abspath(module_path))
-        mod = try_import(base, name)
-    else:
-        mod = try_import(default_base, module_name)
+        mod_custom = try_import(base, name)
+        mod.__path__.extend(mod_custom.__path__)
     return mod
 
 
 if env_dict["PYPE_MODULES"]:
-    pype_snippets = try_import(env_dict["PYPE_MODULES"], "snippets")
-    pype_profiles = try_import(env_dict["PYPE_MODULES"], "profiles")
-    pype_pipelines = try_import(env_dict["PYPE_MODULES"], "pipelines")
-    pype_queues = try_import(env_dict["PYPE_MODULES"], "queues")
-    PYPE_SNIPPETS = pype_snippets
-    PYPE_PROFILES = pype_profiles
-    PYPE_PIPELINES = pype_pipelines
-    PYPE_QUEUES = pype_queues
+    PYPE_SNIPPETS = import_and_default(
+        os.path.join(env_dict["PYPE_MODULES"], "snippets"),
+        "snippets",
+        DEFAULT_PYPE_MODULES_PATH,
+    )
+    PYPE_PROFILES = import_and_default(
+        os.path.join(env_dict["PYPE_MODULES"], "profiles"),
+        "profiles",
+        DEFAULT_PYPE_MODULES_PATH,
+    )
+    PYPE_PIPELINES = import_and_default(
+        os.path.join(env_dict["PYPE_MODULES"], "pipelines"),
+        "pipelines",
+        DEFAULT_PYPE_MODULES_PATH,
+    )
+    PYPE_QUEUES = import_and_default(
+        os.path.join(env_dict["PYPE_MODULES"], "queues"),
+        "queues",
+        DEFAULT_PYPE_MODULES_PATH,
+    )
 else:
-    PYPE_SNIPPETS = import_or_default(
+    PYPE_SNIPPETS = import_and_default(
         env_dict["PYPE_SNIPPETS"], "snippets", DEFAULT_PYPE_MODULES_PATH
     )
-    PYPE_PROFILES = import_or_default(
+    PYPE_PROFILES = import_and_default(
         env_dict["PYPE_PROFILES"], "profiles", DEFAULT_PYPE_MODULES_PATH
     )
-    PYPE_PIPELINES = import_or_default(
+    PYPE_PIPELINES = import_and_default(
         env_dict["PYPE_PIPELINES"], "pipelines", DEFAULT_PYPE_MODULES_PATH
     )
-    PYPE_QUEUES = import_or_default(
+    PYPE_QUEUES = import_and_default(
         env_dict["PYPE_QUEUES"], "queues", DEFAULT_PYPE_MODULES_PATH
     )
 
@@ -150,9 +162,13 @@ def reload_pype_queues():
     pype_modules = os.environ.get("PYPE_MODULES")
 
     if pype_modules:
-        PYPE_QUEUES = try_import(pype_modules, "queues")
+        PYPE_QUEUES = import_and_default(
+            os.path.join(pype_modules, "queues"),
+            "queues",
+            DEFAULT_PYPE_MODULES_PATH,
+        )
     else:
-        PYPE_QUEUES = import_or_default(
+        PYPE_QUEUES = import_and_default(
             os.environ.get("PYPE_QUEUES"), "queues", DEFAULT_PYPE_MODULES_PATH
         )
 

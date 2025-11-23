@@ -50,18 +50,26 @@ def generate_uid(n: int = 4, timestamp: bool = True) -> str:
 
 def package_modules(package: types.ModuleType) -> Set[str]:
     """Get all Python modules in a package directory."""
-    path = Path(package.__path__[0])
-    return {
-        f"{package.__name__}.{module.stem}"
-        for module in path.glob("*.py")
-        if module.name != "__init__.py"
-    }
+    modules = set()
+    for path_str in package.__path__:
+        path = Path(path_str)
+        modules.update(
+            {
+                f"{package.__name__}.{module.stem}"
+                for module in path.glob("*.py")
+                if module.name != "__init__.py"
+            }
+        )
+    return modules
 
 
 def package_files(package: types.ModuleType, extension: str) -> Set[str]:
     """Get all files with specific extension in a package directory."""
-    path = Path(package.__path__[0])
-    return {str(file.absolute()) for file in path.glob(f"*{extension}")}
+    files = set()
+    for path_dir in package.__path__:
+        path = Path(path_dir)
+        files.update({str(file.absolute()) for file in path.glob(f"*{extension}")})
+    return files
 
 
 def try_import(path: str, module_name: str) -> types.ModuleType:
@@ -121,13 +129,28 @@ def get_modules_names(parent: types.ModuleType) -> List[str]:
     """Get names of all valid modules in parent."""
     mods = package_modules(parent)
     modules = []
+
     for mod in mods:
         try:
-            __import__(mod)
             mod_name = mod.split(".")[-1]
-            modules.append(mod_name)
-        except AttributeError:
+
+            # Try to find the module file in parent's __path__
+            for path_dir in parent.__path__:
+                module_file = Path(path_dir) / f"{mod_name}.py"
+                if module_file.exists():
+                    # Load module directly from file
+                    spec = spec_from_file_location(mod, str(module_file))
+                    if spec and spec.loader:
+                        loaded_mod = module_from_spec(spec)
+                        sys.modules[mod] = loaded_mod
+                        spec.loader.exec_module(loaded_mod)
+                        # Cache in parent for easy access
+                        setattr(parent, mod_name, loaded_mod)
+                        modules.append(mod_name)
+                    break
+        except (ModuleNotFoundError, ImportError, AttributeError):
             pass
+
     return modules
 
 
