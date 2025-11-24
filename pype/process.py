@@ -1,14 +1,15 @@
 import os
-import subprocess
 import shlex
+import subprocess
 import tempfile
-from pathlib import Path
-from typing import List, Optional, Any, Dict
-from dataclasses import dataclass
 from copy import copy
+from dataclasses import dataclass
 from glob import glob
-from pype.__config__ import PYPE_TMP, PYPE_DOCKER, PYPE_SINGULARITY_CACHE
-from pype.exceptions import EnvModulesError, CommandNamespaceError
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from pype.__config__ import PYPE_DOCKER, PYPE_SINGULARITY_CACHE, PYPE_TMP
+from pype.exceptions import CommandNamespaceError, EnvModulesError
 from pype.misc import generate_uid
 
 
@@ -57,21 +58,6 @@ def get_module_cmd():
         return modules["module"]
     except KeyError as e:
         raise EnvModulesError(f"Module command not found: {e}")
-
-
-def module_avail(module: Optional[str] = None, modulepath: Optional[str] = None):
-    modulepath_cmd = f"module use {modulepath}" if modulepath else ""
-    command = "module avail"
-    if module:
-        command = f"{command} {module}"
-    if modulepath is not None:
-        command = f"{modulepath_cmd} && {command}"
-    call_proc = subprocess.Popen(command, shell=True, stderr=subprocess.PIPE)
-    while True:
-        try:
-            yield next(call_proc.stderr).decode("utf-8")
-        except StopIteration:
-            break
 
 
 def program_string(program_dict: Dict[str, str]) -> str:
@@ -396,8 +382,8 @@ class Command:
         docker_cmd = shlex.split(docker_cmd)
         docker_cmd.extend(cmd)
 
-        self.log.info(f'Prepare Docker command {" ".join(docker_cmd)}')
-        self.log.info(f'Replace {" ".join(self.cmd)} with Docker command')
+        self.log.info(f"Prepare Docker command {' '.join(docker_cmd)}")
+        self.log.info(f"Replace {' '.join(self.cmd)} with Docker command")
         self.cmd = docker_cmd
         self.local_run()
 
@@ -548,11 +534,20 @@ class Namespace:
             except KeyError:
                 pass
             if docker_runtime == "singularity":
-                singularity_cache = PYPE_SINGULARITY_CACHE
-                sif_file = f'{namespace_item}_{program_dict["version"]}.sif'
-                nm = Path(singularity_cache) / sif_file
+                # Use shared container utilities for consistent path construction
+                from pype.utils.containers import get_singularity_image_path
+
+                nm = get_singularity_image_path(
+                    namespace_item,
+                    program_dict["version"],
+                    PYPE_SINGULARITY_CACHE,
+                )
             else:
-                nm = f'{namespace_item}:{program_dict["version"]}'
+                # Docker/uDocker - use standard image:tag format with full registry
+                from pype.utils.containers import parse_container_reference
+
+                registry, image_path = parse_container_reference(namespace_item)
+                nm = f"{registry}/{image_path}:{program_dict['version']}"
             self.list.append(str(nm))
         elif self.type == "path":
             self.list.append(namespace_item)

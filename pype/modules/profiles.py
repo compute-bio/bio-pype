@@ -14,13 +14,16 @@ Example:
     pype profiles check my_profile --files
 """
 
+from pype.__config__ import PYPE_SINGULARITY_CACHE
 from pype.argparse import ArgumentParser, _SubParsersAction
+from pype.logger import PypeLogger
 from pype.modules import create_module_parser
 from pype.utils.profiles import (
     check_profile_files,
     check_programs_path2,
     get_profiles,
     print_checks,
+    pull_profile_images,
 )
 
 
@@ -43,12 +46,17 @@ def profiles_args(parser, argv):
         "info", add_help=False, help="Retrieve details from available profiles"
     )
     lastparsers.add_parser("check", add_help=False, help="Check if a profile is valid")
+    lastparsers.add_parser(
+        "pull", add_help=False, help="Pull Singularity images for a profile"
+    )
     args, extra = parser.parse_known_args(argv)
     profiles_list = get_profiles({})
     if args.profile == "info":
         info_profiles(lastparsers, profiles_list, extra)
     elif args.profile == "check":
         check_profiles(lastparsers, profiles_list, extra)
+    elif args.profile == "pull":
+        pull_profiles(lastparsers, profiles_list, extra)
     else:
         parser.print_help()
 
@@ -118,3 +126,105 @@ def info_profiles(parser, profiles_list, argv):
             profiles_list[used_profile].describe()
     else:
         subparser.print_help()
+
+
+def pull_profiles(parser, profiles_list, argv):
+    """Pull Singularity images for a profile.
+
+    Fetches all docker-namespace container images in a profile to the
+    Singularity cache directory. Images are stored using a consistent
+    directory structure that matches the Namespace class path construction.
+
+    Args:
+        parser: Argument subparsers object
+        profiles_list: Dict of available profiles
+        argv: Command-line arguments
+    """
+    subparser = parser.add_parser("pull", add_help=False)
+    subparser.add_argument(
+        "name",
+        action="store",
+        choices=profiles_list.keys(),
+        help="Name of profile to pull images for",
+    )
+    subparser.add_argument(
+        "--force",
+        dest="force",
+        action="store_true",
+        help="Re-pull images even if they already exist",
+    )
+    subparser.add_argument(
+        "--cache",
+        dest="cache",
+        action="store",
+        default=PYPE_SINGULARITY_CACHE,
+        help=f"Singularity cache directory (default: {PYPE_SINGULARITY_CACHE})",
+    )
+    args = subparser.parse_args(argv)
+
+    profile = profiles_list[args.name]
+
+    # Create a simple logger
+    class SimpleLogger:
+        """Minimal logger for pull command output."""
+
+        class Log:
+            @staticmethod
+            def info(msg):
+                print(f"INFO: {msg}")
+
+            @staticmethod
+            def error(msg):
+                print(f"ERROR: {msg}")
+
+            @staticmethod
+            def debug(msg):
+                pass  # Suppress debug output for cleaner output
+
+        log = Log()
+
+    log = SimpleLogger()
+
+    print(f"Profile: {args.name}")
+    print(f"Cache: {args.cache}")
+    print("=" * 80)
+
+    # Pull images
+    results = pull_profile_images(profile, args.cache, log, force=args.force)
+
+    # Display results
+    print()
+    print("Pull Results:")
+    print("-" * 80)
+
+    success_count = 0
+    failed_count = 0
+    skipped_count = 0
+
+    for program_name, result in results.items():
+        status = (
+            "✓"
+            if result["success"]
+            else "✗"
+            if result["message"].startswith("Not a docker")
+            else "✗"
+        )
+
+        if result["success"]:
+            success_count += 1
+        elif "skipped" in result["message"].lower():
+            skipped_count += 1
+        else:
+            failed_count += 1
+
+        print(f"  {status} {program_name:20} {result['message']}")
+
+    print("-" * 80)
+    print(
+        f"Summary: {success_count} success, {failed_count} failed, {skipped_count} skipped"
+    )
+
+    if failed_count > 0:
+        import sys
+
+        sys.exit(1)

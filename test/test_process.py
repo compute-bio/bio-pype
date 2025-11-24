@@ -24,7 +24,6 @@ from pype.process import (
     get_module_cmd,
     has_same_basedir,
     is_direct_child_of,
-    module_avail,
     program_string,
 )
 
