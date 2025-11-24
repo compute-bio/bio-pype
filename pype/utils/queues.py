@@ -297,6 +297,11 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
                     and "submitted_at" not in runtime[run_id]
                 ):
                     runtime[run_id]["submitted_at"] = datetime.now().isoformat()
+                if (
+                    status == JobStatus.RUNNING.value
+                    and "started_at" not in runtime[run_id]
+                ):
+                    runtime[run_id]["started_at"] = datetime.now().isoformat()
 
                 if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                     runtime[run_id]["completed_at"] = datetime.now().isoformat()

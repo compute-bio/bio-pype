@@ -27,6 +27,7 @@ from pype.misc import bases_format
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.progress import ProgressDisplay
 from pype.utils.queues import (
+    JobStatus,
     ResourceManager,
     TaskScheduler,
     update_job_status,
@@ -417,6 +418,10 @@ def post_run(log: Any) -> None:
                 if resources.can_allocate(cpus, mem):
                     try:
                         resources.allocate(task_id, cpus, mem)
+                        # Mark as submitted before adding to queue
+                        update_job_status(
+                            runtime_file, task_id, JobStatus.SUBMITTED.value
+                        )
                         task_queue.put((task_id, task_data))
                         submitted_this_iter += 1
                         queuelog.log.info(

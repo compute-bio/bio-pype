@@ -39,6 +39,10 @@ MODULE_METADATA: Dict[str, Dict[str, str]] = {
         "help": "Resume a previous pipeline run",
         "description": "Resume pipeline execution from runtime YAML with environment restoration",
     },
+    "compute_bio": {
+        "help": "Test and monitor compute.bio API integration",
+        "description": "Test compute.bio credentials and run persistent listener daemon",
+    },
 }
 
 

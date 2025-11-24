@@ -103,6 +103,30 @@ class TestYamlRuntimeTracking(unittest.TestCase):
         self.assertEqual(runtime["job1"]["status"], JobStatus.SUBMITTED.value)
         self.assertIn("submitted_at", runtime["job1"])
 
+    def test_update_job_status_to_running(self):
+        """Test that started_at timestamp is set when status changes to RUNNING."""
+        self._create_runtime({"job1": {"status": JobStatus.PENDING.value}})
+
+        # Update to submitted first
+        update_job_status(self.runtime_file, "job1", JobStatus.SUBMITTED.value)
+
+        with open(self.runtime_file, "rt") as f:
+            runtime = yaml.safe_load(f)
+        self.assertIn("submitted_at", runtime["job1"])
+        submitted_at = runtime["job1"]["submitted_at"]
+
+        # Now update to running
+        update_job_status(self.runtime_file, "job1", JobStatus.RUNNING.value)
+
+        with open(self.runtime_file, "rt") as f:
+            runtime = yaml.safe_load(f)
+
+        self.assertEqual(runtime["job1"]["status"], JobStatus.RUNNING.value)
+        self.assertIn("started_at", runtime["job1"])
+        self.assertIsNotNone(runtime["job1"]["started_at"])
+        # submitted_at should still be there
+        self.assertEqual(runtime["job1"]["submitted_at"], submitted_at)
+
     def test_update_job_status_with_error(self):
         """Test updating job status with error message."""
         self._create_runtime({"job1": {"status": JobStatus.RUNNING.value}})
