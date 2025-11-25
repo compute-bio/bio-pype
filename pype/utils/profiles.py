@@ -21,10 +21,11 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 import yaml
 
-from pype.__config__ import PYPE_PROFILES, PYPE_SINGULARITY_CACHE
+from pype.__config__ import PYPE_DOCKER, PYPE_PROFILES, PYPE_SINGULARITY_CACHE
 from pype.exceptions import EnvModulesError, ProfileError
 from pype.misc import package_files
 from pype.process import get_module_cmd, program_string
+from pype.utils.containers import get_docker_uri, get_singularity_image_path
 
 
 @dataclass
@@ -96,68 +97,88 @@ def check_programs_env_module(profile: "Profile") -> Dict[str, bool]:
     return check_dict
 
 
-def check_programs_path2(profile: "Profile") -> Dict[str, bool]:
-    """Validate program paths in profile.
+def check_program_namespace(
+    program: ProfileProgram, program_name: str, profile: "Profile"
+) -> bool:
+    """Check a single program based on its namespace type.
 
-    Handles different namespace types:
-    - env_module: Checks if module can be loaded (requires module system)
-    - docker: Checks if Docker/Singularity can access the image
-    - path: Checks if executable exists in PATH or at absolute path
+    Dynamically validates the program according to its namespace:
+    - env_module: Attempts to load the module
+    - docker: Checks if container image is available
+    - path: Checks if executable exists
+
+    Args:
+        program: ProfileProgram object with namespace configuration
+        program_name: Name of the program (for logging/display)
+        profile: Profile context
+
+    Returns:
+        True if program validation passed, False otherwise
+    """
+    namespace_parts = program.namespace.split("@", 1)
+
+    if len(namespace_parts) != 2:
+        return False
+
+    namespace, namespace_item = namespace_parts
+    version = program.version or ""
+
+    if namespace == "env_module":
+        # Validate environment module by attempting to load it
+        module_dict = {
+            "namespace": program.namespace,
+            "version": version,
+            "modulepath": program.modulepath,
+            "dependencies": program.dependencies,
+        }
+        result = validate_env_module(module_dict)
+        return result["success"]
+
+    elif namespace == "docker":
+        # Docker/Singularity image validation
+        docker_cmd = PYPE_DOCKER
+        docker_runtime = Path(docker_cmd).name
+
+        if docker_runtime == "singularity":
+            # Check if SIF file exists in Singularity cache
+            sif_path = get_singularity_image_path(
+                namespace_item, version, PYPE_SINGULARITY_CACHE
+            )
+            return sif_path.exists()
+        else:
+            # For Docker - check if image exists locally or can be accessed
+            # This is a simplified check - full check would require docker CLI
+            return True  # Assume Docker can pull on demand
+
+    elif namespace == "path":
+        # Path namespace - check if program exists
+        res = check_program(namespace_item)
+        return res["is_file"]
+
+    else:
+        # Unknown namespace type
+        return False
+
+
+def check_programs_path2(profile: "Profile") -> Dict[str, bool]:
+    """Validate all programs in profile based on their namespace types.
+
+    Dynamically checks each program according to its namespace:
+    - env_module: Validates by attempting to load the module
+    - docker: Validates container image availability
+    - path: Validates if executable exists
 
     Args:
         profile: Profile to validate
 
     Returns:
-        Dict mapping program keys to validation status
+        Dict mapping program keys to validation status (True = valid, False = invalid)
     """
-    from pathlib import Path as PathlibPath
-
-    from pype.__config__ import PYPE_DOCKER, PYPE_SINGULARITY_CACHE
-    from pype.utils.containers import get_singularity_image_path
-
     check_dict = {}
-    for key in profile.programs:
-        resource = profile.programs[key]
-        namespace_parts = resource.namespace.split("@", 1)
-
-        if len(namespace_parts) != 2:
-            check_dict[key] = False
-            continue
-
-        namespace, program = namespace_parts
-        version = resource.version
-
-        if namespace == "env_module":
-            # Validate environment module by attempting to load it
-            module_dict = {
-                "namespace": resource.namespace,
-                "version": resource.version,
-                "modulepath": resource.modulepath,
-                "dependencies": resource.dependencies,
-            }
-            result = validate_env_module(module_dict)
-            check_dict[key] = result["success"]
-
-        elif namespace == "docker":
-            # Docker/Singularity image validation
-            docker_cmd = PYPE_DOCKER
-            docker_runtime = PathlibPath(docker_cmd).name
-
-            if docker_runtime == "singularity":
-                # Check if SIF file exists in Singularity cache
-                sif_path = get_singularity_image_path(
-                    program, version, PYPE_SINGULARITY_CACHE
-                )
-                check_dict[key] = sif_path.exists()
-            else:
-                # For Docker - check if image exists locally or can be accessed
-                # This is a simplified check - full check would require docker CLI
-                check_dict[key] = True  # Assume Docker can pull on demand
-
-        else:
-            # path namespace - check if program exists
-            res = check_program(program)
-            check_dict[key] = res["is_file"]
+    for program_name, program in profile.programs.items():
+        check_dict[program_name] = check_program_namespace(
+            program, program_name, profile
+        )
 
     return check_dict
 
@@ -202,16 +223,14 @@ def print_checks(check: Dict[str, bool], profile_dict: Dict[str, Any]) -> None:
     endcol = "\033[0m"
     failed = {}
     for key, value in check.items():
-        try:
-            item = profile_dict[key]
-            if isinstance(item, ProfileProgram):
-                path = item.namespace
-                type_check = "Program"
-            else:
-                path = item["namespace"]
-                type_check = "Program"
-        except (TypeError, KeyError):
-            path = profile_dict[key]
+        item = profile_dict[key]
+        # Determine if it's a program (ProfileProgram object) or file (string)
+        if isinstance(item, ProfileProgram):
+            path = item.namespace
+            type_check = "Program"
+        else:
+            # It's a file path (string or dict)
+            path = item if isinstance(item, str) else str(item)
             type_check = "File"
         if value is True:
             print("%s%s OK%s - %s path: %s" % (greencol, type_check, endcol, key, path))
@@ -427,7 +446,6 @@ def pull_singularity_image(
         ... )
         >>> result["success"]  # True if pull succeeded
     """
-    from pype.utils.containers import get_docker_uri, get_singularity_image_path
 
     try:
         # Extract namespace and version

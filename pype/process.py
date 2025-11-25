@@ -6,11 +6,12 @@ from copy import copy
 from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from pype.__config__ import PYPE_DOCKER, PYPE_SINGULARITY_CACHE, PYPE_TMP
 from pype.exceptions import CommandNamespaceError, EnvModulesError
 from pype.misc import generate_uid
+from pype.utils.containers import get_singularity_image_path, parse_container_reference
 
 
 @dataclass
@@ -276,8 +277,12 @@ class Command:
                 _bind_volumes_.append(volume.bind_volume)
         self.volumes = _unique_volumes_list_
 
-    def add_namespace(self, namespace: Dict[str, Any]) -> None:
-        """Add namespace to command."""
+    def add_namespace(self, namespace: Union[Dict[str, Any], Any]) -> None:
+        """Add namespace to command.
+
+        Args:
+            namespace: Program configuration as dict or ProfileProgram object
+        """
         self.namespace = Namespace(namespace, self.log, self.profile)
 
     def run(self, local_script: bool = False) -> None:
@@ -473,11 +478,16 @@ class Namespace:
     - 'path@/usr/local/bin/python'
     """
 
-    def __init__(self, program_dict: Dict[str, Any], log: Any, profile: Any):
+    def __init__(
+        self,
+        program_dict: Union[Dict[str, Any], Any],
+        log: Any,
+        profile: Any,
+    ):
         """Initialize namespace configuration.
 
         Args:
-            program_dict: Dictionary containing program configuration:
+            program_dict: Program configuration as dict or ProfileProgram object:
                 - namespace: String in format 'type@item'
                 - version: Program version
                 - dependencies: Optional list of dependent programs
@@ -491,7 +501,21 @@ class Namespace:
         self.list: List[str] = []
         self.docker_extra_args = ""
         self.log = log
-        namespace_list = program_dict["namespace"].split("@")
+
+        # Extract values from either ProfileProgram object or dict
+        # Use duck typing to avoid circular imports - check for namespace attribute
+        if hasattr(program_dict, "namespace") and not isinstance(program_dict, dict):
+            # It's a ProfileProgram object
+            namespace_str = program_dict.namespace
+            version_str = program_dict.version
+            deps_list = program_dict.dependencies or []
+        else:
+            # It's a dict
+            namespace_str = program_dict["namespace"]
+            version_str = program_dict["version"]
+            deps_list = program_dict.get("dependencies", [])
+
+        namespace_list = namespace_str.split("@")
         if len(namespace_list) == 2:
             self.type = namespace_list[0]
             self.log.info(f"Set namespace to {self.type}")
@@ -508,10 +532,6 @@ class Namespace:
             self.log.error(f"Not supported namespace names {self.type}")
             raise CommandNamespaceError(f"Not supported namespace {self.type}")
         if self.type == "env_module":
-            try:
-                deps_list = program_dict["dependencies"]
-            except KeyError:
-                deps_list = []
             for dep in deps_list:
                 dep_dict = profile.programs[dep]
                 dep_nm = Namespace(dep_dict, self.log, profile)
@@ -522,9 +542,7 @@ class Namespace:
                     )
                 self.list += dep_nm.list
             self.list.append(
-                program_string(
-                    {"namespace": namespace_item, "version": program_dict["version"]}
-                )
+                program_string({"namespace": namespace_item, "version": version_str})
             )
         elif self.type == "docker":
             docker_cmd = PYPE_DOCKER
@@ -535,7 +553,6 @@ class Namespace:
                 pass
             if docker_runtime == "singularity":
                 # Use shared container utilities for consistent path construction
-                from pype.utils.containers import get_singularity_image_path
 
                 nm = get_singularity_image_path(
                     namespace_item,
@@ -544,7 +561,6 @@ class Namespace:
                 )
             else:
                 # Docker/uDocker - use standard image:tag format with full registry
-                from pype.utils.containers import parse_container_reference
 
                 registry, image_path = parse_container_reference(namespace_item)
                 nm = f"{registry}/{image_path}:{program_dict['version']}"
