@@ -68,12 +68,13 @@ DEFAULT_PYPE_MODULES_PATH = os.path.join(get_default_base(), "pype_modules")
 
 
 def import_and_default(module_path, module_name, default_base):
-    mod = try_import(default_base, module_name)
+    mod_default = try_import(default_base, module_name)
     if module_path:
         base, name = os.path.split(os.path.abspath(module_path))
-        mod_custom = try_import(base, name)
-        mod.__path__.extend(mod_custom.__path__)
-    return mod
+        mod = try_import(base, name)
+        mod.__path__.extend(mod_default.__path__)
+        return mod
+    return mod_default
 
 
 if env_dict["PYPE_MODULES"]:
