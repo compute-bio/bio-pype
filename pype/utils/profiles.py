@@ -41,9 +41,10 @@ class ProfileProgram:
     """Software program configuration."""
 
     namespace: str
-    path: str
-    version: str
+    version: Optional[str] = None
+    path: Optional[str] = None
     modulepath: Optional[str] = None
+    dependencies: Optional[list] = None
 
 
 def check_profile_files(profile: "Profile") -> Dict[str, bool]:
@@ -127,9 +128,15 @@ def check_programs_path2(profile: "Profile") -> Dict[str, bool]:
         version = resource.version
 
         if namespace == "env_module":
-            # Environment module validation - would need actual module_avail implementation
-            # For now, mark as unchecked (True) to avoid breaking existing behavior
-            check_dict[key] = True
+            # Validate environment module by attempting to load it
+            module_dict = {
+                "namespace": resource.namespace,
+                "version": resource.version,
+                "modulepath": resource.modulepath,
+                "dependencies": resource.dependencies,
+            }
+            result = validate_env_module(module_dict)
+            check_dict[key] = result["success"]
 
         elif namespace == "docker":
             # Docker/Singularity image validation
@@ -196,9 +203,14 @@ def print_checks(check: Dict[str, bool], profile_dict: Dict[str, Any]) -> None:
     failed = {}
     for key, value in check.items():
         try:
-            path = profile_dict[key]["namespace"]
-            type_check = "Program"
-        except TypeError:
+            item = profile_dict[key]
+            if isinstance(item, ProfileProgram):
+                path = item.namespace
+                type_check = "Program"
+            else:
+                path = item["namespace"]
+                type_check = "Program"
+        except (TypeError, KeyError):
             path = profile_dict[key]
             type_check = "File"
         if value is True:
@@ -262,6 +274,12 @@ class Profile:
                 profile = yaml.safe_load(f)
                 for key, value in profile.items():
                     setattr(self, key, value)
+
+                # Convert program dicts to ProfileProgram objects
+                if isinstance(self.programs, dict):
+                    for prog_name, prog_data in self.programs.items():
+                        if isinstance(prog_data, dict):
+                            self.programs[prog_name] = ProfileProgram(**prog_data)
         except Exception as e:
             raise ProfileError(
                 f"Failed to load profile {name}", profile_name=name
@@ -278,9 +296,10 @@ class Profile:
             print("\t\tpath: %s" % self.files[file])
         print("Programs   :")
         for program in self.programs:
+            prog_obj = self.programs[program]
             print("\tID: %s" % program)
-            print("\t\tnamespace: %s" % self.programs[program]["namespace"])
-            print("\t\tversion: %s" % self.programs[program]["version"])
+            print("\t\tnamespace: %s" % prog_obj.namespace)
+            print("\t\tversion: %s" % prog_obj.version)
         print("File Path  : %s" % self.__path__)
 
 
