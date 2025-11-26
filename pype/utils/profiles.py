@@ -13,7 +13,9 @@ Key functions:
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
@@ -86,37 +88,37 @@ def validate_program(
     Returns:
         Tuple of (success: bool, message: str)
     """
-
+    old_stderr = sys.stderr
+    sys.stderr = StringIO()
     try:
         # Create command with minimal 'echo' script
         # The namespace setup/validation happens when run() is called
         cmd = Command(cmd="echo validation", name="validate", log=log, profile=profile)
         cmd.add_namespace(program)
+        cmd.run()
 
-        # Run the command with stderr capture to detect module loading errors
-        cmd.run(capture_stderr=True)
+        stderr_output = sys.stderr.getvalue()
 
         # Check stderr for module loading errors
-        if cmd.proc.stderr:
-            stderr_output = cmd.proc.stderr.read().decode("utf-8", errors="ignore")
-            if stderr_output:
-                # Parse stderr for error messages
-                error_lines = []
-                for line in stderr_output.split("\n"):
-                    line = line.strip()
-                    # Capture lines with ERROR or common error patterns
-                    if line and (
-                        "ERROR" in line
-                        or "Unable to locate" in line
-                        or "command not found" in line
-                        or "No such file" in line
-                    ):
-                        error_lines.append(line)
+        if stderr_output:
+            # Parse stderr for error messages
+            error_lines = []
+            for line in stderr_output.split("\n"):
+                line = line.strip()
+                # Capture lines with ERROR or common error patterns
+                if line and (
+                    "ERROR" in line
+                    or "Unable to locate" in line
+                    or "command not found" in line
+                    or "No such file" in line
+                ):
+                    log.log.error(line)
+                    error_lines.append(line)
 
-                if error_lines:
-                    # Return the first meaningful error message
-                    error_msg = error_lines[0]
-                    return (False, error_msg)
+            if error_lines:
+                # Return the first meaningful error message
+                error_msg = error_lines[0]
+                return (False, error_msg)
 
         # If we get here, validation passed
         return (True, "Program validated successfully")
@@ -125,6 +127,8 @@ def validate_program(
         # Capture any errors during namespace setup or execution
         error_msg = str(e)
         return (False, error_msg)
+    finally:
+        sys.stderr = old_stderr
 
 
 def validate_all_programs(profile: "Profile", log: Any = None) -> Dict[str, bool]:
