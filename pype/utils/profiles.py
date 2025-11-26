@@ -90,9 +90,7 @@ def validate_program(
     try:
         # Create command with minimal 'echo' script
         # The namespace setup/validation happens when run() is called
-        cmd = Command(
-            name="validate", script="echo validation", log=log, profile=profile
-        )
+        cmd = Command(cmd="echo validation", name="validate", log=log, profile=profile)
         cmd.add_namespace(program)
 
         # Run the command with stderr capture to detect module loading errors
