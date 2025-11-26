@@ -285,15 +285,20 @@ class Command:
         """
         self.namespace = Namespace(namespace, self.log, self.profile)
 
-    def run(self, local_script: bool = False) -> None:
-        """Execute the command."""
+    def run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
+        """Execute the command.
+
+        Args:
+            local_script: If True, execute as local script
+            capture_stderr: If True, capture stderr output (default False to maintain current behavior)
+        """
         try:
             if hasattr(self, "namespace") and self.namespace.type == "docker":
                 self.docker_run(local_script)
             elif hasattr(self, "namespace") and self.namespace.type == "env_module":
-                self.module_run()
+                self.module_run(capture_stderr=capture_stderr)
             else:
-                self.local_run()
+                self.local_run(capture_stderr=capture_stderr)
         except Exception as e:
             self.log.error(f"Command execution failed: {e}")
             raise
@@ -392,21 +397,32 @@ class Command:
         self.cmd = docker_cmd
         self.local_run()
 
-    def local_run(self) -> None:
-        """Execute command locally."""
+    def local_run(self, capture_stderr: bool = False) -> None:
+        """Execute command locally.
+
+        Args:
+            capture_stderr: If True, capture stderr output (default False to maintain current behavior)
+        """
         self.log.info(f"Prepare {self.name} command line")
         self.log.info(" ".join(map(str, self.cmd)))
         self.log.info(f"Execute {self.name} with python subprocess.Popen")
-        self.proc = subprocess.Popen(self.cmd, stdin=self.stdin, stdout=self.stdout)
+        stderr_pipe = subprocess.PIPE if capture_stderr else None
+        self.proc = subprocess.Popen(
+            self.cmd, stdin=self.stdin, stdout=self.stdout, stderr=stderr_pipe
+        )
         self.stdout = self.proc.stdout
 
-    def module_run(self) -> None:
-        """Execute command with environment modules."""
+    def module_run(self, capture_stderr: bool = False) -> None:
+        """Execute command with environment modules.
+
+        Args:
+            capture_stderr: If True, capture stderr output
+        """
         module = get_module_cmd()
         for nm in self.namespace.list:
             self.log.info(f"Add env_module {nm}")
             module("add", nm)
-        self.local_run()
+        self.local_run(capture_stderr=capture_stderr)
 
     def pipe_in(self, command: "Command", local_script: bool = False) -> None:
         """Pipe input from another command."""
