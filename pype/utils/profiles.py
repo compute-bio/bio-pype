@@ -14,8 +14,8 @@ Key functions:
 import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
-from io import StringIO
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
@@ -88,8 +88,13 @@ def validate_program(
     Returns:
         Tuple of (success: bool, message: str)
     """
-    old_stderr = sys.stderr
-    sys.stderr = StringIO()
+    with tempfile.NamedTemporaryFile(mode="w+", delete=False) as stderr_file:
+        stderr_path = stderr_file.name
+
+    original_stderr = os.dup(2)
+    with open(stderr_path, "wt") as fd:
+        os.dup2(fd.fileno(), 2)
+
     try:
         # Create command with minimal 'echo' script
         # The namespace setup/validation happens when run() is called
@@ -97,7 +102,8 @@ def validate_program(
         cmd.add_namespace(program)
         cmd.run()
 
-        stderr_output = sys.stderr.getvalue()
+        with open(stderr_path, "rt") as f:
+            stderr_output = f.read()
 
         # Check stderr for module loading errors
         if stderr_output:
@@ -117,18 +123,19 @@ def validate_program(
 
             if error_lines:
                 # Return the first meaningful error message
-                error_msg = error_lines[0]
+                error_msg = "\n".join(error_lines)
                 return (False, error_msg)
 
         # If we get here, validation passed
         return (True, "Program validated successfully")
 
     except Exception as e:
-        # Capture any errors during namespace setup or execution
         error_msg = str(e)
         return (False, error_msg)
     finally:
-        sys.stderr = old_stderr
+        os.dup2(original_stderr, 2)
+        os.close(original_stderr)
+        os.unlink(stderr_path)
 
 
 def validate_all_programs(profile: "Profile", log: Any = None) -> Dict[str, bool]:
