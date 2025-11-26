@@ -14,16 +14,16 @@ Example:
     pype profiles check my_profile --files
 """
 
-from pype.__config__ import PYPE_SINGULARITY_CACHE
+from pype.__config__ import PYPE_LOGDIR, PYPE_SINGULARITY_CACHE
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.modules import create_module_parser
 from pype.utils.profiles import (
     check_profile_files,
-    check_programs_path2,
     get_profiles,
     print_checks,
     pull_profile_images,
+    validate_all_programs,
 )
 
 
@@ -87,8 +87,19 @@ def check_profiles(parser, profiles_list, argv):
         action="store_true",
         help="Check only the Profile programs",
     )
+    subparser.add_argument(
+        "--log",
+        dest="log",
+        type=str,
+        default=PYPE_LOGDIR,
+        help=("Path used to write the profile check logs. Default %s" % PYPE_LOGDIR),
+    )
     args = subparser.parse_args(argv)
     profile = profiles_list[args.name]
+
+    # Create logger for validation
+    log = PypeLogger(f"{args.name}_profile_check", path=args.log, profile=profile)
+
     if args.files == args.programs:
         files = True
         programs = True
@@ -99,7 +110,7 @@ def check_profiles(parser, profiles_list, argv):
         files_check = check_profile_files(profiles_list[args.name])
         print_checks(files_check, profile.files)
     if programs is True:
-        programs_check = check_programs_path2(profile)
+        programs_check = validate_all_programs(profile, log)
         print_checks(programs_check, profile.programs)
 
 

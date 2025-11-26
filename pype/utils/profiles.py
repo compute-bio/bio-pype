@@ -8,8 +8,6 @@ Profiles define the execution environment and resource configuration:
 
 Key functions:
     check_profile_files: Validate all file paths
-    check_programs_env_module: Verify environment modules
-    check_program: Validate program installation
     get_profiles: Load available profile configurations
 """
 
@@ -21,10 +19,10 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 import yaml
 
-from pype.__config__ import PYPE_DOCKER, PYPE_PROFILES, PYPE_SINGULARITY_CACHE
-from pype.exceptions import EnvModulesError, ProfileError
+from pype.__config__ import PYPE_PROFILES
+from pype.exceptions import ProfileError
 from pype.misc import package_files
-from pype.process import get_module_cmd, program_string
+from pype.process import Command
 from pype.utils.containers import get_docker_uri, get_singularity_image_path
 
 
@@ -67,148 +65,67 @@ def check_profile_files(profile: "Profile") -> Dict[str, bool]:
     return check_dict
 
 
-def check_programs_env_module(profile: "Profile") -> Dict[str, bool]:
-    """Verify environment modules in profile can be loaded.
+def validate_program(
+    program: ProfileProgram, profile: "Profile", log: Any = None
+) -> Tuple[bool, str]:
+    """Validate a program by executing it with the 'echo' command.
 
-    Uses validate_env_module to actually attempt loading each module,
-    which provides real validation rather than just checking existence.
-    Supports modulepath configuration if specified in the profile.
+    Uses Command class which handles all namespace setup and validation:
+    - env_module: loads the modules and their dependencies
+    - docker: sets up container access
+    - path: validates executable location and availability
 
-    Args:
-        profile: Profile to validate
-
-    Returns:
-        Dict mapping program keys to validation status (True if loadable)
-    """
-    check_dict = {}
-    for key in profile.programs:
-        program_dict = profile.programs[key]
-
-        # Skip if not an env_module namespace
-        namespace = program_dict.get("namespace", "")
-        if not namespace.startswith("env_module@"):
-            check_dict[key] = False
-            continue
-
-        # Validate the module can be loaded
-        result = validate_env_module(program_dict)
-        check_dict[key] = result["success"]
-
-    return check_dict
-
-
-def check_program_namespace(
-    program: ProfileProgram, program_name: str, profile: "Profile"
-) -> bool:
-    """Check a single program based on its namespace type.
-
-    Dynamically validates the program according to its namespace:
-    - env_module: Attempts to load the module
-    - docker: Checks if container image is available
-    - path: Checks if executable exists
+    This is a real validation that catches actual runtime issues, not just
+    YAML structure validation.
 
     Args:
-        program: ProfileProgram object with namespace configuration
-        program_name: Name of the program (for logging/display)
+        program: ProfileProgram to validate
         profile: Profile context
+        log: Optional logger instance for validation
 
     Returns:
-        True if program validation passed, False otherwise
+        Tuple of (success: bool, message: str)
     """
-    namespace_parts = program.namespace.split("@", 1)
 
-    if len(namespace_parts) != 2:
-        return False
+    try:
+        # Create command with minimal 'echo' script
+        # The namespace setup/validation happens when run() is called
+        cmd = Command(cmd="echo validation", log=log, profile=profile, name="validate")
+        cmd.add_namespace(program)
 
-    namespace, namespace_item = namespace_parts
-    version = program.version or ""
+        # Run the command - this will fail if namespace setup fails
+        cmd.run()
 
-    if namespace == "env_module":
-        # Validate environment module by attempting to load it
-        module_dict = {
-            "namespace": program.namespace,
-            "version": version,
-            "modulepath": program.modulepath,
-            "dependencies": program.dependencies,
-        }
-        result = validate_env_module(module_dict)
-        return result["success"]
+        # If we get here, validation passed
+        return (True, "Program validated successfully")
 
-    elif namespace == "docker":
-        # Docker/Singularity image validation
-        docker_cmd = PYPE_DOCKER
-        docker_runtime = Path(docker_cmd).name
-
-        if docker_runtime == "singularity":
-            # Check if SIF file exists in Singularity cache
-            sif_path = get_singularity_image_path(
-                namespace_item, version, PYPE_SINGULARITY_CACHE
-            )
-            return sif_path.exists()
-        else:
-            # For Docker - check if image exists locally or can be accessed
-            # This is a simplified check - full check would require docker CLI
-            return True  # Assume Docker can pull on demand
-
-    elif namespace == "path":
-        # Path namespace - check if program exists
-        res = check_program(namespace_item)
-        return res["is_file"]
-
-    else:
-        # Unknown namespace type
-        return False
+    except Exception as e:
+        # Capture any errors during namespace setup or execution
+        error_msg = str(e)
+        return (False, error_msg)
 
 
-def check_programs_path2(profile: "Profile") -> Dict[str, bool]:
-    """Validate all programs in profile based on their namespace types.
+def validate_all_programs(profile: "Profile", log: Any = None) -> Dict[str, bool]:
+    """Validate all programs in profile.
 
-    Dynamically checks each program according to its namespace:
+    Uses Command class to validate each program's namespace setup and availability:
     - env_module: Validates by attempting to load the module
     - docker: Validates container image availability
     - path: Validates if executable exists
 
     Args:
         profile: Profile to validate
+        log: Optional logger instance for validation
 
     Returns:
         Dict mapping program keys to validation status (True = valid, False = invalid)
     """
     check_dict = {}
     for program_name, program in profile.programs.items():
-        check_dict[program_name] = check_program_namespace(
-            program, program_name, profile
-        )
+        success, message = validate_program(program, profile, log)
+        check_dict[program_name] = success
 
     return check_dict
-
-
-def check_program(path: str) -> Dict[str, bool]:
-    """Check if a program is installed and executable.
-
-    Args:
-        path: Program path
-
-    Returns:
-        Dict with keys 'is_file' and 'is_exec' indicating status
-    """
-    is_file = False
-    is_exec = False
-    file_path = os.path.dirname(path)
-    if file_path:
-        if os.path.isfile(path):
-            is_file = True
-            if os.access(path, os.X_OK):
-                is_exec = True
-    else:
-        for basedir in os.environ["PATH"].split(os.pathsep):
-            basedir = basedir.strip('"')
-            exe_file = os.path.join(basedir, path)
-            if os.path.isfile(exe_file):
-                is_file = True
-                if os.access(exe_file, os.X_OK):
-                    is_exec = True
-    return {"is_file": is_file, "is_exec": is_exec}
 
 
 def print_checks(check: Dict[str, bool], profile_dict: Dict[str, Any]) -> None:
@@ -320,102 +237,6 @@ class Profile:
             print("\t\tnamespace: %s" % prog_obj.namespace)
             print("\t\tversion: %s" % prog_obj.version)
         print("File Path  : %s" % self.__path__)
-
-
-def validate_env_module(
-    program_dict: Dict[str, Any], log: Any = None
-) -> Dict[str, Any]:
-    """Validate an environment module can be loaded.
-
-    Attempts to load the module (and its dependencies) using the actual
-    module system via get_module_cmd(). This provides real validation
-    rather than just checking existence.
-
-    Supports modulepath setup via `module use` if specified in the profile.
-
-    Args:
-        program_dict: Profile program configuration with 'namespace' and optional 'modulepath'
-        log: Optional logger instance
-
-    Returns:
-        Dict with keys:
-            - success: bool indicating if module can be loaded
-            - message: str status/error message
-            - loaded_modules: list of modules successfully loaded (if success)
-
-    Examples:
-        >>> result = validate_env_module({
-        ...     "namespace": "env_module@gcc/9.3.0",
-        ...     "version": "9.3.0",
-        ...     "modulepath": None
-        ... })
-        >>> result["success"]  # True if module loaded
-    """
-    try:
-        # Get module command interface
-        try:
-            module_cmd = get_module_cmd()
-        except EnvModulesError as e:
-            return {
-                "success": False,
-                "message": f"Module system not available: {str(e)[:100]}",
-                "loaded_modules": [],
-            }
-
-        # Extract module name from namespace
-        namespace_str = program_dict.get("namespace", "")
-        if not namespace_str.startswith("env_module@"):
-            return {
-                "success": False,
-                "message": f"Not an env_module namespace: {namespace_str}",
-                "loaded_modules": [],
-            }
-
-        module_name = namespace_str.split("@", 1)[1]
-
-        # Set up modulepath if provided
-        modulepath = program_dict.get("modulepath")
-        if modulepath:
-            try:
-                if log:
-                    log.log.debug(f"Setting modulepath: {modulepath}")
-                module_cmd("use", modulepath)
-            except Exception as e:
-                return {
-                    "success": False,
-                    "message": f"Failed to set modulepath '{modulepath}': {str(e)[:100]}",
-                    "loaded_modules": [],
-                }
-
-        # Try to load the module
-        try:
-            if log:
-                log.log.debug(f"Loading module: {module_name}")
-            module_cmd("add", module_name)
-
-            if log:
-                log.log.debug(f"Module loaded successfully: {module_name}")
-
-            return {
-                "success": True,
-                "message": f"Module loaded successfully",
-                "loaded_modules": [module_name],
-            }
-
-        except Exception as e:
-            error_msg = str(e)
-            return {
-                "success": False,
-                "message": f"Failed to load module '{module_name}': {error_msg[:100]}",
-                "loaded_modules": [],
-            }
-
-    except Exception as e:
-        return {
-            "success": False,
-            "message": f"Unexpected error during module validation: {str(e)[:100]}",
-            "loaded_modules": [],
-        }
 
 
 def pull_singularity_image(
