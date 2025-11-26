@@ -100,12 +100,23 @@ def validate_program(
         if cmd.proc.stderr:
             stderr_output = cmd.proc.stderr.read().decode("utf-8", errors="ignore")
             if stderr_output:
-                # Check for common module system error messages
-                if (
-                    "Unable to locate a modulefile" in stderr_output
-                    or "ERROR" in stderr_output
-                ):
-                    return (False, stderr_output.strip())
+                # Parse stderr for error messages
+                error_lines = []
+                for line in stderr_output.split("\n"):
+                    line = line.strip()
+                    # Capture lines with ERROR or common error patterns
+                    if line and (
+                        "ERROR" in line
+                        or "Unable to locate" in line
+                        or "command not found" in line
+                        or "No such file" in line
+                    ):
+                        error_lines.append(line)
+
+                if error_lines:
+                    # Return the first meaningful error message
+                    error_msg = error_lines[0]
+                    return (False, error_msg)
 
         # If we get here, validation passed
         return (True, "Program validated successfully")
