@@ -563,10 +563,15 @@ class Namespace:
         elif self.type == "docker":
             docker_cmd = PYPE_DOCKER
             docker_runtime = Path(docker_cmd).name
-            try:
-                self.docker_extra_args = program_dict["extra_args"]
-            except KeyError:
-                pass
+            # Extract extra_args from either ProfileProgram object or dict
+            if hasattr(program_dict, "extra_args"):
+                # ProfileProgram object
+                extra_args = program_dict.extra_args
+            else:
+                # Dict
+                extra_args = program_dict.get("extra_args")
+            if extra_args:
+                self.docker_extra_args = extra_args
             if docker_runtime == "singularity":
                 # Use shared container utilities for consistent path construction
 

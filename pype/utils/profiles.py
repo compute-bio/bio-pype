@@ -46,6 +46,7 @@ class ProfileProgram:
     path: Optional[str] = None
     modulepath: Optional[str] = None
     dependencies: Optional[list] = None
+    extra_args: Optional[str] = None
 
 
 def check_profile_files(profile: "Profile") -> Dict[str, Dict[str, Any]]:
