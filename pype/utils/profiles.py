@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from sys import version
 from typing import Any, Dict, Optional, Tuple, Union
 
 import yaml
@@ -89,6 +90,7 @@ def validate_program(
     Returns:
         Tuple of (success: bool, message: str)
     """
+    namespace_str = f"{program.namespace}/{program.version}"
     with tempfile.NamedTemporaryFile(mode="w+", delete=False) as stderr_file:
         stderr_path = stderr_file.name
 
@@ -125,14 +127,14 @@ def validate_program(
             if error_lines:
                 # Return the first meaningful error message
                 error_msg = "\n".join(error_lines)
-                return (False, error_msg)
+                return (False, f"{namespace_str}: {error_msg}")
 
         # If we get here, validation passed
-        return (True, "Program validated successfully")
+        return (True, f"{namespace_str}: Program validated successfully")
 
     except Exception as e:
         error_msg = str(e)
-        return (False, error_msg)
+        return (False, f"{namespace_str}: {error_msg}")
     finally:
         os.dup2(original_stderr, 2)
         os.close(original_stderr)
@@ -182,23 +184,20 @@ def print_checks(check: Dict[str, Any], profile_dict: Dict[str, Any]) -> None:
         # Determine if it's a program (ProfileProgram object) or file (string)
         if isinstance(item, ProfileProgram):
             type_check = "Program"
+            type_str = "namespace"
         else:
             # It's a file path (string or dict)
             type_check = "File"
+            type_str = "path"
 
         # Get status and message from value dict
         is_success = value.get("success", value) if isinstance(value, dict) else value
         message = value.get("message", "") if isinstance(value, dict) else str(value)
 
         if is_success is True:
-            print(
-                "%s%s OK%s - %s path: %s" % (greencol, type_check, endcol, key, message)
-            )
+            print(f"{greencol}{type_check} OK{endcol} - {key} {type_str}: {message}")
         else:
-            print(
-                "%s%s ERROR%s - %s path: %s"
-                % (redcol, type_check, endcol, key, message)
-            )
+            print(f"{redcol}{type_check} ERROR{endcol} - {key} {type_str}: {message}")
 
 
 def get_profiles(profs: Dict[str, "Profile"]) -> Dict[str, "Profile"]:
