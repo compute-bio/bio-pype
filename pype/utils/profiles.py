@@ -13,7 +13,6 @@ Key functions:
 
 import os
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,22 +47,24 @@ class ProfileProgram:
     dependencies: Optional[list] = None
 
 
-def check_profile_files(profile: "Profile") -> Dict[str, bool]:
+def check_profile_files(profile: "Profile") -> Dict[str, Dict[str, Any]]:
     """Validate all file paths in profile.
 
     Args:
         profile: Profile to validate
 
     Returns:
-        Dict mapping file keys to validation status
+        Dict mapping file keys to validation result dicts with keys:
+        - success: bool indicating if file exists
+        - message: str with file path or error message
     """
     check_dict = {}
     for key in profile.files:
         resource = profile.files[key]
         if os.path.isfile(resource) or os.path.isdir(resource):
-            check_dict[key] = True
+            check_dict[key] = {"success": True, "message": resource}
         else:
-            check_dict[key] = False
+            check_dict[key] = {"success": False, "message": resource}
     return check_dict
 
 
@@ -138,7 +139,9 @@ def validate_program(
         os.unlink(stderr_path)
 
 
-def validate_all_programs(profile: "Profile", log: Any = None) -> Dict[str, bool]:
+def validate_all_programs(
+    profile: "Profile", log: Any = None
+) -> Dict[str, Dict[str, Any]]:
     """Validate all programs in profile.
 
     Uses Command class to validate each program's namespace setup and availability:
@@ -151,46 +154,51 @@ def validate_all_programs(profile: "Profile", log: Any = None) -> Dict[str, bool
         log: Optional logger instance for validation
 
     Returns:
-        Dict mapping program keys to validation status (True = valid, False = invalid)
+        Dict mapping program keys to validation result dicts with keys:
+        - success: bool indicating if program is valid
+        - message: str with error message if validation failed
     """
     check_dict = {}
     for program_name, program in profile.programs.items():
         success, message = validate_program(program, profile, log)
-        check_dict[program_name] = success
+        check_dict[program_name] = {"success": success, "message": message}
 
     return check_dict
 
 
-def print_checks(check: Dict[str, bool], profile_dict: Dict[str, Any]) -> None:
+def print_checks(check: Dict[str, Any], profile_dict: Dict[str, Any]) -> None:
     """Print the results of profile checks.
 
     Args:
-        check: Dict of check results
+        check: Dict of check results with {success: bool, message: str}
         profile_dict: Profile data
     """
     greencol = "\033[92m"
     redcol = "\033[91m"
     endcol = "\033[0m"
-    failed = {}
+
     for key, value in check.items():
         item = profile_dict[key]
         # Determine if it's a program (ProfileProgram object) or file (string)
         if isinstance(item, ProfileProgram):
-            path = item.namespace
             type_check = "Program"
         else:
             # It's a file path (string or dict)
-            path = item if isinstance(item, str) else str(item)
             type_check = "File"
-        if value is True:
-            print("%s%s OK%s - %s path: %s" % (greencol, type_check, endcol, key, path))
+
+        # Get status and message from value dict
+        is_success = value.get("success", value) if isinstance(value, dict) else value
+        message = value.get("message", "") if isinstance(value, dict) else str(value)
+
+        if is_success is True:
+            print(
+                "%s%s OK%s - %s path: %s" % (greencol, type_check, endcol, key, message)
+            )
         else:
-            failed[key] = {"path": path, "type": type_check}
-    for key, value in failed.items():
-        print(
-            "%s%s ERROR%s - %s path: %s"
-            % (redcol, value["type"], endcol, key, value["path"])
-        )
+            print(
+                "%s%s ERROR%s - %s path: %s"
+                % (redcol, type_check, endcol, key, message)
+            )
 
 
 def get_profiles(profs: Dict[str, "Profile"]) -> Dict[str, "Profile"]:
