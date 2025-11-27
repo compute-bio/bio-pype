@@ -96,6 +96,8 @@ def validate_program(
         stderr_path = stderr_file.name
 
     original_stderr = os.dup(2)
+    stderr_output = None
+    error_status = True
     with open(stderr_path, "wt") as fd:
         os.dup2(fd.fileno(), 2)
 
@@ -104,18 +106,18 @@ def validate_program(
         # The namespace setup/validation happens when run() is called
         cmd = Command(cmd="echo validation", name="validate", log=log, profile=profile)
         cmd.add_namespace(program)
-        cmd.run()
+        cmd.run(capture_stderr=True)
+        cmd.proc.wait()
+        return_code = cmd.proc.returncode
 
         with open(stderr_path, "rt") as f:
             stderr_output = f.read()
 
         # Log all stderr for debugging (helps identify validation issues)
-        if stderr_output and log:
-            for line in stderr_output.split("\n"):
-                line = line.strip()
-                if line:
-                    log.log.debug(f"[validate_program stderr] {line}")
 
+        if return_code != 0 and log:
+            log.log.error(f"[validate_program exited with] {return_code}")
+            return (False, f"{namespace_str} failed with return code {return_code}")
         # Check stderr for module loading errors
         if stderr_output:
             # Parse stderr for error messages
@@ -139,6 +141,7 @@ def validate_program(
                 return (False, f"{namespace_str}: {error_msg}")
 
         # If we get here, validation passed
+        error_status = False
         return (True, f"{namespace_str}: Program validated successfully")
 
     except Exception as e:
@@ -150,6 +153,8 @@ def validate_program(
         os.dup2(original_stderr, 2)
         os.close(original_stderr)
         os.unlink(stderr_path)
+        if error_status:
+            log.log.error(f"{namespace_str} failed with error: {stderr_output}")
 
 
 def validate_all_programs(
