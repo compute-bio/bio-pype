@@ -574,17 +574,27 @@ class Namespace:
                 self.docker_extra_args = extra_args
             if docker_runtime == "singularity":
                 # Use shared container utilities for consistent path construction
-
+                # Extract version from either ProfileProgram object or dict
+                version = (
+                    program_dict.version
+                    if hasattr(program_dict, "version")
+                    else program_dict["version"]
+                )
                 nm = get_singularity_image_path(
                     namespace_item,
-                    program_dict["version"],
+                    version,
                     PYPE_SINGULARITY_CACHE,
                 )
             else:
                 # Docker/uDocker - use standard image:tag format with full registry
-
+                # Extract version from either ProfileProgram object or dict
+                version = (
+                    program_dict.version
+                    if hasattr(program_dict, "version")
+                    else program_dict["version"]
+                )
                 registry, image_path = parse_container_reference(namespace_item)
-                nm = f"{registry}/{image_path}:{program_dict['version']}"
+                nm = f"{registry}/{image_path}:{version}"
             self.list.append(str(nm))
         elif self.type == "path":
             self.list.append(namespace_item)

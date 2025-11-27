@@ -109,6 +109,13 @@ def validate_program(
         with open(stderr_path, "rt") as f:
             stderr_output = f.read()
 
+        # Log all stderr for debugging (helps identify validation issues)
+        if stderr_output and log:
+            for line in stderr_output.split("\n"):
+                line = line.strip()
+                if line:
+                    log.log.debug(f"[validate_program stderr] {line}")
+
         # Check stderr for module loading errors
         if stderr_output:
             # Parse stderr for error messages
@@ -122,7 +129,8 @@ def validate_program(
                     or "command not found" in line
                     or "No such file" in line
                 ):
-                    log.log.error(line)
+                    if log:
+                        log.log.error(line)
                     error_lines.append(line)
 
             if error_lines:
@@ -135,6 +143,8 @@ def validate_program(
 
     except Exception as e:
         error_msg = str(e)
+        if log:
+            log.log.error(f"Exception during validation: {error_msg}")
         return (False, f"{namespace_str}: {error_msg}")
     finally:
         os.dup2(original_stderr, 2)
