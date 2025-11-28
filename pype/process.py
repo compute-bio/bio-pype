@@ -502,13 +502,25 @@ class Namespace:
     ):
         """Initialize namespace configuration.
 
+        Parses a program configuration and sets up namespace properties for command execution.
+        Supports both dict and ProfileProgram object inputs.
+
         Args:
-            program_dict: Program configuration as dict or ProfileProgram object:
-                - namespace: String in format 'type@item'
-                - version: Program version
-                - dependencies: Optional list of dependent programs
+            program_dict: Program configuration as dict or ProfileProgram object with keys:
+                - namespace: String in format 'type@item' where type is one of:
+                  'docker', 'env_module', or 'path'
+                - version: Program version (optional for path type)
+                - dependencies: Optional list of dependent program names
             log: Logger instance for namespace operations
             profile: Environment profile containing program configurations
+
+        Attributes set:
+            type: Namespace type ('docker', 'env_module', or 'path')
+            namespace: Original namespace string (e.g., 'docker@ubuntu')
+            str: Parsed namespace item (e.g., 'ubuntu')
+            version: Program version string
+            list: List of resolved namespace items (empty until processing)
+            docker_extra_args: Extra arguments for docker/singularity commands
 
         Raises:
             CommandNamespaceError: For invalid namespace format or unsupported types
@@ -517,6 +529,7 @@ class Namespace:
         self.list: List[str] = []
         self.docker_extra_args = ""
         self.version = None
+        self.namespace = None
         self.str = None
         self.log = log
 
@@ -532,6 +545,7 @@ class Namespace:
             namespace_str = program_dict["namespace"]
             version_str = program_dict["version"]
             deps_list = program_dict.get("dependencies", [])
+        self.namespace = namespace_str
         self.version = version_str
 
         namespace_list = namespace_str.split("@")

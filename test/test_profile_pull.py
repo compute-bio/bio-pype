@@ -12,7 +12,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from pype.utils.profiles import pull_profile_images, pull_singularity_image
+from pype.logger import PypeLogger
+from pype.process import Namespace
+from pype.utils.profiles import (
+    DockerConfig,
+    pull_profile_images,
+    pull_singularity_image,
+)
 
 
 class TestPullSingularityImage(unittest.TestCase):
@@ -23,6 +29,21 @@ class TestPullSingularityImage(unittest.TestCase):
         self.test_dir = tempfile.mkdtemp()
         self.cache_dir = os.path.join(self.test_dir, "singularity")
         os.makedirs(self.cache_dir, exist_ok=True)
+
+        # Create mock logger
+        self.log = MagicMock()
+        self.log.log = MagicMock()
+
+        # Create mock profile with programs dict
+        self.profile = MagicMock()
+        self.profile.programs = {}
+
+        # Create DockerConfig for testing
+        self.docker = DockerConfig(
+            exec_path=Path("singularity"),
+            runtime="singularity",
+            cache_dir=Path(self.cache_dir),
+        )
 
     def tearDown(self):
         """Clean up temporary files."""
@@ -37,7 +58,8 @@ class TestPullSingularityImage(unittest.TestCase):
             "version": "9.3.0",
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir)
+        namespace = Namespace(program_dict, self.log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("Not a docker namespace", result["message"])
@@ -47,9 +69,11 @@ class TestPullSingularityImage(unittest.TestCase):
         """Test pulling without version specified."""
         program_dict = {
             "namespace": "docker@biocontainers/samtools",
+            "version": None,
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir)
+        namespace = Namespace(program_dict, self.log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("version", result["message"].lower())
@@ -66,7 +90,8 @@ class TestPullSingularityImage(unittest.TestCase):
             "version": "22.04",
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir)
+        namespace = Namespace(program_dict, self.log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, self.log)
 
         self.assertTrue(result["success"])
         self.assertIn("already exists", result["message"].lower())
@@ -83,14 +108,16 @@ class TestPullSingularityImage(unittest.TestCase):
             "version": "1.15",
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir)
+        namespace = Namespace(program_dict, self.log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, self.log)
 
         self.assertTrue(result["success"])
         self.assertIn("successful", result["message"].lower())
         # Verify singularity pull was called
         mock_run.assert_called_once()
         call_args = mock_run.call_args[0][0]
-        self.assertEqual(call_args[0], "singularity")
+        # Convert first element to string for comparison (can be Path or str)
+        self.assertEqual(str(call_args[0]), "singularity")
         self.assertEqual(call_args[1], "pull")
         self.assertIn("docker://docker.io/biocontainers/samtools:1.15", call_args)
 
@@ -105,7 +132,8 @@ class TestPullSingularityImage(unittest.TestCase):
             "version": "1.15",
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir)
+        namespace = Namespace(program_dict, self.log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("failed", result["message"].lower())
@@ -124,7 +152,8 @@ class TestPullSingularityImage(unittest.TestCase):
             "version": "22.04",
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir)
+        namespace = Namespace(program_dict, self.log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("timed out", result["message"].lower())
@@ -139,7 +168,8 @@ class TestPullSingularityImage(unittest.TestCase):
         with patch("subprocess.run") as mock_run:
             mock_run.side_effect = FileNotFoundError("singularity not found")
 
-            result = pull_singularity_image(program_dict, self.cache_dir)
+            namespace = Namespace(program_dict, self.log.log, self.profile)
+            result = pull_singularity_image(namespace, self.docker, self.log)
 
             self.assertFalse(result["success"])
             self.assertIn("not found", result["message"].lower())
@@ -149,13 +179,15 @@ class TestPullSingularityImage(unittest.TestCase):
         """Test pulling with logger output."""
         mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
         mock_log = Mock()
+        mock_log.log = Mock()
 
         program_dict = {
             "namespace": "docker@ubuntu",
             "version": "22.04",
         }
 
-        result = pull_singularity_image(program_dict, self.cache_dir, log=mock_log)
+        namespace = Namespace(program_dict, mock_log.log, self.profile)
+        result = pull_singularity_image(namespace, self.docker, log=mock_log)
 
         # Logger should have been called
         self.assertTrue(mock_log.log.info.called)
@@ -174,6 +206,13 @@ class TestPullProfileImages(unittest.TestCase):
         # Create a mock profile
         self.mock_profile = Mock()
 
+        # Create mock logger
+        self.log = MagicMock()
+        self.log.log = MagicMock()
+
+        # Docker exec path
+        self.docker_exec = "singularity"
+
     def tearDown(self):
         """Clean up temporary files."""
         import shutil
@@ -184,7 +223,9 @@ class TestPullProfileImages(unittest.TestCase):
         """Test pulling images from profile with no programs."""
         self.mock_profile.programs = {}
 
-        results = pull_profile_images(self.mock_profile, self.cache_dir)
+        results = pull_profile_images(
+            self.mock_profile, self.cache_dir, self.docker_exec, self.log
+        )
 
         self.assertEqual(results, {})
 
@@ -208,7 +249,9 @@ class TestPullProfileImages(unittest.TestCase):
                 "message": "Success",
             }
 
-            results = pull_profile_images(self.mock_profile, self.cache_dir)
+            results = pull_profile_images(
+                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+            )
 
             # Should have called pull for both images
             self.assertEqual(len(results), 2)
@@ -240,7 +283,9 @@ class TestPullProfileImages(unittest.TestCase):
                 "message": "Success",
             }
 
-            results = pull_profile_images(self.mock_profile, self.cache_dir)
+            results = pull_profile_images(
+                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+            )
 
             # Should have results for all programs
             self.assertEqual(len(results), 3)
@@ -267,8 +312,8 @@ class TestPullProfileImages(unittest.TestCase):
             },
         }
 
-        def pull_side_effect(program_dict, cache_dir, log=None):
-            if "samtools" in program_dict.get("namespace", ""):
+        def pull_side_effect(namespace, docker, log=None):
+            if "samtools" in namespace.str:
                 return {
                     "success": True,
                     "sif_path": "/path/to/samtools.sif",
@@ -280,7 +325,9 @@ class TestPullProfileImages(unittest.TestCase):
         with patch("pype.utils.profiles.pull_singularity_image") as mock_pull:
             mock_pull.side_effect = pull_side_effect
 
-            results = pull_profile_images(self.mock_profile, self.cache_dir)
+            results = pull_profile_images(
+                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+            )
 
             self.assertTrue(results["samtools"]["success"])
             self.assertFalse(results["cuda"]["success"])
@@ -295,6 +342,7 @@ class TestPullProfileImages(unittest.TestCase):
         }
 
         mock_log = Mock()
+        mock_log.log = Mock()
 
         with patch("pype.utils.profiles.pull_singularity_image") as mock_pull:
             mock_pull.return_value = {
@@ -304,7 +352,7 @@ class TestPullProfileImages(unittest.TestCase):
             }
 
             results = pull_profile_images(
-                self.mock_profile, self.cache_dir, log=mock_log
+                self.mock_profile, self.cache_dir, self.docker_exec, log=mock_log
             )
 
             # Logger should have been called
@@ -326,7 +374,9 @@ class TestPullProfileImages(unittest.TestCase):
                 "message": "Success",
             }
 
-            results = pull_profile_images(self.mock_profile, self.cache_dir)
+            results = pull_profile_images(
+                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+            )
 
             # Check result structure
             self.assertIn("samtools", results)

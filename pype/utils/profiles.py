@@ -39,7 +39,23 @@ class ProfileInfo:
 
 @dataclass
 class ProfileProgram:
-    """Software program configuration."""
+    """Software program configuration for profile execution.
+
+    Represents a program entry in a profile YAML with all necessary configuration
+    for namespace setup and execution via the Command class.
+
+    Attributes:
+        namespace: Namespace format string 'type@item' where type is one of:
+            - 'docker': Docker/Singularity image (format: docker@image_name)
+            - 'env_module': HPC environment module (format: env_module@module_name)
+            - 'path': Direct filesystem path (format: path@/absolute/path)
+        version: Program version tag or identifier
+        path: Alternative path to executable (rarely used with namespace)
+        modulepath: Custom module search path for env_module type
+        dependencies: List of dependent program names that must be loaded first
+        extra_args: Extra command-line arguments for container runtimes
+            (e.g., '--nv' for Singularity GPU support, '--gpus all' for Docker)
+    """
 
     namespace: str
     version: Optional[str] = None
@@ -298,29 +314,45 @@ class Profile:
 def pull_singularity_image(
     namespace: Namespace, docker: DockerConfig, log: Any = None
 ) -> Dict[str, Any]:
-    """Pull a Singularity image for a profile program.
+    """Pull a Singularity image for a docker-namespace program.
 
-    Converts Docker namespace format to proper singularity pull command.
+    Converts Docker namespace format to proper singularity pull command using
+    the docker:// URI scheme. Only processes docker-type namespaces; other types
+    return success with no action.
+
     Uses shared container utilities to ensure path construction is consistent
     with Namespace class behavior.
 
     Args:
-        program_dict: Profile program configuration dict with 'namespace' and 'version'
-        cache_dir: PYPE_SINGULARITY_CACHE path
-        log: Optional logger instance
+        namespace: Namespace object containing parsed program configuration
+            - namespace.type: Must be 'docker' to trigger pull
+            - namespace.str: Docker image name (e.g., 'biocontainers/samtools')
+            - namespace.version: Image version tag
+        docker: DockerConfig object containing:
+            - exec_path: Path to singularity executable
+            - runtime: Runtime type (should be 'singularity')
+            - cache_dir: Path to PYPE_SINGULARITY_CACHE
+        log: Optional logger instance for info/error messages
 
     Returns:
         Dict with keys:
-            - success: bool indicating if pull succeeded
-            - sif_path: str path to SIF file
+            - success: bool indicating if pull succeeded or was skipped
+            - sif_path: str path to SIF file, or None if not a docker namespace
             - message: str status/error message
 
     Examples:
-        >>> result = pull_singularity_image(
+        >>> # Create namespace from program dict
+        >>> ns = Namespace(
         ...     {"namespace": "docker@biocontainers/samtools", "version": "1.15"},
-        ...     "/singularity/cache",
-        ...     logger
+        ...     logger,
+        ...     profile
         ... )
+        >>> docker_config = DockerConfig(
+        ...     exec_path=Path("singularity"),
+        ...     runtime="singularity",
+        ...     cache_dir=Path("/singularity/cache")
+        ... )
+        >>> result = pull_singularity_image(ns, docker_config, logger)
         >>> result["success"]  # True if pull succeeded
     """
 
@@ -330,7 +362,7 @@ def pull_singularity_image(
             return {
                 "success": False,
                 "sif_path": None,
-                "message": f"Not a docker namespace: {namespace_str}",
+                "message": f"Not a docker namespace: {namespace.namespace}",
             }
 
         namespace_item = namespace.str
@@ -409,53 +441,64 @@ def pull_singularity_image(
 
 
 def pull_profile_images(
-    profile: Profile, cache_dir: str, docker_exec: str, log: Any = None, force: bool = False
+    profile: Profile,
+    cache_dir: str,
+    docker_exec: str,
+    log: Any = None,
+    force: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """Pull all Singularity images for a profile.
+    """Pull all Singularity images for docker-namespace programs in a profile.
 
     Iterates through all programs in the profile and pulls docker-namespace
-    images to the Singularity cache. Uses consistent path construction with
-    Namespace class.
+    images to the Singularity cache. Non-docker programs are skipped with
+    success=True status. Uses Namespace class for consistent namespace parsing
+    and DockerConfig for consistent container runtime configuration.
 
     Args:
-        profile: Profile object
-        cache_dir: PYPE_SINGULARITY_CACHE path
-        log: Optional logger instance
+        profile: Profile object containing programs dict with ProfileProgram objects
+        cache_dir: PYPE_SINGULARITY_CACHE path for storing .sif files
+        docker_exec: Path to container runtime executable (usually 'singularity')
+        log: Optional logger instance for info/error messages
         force: Re-pull images even if they already exist (currently ignored)
 
     Returns:
-        Dict mapping program names to pull results, each with:
-            - success: bool
-            - sif_path: str or None
-            - message: str
+        Dict mapping program names to result dicts, each containing:
+            - success: bool indicating pull succeeded or was skipped
+            - sif_path: str path to pulled SIF file, or None if skipped
+            - message: str status message or error details
 
     Examples:
-        >>> results = pull_profile_images(profile, "/singularity/cache", logger)
+        >>> from pype.utils.profiles import Profile
+        >>> profile = Profile("/path/to/profile.yaml", "hg38")
+        >>> results = pull_profile_images(
+        ...     profile,
+        ...     "/singularity/cache",
+        ...     "singularity",
+        ...     log=logger
+        ... )
         >>> for program, result in results.items():
-        ...     print(f"{program}: {result['message']}")
+        ...     status = "OK" if result['success'] else "ERROR"
+        ...     print(f"{program}: {status} - {result['message']}")
     """
     results = {}
 
     docker = DockerConfig(
-            exec_path=Path(docker_exec),
-            runtime=Path(docker_exec).name,
-            cache_dir=(
-                Path(cache_dir)
-                if Path(docker_exec).name == "singularity"
-                else None
-            ))
+        exec_path=Path(docker_exec),
+        runtime=Path(docker_exec).name,
+        cache_dir=(
+            Path(cache_dir) if Path(docker_exec).name == "singularity" else None
+        ),
+    )
 
     for program_name, program_dict in profile.programs.items():
-
         namespace = Namespace(program_dict, log.log, profile)
-
 
         # Only pull docker-namespace programs
         if namespace.type != "docker":
             results[program_name] = {
                 "success": True,
                 "sif_path": None,
-                "message": f"Not a docker namespace ({namespace.namespace_str}), skipped",
+                "message": f"Not a docker namespace ({namespace.namespace}), skipped",
             }
             continue
 
