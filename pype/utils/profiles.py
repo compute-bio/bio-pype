@@ -25,7 +25,11 @@ from pype.__config__ import PYPE_PROFILES
 from pype.exceptions import ProfileError
 from pype.misc import package_files
 from pype.process import Command, DockerConfig, Namespace
-from pype.utils.containers import get_docker_uri, get_singularity_image_path
+from pype.utils.containers import (
+    get_docker_uri,
+    get_singularity_image_path,
+    parse_container_reference,
+)
 
 
 @dataclass
@@ -440,6 +444,117 @@ def pull_singularity_image(
         }
 
 
+def pull_docker_image(
+    namespace: Namespace, docker: DockerConfig, log: Any = None
+) -> Dict[str, Any]:
+    """Pull a Docker image for a docker-namespace program.
+
+    Pulls Docker images directly using the docker or podman runtime. Only processes
+    docker-type namespaces; other types return success with no action.
+
+    Args:
+        namespace: Namespace object containing parsed program configuration
+            - namespace.type: Must be 'docker' to trigger pull
+            - namespace.str: Docker image name (e.g., 'biocontainers/samtools')
+            - namespace.version: Image version tag
+        docker: DockerConfig object containing:
+            - exec_path: Path to docker/podman executable
+            - runtime: Runtime type (should be 'docker' or 'podman')
+            - cache_dir: Not used for docker pull (included for API consistency)
+        log: Optional logger instance for info/error messages
+
+    Returns:
+        Dict with keys:
+            - success: bool indicating if pull succeeded or was skipped
+            - image_name: str full image name with tag, or None if not a docker namespace
+            - message: str status message or error details
+
+    Examples:
+        >>> # Create namespace from program dict
+        >>> ns = Namespace(
+        ...     {"namespace": "docker@biocontainers/samtools", "version": "1.15"},
+        ...     logger,
+        ...     profile
+        ... )
+        >>> docker_config = DockerConfig(
+        ...     exec_path=Path("docker"),
+        ...     runtime="docker",
+        ...     cache_dir=None
+        ... )
+        >>> result = pull_docker_image(ns, docker_config, logger)
+        >>> result["success"]  # True if pull succeeded
+    """
+    try:
+        # Extract namespace and version
+        if namespace.type != "docker":
+            return {
+                "success": False,
+                "image_name": None,
+                "message": f"Not a docker namespace: {namespace.namespace}",
+            }
+
+        namespace_item = namespace.str
+        version = namespace.version
+
+        if not version:
+            return {
+                "success": False,
+                "image_name": None,
+                "message": "No version specified for program",
+            }
+
+        # Construct image name with registry
+        registry, image_path = parse_container_reference(namespace_item)
+        image_name = f"{registry}/{image_path}:{version}"
+
+        if log:
+            log.log.info(f"Pulling Docker image {image_name}")
+
+        # Run docker pull
+        cmd = [str(docker.exec_path), "pull", image_name]
+
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+
+        if result.returncode == 0:
+            if log:
+                log.log.info(f"Successfully pulled image {image_name}")
+            return {
+                "success": True,
+                "image_name": image_name,
+                "message": "Pull successful",
+            }
+        else:
+            error_msg = result.stderr or result.stdout
+            if log:
+                log.log.error(f"Pull failed: {error_msg}")
+            return {
+                "success": False,
+                "image_name": image_name,
+                "message": f"Pull failed: {error_msg[:200]}",
+            }
+
+    except FileNotFoundError:
+        return {
+            "success": False,
+            "image_name": None,
+            "message": f"{docker.exec_path} command not found in PATH",
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "image_name": f"{registry}/{image_path}:{version}"
+            if "registry" in locals()
+            else None,
+            "message": "Pull timed out (10 minutes)",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "image_name": None,
+            "message": f"Error: {str(e)[:200]}",
+        }
+
+
 def pull_profile_images(
     profile: Profile,
     cache_dir: str,
@@ -506,6 +621,9 @@ def pull_profile_images(
             log.log.info(f"Pulling image for {program_name}...")
         if docker.is_singularity:
             result = pull_singularity_image(namespace, docker, log)
+
+        else:
+            result = pull_docker_image(namespace, docker, log)
         results[program_name] = result
 
     return results
