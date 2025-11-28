@@ -14,7 +14,7 @@ Example:
     pype profiles check my_profile --files
 """
 
-from pype.__config__ import PYPE_LOGDIR, PYPE_SINGULARITY_CACHE
+from pype.__config__ import PYPE_LOGDIR, PYPE_SINGULARITY_CACHE, PYPE_DOCKER
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.modules import create_module_parser
@@ -201,7 +201,7 @@ def pull_profiles(parser, profiles_list, argv):
     print("=" * 80)
 
     # Pull images
-    results = pull_profile_images(profile, args.cache, log, force=args.force)
+    results = pull_profile_images(profile, args.cache, PYPE_DOCKER, log, force=args.force)
 
     # Display results
     print()

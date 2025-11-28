@@ -516,6 +516,8 @@ class Namespace:
         self.type: Optional[str] = None
         self.list: List[str] = []
         self.docker_extra_args = ""
+        self.version = None
+        self.str = None
         self.log = log
 
         # Extract values from either ProfileProgram object or dict
@@ -530,6 +532,7 @@ class Namespace:
             namespace_str = program_dict["namespace"]
             version_str = program_dict["version"]
             deps_list = program_dict.get("dependencies", [])
+        self.version = version_str
 
         namespace_list = namespace_str.split("@")
         if len(namespace_list) == 2:
@@ -543,6 +546,7 @@ class Namespace:
         else:
             self.log.error("Wrong Namespace format")
             raise CommandNamespaceError("Wrong Namespace format")
+        self.str = namespace_item
         supported_namespaces = ("path", "env_module", "docker")
         if self.type not in supported_namespaces:
             self.log.error(f"Not supported namespace names {self.type}")

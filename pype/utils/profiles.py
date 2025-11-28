@@ -24,7 +24,7 @@ import yaml
 from pype.__config__ import PYPE_PROFILES
 from pype.exceptions import ProfileError
 from pype.misc import package_files
-from pype.process import Command
+from pype.process import Command, DockerConfig, Namespace
 from pype.utils.containers import get_docker_uri, get_singularity_image_path
 
 
@@ -296,7 +296,7 @@ class Profile:
 
 
 def pull_singularity_image(
-    program_dict: Dict[str, Any], cache_dir: str, log: Any = None
+    namespace: Namespace, docker: DockerConfig, log: Any = None
 ) -> Dict[str, Any]:
     """Pull a Singularity image for a profile program.
 
@@ -326,16 +326,15 @@ def pull_singularity_image(
 
     try:
         # Extract namespace and version
-        namespace_str = program_dict.get("namespace", "")
-        if not namespace_str.startswith("docker@"):
+        if namespace.type != "docker":
             return {
                 "success": False,
                 "sif_path": None,
                 "message": f"Not a docker namespace: {namespace_str}",
             }
 
-        namespace_item = namespace_str.split("@", 1)[1]
-        version = program_dict.get("version")
+        namespace_item = namespace.str
+        version = namespace.version
 
         if not version:
             return {
@@ -345,7 +344,7 @@ def pull_singularity_image(
             }
 
         # Use shared function to get target path
-        sif_path = get_singularity_image_path(namespace_item, version, cache_dir)
+        sif_path = get_singularity_image_path(namespace_item, version, docker.cache_dir)
 
         # Check if already exists
         if sif_path.exists():
@@ -367,7 +366,7 @@ def pull_singularity_image(
             log.log.info(f"Pulling {docker_uri} to {sif_path}")
 
         # Run singularity pull
-        cmd = ["singularity", "pull", str(sif_path), docker_uri]
+        cmd = [docker.exec_path, "pull", str(sif_path), docker_uri]
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
 
@@ -410,7 +409,7 @@ def pull_singularity_image(
 
 
 def pull_profile_images(
-    profile: Profile, cache_dir: str, log: Any = None, force: bool = False
+    profile: Profile, cache_dir: str, docker_exec: str, log: Any = None, force: bool = False
 ) -> Dict[str, Dict[str, Any]]:
     """Pull all Singularity images for a profile.
 
@@ -437,22 +436,33 @@ def pull_profile_images(
     """
     results = {}
 
+    docker = DockerConfig(
+            exec_path=Path(docker_exec),
+            runtime=Path(docker_exec).name,
+            cache_dir=(
+                Path(cache_dir)
+                if Path(docker_exec).name == "singularity"
+                else None
+            ))
+
     for program_name, program_dict in profile.programs.items():
-        namespace = program_dict.get("namespace", "")
+
+        namespace = Namespace(program_dict, log.log, profile)
+
 
         # Only pull docker-namespace programs
-        if not namespace.startswith("docker@"):
+        if namespace.type != "docker":
             results[program_name] = {
                 "success": True,
                 "sif_path": None,
-                "message": f"Not a docker namespace ({namespace}), skipped",
+                "message": f"Not a docker namespace ({namespace.namespace_str}), skipped",
             }
             continue
 
         if log:
             log.log.info(f"Pulling image for {program_name}...")
-
-        result = pull_singularity_image(program_dict, cache_dir, log)
+        if docker.is_singularity:
+            result = pull_singularity_image(namespace, docker, log)
         results[program_name] = result
 
     return results
