@@ -290,6 +290,7 @@ class TestCommand(unittest.TestCase):
         """Test closing command with child process."""
         mock_proc = MagicMock()
         mock_proc.communicate.return_value = (b"output", b"")
+        mock_proc.returncode = 0  # Mock successful exit
         mock_popen.return_value = mock_proc
 
         cmd = Command("test", self.mock_log, self.mock_profile)
@@ -297,8 +298,9 @@ class TestCommand(unittest.TestCase):
         cmd.procin = MagicMock()
         cmd.procin.stdout = MagicMock()
 
-        result = cmd.close()
+        result, returncode = cmd.close()
 
+        self.assertEqual(returncode, 0)
         mock_proc.communicate.assert_called_once()
         cmd.procin.stdout.close.assert_called_once()
 
