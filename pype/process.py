@@ -6,7 +6,7 @@ from copy import copy
 from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from pype.__config__ import PYPE_DOCKER, PYPE_SINGULARITY_CACHE, PYPE_TMP
 from pype.exceptions import CommandNamespaceError, EnvModulesError
@@ -439,13 +439,37 @@ class Command:
         except AttributeError:
             pass
 
-    def close(self) -> Any:
-        """Close command and return result."""
+    def close(self, ignore_returncode: bool = False) -> Tuple[Any, int]:
+        """Close command and return result with exit code.
+
+        Args:
+            ignore_returncode: If False (default), raise exception on non-zero exit.
+                             If True, ignore exit code (legacy behavior).
+
+        Returns:
+            Tuple of (communicate_result, returncode)
+
+        Raises:
+            CommandError: If returncode != 0 and ignore_returncode is False
+        """
+        from pype.exceptions import CommandError
+
         if self.procin is not None:
             self.child_close()
         res = self.proc.communicate()
-        self.log.info(f"Terminate {self.name}")
-        return res
+        returncode = self.proc.returncode
+
+        self.log.info(f"Terminate {self.name} (exit code: {returncode})")
+
+        if not ignore_returncode and returncode != 0:
+            self.log.error(f"{self.name} failed with exit code {returncode}")
+            raise CommandError(
+                f"Command '{self.name}' failed with exit code {returncode}",
+                command=" ".join(map(str, self.cmd)),
+                exit_code=returncode,
+            )
+
+        return res, returncode
 
     def replace_values_in_code(self, code_file: str) -> None:
         """Replace values in code file with bind volumes."""
