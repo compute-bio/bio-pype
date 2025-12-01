@@ -50,6 +50,67 @@ class TestSnippets(unittest.TestCase):
             'reverse_fa'].friendly_name({'--input': 'test_file.txt'})
         self.assertEqual(friendly_name, 'reverse_fa_test_file')
 
+    def test_snippet_exit_code_failure(self):
+        """Test that snippet with non-zero exit code causes sys.exit(1)."""
+        tmp_path = os.path.join('test', 'data', 'tmp')
+        input_file = os.path.join(tmp_path, 'test_fail_input.txt')
+        output_file = os.path.join(tmp_path, 'test_fail_output.txt')
+
+        # Create input file
+        with open(input_file, 'wt') as f:
+            f.write('test data\n')
+
+        # Run snippet that exits with code 1
+        # Should catch SystemExit with code 1
+        with self.assertRaises(SystemExit) as context:
+            snippets.snippets(self.subparsers, None, [
+                '--log', tmp_path, 'test_fail_exit_code',
+                '--input', input_file,
+                '--output', output_file
+            ], 'test_path')
+
+        # Verify it exited with code 1 (not 0 or 2)
+        self.assertEqual(context.exception.code, 1)
+
+        # Clean up
+        if os.path.exists(input_file):
+            os.remove(input_file)
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+    def test_snippet_missing_output_failure(self):
+        """Test that snippet with missing output file causes sys.exit(1)."""
+        tmp_path = os.path.join('test', 'data', 'tmp')
+        input_file = os.path.join(tmp_path, 'test_missing_input.txt')
+        output_file = os.path.join(tmp_path, 'test_missing_output.txt')
+
+        # Create input file
+        with open(input_file, 'wt') as f:
+            f.write('test data\n')
+
+        # Ensure output doesn't exist
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        # Run snippet that doesn't create output
+        # Should catch SystemExit with code 1
+        with self.assertRaises(SystemExit) as context:
+            snippets.snippets(self.subparsers, None, [
+                '--log', tmp_path, 'test_fail_missing_output',
+                '--input', input_file,
+                '--output', output_file
+            ], 'test_path')
+
+        # Verify it exited with code 1
+        self.assertEqual(context.exception.code, 1)
+
+        # Verify output was NOT created
+        self.assertFalse(os.path.exists(output_file))
+
+        # Clean up
+        if os.path.exists(input_file):
+            os.remove(input_file)
+
     def tearDown(self):
         sys.stdout = self.held
 
