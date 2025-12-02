@@ -129,7 +129,7 @@ class TestSnippets(unittest.TestCase):
         # Should succeed even though output file is not created
         try:
             snippets.snippets(self.subparsers, None, [
-                '--log', tmp_path, 'test_skip_check_results',
+                '--log', tmp_path, 'test_skip_check_results_md',
                 '--input', input_file,
                 '--output', output_file
             ], 'test_path')
@@ -161,7 +161,7 @@ class TestSnippets(unittest.TestCase):
         # Should succeed even though output file is not created
         try:
             snippets.snippets(self.subparsers, None, [
-                '--log', tmp_path, 'test_skip_check_results',
+                '--log', tmp_path, 'test_skip_check_results_py',
                 '--input', input_file,
                 '--output', output_file
             ], 'test_path')

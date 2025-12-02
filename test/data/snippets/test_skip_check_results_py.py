@@ -35,7 +35,7 @@ def add_parser(subparsers, module_name):
         module_name, help='test snippet that skips result validation', add_help=False)
 
 
-def test_skip_check_results_args(parser, argv):
+def test_skip_check_results_py_args(parser, argv):
     """Parse arguments for the snippet."""
     parser.add_argument('-i', '--input', dest='input',
                         help='Input file', required=True)
@@ -44,13 +44,13 @@ def test_skip_check_results_args(parser, argv):
     return parser.parse_args(argv)
 
 
-def test_skip_check_results(subparsers, module_name, argv, profile, log):
+def test_skip_check_results_py(subparsers, module_name, argv, profile, log):
     """Execute the snippet.
 
     This snippet reads input but intentionally doesn't create output.
     With check_results() returning False, this still succeeds.
     """
-    args = test_skip_check_results_args(add_parser(
+    args = test_skip_check_results_py_args(add_parser(
         subparsers, module_name), argv)
 
     # Read input but don't create output
