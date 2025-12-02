@@ -865,17 +865,23 @@ class TaskScheduler:
         """Check if all jobs have completed.
 
         Returns:
-            True if all jobs have status='completed' or 'failed'
+            True if all jobs have status in (completed, failed, cancelled)
         """
         if not self.runtime:
             return True
+
+        terminal_states = (
+            JobStatus.COMPLETED.value,
+            JobStatus.FAILED.value,
+            JobStatus.CANCELLED.value,
+        )
 
         for run_id, job_data in self.runtime.items():
             # Skip metadata entries (keys starting with __)
             if not self._is_job_entry(run_id):
                 continue
             status = job_data.get("status", JobStatus.PENDING.value)
-            if status not in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+            if status not in terminal_states:
                 return False
 
         return True
@@ -914,6 +920,7 @@ class TaskScheduler:
             "running": 0,
             "completed": 0,
             "failed": 0,
+            "cancelled": 0,
             "total": len(job_entries),
         }
 
@@ -923,3 +930,90 @@ class TaskScheduler:
                 stats[status] += 1
 
         return stats
+
+    def get_blocked_by_failed_deps(self) -> List[Tuple[str, Dict[str, Any], List[str]]]:
+        """Get jobs blocked by failed or missing dependencies.
+
+        A job is blocked if:
+        1. Status is PENDING
+        2. One or more dependencies have FAILED status or don't exist
+
+        Returns:
+            List of (run_id, job_data, failed_dep_ids) tuples
+        """
+        blocked = []
+
+        for run_id, job_data in self.get_pending_jobs():
+            dependencies = job_data.get("dependencies", [])
+            failed_deps = []
+
+            for dep_id in dependencies:
+                if dep_id not in self.runtime:
+                    # Missing dependency is also a blocker
+                    failed_deps.append(dep_id)
+                    continue
+
+                dep_status = self.runtime[dep_id].get("status", JobStatus.PENDING.value)
+                if dep_status == JobStatus.FAILED.value:
+                    failed_deps.append(dep_id)
+
+            if failed_deps:
+                blocked.append((run_id, job_data, failed_deps))
+
+        return blocked
+
+    def get_blocked_by_resources(
+        self, resource_manager: Any
+    ) -> List[Tuple[str, Dict[str, Any], int, int]]:
+        """Get jobs that require more resources than system maximum.
+
+        These jobs can never run because they exceed system capacity.
+
+        Args:
+            resource_manager: LocalResourceManager instance with max_cpus and max_mem
+
+        Returns:
+            List of (run_id, job_data, required_cpu, required_mem) tuples
+            Empty list if resource_manager doesn't have the required attributes
+        """
+        # Only check for LocalResourceManager with max limits
+        if not hasattr(resource_manager, "max_cpus") or not hasattr(
+            resource_manager, "max_mem"
+        ):
+            return []
+
+        blocked = []
+
+        for run_id, job_data in self.get_ready_jobs():
+            requirements = job_data.get("requirements", {})
+
+            try:
+                cpus = int(requirements.get("ncpu", 1))
+            except (ValueError, TypeError):
+                cpus = 1
+
+            try:
+                # Try to parse memory requirement
+                mem_str = requirements.get("mem", "1gb")
+                if isinstance(mem_str, str):
+                    from pype.misc import bases_format
+                    mem = bases_format(mem_str, 1024)
+                else:
+                    mem = mem_str
+            except (ValueError, TypeError):
+                mem = 1024**3  # Default 1GB
+
+            # Check if job exceeds system capacity
+            if cpus > resource_manager.max_cpus or mem > resource_manager.max_mem:
+                blocked.append((run_id, job_data, cpus, mem))
+
+        return blocked
+
+    def has_active_work(self) -> bool:
+        """Check if pipeline has any active work (running or submitted jobs).
+
+        Returns:
+            True if there are jobs in SUBMITTED or RUNNING state
+        """
+        submitted_jobs = self.get_submitted_jobs()
+        return len(submitted_jobs) > 0

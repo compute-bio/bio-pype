@@ -114,6 +114,9 @@ class ProgressDisplay:
             elif status == "failed":
                 status_color = "red"
                 status_display = f"[{status_color}]{status}[/{status_color}]"
+            elif status == "cancelled":
+                status_color = "yellow"
+                status_display = f"[{status_color}]{status}[/{status_color}]"
             elif status == "running":
                 status_color = "blue"
                 status_display = f"[{status_color}]{status}[/{status_color}]"
@@ -183,6 +186,7 @@ class ProgressDisplay:
         completed: int,
         failed: int,
         elapsed_time: Optional[float] = None,
+        cancelled: int = 0,
     ) -> str:
         """Display final summary.
 
@@ -191,6 +195,7 @@ class ProgressDisplay:
             completed: Jobs completed successfully
             failed: Jobs that failed
             elapsed_time: Optional execution time in seconds
+            cancelled: Jobs that were cancelled due to blocking
 
         Returns:
             Summary text
@@ -202,6 +207,8 @@ class ProgressDisplay:
         lines.append(f"Total jobs: {total_jobs}")
         lines.append(f"[green]Completed:[/green]  {completed}")
         lines.append(f"[red]Failed:[/red]     {failed}")
+        if cancelled > 0:
+            lines.append(f"[yellow]Cancelled:[/yellow]   {cancelled}")
 
         if elapsed_time:
             hours = int(elapsed_time // 3600)
@@ -210,11 +217,12 @@ class ProgressDisplay:
             time_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
             lines.append(f"Time:       {time_str}")
 
-        if failed == 0:
+        if failed == 0 and cancelled == 0:
             lines.append("\n[green]All jobs completed successfully![/green]")
         else:
+            error_count = failed + cancelled
             lines.append(
-                f"\n[yellow]WARNING:[/yellow] {failed} job(s) failed - see logs for details"
+                f"\n[yellow]WARNING:[/yellow] {error_count} job(s) did not complete - see logs for details"
             )
 
         lines.append("=" * 80)

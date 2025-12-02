@@ -272,6 +272,101 @@ def _show_progress(
         progress(completed, total, msg)
 
 
+def _check_for_blocked_jobs(
+    scheduler: TaskScheduler,
+    resources: LocalResourceManager,
+    log: Any,
+) -> Tuple[bool, Optional[str], Optional[List[str]]]:
+    """Check if pipeline has jobs that cannot make progress.
+
+    Uses candidate job detection:
+    - Candidate jobs = ready jobs (can start now) + running jobs (executing)
+    - If candidate jobs < pending jobs, some jobs are blocked
+
+    Returns:
+        Tuple of (has_blocked_jobs, diagnostic_message, blocked_job_ids)
+    """
+    stats = scheduler.get_stats()
+    pending_count = stats["pending"]
+
+    if pending_count == 0:
+        return False, None, None
+
+    # Calculate candidate jobs (jobs that can run or are running)
+    ready_jobs = scheduler.get_ready_jobs()
+    submitted_jobs = scheduler.get_submitted_jobs()
+    candidate_count = len(ready_jobs) + len(submitted_jobs)
+
+    # If candidate < pending, some jobs are blocked
+    if candidate_count >= pending_count:
+        return False, None, None
+
+    blocked_count = pending_count - candidate_count
+
+    # Analyze why jobs are blocked
+    blocked_by_deps = scheduler.get_blocked_by_failed_deps()
+    blocked_by_resources = scheduler.get_blocked_by_resources(resources)
+
+    reason_lines = [
+        "=" * 80,
+        "WARNING: BLOCKED JOBS DETECTED",
+        "=" * 80,
+        f"Pipeline has jobs that cannot make progress",
+        f"  Pending jobs: {pending_count}",
+        f"  Candidate jobs (ready + running): {candidate_count}",
+        f"  Blocked jobs: {blocked_count}",
+    ]
+
+    all_blocked_ids = []
+
+    # Report jobs blocked by failed dependencies
+    if blocked_by_deps:
+        blocked_by_deps_ids = [run_id for run_id, _, _ in blocked_by_deps]
+        all_blocked_ids.extend(blocked_by_deps_ids)
+
+        reason_lines.append("")
+        reason_lines.append("Jobs blocked by failed dependencies:")
+        for run_id, job_data, failed_deps in blocked_by_deps[:10]:  # Show first 10
+            job_name = job_data.get("name", run_id[:12])
+            reason_lines.append(f"    - {job_name} (run_id: {run_id[:12]})")
+            failed_dep_names = ", ".join([d[:12] for d in failed_deps])
+            reason_lines.append(f"      Blocked by failed: {failed_dep_names}")
+
+        if len(blocked_by_deps) > 10:
+            reason_lines.append(f"    ... and {len(blocked_by_deps) - 10} more")
+
+    # Report jobs blocked by impossible resources
+    if blocked_by_resources:
+        blocked_by_resource_ids = [run_id for run_id, _, _, _ in blocked_by_resources]
+        all_blocked_ids.extend(blocked_by_resource_ids)
+
+        reason_lines.append("")
+        reason_lines.append("Jobs blocked by insufficient system resources:")
+        for run_id, job_data, req_cpu, req_mem in blocked_by_resources[:5]:  # Show first 5
+            job_name = job_data.get("name", run_id[:12])
+            req_mem_gb = req_mem / (1024**3)
+            max_mem_gb = resources.max_mem / (1024**3)
+            reason_lines.append(f"    - {job_name} (run_id: {run_id[:12]})")
+            reason_lines.append(
+                f"      Requires: {req_cpu} CPUs, {req_mem_gb:.2f} GB memory"
+            )
+            reason_lines.append(
+                f"      System max: {resources.max_cpus} CPUs, {max_mem_gb:.2f} GB memory"
+            )
+
+        if len(blocked_by_resources) > 5:
+            reason_lines.append(f"    ... and {len(blocked_by_resources) - 5} more")
+
+    reason_lines.append("=" * 80)
+
+    reason = "\n".join(reason_lines)
+
+    # De-duplicate blocked job IDs
+    all_blocked_ids = list(set(all_blocked_ids))
+
+    return True, reason, all_blocked_ids
+
+
 def post_run(log: Any) -> None:
     """Execute all queued jobs with resource management.
 
@@ -387,11 +482,37 @@ def post_run(log: Any) -> None:
 
     # Main execution loop
     iteration = 0
+    shutdown_pending = False  # Set to True when blocked jobs detected, wait for running jobs to finish
     while not scheduler.is_complete():
         iteration += 1
 
         # Reload runtime to pick up job completions from workers
         scheduler.reload()
+
+        # Check for blocked jobs (unless already shutting down)
+        if not shutdown_pending:
+            has_blocked, block_reason, blocked_ids = _check_for_blocked_jobs(
+                scheduler, resources, queuelog
+            )
+
+            if has_blocked:
+                # Log the diagnostic information
+                queuelog.log.warning("")
+                for line in block_reason.split("\n"):
+                    queuelog.log.warning(line)
+                queuelog.log.warning("")
+
+                # Count running jobs
+                submitted_jobs = scheduler.get_submitted_jobs()
+                running_count = len(submitted_jobs)
+
+                if running_count > 0:
+                    queuelog.log.warning(
+                        f"Waiting for {running_count} running job(s) to complete before shutdown..."
+                    )
+                    queuelog.log.warning("=" * 80)
+
+                shutdown_pending = True
 
         # Check for completed jobs and release resources FIRST
         # This must happen before trying to allocate resources for new jobs
@@ -399,41 +520,66 @@ def post_run(log: Any) -> None:
         # still have resources allocated that need to be released
         for task_id, task_data in scheduler.runtime.items():
             status = task_data.get("status")
-            if status in ("completed", "failed"):
+            if status in ("completed", "failed", "cancelled"):
                 # Only release if still allocated (avoid double-release)
                 if task_id in resources.allocated:
                     resources.release(task_id)
                     queuelog.log.info(f"Job {task_id} {status}")
 
-        # Get jobs ready to submit
-        ready_jobs = scheduler.get_ready_jobs()
+        # If shutdown is pending, check if any jobs are still running
+        if shutdown_pending:
+            submitted_jobs = scheduler.get_submitted_jobs()
+            if len(submitted_jobs) == 0:
+                # No more jobs running, time to exit gracefully
+                queuelog.log.warning("=" * 80)
+                queuelog.log.warning("GRACEFUL SHUTDOWN - NO MORE JOBS CAN RUN")
+                queuelog.log.warning("=" * 80)
 
-        # Submit those that have resources available
-        if ready_jobs:
-            submitted_this_iter = 0
-            for task_id, task_data in ready_jobs:
-                cpus, mem = _get_task_requirements(task_data)
-
-                # Check if we have resources
-                if resources.can_allocate(cpus, mem):
-                    try:
-                        resources.allocate(task_id, cpus, mem)
-                        # Mark as submitted before adding to queue
+                # Mark blocked jobs as CANCELLED (if we have their IDs)
+                if has_blocked and blocked_ids:
+                    queuelog.log.info(f"Marking {len(blocked_ids)} blocked jobs as CANCELLED")
+                    for job_id in blocked_ids:
                         update_job_status(
-                            runtime_file, task_id, JobStatus.SUBMITTED.value
+                            runtime_file,
+                            job_id,
+                            JobStatus.CANCELLED.value,
+                            error_msg="Blocked by pipeline stall",
                         )
-                        task_queue.put((task_id, task_data))
-                        submitted_this_iter += 1
-                        queuelog.log.info(
-                            f"Submitted {task_id} ({cpus} CPU, {mem} bytes)"
-                        )
-                    except RuntimeError as e:
-                        queuelog.log.error(f"Failed to submit {task_id}: {e}")
 
-            if submitted_this_iter > 0:
-                queuelog.log.info(
-                    f"Submitted {submitted_this_iter} jobs this iteration"
-                )
+                # Break out of loop
+                break
+
+            # Continue waiting for running jobs
+        else:
+            # Get jobs ready to submit
+            ready_jobs = scheduler.get_ready_jobs()
+
+            # Submit those that have resources available
+            if ready_jobs:
+                submitted_this_iter = 0
+                for task_id, task_data in ready_jobs:
+                    cpus, mem = _get_task_requirements(task_data)
+
+                    # Check if we have resources
+                    if resources.can_allocate(cpus, mem):
+                        try:
+                            resources.allocate(task_id, cpus, mem)
+                            # Mark as submitted before adding to queue
+                            update_job_status(
+                                runtime_file, task_id, JobStatus.SUBMITTED.value
+                            )
+                            task_queue.put((task_id, task_data))
+                            submitted_this_iter += 1
+                            queuelog.log.info(
+                                f"Submitted {task_id} ({cpus} CPU, {mem} bytes)"
+                            )
+                        except RuntimeError as e:
+                            queuelog.log.error(f"Failed to submit {task_id}: {e}")
+
+                if submitted_this_iter > 0:
+                    queuelog.log.info(
+                        f"Submitted {submitted_this_iter} jobs this iteration"
+                    )
 
         # Show progress with friendly names and optional rich formatting
         _show_progress(scheduler, resources, queuelog, total_jobs, progress_display)
@@ -464,7 +610,15 @@ def post_run(log: Any) -> None:
         total_jobs=total_jobs,
         completed=final_stats["completed"],
         failed=final_stats["failed"],
+        cancelled=final_stats.get("cancelled", 0),
     )
+
+    # Report final pipeline status
+    if final_stats["failed"] > 0 or final_stats.get("cancelled", 0) > 0:
+        queuelog.log.error(
+            f"Pipeline completed with errors: "
+            f"{final_stats['failed']} failed, {final_stats.get('cancelled', 0)} cancelled"
+        )
 
 
 def progress(count: int, total: int, status: str = "", bar_len: int = 60) -> None:
