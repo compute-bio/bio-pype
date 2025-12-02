@@ -111,6 +111,70 @@ class TestSnippets(unittest.TestCase):
         if os.path.exists(input_file):
             os.remove(input_file)
 
+    def test_snippet_skip_check_results_md(self):
+        """Test markdown snippet with check_results=False succeeds even with missing output."""
+        tmp_path = os.path.join('test', 'data', 'tmp')
+        input_file = os.path.join(tmp_path, 'test_skip_input_md.txt')
+        output_file = os.path.join(tmp_path, 'test_skip_output_md.txt')
+
+        # Create input file
+        with open(input_file, 'wt') as f:
+            f.write('test data\n')
+
+        # Ensure output doesn't exist
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        # Run markdown snippet with check_results=False
+        # Should succeed even though output file is not created
+        try:
+            snippets.snippets(self.subparsers, None, [
+                '--log', tmp_path, 'test_skip_check_results',
+                '--input', input_file,
+                '--output', output_file
+            ], 'test_path')
+        except SystemExit:
+            self.fail("Markdown snippet with check_results=False should not exit with error")
+
+        # Verify output was NOT created
+        self.assertFalse(os.path.exists(output_file))
+
+        # Clean up
+        if os.path.exists(input_file):
+            os.remove(input_file)
+
+    def test_snippet_skip_check_results_py(self):
+        """Test Python snippet with check_results() returning False succeeds with missing output."""
+        tmp_path = os.path.join('test', 'data', 'tmp')
+        input_file = os.path.join(tmp_path, 'test_skip_input_py.txt')
+        output_file = os.path.join(tmp_path, 'test_skip_output_py.txt')
+
+        # Create input file
+        with open(input_file, 'wt') as f:
+            f.write('test data\n')
+
+        # Ensure output doesn't exist
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        # Run Python snippet with check_results() returning False
+        # Should succeed even though output file is not created
+        try:
+            snippets.snippets(self.subparsers, None, [
+                '--log', tmp_path, 'test_skip_check_results',
+                '--input', input_file,
+                '--output', output_file
+            ], 'test_path')
+        except SystemExit:
+            self.fail("Python snippet with check_results()=False should not exit with error")
+
+        # Verify output was NOT created
+        self.assertFalse(os.path.exists(output_file))
+
+        # Clean up
+        if os.path.exists(input_file):
+            os.remove(input_file)
+
     def tearDown(self):
         sys.stdout = self.held
 

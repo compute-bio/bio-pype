@@ -68,61 +68,65 @@ def snippets_args(parser, argv, profile):
                 snippet_obj.snippet(lastparsers, extra, profile, log)
                 log.log.info("Snippet %s executed successfully" % used_snippet)
 
-                # Validate expected result files (following pipeline.py pattern)
+                # Validate expected result files if enabled (following pipeline.py pattern)
                 # Parse arguments using snippet's own argparse to get arg_dict
                 try:
-                    # Try to parse arguments - use return_args if available for SnippetMd
-                    if hasattr(snippet_obj, 'return_args'):
-                        # SnippetMd has return_args() which handles arg conversion
-                        arg_dict = {}
-                        for arg in extra:
-                            if arg.startswith('--'):
-                                key = arg.lstrip('-')
-                                idx = extra.index(arg)
-                                if idx + 1 < len(extra) and not extra[idx + 1].startswith('--'):
-                                    arg_dict[key] = extra[idx + 1]
-                        arg_dict = snippet_obj.return_args(arg_dict)
+                    # Check if result validation is enabled
+                    if hasattr(snippet_obj, 'check_results_enabled') and not snippet_obj.check_results_enabled():
+                        log.log.debug(f"Result file validation disabled for snippet {used_snippet}")
                     else:
-                        # For regular Python snippets, try parsing with snippet's parser
-                        snippet_subparser = snippet_obj.add_parser(lastparsers)
-                        try:
-                            parsed_args = snippet_subparser.parse_args(extra)
-                            arg_dict = vars(parsed_args)
-                        except SystemExit:
-                            # Snippet has different args, can't validate - skip
-                            log.log.debug(f"Could not parse args for results validation")
-                            arg_dict = None
-
-                    if arg_dict is not None:
-                        results = snippet_obj.results(arg_dict)
-                        # Flatten results dict values into list of file paths
-                        if isinstance(results, dict):
-                            result_files = []
-                            for val in results.values():
-                                if isinstance(val, list):
-                                    result_files.extend(val)
-                                else:
-                                    result_files.append(val)
+                        # Try to parse arguments - use return_args if available for SnippetMd
+                        if hasattr(snippet_obj, 'return_args'):
+                            # SnippetMd has return_args() which handles arg conversion
+                            arg_dict = {}
+                            for arg in extra:
+                                if arg.startswith('--'):
+                                    key = arg.lstrip('-')
+                                    idx = extra.index(arg)
+                                    if idx + 1 < len(extra) and not extra[idx + 1].startswith('--'):
+                                        arg_dict[key] = extra[idx + 1]
+                            arg_dict = snippet_obj.return_args(arg_dict)
                         else:
-                            result_files = []
+                            # For regular Python snippets, try parsing with snippet's parser
+                            snippet_subparser = snippet_obj.add_parser(lastparsers)
+                            try:
+                                parsed_args = snippet_subparser.parse_args(extra)
+                                arg_dict = vars(parsed_args)
+                            except SystemExit:
+                                # Snippet has different args, can't validate - skip
+                                log.log.debug(f"Could not parse args for results validation")
+                                arg_dict = None
 
-                        if result_files:
-                            log.log.info(
-                                "Checking result file(s): %s" % ", ".join(result_files)
-                            )
-                            missing_files = [f for f in result_files if not os.path.isfile(f)]
+                        if arg_dict is not None:
+                            results = snippet_obj.results(arg_dict)
+                            # Flatten results dict values into list of file paths
+                            if isinstance(results, dict):
+                                result_files = []
+                                for val in results.values():
+                                    if isinstance(val, list):
+                                        result_files.extend(val)
+                                    else:
+                                        result_files.append(val)
+                            else:
+                                result_files = []
 
-                            if missing_files:
-                                error_msg = (
-                                    f"Snippet '{used_snippet}' completed but expected result "
-                                    f"file(s) not found: {', '.join(missing_files)}"
+                            if result_files:
+                                log.log.info(
+                                    "Checking result file(s): %s" % ", ".join(result_files)
                                 )
-                                log.log.error(error_msg)
-                                raise SnippetExecutionError(
-                                    error_msg, snippet_name=used_snippet
-                                )
+                                missing_files = [f for f in result_files if not os.path.isfile(f)]
 
-                            log.log.info("All expected result files created successfully")
+                                if missing_files:
+                                    error_msg = (
+                                        f"Snippet '{used_snippet}' completed but expected result "
+                                        f"file(s) not found: {', '.join(missing_files)}"
+                                    )
+                                    log.log.error(error_msg)
+                                    raise SnippetExecutionError(
+                                        error_msg, snippet_name=used_snippet
+                                    )
+
+                                log.log.info("All expected result files created successfully")
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
                     log.log.debug(f"Snippet {used_snippet} has no results() method")

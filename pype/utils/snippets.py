@@ -87,6 +87,7 @@ class Snippet:
     Attributes:
         module_name: Name of the snippet module
         mod: Loaded Python module object
+        check_results: Whether to validate result files after execution (default: True)
     """
 
     def __init__(self, parent: Any, module_name: str, module_def: str):
@@ -113,6 +114,19 @@ class Snippet:
                 setattr(parent, self.module_name, self.mod)
         except Exception as e:
             raise SnippetNotFoundError(module_name)
+
+    def check_results_enabled(self) -> bool:
+        """Check if result file validation is enabled.
+
+        Can be overridden by modules by defining check_results() method.
+
+        Returns:
+            True if results should be validated, False otherwise
+        """
+        try:
+            return self.mod.check_results()
+        except AttributeError:
+            return True
 
     def requirements(self) -> Dict[str, Any]:
         """Get snippet requirements."""
@@ -179,6 +193,22 @@ class SnippetMd:
                 "\n".join([i for i in requirements_chunk if not i.startswith("```")])
             )
         return requirements
+
+    def check_results_enabled(self) -> bool:
+        """Check if result file validation is enabled.
+
+        Reads from the results chunk header (defaults to True).
+
+        Returns:
+            True if results should be validated, False otherwise
+        """
+        try:
+            self.parse_results_chunks(PYPE_TMP)
+            if self.results_chunk is not None:
+                return self.results_chunk.check_results
+        except (KeyError, AttributeError):
+            pass
+        return True
 
     def friendly_name(self, args: Dict[str, Any]) -> str:
         """Get friendly name for the snippet."""
@@ -446,15 +476,36 @@ class CodeChunk:
 
 
 class ResultsChunk(CodeChunk):
-    """Handler for results chunks within snippets."""
+    """Handler for results chunks within snippets.
+
+    Attributes:
+        check_results: Whether to validate result files after execution (default: True)
+    """
 
     def parse_header(self, header: str) -> None:
-        """Parse header information for the chunk."""
+        """Parse header information for the chunk.
+
+        Header format: @program, parser[, check_results]
+        Examples:
+            @/bin/sh, yaml
+            @/bin/sh, yaml, check_results=False
+            @/bin/sh, yaml, False
+        """
         header = [h.strip() for h in header.lstrip("@").split(",")]
         try:
             self.parser = header[1]
             self.program = header[0]
             self.id = "results"
+            self.check_results = True  # Default to True
+
+            # Parse optional check_results attribute
+            if len(header) > 2:
+                for attr in header[2:]:
+                    if attr.lower() in ("false", "0", "no"):
+                        self.check_results = False
+                    elif attr.startswith("check_results="):
+                        value = attr.split("=")[1].lower()
+                        self.check_results = value not in ("false", "0", "no")
         except IndexError:
             raise Exception(
                 "Unformatted header %s for snippet %s"
