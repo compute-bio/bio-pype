@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from multiprocessing import Pool, Queue
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 from psutil import cpu_count, virtual_memory
@@ -483,6 +483,7 @@ def post_run(log: Any) -> None:
     # Main execution loop
     iteration = 0
     shutdown_pending = False  # Set to True when blocked jobs detected, wait for running jobs to finish
+    initial_jobs_observed = False  # Track if we've seen jobs start executing
     while not scheduler.is_complete():
         iteration += 1
 
@@ -490,29 +491,44 @@ def post_run(log: Any) -> None:
         scheduler.reload()
 
         # Check for blocked jobs (unless already shutting down)
+        # Only check after we've had jobs start executing to avoid false positives
+        # on the first iteration when worker pool is just starting up
+        has_blocked = False
+        blocked_ids = None
+
         if not shutdown_pending:
-            has_blocked, block_reason, blocked_ids = _check_for_blocked_jobs(
-                scheduler, resources, queuelog
-            )
+            submitted_jobs = scheduler.get_submitted_jobs()
+            if len(submitted_jobs) > 0:
+                initial_jobs_observed = True
 
-            if has_blocked:
-                # Log the diagnostic information
-                queuelog.log.warning("")
-                for line in block_reason.split("\n"):
-                    queuelog.log.warning(line)
-                queuelog.log.warning("")
+            # Only check for blocked jobs if we've observed jobs starting
+            # or if we have no more ready jobs but still have pending jobs
+            ready_jobs = scheduler.get_ready_jobs()
+            should_check_blocking = initial_jobs_observed or len(ready_jobs) == 0
 
-                # Count running jobs
-                submitted_jobs = scheduler.get_submitted_jobs()
-                running_count = len(submitted_jobs)
+            if should_check_blocking:
+                has_blocked, block_reason, blocked_ids = _check_for_blocked_jobs(
+                    scheduler, resources, queuelog
+                )
 
-                if running_count > 0:
-                    queuelog.log.warning(
-                        f"Waiting for {running_count} running job(s) to complete before shutdown..."
-                    )
-                    queuelog.log.warning("=" * 80)
+                if has_blocked:
+                    # Log the diagnostic information
+                    queuelog.log.warning("")
+                    for line in block_reason.split("\n"):
+                        queuelog.log.warning(line)
+                    queuelog.log.warning("")
 
-                shutdown_pending = True
+                    # Count running jobs
+                    submitted_jobs = scheduler.get_submitted_jobs()
+                    running_count = len(submitted_jobs)
+
+                    if running_count > 0:
+                        queuelog.log.warning(
+                            f"Waiting for {running_count} running job(s) to complete before shutdown..."
+                        )
+                        queuelog.log.warning("=" * 80)
+
+                    shutdown_pending = True
 
         # Check for completed jobs and release resources FIRST
         # This must happen before trying to allocate resources for new jobs
@@ -603,6 +619,13 @@ def post_run(log: Any) -> None:
     # Cleanup
     pool.close()
     pool.terminate()
+
+    # Reload to get final job statuses from the YAML file
+    scheduler.reload()
+
+    # Show final job status table before summary
+    queuelog.log.info("Final job statuses:")
+    _show_progress(scheduler, resources, queuelog, total_jobs, progress_display)
 
     # Show final summary with friendly job information
     final_stats = scheduler.get_stats()
