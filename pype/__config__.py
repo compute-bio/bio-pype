@@ -68,12 +68,33 @@ DEFAULT_PYPE_MODULES_PATH = os.path.join(get_default_base(), "pype_modules")
 
 
 def import_and_default(module_path, module_name, default_base):
+    """Import module with fallback to default.
+
+    If module_path doesn't exist, returns default module directly.
+    If module_path exists, extends its __path__ with default paths
+    to allow fallback module discovery.
+
+    Args:
+        module_path: Path to custom module (e.g., /path/to/queues)
+        module_name: Name of module to import (e.g., 'queues')
+        default_base: Path to default modules (e.g., pype/pype_modules)
+
+    Returns:
+        Imported module with fallback paths configured
+    """
     mod_default = try_import(default_base, module_name)
+
     if module_path:
-        base, name = os.path.split(os.path.abspath(module_path))
-        mod = try_import(base, name)
-        mod.__path__.extend(mod_default.__path__)
-        return mod
+        # Only load custom module if the path actually exists
+        # This prevents creating empty directories that shadow defaults
+        if os.path.exists(module_path):
+            base, name = os.path.split(os.path.abspath(module_path))
+            mod = try_import(base, name)
+            # Extend module search path with default paths for fallback discovery
+            mod.__path__.extend(mod_default.__path__)
+            return mod
+        # Custom path doesn't exist, use default only
+
     return mod_default
 
 
