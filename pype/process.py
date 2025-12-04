@@ -419,6 +419,8 @@ class Command:
             capture_stderr: If True, capture stderr output
         """
         module = get_module_cmd()
+        self.log.info(f"Purge the module env before loading {self.namespace.namespace}")
+        module("purge")
         for nm in self.namespace.list:
             self.log.info(f"Add env_module {nm}")
             module("add", nm)
