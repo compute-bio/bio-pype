@@ -74,25 +74,32 @@ class ProgressDisplay:
     ) -> str:
         """Display pipeline execution status.
 
+        Automatically filters out metadata entries (keys starting with '__').
         Only displays if content has changed since last call.
 
         Args:
-            jobs: List of (run_id, job_data) tuples
+            jobs: List of (run_id, job_data) tuples (may include metadata entries)
             stats: Job statistics from TaskScheduler.get_stats()
             resource_stats: Optional resource statistics from ResourceManager.get_stats()
 
         Returns:
             Summary string (also prints to console if changed)
         """
+        # Filter out metadata entries internally - don't rely on callers
+        filtered_jobs = [
+            (run_id, job_data) for run_id, job_data in jobs
+            if not run_id.startswith("__")
+        ]
+
         # Create a hashable representation of the current state
         import hashlib
-        state_str = str((jobs, stats, resource_stats))
+        state_str = str((filtered_jobs, stats, resource_stats))
         state_hash = hashlib.md5(state_str.encode()).hexdigest()
-        
+
         # Skip if nothing changed
         if state_hash == self._last_display:
             return ""
-        
+
         self._last_display = state_hash
         # Create job table with ASCII box style for better compatibility
         table = Table(title="Pipeline Job Status", show_header=True, box=box.ASCII)
@@ -102,7 +109,7 @@ class ProgressDisplay:
         table.add_column("Queue ID", style="yellow")
 
         # Add all jobs with appropriate status colors
-        for run_id, job_data in jobs:
+        for run_id, job_data in filtered_jobs:
             status = job_data.get("status", "pending")
             friendly_name = job_data.get("name", run_id[:8])
             queue_id = job_data.get("queue_id", "")

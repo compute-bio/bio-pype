@@ -1017,3 +1017,282 @@ class TaskScheduler:
         """
         submitted_jobs = self.get_submitted_jobs()
         return len(submitted_jobs) > 0
+
+    def get_job_entries(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Get all job entries, excluding metadata (keys starting with '__').
+
+        Returns:
+            List of (run_id, job_data) tuples for actual jobs only
+        """
+        return [(k, v) for k, v in self.runtime.items() if not k.startswith("__")]
+
+
+# ========== Common Queue Operations ==========
+# Shared utility functions used by all queue implementations
+
+
+def check_for_blocked_jobs(
+    scheduler: TaskScheduler,
+    log: Any,
+    resource_manager: Optional[ResourceManager] = None,
+) -> Tuple[bool, Optional[str], Optional[List[str]]]:
+    """Check if pipeline has jobs that cannot make progress.
+
+    Uses candidate job detection:
+    - Candidate jobs = ready jobs (can start now) + running jobs (executing)
+    - If candidate jobs < pending jobs, some jobs are blocked
+
+    Args:
+        scheduler: TaskScheduler instance
+        log: Logger object
+        resource_manager: Optional ResourceManager to check for resource-blocked jobs
+                         (required for local execution, optional for others)
+
+    Returns:
+        Tuple of (has_blocked_jobs, diagnostic_message, blocked_job_ids)
+    """
+    stats = scheduler.get_stats()
+    pending_count = stats["pending"]
+
+    if pending_count == 0:
+        return False, None, None
+
+    # Calculate candidate jobs (jobs that can run or are running)
+    ready_jobs = scheduler.get_ready_jobs()
+    submitted_jobs = scheduler.get_submitted_jobs()
+    candidate_count = len(ready_jobs) + len(submitted_jobs)
+
+    # If candidate < pending, some jobs are blocked
+    if candidate_count >= pending_count:
+        return False, None, None
+
+    blocked_count = pending_count - candidate_count
+
+    # Analyze why jobs are blocked
+    blocked_by_deps = scheduler.get_blocked_by_failed_deps()
+    blocked_by_resources = []
+    if resource_manager:
+        blocked_by_resources = scheduler.get_blocked_by_resources(resource_manager)
+
+    reason_lines = [
+        "=" * 80,
+        "WARNING: BLOCKED JOBS DETECTED",
+        "=" * 80,
+        f"Pipeline has jobs that cannot make progress",
+        f"  Pending jobs: {pending_count}",
+        f"  Candidate jobs (ready + running): {candidate_count}",
+        f"  Blocked jobs: {blocked_count}",
+    ]
+
+    all_blocked_ids = []
+
+    # Report jobs blocked by failed dependencies
+    if blocked_by_deps:
+        blocked_by_deps_ids = [run_id for run_id, _, _ in blocked_by_deps]
+        all_blocked_ids.extend(blocked_by_deps_ids)
+
+        reason_lines.append("")
+        reason_lines.append("Jobs blocked by failed dependencies:")
+        for run_id, job_data, failed_deps in blocked_by_deps[:10]:  # Show first 10
+            job_name = job_data.get("name", run_id[:12])
+            reason_lines.append(f"    - {job_name} (run_id: {run_id[:12]})")
+            failed_dep_names = ", ".join([d[:12] for d in failed_deps])
+            reason_lines.append(f"      Blocked by failed: {failed_dep_names}")
+
+        if len(blocked_by_deps) > 10:
+            reason_lines.append(f"    ... and {len(blocked_by_deps) - 10} more")
+
+    # Report jobs blocked by impossible resources (if resource manager provided)
+    if blocked_by_resources:
+        blocked_by_resource_ids = [run_id for run_id, _, _, _ in blocked_by_resources]
+        all_blocked_ids.extend(blocked_by_resource_ids)
+
+        reason_lines.append("")
+        reason_lines.append("Jobs blocked by insufficient system resources:")
+        for run_id, job_data, req_cpu, req_mem in blocked_by_resources[:5]:  # Show first 5
+            job_name = job_data.get("name", run_id[:12])
+            req_mem_gb = req_mem / (1024**3)
+            max_mem_gb = resource_manager.max_mem / (1024**3)
+            reason_lines.append(f"    - {job_name} (run_id: {run_id[:12]})")
+            reason_lines.append(
+                f"      Requires: {req_cpu} CPUs, {req_mem_gb:.2f} GB memory"
+            )
+            reason_lines.append(
+                f"      System max: {resource_manager.max_cpus} CPUs, {max_mem_gb:.2f} GB memory"
+            )
+
+        if len(blocked_by_resources) > 5:
+            reason_lines.append(f"    ... and {len(blocked_by_resources) - 5} more")
+
+    reason_lines.append("=" * 80)
+
+    reason = "\n".join(reason_lines)
+
+    # De-duplicate blocked job IDs
+    all_blocked_ids = list(set(all_blocked_ids))
+
+    return True, reason, all_blocked_ids
+
+
+def handle_graceful_shutdown(
+    scheduler: TaskScheduler,
+    runtime_file: str,
+    log: Any,
+    blocked_ids: Optional[List[str]] = None,
+) -> None:
+    """Handle graceful shutdown when pipeline is blocked.
+
+    Marks blocked jobs as CANCELLED and logs shutdown message.
+
+    Args:
+        scheduler: TaskScheduler instance
+        runtime_file: Path to pipeline_runtime.yaml
+        log: Logger object
+        blocked_ids: List of job IDs that are blocked (optional)
+    """
+    log.log.warning("=" * 80)
+    log.log.warning("GRACEFUL SHUTDOWN - NO MORE JOBS CAN RUN")
+    log.log.warning("=" * 80)
+
+    # Mark blocked jobs as CANCELLED (if we have their IDs)
+    if blocked_ids:
+        log.log.info(f"Marking {len(blocked_ids)} blocked jobs as CANCELLED")
+        for job_id in blocked_ids:
+            update_job_status(
+                runtime_file,
+                job_id,
+                JobStatus.CANCELLED.value,
+                error_msg="Blocked by pipeline stall",
+            )
+
+
+def setup_api_watchers(
+    runtime_file: str,
+    log_path: str,
+    log: Any,
+) -> Tuple[Any, Any, Any, bool]:
+    """Initialize compute.bio API watchers with metadata management.
+
+    Handles:
+    - Reading existing run_id/worker_id from metadata (for resume)
+    - Initializing API client and watchers
+    - Saving run_id and worker_id to metadata on first registration
+
+    Args:
+        runtime_file: Path to pipeline_runtime.yaml
+        log_path: Path to log directory
+        log: Logger object
+
+    Returns:
+        Tuple of (api_client, progress_watcher, command_watcher, success)
+    """
+    from pype.utils.compute_bio_api import initialize_api_watcher
+
+    # Check if there's an existing run_id and worker_id in metadata (for resume)
+    existing_run_id = None
+    existing_worker_id = None
+    try:
+        if os.path.isfile(runtime_file):
+            with open(runtime_file, "r") as f:
+                runtime_data = yaml.safe_load(f) or {}
+                metadata = runtime_data.get("__pipeline_metadata__", {})
+                existing_run_id = metadata.get("run_id")
+                existing_worker_id = metadata.get("worker_id")
+                if existing_run_id:
+                    log.log.info(
+                        f"Found existing run_id in metadata: {existing_run_id}"
+                    )
+                if existing_worker_id:
+                    log.log.info(
+                        f"Found existing worker_id in metadata: {existing_worker_id}"
+                    )
+    except Exception as e:
+        log.log.debug(f"Could not read existing run_id/worker_id: {e}")
+
+    api_client, progress_watcher, command_watcher, api_success = initialize_api_watcher(
+        runtime_file,
+        log,
+        existing_run_id=existing_run_id,
+        existing_worker_id=existing_worker_id,
+    )
+    if api_success:
+        log.log.info("API watchers initialized and running")
+
+        # Save run_id, run_hash, and worker_id to metadata if this is a new registration
+        if api_client and api_client.pipeline_id and existing_run_id is None:
+            try:
+                # Update runtime YAML directly with run_id, run_hash, and worker_id
+                with open(runtime_file, "r") as f:
+                    runtime_data = yaml.safe_load(f) or {}
+
+                if "__pipeline_metadata__" in runtime_data:
+                    runtime_data["__pipeline_metadata__"]["run_id"] = (
+                        api_client.pipeline_id
+                    )
+                    runtime_data["__pipeline_metadata__"]["run_hash"] = (
+                        api_client.pipeline_hash
+                    )
+                    runtime_data["__pipeline_metadata__"]["worker_id"] = (
+                        api_client.worker_id
+                    )
+
+                    with open(runtime_file, "w") as f:
+                        yaml.dump(
+                            runtime_data, f, default_flow_style=False, sort_keys=False
+                        )
+
+                    log.log.info(
+                        f"Saved run_id {api_client.pipeline_id} and worker_id {api_client.worker_id} to metadata"
+                    )
+                else:
+                    log.log.warning(
+                        "No __pipeline_metadata__ section found in runtime YAML"
+                    )
+            except Exception as e:
+                log.log.warning(
+                    f"Failed to save run_id/worker_id to metadata: {e}"
+                )
+    else:
+        log.log.info("API integration not configured or failed to initialize")
+
+    return api_client, progress_watcher, command_watcher, api_success
+
+
+def show_final_summary(
+    scheduler: TaskScheduler,
+    progress_display: "ProgressDisplay",
+    log: Any,
+    total_jobs: int,
+) -> None:
+    """Display final pipeline summary and job status table.
+
+    Args:
+        scheduler: TaskScheduler instance
+        progress_display: ProgressDisplay instance
+        log: Logger object
+        total_jobs: Total number of jobs in pipeline
+    """
+    # Reload runtime to get final statuses
+    scheduler.reload()
+
+    # Show final job status table
+    log.log.info("Final job statuses:")
+    jobs = [(k, v) for k, v in scheduler.runtime.items() if not k.startswith("__")]
+    stats = scheduler.get_stats()
+    progress_display.show_pipeline_status(jobs, stats)
+
+    # Show final summary
+    final_stats = scheduler.get_stats()
+    progress_display.show_summary(
+        total_jobs=total_jobs,
+        completed=final_stats["completed"],
+        failed=final_stats["failed"],
+        cancelled=final_stats.get("cancelled", 0),
+    )
+
+    # Report final pipeline status
+    if final_stats["failed"] > 0 or final_stats.get("cancelled", 0) > 0:
+        log.log.error(
+            f"Pipeline completed with errors: "
+            f"{final_stats['failed']} failed, {final_stats.get('cancelled', 0)} cancelled"
+        )

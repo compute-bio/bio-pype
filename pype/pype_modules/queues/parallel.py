@@ -491,8 +491,8 @@ def post_run(log: Any) -> None:
         scheduler.reload()
 
         # Check for blocked jobs (unless already shutting down)
-        # Only check after we've had jobs start executing to avoid false positives
-        # on the first iteration when worker pool is just starting up
+        # Only check after jobs have completed/failed and we can't make progress
+        # This prevents false positives on pipelines with normal dependency chains
         has_blocked = False
         blocked_ids = None
 
@@ -501,10 +501,25 @@ def post_run(log: Any) -> None:
             if len(submitted_jobs) > 0:
                 initial_jobs_observed = True
 
-            # Only check for blocked jobs if we've observed jobs starting
-            # or if we have no more ready jobs but still have pending jobs
+            # Check for blocked jobs only if:
+            # 1. We've had submitted jobs in a previous iteration, AND
+            # 2. Now either no ready jobs remain OR no submitted jobs are running
+            # (This prevents false positives when jobs are just queued/submitted)
             ready_jobs = scheduler.get_ready_jobs()
-            should_check_blocking = initial_jobs_observed or len(ready_jobs) == 0
+
+            # Count how many jobs have failed or completed
+            stats = scheduler.get_stats()
+            has_completed_or_failed = (stats["completed"] + stats["failed"]) > 0
+
+            # Only trigger blocking check if:
+            # - We have no ready jobs (all pending blocked by dependencies), AND
+            # - We have no submitted jobs (nothing running to unblock them), AND
+            # - Some jobs have failed (indicating a problem)
+            should_check_blocking = (
+                len(ready_jobs) == 0 and
+                len(submitted_jobs) == 0 and
+                has_completed_or_failed
+            )
 
             if should_check_blocking:
                 has_blocked, block_reason, blocked_ids = _check_for_blocked_jobs(
