@@ -222,6 +222,28 @@ def _execute_resume(
         if force_all:
             log.log.info("Force mode: Re-running all jobs")
 
+        # Try to get queue handler for job cancellation from the queue module (optional)
+        # Pass runtime_data so handler uses original pipeline configuration
+        queue_handler = None
+        try:
+            get_handler = get_module_method(PYPE_QUEUES, queue, "get_handler")
+            if get_handler is not None:
+                # Pass runtime_data to restore original queue configuration (not just current environment)
+                queue_handler = get_handler(runtime_data)
+                log.log.info(f"Queue handler loaded: {queue_handler.__class__.__name__}")
+        except Exception as e:
+            log.log.debug(f"Could not load queue handler for {queue}: {e}")
+
+        # Cancel running/submitted jobs to prevent duplicates (if handler available)
+        if queue_handler:
+            log.log.info("Cancelling any running/submitted jobs before resuming...")
+            _cancel_running_jobs(runtime_yaml, queue_handler, log)
+        else:
+            log.log.warning(
+                "No queue handler available - skipping job cancellation. "
+                "Resume may create duplicate jobs if some are still running in the queue system."
+            )
+
         # Handle force modes (modify job statuses before resume)
         if force_errors or force_all:
             _apply_force_mode(runtime_yaml, force_errors, force_all, log)
@@ -244,6 +266,58 @@ def _execute_resume(
         return False
 
 
+def _cancel_running_jobs(
+    runtime_yaml: str, queue_handler: Any, log: Any
+) -> None:
+    """Cancel all running or submitted jobs before resuming.
+
+    This prevents duplicate job execution when resuming after a crash.
+    Only cancels if queue_handler is available.
+
+    Args:
+        runtime_yaml: Path to pipeline_runtime.yaml
+        queue_handler: QueueCommandHandler instance (or None to skip)
+        log: Logger instance
+    """
+    if not queue_handler:
+        log.log.debug("No queue handler available - skipping job cancellation")
+        return
+
+    try:
+        with open(runtime_yaml, "rt") as f:
+            runtime_data = yaml.safe_load(f) or {}
+
+        cancelled_count = 0
+        for job_id, job_data in runtime_data.items():
+            if job_id.startswith("__"):  # Skip metadata
+                continue
+
+            status = job_data.get("status")
+            queue_id = job_data.get("queue_id")
+
+            # Cancel jobs that are running, submitted, or pending (queued)
+            if status in ("running", "submitted", "pending") and queue_id:
+                try:
+                    if queue_handler.cancel_job(queue_id):
+                        log.log.info(f"Cancelled job {job_id} (queue_id: {queue_id})")
+                        # Update status to 'cancelled' so it can be resumed with --force-errors
+                        job_data["status"] = "cancelled"
+                        cancelled_count += 1
+                    else:
+                        log.log.warning(f"Failed to cancel job {job_id} (queue_id: {queue_id})")
+                except Exception as e:
+                    log.log.debug(f"Error cancelling job {job_id}: {e}")
+
+        # Write back updated statuses if any jobs were cancelled
+        if cancelled_count > 0:
+            with open(runtime_yaml, "wt") as f:
+                yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
+            log.log.info(f"Successfully cancelled {cancelled_count} job(s) and marked as 'cancelled'")
+
+    except Exception as e:
+        log.log.error(f"Error cancelling running jobs: {e}")
+
+
 def _apply_force_mode(
     runtime_yaml: str, force_errors: bool, force_all: bool, log: Any
 ) -> None:
@@ -251,7 +325,7 @@ def _apply_force_mode(
 
     Args:
         runtime_yaml: Path to pipeline_runtime.yaml
-        force_errors: Reset failed jobs to pending
+        force_errors: Reset failed and cancelled jobs to pending
         force_all: Reset all jobs to pending
         log: Logger instance
     """
@@ -270,8 +344,8 @@ def _apply_force_mode(
                 # Reset everything to pending
                 job_data["status"] = "pending"
                 modified += 1
-            elif force_errors and status == "failed":
-                # Reset only failed jobs
+            elif force_errors and status in ("failed", "cancelled"):
+                # Reset failed and cancelled jobs (cancelled = jobs stopped during resume)
                 job_data["status"] = "pending"
                 modified += 1
 

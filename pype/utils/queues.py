@@ -1170,6 +1170,7 @@ def setup_api_watchers(
     runtime_file: str,
     log_path: str,
     log: Any,
+    queue_handler: Any = None,
 ) -> Tuple[Any, Any, Any, bool]:
     """Initialize compute.bio API watchers with metadata management.
 
@@ -1177,11 +1178,13 @@ def setup_api_watchers(
     - Reading existing run_id/worker_id from metadata (for resume)
     - Initializing API client and watchers
     - Saving run_id and worker_id to metadata on first registration
+    - Passing queue handler to CommandWatcher for queue-specific operations
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml
         log_path: Path to log directory
         log: Logger object
+        queue_handler: Optional QueueCommandHandler for queue-specific operations
 
     Returns:
         Tuple of (api_client, progress_watcher, command_watcher, success)
@@ -1214,6 +1217,7 @@ def setup_api_watchers(
         log,
         existing_run_id=existing_run_id,
         existing_worker_id=existing_worker_id,
+        queue_handler=queue_handler,
     )
     if api_success:
         log.log.info("API watchers initialized and running")

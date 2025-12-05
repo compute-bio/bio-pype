@@ -79,6 +79,7 @@ class BaseQueue(ABC):
         self,
         log: Any,
         runtime_file: str,
+        handler: Any = None,
         poll_interval: int = 1,
     ):
         """Initialize base queue handler.
@@ -86,10 +87,13 @@ class BaseQueue(ABC):
         Args:
             log: Logger object for output
             runtime_file: Path to pipeline_runtime.yaml
+            handler: Optional QueueCommandHandler for queue-specific operations
+                     If provided, concrete implementations of abstract methods will use it
             poll_interval: Seconds between status check iterations (default: 1)
         """
         self.log = log
         self.runtime_file = runtime_file
+        self.handler = handler
         self.poll_interval = poll_interval
         self.scheduler = None
         self.progress_display = None
@@ -246,7 +250,6 @@ class BaseQueue(ABC):
         """
         pass
 
-    @abstractmethod
     def _submit_job(
         self,
         run_id: str,
@@ -257,6 +260,12 @@ class BaseQueue(ABC):
         Called for each ready job. Should update runtime YAML status internally
         or return queue ID for tracking.
 
+        Default implementation (if handler provided):
+            - Extracts command and requirements from job_data
+            - Passes run_id to handler for tracking
+            - Delegates to handler.submit_job()
+            - Returns queue ID for tracking
+
         Args:
             run_id: Pipeline job ID (internal tracking)
             job_data: Job configuration dict from runtime YAML
@@ -264,10 +273,25 @@ class BaseQueue(ABC):
 
         Returns:
             Queue-specific job ID (e.g., SLURM job number) or None if failed
-        """
-        pass
 
-    @abstractmethod
+        Override if you need custom submission logic beyond the handler.
+        """
+        if self.handler:
+            command = job_data.get("command")
+            requirements = job_data.get("requirements", {})
+            # Check if handler accepts run_id parameter (newer handlers)
+            import inspect
+            sig = inspect.signature(self.handler.submit_job)
+            if 'run_id' in sig.parameters:
+                return self.handler.submit_job(command, requirements, run_id=run_id)
+            else:
+                # Fallback for old handlers without run_id parameter
+                return self.handler.submit_job(command, requirements)
+        # Subclasses must override if no handler provided
+        raise NotImplementedError(
+            "_submit_job must be implemented or handler must be provided"
+        )
+
     def _check_job_status(
         self,
         run_id: str,
@@ -277,16 +301,31 @@ class BaseQueue(ABC):
 
         Called for each submitted job to determine its current state.
 
+        Default implementation (if handler provided):
+            - Gets queue_id from job_data
+            - Delegates to handler.check_job_status()
+            - Returns status tuple
+
         Args:
             run_id: Pipeline job ID
-            job_data: Job configuration dict
+            job_data: Job configuration dict (includes queue_id)
 
         Returns:
             Tuple of (status, reason):
             - status: One of 'completed', 'failed', 'running', 'pending', 'unknown'
             - reason: Optional message explaining state (e.g., "Exit code: 1")
+
+        Override if you need custom status checking logic beyond the handler.
         """
-        pass
+        if self.handler:
+            queue_id = job_data.get("queue_id")
+            if not queue_id:
+                return ("unknown", "No queue_id")
+            return self.handler.check_job_status(queue_id)
+        # Subclasses must override if no handler provided
+        raise NotImplementedError(
+            "_check_job_status must be implemented or handler must be provided"
+        )
 
     # ===== Concrete Helper Methods (Can override for customization) =====
 
