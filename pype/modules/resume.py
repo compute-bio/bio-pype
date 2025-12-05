@@ -177,6 +177,10 @@ def _execute_resume(
     """
     # Reload PYPE_QUEUES after environment restoration
     # (environment was restored in resume_args before calling this function)
+    # This import statement need to occur after the enviroment restoration,
+    # otherwise pype.__config__ will be initialised arbitrarily with the
+    # current working envoironment
+
     from pype.__config__ import reload_pype_queues
 
     PYPE_QUEUES = reload_pype_queues()
@@ -230,7 +234,9 @@ def _execute_resume(
             if get_handler is not None:
                 # Pass runtime_data to restore original queue configuration (not just current environment)
                 queue_handler = get_handler(runtime_data)
-                log.log.info(f"Queue handler loaded: {queue_handler.__class__.__name__}")
+                log.log.info(
+                    f"Queue handler loaded: {queue_handler.__class__.__name__}"
+                )
         except Exception as e:
             log.log.debug(f"Could not load queue handler for {queue}: {e}")
 
@@ -240,16 +246,14 @@ def _execute_resume(
             _cancel_running_jobs(runtime_yaml, queue_handler, log)
             # Automatically reset cancelled jobs to pending so they can be re-queued
             log.log.info("Resetting cancelled jobs to pending for re-execution...")
-            _apply_force_mode(runtime_yaml, force_errors=True, force_all=False, log=log)
         else:
             log.log.warning(
                 "No queue handler available - skipping job cancellation. "
                 "Resume may create duplicate jobs if some are still running in the queue system."
             )
-
         # Handle additional force modes if requested (modify job statuses before resume)
-        if force_errors or force_all:
-            _apply_force_mode(runtime_yaml, force_errors, force_all, log)
+
+        _apply_force_mode(runtime_yaml, force_errors, force_all, log)
 
         # Execute post_run to process remaining jobs
         log.log.info(f"Execute post run processes of queue {queue}")
@@ -258,7 +262,7 @@ def _execute_resume(
         post_run = get_module_method(PYPE_QUEUES, queue, "post_run")
         if post_run is not None:
             post_run(log)
-            log.log.info(f"Pipeline resume completed")
+            log.log.info("Pipeline resume completed")
             return True
         else:
             log.log.error(f"Queue module {queue} does not have post_run method")
@@ -269,9 +273,7 @@ def _execute_resume(
         return False
 
 
-def _cancel_running_jobs(
-    runtime_yaml: str, queue_handler: Any, log: Any
-) -> None:
+def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> None:
     """Cancel all running or submitted jobs before resuming.
 
     This prevents duplicate job execution when resuming after a crash.
@@ -307,7 +309,9 @@ def _cancel_running_jobs(
                         job_data["status"] = "cancelled"
                         cancelled_count += 1
                     else:
-                        log.log.warning(f"Failed to cancel job {job_id} (queue_id: {queue_id})")
+                        log.log.warning(
+                            f"Failed to cancel job {job_id} (queue_id: {queue_id})"
+                        )
                 except Exception as e:
                     log.log.debug(f"Error cancelling job {job_id}: {e}")
 
@@ -315,7 +319,9 @@ def _cancel_running_jobs(
         if cancelled_count > 0:
             with open(runtime_yaml, "wt") as f:
                 yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
-            log.log.info(f"Successfully cancelled {cancelled_count} job(s) and marked as 'cancelled'")
+            log.log.info(
+                f"Successfully cancelled {cancelled_count} job(s) and marked as 'cancelled'"
+            )
 
     except Exception as e:
         log.log.error(f"Error cancelling running jobs: {e}")
@@ -342,12 +348,16 @@ def _apply_force_mode(
                 continue
 
             status = job_data.get("status")
+            if status == "cancelled":
+                # Reset failed and cancelled jobs (cancelled = jobs stopped during resume)
+                job_data["status"] = "pending"
+                modified += 1
 
             if force_all:
                 # Reset everything to pending
                 job_data["status"] = "pending"
                 modified += 1
-            elif force_errors and status in ("failed", "cancelled"):
+            elif force_errors and status == "failed":
                 # Reset failed and cancelled jobs (cancelled = jobs stopped during resume)
                 job_data["status"] = "pending"
                 modified += 1

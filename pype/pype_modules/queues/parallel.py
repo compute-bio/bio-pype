@@ -6,36 +6,37 @@ All orchestration logic is in BaseQueue.
 """
 
 import os
+import shlex
+import subprocess
 from multiprocessing import Pool, Queue
 from typing import Any, Dict, List, Optional, Tuple
 
+import yaml
+from psutil import cpu_count, virtual_memory
+
+# Configuration
+from pype.__config__ import PYPE_MEM, PYPE_NCPU
+from pype.misc import bases_format
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import update_job_status, yaml_dump
 
-# Configuration
-try:
-    from pype.__config__ import PYPE_NCPU, PYPE_MEM
-    from psutil import cpu_count, virtual_memory
-    from pype.misc import bases_format
+if PYPE_NCPU:
+    MAX_CPU = int(PYPE_NCPU)
+else:
+    MAX_CPU = cpu_count()
 
-    if PYPE_NCPU:
-        MAX_CPU = int(PYPE_NCPU)
-    else:
-        MAX_CPU = cpu_count()
+if PYPE_MEM:
+    MAX_MEM = bases_format(PYPE_MEM, 1024)
+else:
+    MAX_MEM = virtual_memory()[1]
 
-    if PYPE_MEM:
-        MAX_MEM = bases_format(PYPE_MEM, 1024)
-    else:
-        MAX_MEM = virtual_memory()[1]
-except ImportError:
-    MAX_CPU = 4
-    MAX_MEM = 8 * 1024**3
 
 POLL_INTERVAL = 1  # seconds
 
 
 # ===== Local Resource Manager =====
+
 
 class LocalResourceManager:
     """Manage local CPU and memory resources for parallel execution.
@@ -115,6 +116,7 @@ class LocalResourceManager:
 
 # ===== Parallel Command Handler =====
 
+
 class ParallelCommandHandler(QueueCommandHandler):
     """Local parallel execution command operations.
 
@@ -127,6 +129,7 @@ class ParallelCommandHandler(QueueCommandHandler):
         max_cpus: int,
         max_mem: int,
         task_queue: Queue,
+        log: Any = None,
     ):
         """Initialize parallel command handler.
 
@@ -134,14 +137,18 @@ class ParallelCommandHandler(QueueCommandHandler):
             max_cpus: Maximum CPUs for local execution
             max_mem: Maximum memory in bytes for local execution
             task_queue: Multiprocessing Queue for queuing jobs
+            log: Optional logger object (PypeLogger)
         """
         self.max_cpus = max_cpus
         self.max_mem = max_mem
         self.task_queue = task_queue
+        self.log = log
         self.resource_manager = LocalResourceManager(max_cpus, max_mem)
         self.running_jobs = {}  # job_id -> command mapping
 
-    def submit_job(self, command: str, requirements: Dict[str, Any], run_id: str = None) -> Optional[str]:
+    def submit_job(
+        self, command: str, requirements: Dict[str, Any], run_id: str
+    ) -> Optional[str]:
         """Queue a job for local execution.
 
         Args:
@@ -152,12 +159,8 @@ class ParallelCommandHandler(QueueCommandHandler):
         Returns:
             Job ID (run_id) for tracking
         """
-        cpus, mem = self._get_task_requirements(requirements)
 
-        # Use provided run_id or generate one if not provided (backward compatibility)
-        if run_id is None:
-            import uuid
-            run_id = str(uuid.uuid4())[:8]
+        cpus, mem = self._get_task_requirements(requirements)
 
         # Track resource requirements (for visibility and monitoring)
         # Note: Don't block submission based on current resource availability
@@ -165,25 +168,14 @@ class ParallelCommandHandler(QueueCommandHandler):
         # Resource tracking is for monitoring/reporting only.
         self.resource_manager.allocate(run_id, cpus, mem)
 
-        # Queue the task for execution with dict format expected by worker
+        # Queue the task for execution
         task_data = {"command": command}
         self.task_queue.put((run_id, task_data))
 
         # Track running job
         self.running_jobs[run_id] = command
 
-        # Log resource utilization for feedback
-        stats = self.resource_manager.get_stats()
-        if stats["running_tasks"] <= 5:  # Only log for first few jobs to avoid spam
-            import logging
-            logger = logging.getLogger("pype")
-            logger.debug(
-                f"Job queued: {run_id} ({cpus}cpu, {mem/1024**3:.1f}gb) "
-                f"[Total: {stats['used_cpus']}/{stats['max_cpus']} cpu, "
-                f"{stats['used_mem']/1024**3:.1f}/{stats['max_mem']/1024**3:.1f} gb]"
-            )
-
-        return run_id  # Return run_id as "queue_id" for tracking
+        return run_id
 
     def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
         """Check local job status.
@@ -264,8 +256,6 @@ class ParallelCommandHandler(QueueCommandHandler):
         Returns:
             Tuple of (cpus, mem_bytes)
         """
-        from pype.misc import bases_format
-
         # Extract CPUs
         try:
             cpus = int(requirements.get("ncpu", 1))
@@ -289,9 +279,6 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
         runtime_file: Path to pipeline_runtime.yaml
         log_parent: Parent logger for status updates
     """
-    import shlex
-    import subprocess
-
     while True:
         task_id, task_data = queue.get(True)
 
@@ -349,27 +336,27 @@ class ParallelQueue(BaseQueue):
         """Initialize parallel queue with handler.
 
         Args:
-            log: Logger object
+            log: Logger object (PypeLogger)
         """
         root_dir = os.path.dirname(log.__path__)
         runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
 
-        # Create handler with local resources
+        # Create handler with local resources and logger
         self.task_queue = Queue()
-        handler = ParallelCommandHandler(MAX_CPU, MAX_MEM, self.task_queue)
+        handler = ParallelCommandHandler(MAX_CPU, MAX_MEM, self.task_queue, log=log)
 
         # Initialize multiprocessing pool (will execute _worker_process)
         self.pool = Pool(MAX_CPU, _worker_process, (self.task_queue, runtime_file, log))
 
         # Pass handler to BaseQueue - it will use default implementations
-        super().__init__(log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL)
+        super().__init__(
+            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
+        )
 
     def _initialize_queue(self) -> None:
         """Initialize queue-specific resources and store config for resume."""
         # Store parallel execution configuration in metadata for resume pattern
         try:
-            import yaml
-
             with open(self.runtime_file, "r") as f:
                 runtime_data = yaml.safe_load(f) or {}
 
@@ -381,9 +368,13 @@ class ParallelQueue(BaseQueue):
                 }
 
                 with open(self.runtime_file, "w") as f:
-                    yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
+                    yaml.dump(
+                        runtime_data, f, default_flow_style=False, sort_keys=False
+                    )
 
-                self.log.log.debug("Stored parallel configuration in metadata for resume")
+                self.log.log.debug(
+                    "Stored parallel configuration in metadata for resume"
+                )
         except Exception as e:
             self.log.log.debug(f"Could not store queue config in metadata: {e}")
 
@@ -434,8 +425,12 @@ def submit(
     return run_id
 
 
-def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> ParallelCommandHandler:
+def get_handler(
+    runtime_data: Optional[Dict[str, Any]] = None,
+) -> ParallelCommandHandler:
     """Get a handler for queue operations (job cancellation, status checking, etc.).
+
+    Used by resume and monitoring code to interact with the queue system.
 
     Args:
         runtime_data: Optional pipeline runtime data dict (from resume/metadata).
@@ -445,8 +440,6 @@ def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> ParallelComman
     Returns:
         ParallelCommandHandler instance configured with system resources
     """
-    from multiprocessing import Queue
-
     # If runtime data provided, extract config from metadata
     if runtime_data:
         metadata = runtime_data.get("__pipeline_metadata__", {})
@@ -458,7 +451,7 @@ def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> ParallelComman
         max_mem = MAX_MEM
 
     task_queue = Queue()
-    return ParallelCommandHandler(max_cpu, max_mem, task_queue)
+    return ParallelCommandHandler(max_cpu, max_mem, task_queue, log=None)
 
 
 def post_run(log: Any) -> None:

@@ -9,7 +9,7 @@ from io import StringIO
 import yaml
 
 from pype.utils.queues import TaskScheduler, JobStatus, check_for_blocked_jobs
-from pype.utils.parallel_commands import LocalResourceManager
+from pype.pype_modules.queues.parallel import LocalResourceManager
 
 
 class TestGracefulShutdownDetection(unittest.TestCase):

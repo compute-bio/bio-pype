@@ -50,7 +50,9 @@ class QueueCommandHandler(ABC):
     # Subclasses MUST implement these methods
 
     @abstractmethod
-    def submit_job(self, command: str, requirements: Dict[str, Any]) -> Optional[str]:
+    def submit_job(
+        self, command: str, requirements: Dict[str, Any], run_id: str
+    ) -> Optional[str]:
         """Submit a job to the queue system.
 
         Args:
@@ -60,6 +62,7 @@ class QueueCommandHandler(ABC):
                 - mem: Memory requirement (str, e.g., "8gb")
                 - time: Time limit (str, e.g., "02:00:00" or "1-12:00:00")
                 - Other queue-specific keys (partition, account, etc.)
+            run_id: Pipeline run ID (used as job identifier for tracking)
 
         Returns:
             Queue-specific job ID (e.g., SLURM job number, process ID)
@@ -254,3 +257,143 @@ class QueueCommandHandler(ABC):
         """
         # Default: no active log following to stop
         return True
+
+    # ===== Command Dispatcher =====
+    # Generic command execution that works for all queue types
+
+    def execute_command(self, command_type: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Execute a command and return results.
+
+        This dispatcher routes commands to specific handler methods.
+        Works for any queue type without needing queue-specific implementation.
+
+        Args:
+            command_type: Type of command (e.g., 'get_logs', 'cancel_job', 'job_status')
+            params: Command parameters as a dict
+                - snippet_run_id/task_id: Job identifier
+                - queue_id: Queue-specific job ID
+                - runtime_file: Path to pipeline_runtime.yaml
+                - log_type: Type of log ('stdout', 'stderr')
+                - log_lines: Number of lines to return
+
+        Returns:
+            Dict with command results:
+            {
+                'success': bool,
+                'error': str (if failed),
+                <command-specific fields>
+            }
+
+        Supported commands:
+            - get_logs: Retrieve job logs from filesystem
+            - cancel_job: Cancel a running job
+            - job_status: Check current job status
+        """
+        try:
+            if command_type == "get_logs":
+                return self._handle_get_logs(params)
+            elif command_type == "cancel_job":
+                return self._handle_cancel_job(params)
+            elif command_type == "job_status":
+                return self._handle_job_status(params)
+            else:
+                return {
+                    "success": False,
+                    "error": f"Unknown command: {command_type}",
+                }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": str(e),
+                "exception_type": type(e).__name__,
+            }
+
+    def _handle_get_logs(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Get logs for a snippet/task.
+
+        Inherited by all queue handlers - no queue-specific implementation needed.
+
+        Args:
+            params: Should contain:
+                - runtime_file: Path to pipeline_runtime.yaml
+                - snippet_run_id or task_id: Job identifier
+                - log_lines (optional): Number of lines to return
+
+        Returns:
+            Dict with stdout/stderr content or error
+        """
+        runtime_file = params.get("runtime_file")
+        snippet_run_id = params.get("snippet_run_id") or params.get("task_id")
+        log_lines = params.get("log_lines")
+
+        if not runtime_file or not snippet_run_id:
+            return {
+                "success": False,
+                "error": "Missing runtime_file or snippet_run_id",
+            }
+
+        result = self.handle_get_snippet_logs(
+            Path(runtime_file), snippet_run_id, log_lines
+        )
+        if result:
+            return {
+                "success": True,
+                "stdout": result.get("stdout", ""),
+                "stderr": result.get("stderr", ""),
+                "timestamp": result.get("timestamp"),
+            }
+        else:
+            return {"success": False, "error": "Logs not found"}
+
+    def _handle_cancel_job(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Cancel a running job.
+
+        Inherited by all queue handlers - no queue-specific implementation needed.
+
+        Args:
+            params: Should contain:
+                - queue_id: Queue-specific job identifier
+
+        Returns:
+            Dict with cancellation success status
+        """
+        queue_id = params.get("queue_id")
+        if not queue_id:
+            return {"success": False, "error": "Missing queue_id"}
+
+        try:
+            success = self.cancel_job(queue_id)
+            return {
+                "success": success,
+                "queue_id": queue_id,
+                "message": "Job cancelled" if success else "Cancellation failed",
+            }
+        except Exception as e:
+            return {"success": False, "queue_id": queue_id, "error": str(e)}
+
+    def _handle_job_status(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Check current job status.
+
+        Inherited by all queue handlers - no queue-specific implementation needed.
+
+        Args:
+            params: Should contain:
+                - queue_id: Queue-specific job identifier
+
+        Returns:
+            Dict with job status and optional reason
+        """
+        queue_id = params.get("queue_id")
+        if not queue_id:
+            return {"success": False, "error": "Missing queue_id"}
+
+        try:
+            status, reason = self.check_job_status(queue_id)
+            return {
+                "success": True,
+                "queue_id": queue_id,
+                "status": status,
+                "reason": reason,
+            }
+        except Exception as e:
+            return {"success": False, "queue_id": queue_id, "error": str(e)}

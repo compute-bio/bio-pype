@@ -9,15 +9,18 @@ Example:
     pype compute-bio --run               # Run listener daemon
 """
 
+import json
 import os
 import socket
 import sys
 import time
+import yaml
 from pathlib import Path
 
 from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN, PYPE_LOGDIR
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
+from pype.misc import get_module_method
 from pype.modules import create_module_parser
 from pype.utils.compute_bio_api import ComputeBioAPIClient
 
@@ -196,6 +199,94 @@ def test_api_connection(queuelog):
         sys.exit(1)
 
 
+def _process_worker_command(
+    api_client, queuelog, worker_id, cmd_id, cmd_type, cmd, yaml_path
+):
+    """Process a command from a worker through the queue handler.
+
+    Executes commands by delegating to the queue handler's execute_command()
+    method, so all queue types get the same command support without duplication.
+
+    Args:
+        api_client: ComputeBioAPIClient instance
+        queuelog: Logger object
+        worker_id: Worker ID
+        cmd_id: Command ID
+        cmd_type: Type of command (e.g., 'get_logs', 'cancel_job')
+        cmd: Full command data dict from API
+        yaml_path: Path to pipeline_runtime.yaml (if available)
+    """
+    from pype.__config__ import PYPE_MODULES
+
+    if not yaml_path or not Path(yaml_path).exists():
+        queuelog.log.debug(f"        Runtime file not found: {yaml_path}")
+        return
+
+    try:
+        # Load runtime to get queue type and metadata
+        with open(yaml_path, "r") as f:
+            runtime_data = yaml.safe_load(f) or {}
+
+        metadata = runtime_data.get("__pipeline_metadata__", {})
+        queue_type = metadata.get("queue_type", "parallel")
+
+        # Get the handler from the active queue module
+        get_handler_func = get_module_method(PYPE_MODULES, queue_type, "get_handler")
+        if not get_handler_func:
+            queuelog.log.error(f"        Queue module '{queue_type}' not found")
+            return
+
+        handler = get_handler_func(runtime_data)
+
+        # Parse command message to get parameters
+        cmd_message = cmd.get("message", "{}")
+        try:
+            cmd_params = (
+                json.loads(cmd_message)
+                if isinstance(cmd_message, str)
+                else cmd_message
+            )
+        except (json.JSONDecodeError, ValueError, TypeError):
+            cmd_params = {}
+
+        # Build parameters for the handler command
+        handler_params = {
+            "runtime_file": yaml_path,
+            "snippet_run_id": cmd_params.get("task_id")
+            or cmd_params.get("snippet_run_id"),
+            "queue_id": cmd_params.get("queue_id"),
+            "log_lines": cmd_params.get("log_lines"),
+        }
+
+        queuelog.log.debug(
+            f"        → Processing {cmd_type} via {handler.__class__.__name__}"
+        )
+
+        # Execute command through the handler dispatcher
+        result = handler.execute_command(cmd_type, handler_params)
+
+        # Send result back to API
+        complete_payload = {
+            "success": result.get("success", False),
+            "result": result,
+        }
+        api_client._make_request(
+            "POST",
+            f"workers/{worker_id}/commands/{cmd_id}/complete/",
+            complete_payload,
+        )
+
+        if result.get("success"):
+            queuelog.log.info(f"        Processed {cmd_type} successfully")
+        else:
+            queuelog.log.warning(
+                f"        Command failed: {result.get('error', 'unknown error')}"
+            )
+
+    except Exception as e:
+        queuelog.log.error(f"        Error processing command: {str(e)[:200]}")
+
+
 def run_listener_daemon(queuelog):
     """Run persistent listener daemon that monitors compute.bio for commands.
 
@@ -360,74 +451,16 @@ def run_listener_daemon(queuelog):
                                             f"        Failed to acknowledge: {str(e)[:100]}"
                                         )
 
-                                    # Try to process command if we have pipeline info
-                                    if cmd_type == "get_snippet_logs" and yaml_path:
-                                        try:
-                                            if yaml_path and Path(yaml_path).exists():
-                                                queuelog.log.debug(
-                                                    f"        → Processing get_snippet_logs using {yaml_path}"
-                                                )
-
-                                                # Parse command message to get task_id and log_type
-                                                cmd_message = cmd.get("message", "{}")
-                                                try:
-                                                    import json
-
-                                                    cmd_params = (
-                                                        json.loads(cmd_message)
-                                                        if isinstance(cmd_message, str)
-                                                        else cmd_message
-                                                    )
-                                                except:
-                                                    cmd_params = {}
-
-                                                task_id = cmd_params.get(
-                                                    "task_id"
-                                                ) or cmd_params.get("snippet_run_id")
-                                                log_type = cmd_params.get(
-                                                    "log_type", "stderr"
-                                                )
-
-                                                if task_id:
-                                                    # Use api_client's log processing method
-                                                    log_result = api_client.process_log_command(
-                                                        {
-                                                            "snippet_run_id": task_id,
-                                                            "log_file": log_type,
-                                                            "follow_mode": False,
-                                                        },
-                                                        Path(yaml_path),
-                                                    )
-
-                                                    # Mark command as completed with results
-                                                    # Use worker_id from the command (not daemon's worker_id)
-                                                    complete_payload = {
-                                                        "success": log_result.get(
-                                                            "status"
-                                                        )
-                                                        in ["ok", "empty"],
-                                                        "result": log_result,
-                                                    }
-                                                    api_client._make_request(
-                                                        "POST",
-                                                        f"workers/{worker_id}/commands/{cmd_id}/complete/",
-                                                        complete_payload,
-                                                    )
-                                                    queuelog.log.info(
-                                                        f"        Processed logs for task {task_id}"
-                                                    )
-                                                else:
-                                                    queuelog.log.debug(
-                                                        "        No task_id in command message"
-                                                    )
-                                            else:
-                                                queuelog.log.debug(
-                                                    f"        Runtime file not found: {yaml_path}"
-                                                )
-                                        except Exception as e:
-                                            queuelog.log.error(
-                                                f"        Error processing logs: {str(e)[:200]}"
-                                            )
+                                    # Execute command through the queue handler
+                                    _process_worker_command(
+                                        api_client,
+                                        queuelog,
+                                        worker_id,
+                                        cmd_id,
+                                        cmd_type,
+                                        cmd,
+                                        yaml_path,
+                                    )
 
                                     processed_count += 1
 

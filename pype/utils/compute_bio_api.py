@@ -17,6 +17,8 @@ from urllib.request import Request, urlopen
 
 import yaml
 
+from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
+
 
 def initialize_api_watcher(
     runtime_file: Path,
@@ -53,7 +55,6 @@ def initialize_api_watcher(
         - command_watcher: CommandWatcher thread (None if not configured)
         - success: Boolean indicating successful initialization
     """
-    from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
 
     # Check if API is configured
     if not COMPUTE_BIO_API_URL or not COMPUTE_BIO_TOKEN:
@@ -711,19 +712,19 @@ class ProgressWatcher(threading.Thread):
         """Check if runtime state changed since last report."""
         if self.last_runtime_data is None:
             return True  # First report, always send
-        
+
         # Compare task statuses (ignore timestamps and other changing fields)
         # Extract only task entries (skip metadata starting with __)
         def extract_task_states(data):
             return {
-                k: v.get('status') 
-                for k, v in data.items() 
-                if not k.startswith('__') and isinstance(v, dict) and 'status' in v
+                k: v.get("status")
+                for k, v in data.items()
+                if not k.startswith("__") and isinstance(v, dict) and "status" in v
             }
-        
+
         current_states = extract_task_states(current_data)
         last_states = extract_task_states(self.last_runtime_data)
-        
+
         return current_states != last_states
 
     def run(self):
@@ -732,9 +733,9 @@ class ProgressWatcher(threading.Thread):
             try:
                 if self.runtime_file.exists():
                     # Read current runtime data
-                    with open(self.runtime_file, 'r') as f:
+                    with open(self.runtime_file, "r") as f:
                         current_data = yaml.safe_load(f) or {}
-                    
+
                     # Only send if state changed
                     if self._has_state_changed(current_data):
                         self.api_client.send_progress(self.runtime_file)
@@ -816,10 +817,12 @@ class CommandWatcher(threading.Thread):
         if "message" in cmd and isinstance(cmd["message"], str):
             try:
                 import json as json_module
+
                 try:
                     parsed_msg = json_module.loads(cmd["message"])
                 except:
                     import ast
+
                     parsed_msg = ast.literal_eval(cmd["message"])
                 cmd_params.update(parsed_msg)
             except:
@@ -840,7 +843,9 @@ class CommandWatcher(threading.Thread):
 
         if snippet_run_id in self.api_client.active_log_follows:
             del self.api_client.active_log_follows[snippet_run_id]
-            self.queuelog.log.info(f"Stopped following logs for snippet {snippet_run_id}")
+            self.queuelog.log.info(
+                f"Stopped following logs for snippet {snippet_run_id}"
+            )
             self.api_client.complete_command(cmd_id, success=True)
             return True
         else:
@@ -1005,7 +1010,9 @@ class CommandWatcher(threading.Thread):
                                 )
                         else:
                             # Unknown command type
-                            self.queuelog.log.warning(f"Unknown command type: {cmd_type}")
+                            self.queuelog.log.warning(
+                                f"Unknown command type: {cmd_type}"
+                            )
                             self.api_client.complete_command(
                                 cmd_id,
                                 success=False,
