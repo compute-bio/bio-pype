@@ -436,15 +436,20 @@ class BaseQueue(ABC):
             self.log.log.debug(f"Submitted {submitted_count} job(s)")
 
     def _monitor_job_completion(self) -> None:
-        """Monitor submitted jobs for completion.
+        """Monitor submitted jobs for completion and status transitions.
 
-        Calls _check_job_status() for each submitted job and updates YAML.
+        Calls _check_job_status() for each submitted job and updates YAML
+        when jobs transition to running, completed, or failed states.
         """
         submitted = self.scheduler.get_submitted_jobs()
         for run_id, job_data in submitted:
             status, reason = self._check_job_status(run_id, job_data)
 
-            if status == "completed":
+            if status == "running":
+                # Job transitioned from submitted to running
+                update_job_status(self.runtime_file, run_id, JobStatus.RUNNING.value)
+                self.log.log.debug(f"[RUNNING] {run_id}")
+            elif status == "completed":
                 update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
                 self.log.log.debug(f"[COMPLETED] {run_id}")
             elif status == "failed":

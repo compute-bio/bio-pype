@@ -238,13 +238,16 @@ def _execute_resume(
         if queue_handler:
             log.log.info("Cancelling any running/submitted jobs before resuming...")
             _cancel_running_jobs(runtime_yaml, queue_handler, log)
+            # Automatically reset cancelled jobs to pending so they can be re-queued
+            log.log.info("Resetting cancelled jobs to pending for re-execution...")
+            _apply_force_mode(runtime_yaml, force_errors=True, force_all=False, log=log)
         else:
             log.log.warning(
                 "No queue handler available - skipping job cancellation. "
                 "Resume may create duplicate jobs if some are still running in the queue system."
             )
 
-        # Handle force modes (modify job statuses before resume)
+        # Handle additional force modes if requested (modify job statuses before resume)
         if force_errors or force_all:
             _apply_force_mode(runtime_yaml, force_errors, force_all, log)
 
