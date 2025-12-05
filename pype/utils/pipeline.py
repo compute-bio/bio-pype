@@ -17,6 +17,7 @@ Key classes:
 
 import os
 import re
+import shlex
 from copy import copy
 from pathlib import Path
 from pydoc import locate
@@ -813,7 +814,7 @@ def exec_snippet_unit(
         )
     try:
         res_queue = queue_exec(
-            " ".join(map(str, [item.name] + arg_str)),
+            item.name + " " + " ".join(shlex.quote(str(arg)) for arg in arg_str),
             friendly_name,
             item.requirements,
             item.jobs,
@@ -828,7 +829,7 @@ def exec_snippet_unit(
                 f"Queue module doesn't support batch_id, retrying without it"
             )
             res_queue = queue_exec(
-                " ".join(map(str, [item.name] + arg_str)),
+                item.name + " " + " ".join(shlex.quote(str(arg)) for arg in arg_str),
                 friendly_name,
                 item.requirements,
                 item.jobs,
