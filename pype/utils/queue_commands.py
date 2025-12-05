@@ -1,24 +1,27 @@
 """Abstract base class for queue-specific command handlers.
 
-This module provides a unified interface for queue operations, allowing:
-1. Different queue systems (SLURM, Torque, PBS, local) to implement custom logic
-2. Other modules (resume, monitoring, analysis) to use queue commands uniformly
-3. CommandWatcher to handle queue-specific operations from compute.bio
+This module defines the QueueCommandHandler interface that all queue
+implementations must follow. Each queue system (parallel, SLURM, PBS, etc.)
+provides its own handler subclass.
 
-The handler abstracts away queue implementation details while providing
-a common interface for job submission, monitoring, cancellation, and analysis.
+Queue implementations are discovered via PYPE_MODULES environment variable,
+which points to a folder containing queue modules in <PYPE_MODULES>/queues/.
+
+Each queue module is self-contained:
+- Defines its own QueueCommandHandler subclass
+- Implements BaseQueue orchestration
+- Provides get_handler() function for handler instantiation
 
 Example:
-    # Using a SLURM handler
-    handler = SlurmCommandHandler(username="lgq442", account="my_account")
-    job_id = handler.submit_job(command, requirements)
-    status, reason = handler.check_job_status(job_id)
-    handler.cancel_job(job_id)
-    resources = handler.query_job_resources(job_id)
+    # In pype/pype_modules/queues/parallel.py
+    class ParallelCommandHandler(QueueCommandHandler):
+        def submit_job(self, command, requirements):
+            # Implementation
+            pass
 
-    # Resume module can use the same interface
-    from pype.utils.queue_commands import get_queue_handler
-    handler = get_queue_handler("slurm", username="lgq442")
+    # Resume or monitoring code imports from active PYPE_MODULES
+    from queues.parallel import ParallelCommandHandler
+    handler = ParallelCommandHandler(max_cpus=4, max_mem=8gb)
     handler.cancel_job(queue_id)
 """
 
@@ -251,77 +254,3 @@ class QueueCommandHandler(ABC):
         """
         # Default: no active log following to stop
         return True
-
-
-# ===== Factory Pattern =====
-
-def get_queue_handler(
-    queue_type: str, **init_kwargs: Any
-) -> QueueCommandHandler:
-    """Factory function to get appropriate queue handler.
-
-    Creates the right handler instance based on queue type.
-    Used by modules that need to interact with queues without
-    knowing the specific queue system in use.
-
-    Args:
-        queue_type: Type of queue system:
-            - "parallel": Local parallel execution (core package)
-            - "slurm": SLURM workload manager (requires custom installation)
-            - "pbs": PBS/Torque queue system (custom)
-            - "torque": Torque queue system (custom)
-            - Other custom queue types
-        **init_kwargs: Queue-specific initialization arguments
-            For parallel: max_cpus, max_mem, task_queue
-            For SLURM: username, account, partition, max_jobs
-            etc.
-
-    Returns:
-        Appropriate QueueCommandHandler instance
-
-    Raises:
-        ValueError: If queue_type is not recognized or handler not available
-
-    Example:
-        # Resume module doesn't know which queue is in use
-        handler = get_queue_handler("parallel", max_cpus=4, max_mem=8_000_000_000)
-        handler.cancel_job(queue_id)
-
-        # Or load from pipeline metadata
-        metadata = load_pipeline_metadata(pipeline_path)
-        queue_type = metadata.get("queue_type", "parallel")
-        handler = get_queue_handler(queue_type)
-
-    Notes:
-        - Core queue types (parallel) are in pype/utils/
-        - Custom queue types are in their respective modules (e.g., clutter/pype_test/queues/)
-        - To use SLURM, you must be in an environment with slurm_commands available
-    """
-    if queue_type == "parallel":
-        from pype.utils.parallel_commands import ParallelCommandHandler
-
-        return ParallelCommandHandler(**init_kwargs)
-
-    elif queue_type == "slurm":
-        # SLURM handler is in custom modules, try to import it
-        try:
-            from clutter.pype_test.queues.slurm_commands import SlurmCommandHandler
-
-            return SlurmCommandHandler(**init_kwargs)
-        except ImportError:
-            raise ValueError(
-                f"SLURM handler not available. "
-                f"SlurmCommandHandler must be in an environment with SLURM support."
-            )
-
-    # Add more queue types here as they're implemented
-    # elif queue_type == "pbs":
-    #     from custom_queues.pbs_commands import PBSCommandHandler
-    #     return PBSCommandHandler(**init_kwargs)
-
-    else:
-        raise ValueError(
-            f"Unknown queue type: {queue_type}. "
-            f"Supported types: parallel (core), slurm (custom). "
-            f"See get_queue_handler() for adding new queue types."
-        )
