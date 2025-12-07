@@ -72,18 +72,25 @@ def snippets_args(parser, argv, profile):
                 # Parse arguments using snippet's own argparse to get arg_dict
                 try:
                     # Check if result validation is enabled
-                    if hasattr(snippet_obj, 'check_results_enabled') and not snippet_obj.check_results_enabled():
-                        log.log.debug(f"Result file validation disabled for snippet {used_snippet}")
+                    if (
+                        hasattr(snippet_obj, "check_results_enabled")
+                        and not snippet_obj.check_results_enabled()
+                    ):
+                        log.log.debug(
+                            f"Result file validation disabled for snippet {used_snippet}"
+                        )
                     else:
                         # Try to parse arguments - use return_args if available for SnippetMd
-                        if hasattr(snippet_obj, 'return_args'):
+                        if hasattr(snippet_obj, "return_args"):
                             # SnippetMd has return_args() which handles arg conversion
                             arg_dict = {}
                             for arg in extra:
-                                if arg.startswith('--'):
-                                    key = arg.lstrip('-')
+                                if arg.startswith("--"):
+                                    key = arg.lstrip("-")
                                     idx = extra.index(arg)
-                                    if idx + 1 < len(extra) and not extra[idx + 1].startswith('--'):
+                                    if idx + 1 < len(extra) and not extra[
+                                        idx + 1
+                                    ].startswith("--"):
                                         arg_dict[key] = extra[idx + 1]
                             arg_dict = snippet_obj.return_args(arg_dict)
                         else:
@@ -94,7 +101,9 @@ def snippets_args(parser, argv, profile):
                                 arg_dict = vars(parsed_args)
                             except SystemExit:
                                 # Snippet has different args, can't validate - skip
-                                log.log.debug(f"Could not parse args for results validation")
+                                log.log.debug(
+                                    f"Could not parse args for results validation"
+                                )
                                 arg_dict = None
 
                         if arg_dict is not None:
@@ -112,9 +121,12 @@ def snippets_args(parser, argv, profile):
 
                             if result_files:
                                 log.log.info(
-                                    "Checking result file(s): %s" % ", ".join(result_files)
+                                    "Checking result file(s): %s"
+                                    % ", ".join(result_files)
                                 )
-                                missing_files = [f for f in result_files if not os.path.isfile(f)]
+                                missing_files = [
+                                    f for f in result_files if not os.path.isfile(f)
+                                ]
 
                                 if missing_files:
                                     error_msg = (
@@ -126,7 +138,9 @@ def snippets_args(parser, argv, profile):
                                         error_msg, snippet_name=used_snippet
                                     )
 
-                                log.log.info("All expected result files created successfully")
+                                log.log.info(
+                                    "All expected result files created successfully"
+                                )
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
                     log.log.debug(f"Snippet {used_snippet} has no results() method")
@@ -134,6 +148,9 @@ def snippets_args(parser, argv, profile):
             except (CommandError, SnippetExecutionError) as e:
                 log.log.error(f"Snippet execution failed: {e}")
                 sys.exit(1)
+            except KeyboardInterrupt:
+                log.log.info("Shutdown requested (Ctrl+C)")
+                sys.exit(0)
             except Exception as e:
                 log.log.error(f"Unexpected error during snippet execution: {e}")
                 raise

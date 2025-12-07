@@ -230,43 +230,49 @@ def pipelines_args(
                 profile = profile_dict[profile]
             except KeyError:
                 profile = profile_dict[profile_dict.keys()[0]]
+
             log = PypeLogger(
                 "%s_%s" % (generate_uid(), used_pipeline), args.log, profile
             )
+            try:
+                # The pipeline/queue system uses YAML-based progress tracking
+                # Progress is tracked in pipeline_runtime.yaml in the log directory
+                # Resume from previous runs is supported via --resume flag (see above)
 
-            # The pipeline/queue system uses YAML-based progress tracking
-            # Progress is tracked in pipeline_runtime.yaml in the log directory
-            # Resume from previous runs is supported via --resume flag (see above)
+                log.log.info(
+                    f"Starting new pipeline run with progress tracking in: {log.__path__}"
+                )
 
-            log.log.info(
-                f"Starting new pipeline run with progress tracking in: {log.__path__}"
-            )
+                pipelines_list[used_pipeline].submit(
+                    lastparsers, extra, args.queue, profile.__name__, log
+                )
+                log.log.info("Pipeline %s terminated" % log.__name__)
 
-            pipelines_list[used_pipeline].submit(
-                lastparsers, extra, args.queue, profile.__name__, log
-            )
-            log.log.info("Pipeline %s terminated" % log.__name__)
+                # Write pipeline metadata to runtime YAML before post_run
+                # Note: run_id and run_hash will be added by post_run() after API registration
+                _write_pipeline_metadata(
+                    log,
+                    used_pipeline,
+                    args.run_name,  # This becomes run_name
+                    vars(args),
+                    args.queue,
+                    profile.__name__,
+                    pipeline_obj=pipelines_list[used_pipeline],
+                )
 
-            # Write pipeline metadata to runtime YAML before post_run
-            # Note: run_id and run_hash will be added by post_run() after API registration
-            _write_pipeline_metadata(
-                log,
-                used_pipeline,
-                args.run_name,  # This becomes run_name
-                vars(args),
-                args.queue,
-                profile.__name__,
-                pipeline_obj=pipelines_list[used_pipeline],
-            )
+                # Write pipeline environment variables to runtime YAML
+                _write_pipeline_environment(log)
 
-            # Write pipeline environment variables to runtime YAML
-            _write_pipeline_environment(log)
-
-            log.log.info("Execute post run processes of queue %s, if any" % args.queue)
-            post_run = get_module_method(PYPE_QUEUES, args.queue, "post_run")
-            if post_run is not None:
-                post_run(log)
-            return None
+                log.log.info(
+                    "Execute post run processes of queue %s, if any" % args.queue
+                )
+                post_run = get_module_method(PYPE_QUEUES, args.queue, "post_run")
+                if post_run is not None:
+                    post_run(log)
+            except KeyboardInterrupt:
+                log.log.info("Shutdown requested (Ctrl+C)")
+                sys.exit(0)
+            return
         try:
             if args.pipeline is None:
                 return parser.print_help()
