@@ -171,15 +171,36 @@ def get_module_method(
         # First try to get the submodule as an attribute (if already imported)
         mod = getattr(parent, module, None)
 
-        # If not found, try to import it dynamically
+        # If not found, try to import it dynamically by searching parent.__path__
+        # This respects the extended __path__ from import_and_default()
         if mod is None:
-            import importlib
+            # Search through parent's __path__ (includes both custom and default paths)
+            print(
+                f"DEBUG get_module_method: Looking for {module} in parent.__path__: {parent.__path__}"
+            )
+            for path_dir in parent.__path__:
+                module_file = Path(path_dir) / f"{module}.py"
+                print(f"DEBUG: Checking {module_file}, exists={module_file.exists()}")
+                if module_file.exists():
+                    print(f"DEBUG: Found {module_file}, attempting to load...")
+                    # Load module directly from file
+                    full_module_name = f"{parent.__name__}.{module}"
+                    spec = spec_from_file_location(full_module_name, str(module_file))
+                    print(
+                        f"DEBUG: spec={spec}, spec.loader={spec.loader if spec else None}"
+                    )
+                    if spec and spec.loader:
+                        mod = module_from_spec(spec)
+                        sys.modules[full_module_name] = mod
+                        spec.loader.exec_module(mod)
+                        # Cache in parent for future access
+                        setattr(parent, module, mod)
+                        print(f"DEBUG: Successfully loaded {module}")
+                        break
 
-            # Construct full module path: parent.__name__.module
-            full_module_name = f"{parent.__name__}.{module}"
-            mod = importlib.import_module(full_module_name)
-            # Cache it in parent for future access
-            setattr(parent, module, mod)
+            # If still not found, return None
+            if mod is None:
+                return None
 
         return getattr(mod, method)
     except (AttributeError, ImportError, ModuleNotFoundError):
