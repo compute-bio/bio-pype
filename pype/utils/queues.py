@@ -200,6 +200,51 @@ def _read_runtime_file_locked(runtime_file: str) -> Dict[str, Any]:
             return {}
 
 
+def _restore_environment_from_yaml(yaml_file: str) -> int:
+    """Restore PYPE_* environment variables from pipeline runtime YAML.
+
+    This function reads the __pipeline_environment__ section from the runtime
+    YAML and restores all environment variables. The YAML is authoritative -
+    all variables are restored regardless of current environment settings.
+
+    This must be called BEFORE importing pype modules that depend on PYPE_MODULES
+    (like queues, snippets, etc.) to ensure the correct modules are loaded.
+
+    Args:
+        yaml_file: Path to pipeline_runtime.yaml file
+
+    Returns:
+        Number of environment variables restored
+
+    Raises:
+        FileNotFoundError: If YAML file doesn't exist
+        ValueError: If YAML file is invalid
+    """
+    if not os.path.isfile(yaml_file):
+        raise FileNotFoundError(f"Runtime YAML not found: {yaml_file}")
+
+    try:
+        with open(yaml_file, "rt") as f:
+            runtime_data = yaml.safe_load(f) or {}
+    except Exception as e:
+        raise ValueError(f"Failed to parse runtime YAML: {e}")
+
+    environment = runtime_data.get("__pipeline_environment__", {})
+
+    if not environment:
+        print(
+            "Warning: No environment variables found in YAML (__pipeline_environment__ section missing)",
+            file=sys.stderr,
+        )
+        return 0
+
+    # YAML is authoritative - always restore
+    # These are PYPE_* vars that define the pipeline environment
+    for key, value in environment.items():
+        os.environ[key] = value
+    return len(environment)
+
+
 def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:
     """Get status of a job from runtime YAML with file locking.
 
@@ -997,6 +1042,7 @@ class TaskScheduler:
                 mem_str = requirements.get("mem", "1gb")
                 if isinstance(mem_str, str):
                     from pype.misc import bases_format
+
                     mem = bases_format(mem_str, 1024)
                 else:
                     mem = mem_str
@@ -1109,7 +1155,9 @@ def check_for_blocked_jobs(
 
         reason_lines.append("")
         reason_lines.append("Jobs blocked by insufficient system resources:")
-        for run_id, job_data, req_cpu, req_mem in blocked_by_resources[:5]:  # Show first 5
+        for run_id, job_data, req_cpu, req_mem in blocked_by_resources[
+            :5
+        ]:  # Show first 5
             job_name = job_data.get("name", run_id[:12])
             req_mem_gb = req_mem / (1024**3)
             max_mem_gb = resource_manager.max_mem / (1024**3)
@@ -1253,9 +1301,7 @@ def setup_api_watchers(
                         "No __pipeline_metadata__ section found in runtime YAML"
                     )
             except Exception as e:
-                log.log.warning(
-                    f"Failed to save run_id/worker_id to metadata: {e}"
-                )
+                log.log.warning(f"Failed to save run_id/worker_id to metadata: {e}")
     else:
         log.log.info("API integration not configured or failed to initialize")
 

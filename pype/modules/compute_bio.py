@@ -9,20 +9,32 @@ Example:
     pype compute-bio --run               # Run listener daemon
 """
 
+import importlib
 import json
 import os
 import socket
 import sys
 import time
-import yaml
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN, PYPE_LOGDIR
+import yaml
+
+import pype.__config__
+from pype.__config__ import (
+    COMPUTE_BIO_API_URL,
+    COMPUTE_BIO_TOKEN,
+    PYPE_LOGDIR,
+    reload_pype_queues,
+)
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.misc import get_module_method
 from pype.modules import create_module_parser
 from pype.utils.compute_bio_api import ComputeBioAPIClient
+from pype.utils.queue_commands import execute_command
+from pype.utils.queues import _restore_environment_from_yaml
 
 
 def _create_minimal_profile():
@@ -161,10 +173,6 @@ def test_api_connection(queuelog):
     # Test simple connectivity using the health check endpoint (no auth required)
     queuelog.log.info("\nTesting API connectivity (simple handshake)...")
     try:
-        import json
-        from urllib.error import HTTPError, URLError
-        from urllib.request import Request, urlopen
-
         # Use the health check endpoint which doesn't require authentication
         url = f"{api_client.api_url}/health/"
         request = Request(url, method="GET")
@@ -216,54 +224,46 @@ def _process_worker_command(
         cmd: Full command data dict from API
         yaml_path: Path to pipeline_runtime.yaml (if available)
     """
-    from pype.__config__ import PYPE_MODULES
-
-    if not yaml_path or not Path(yaml_path).exists():
-        queuelog.log.debug(f"        Runtime file not found: {yaml_path}")
-        return
+    # Save current environment to restore after command
+    saved_env = os.environ.copy()
 
     try:
+        if not yaml_path or not Path(yaml_path).exists():
+            queuelog.log.debug(f"        Runtime file not found: {yaml_path}")
+            return
+
+        # Restore pipeline environment from YAML
+        restored = _restore_environment_from_yaml(yaml_path)
+        if restored > 0:
+            queuelog.log.info(
+                f"Restored {restored} environment variable(s) from pipeline runtime"
+            )
+
+        # Reload pype config with pipeline environment
+        importlib.reload(pype.__config__)
+        PYPE_QUEUES = reload_pype_queues()
+
         # Load runtime to get queue type and metadata
+
         with open(yaml_path, "r") as f:
             runtime_data = yaml.safe_load(f) or {}
 
         metadata = runtime_data.get("__pipeline_metadata__", {})
-        queue_type = metadata.get("queue_type", "parallel")
+        queue_type = metadata.get("queue_system", "parallel")
 
         # Get the handler from the active queue module
-        get_handler_func = get_module_method(PYPE_MODULES, queue_type, "get_handler")
+        get_handler_func = get_module_method(PYPE_QUEUES, queue_type, "get_handler")
         if not get_handler_func:
             queuelog.log.error(f"        Queue module '{queue_type}' not found")
             return
 
         handler = get_handler_func(runtime_data)
 
-        # Parse command message to get parameters
-        cmd_message = cmd.get("message", "{}")
-        try:
-            cmd_params = (
-                json.loads(cmd_message)
-                if isinstance(cmd_message, str)
-                else cmd_message
-            )
-        except (json.JSONDecodeError, ValueError, TypeError):
-            cmd_params = {}
-
-        # Build parameters for the handler command
-        handler_params = {
-            "runtime_file": yaml_path,
-            "snippet_run_id": cmd_params.get("task_id")
-            or cmd_params.get("snippet_run_id"),
-            "queue_id": cmd_params.get("queue_id"),
-            "log_lines": cmd_params.get("log_lines"),
-        }
-
+        # Execute command through shared function
         queuelog.log.debug(
             f"        → Processing {cmd_type} via {handler.__class__.__name__}"
         )
-
-        # Execute command through the handler dispatcher
-        result = handler.execute_command(cmd_type, handler_params)
+        result = execute_command(handler, cmd, yaml_path)
 
         # Send result back to API
         complete_payload = {
@@ -285,6 +285,11 @@ def _process_worker_command(
 
     except Exception as e:
         queuelog.log.error(f"        Error processing command: {str(e)[:200]}")
+
+    finally:
+        # Always restore original environment
+        os.environ.clear()
+        os.environ.update(saved_env)
 
 
 def run_listener_daemon(queuelog):
@@ -340,6 +345,15 @@ def run_listener_daemon(queuelog):
         queuelog.log.error("Only one daemon should run per machine")
         sys.exit(1)
 
+    def cleanup_lock(lock_file):
+        # Ensure lock file is cleaned up on exit
+        try:
+            if os.path.exists(lock_file):
+                os.remove(lock_file)
+                queuelog.log.info(f"Removed lock file: {lock_file}")
+        except Exception as e:
+            queuelog.log.warning(f"Failed to remove lock file: {e}")
+
     # Check environment variables
     if not COMPUTE_BIO_API_URL or not COMPUTE_BIO_TOKEN:
         queuelog.log.error("COMPUTE_BIO_API_URL or COMPUTE_BIO_TOKEN not set")
@@ -368,6 +382,7 @@ def run_listener_daemon(queuelog):
         queuelog.log.info("API client initialized")
     except Exception as e:
         queuelog.log.error(f"Failed to initialize API client: {e}")
+        cleanup_lock(lock_file)
         sys.exit(1)
 
     # This daemon actively monitors for commands from registered pipelines
@@ -493,7 +508,9 @@ def run_listener_daemon(queuelog):
         queuelog.log.info("Shutdown requested (Ctrl+C)")
         queuelog.log.info("Listener daemon stopped")
         queuelog.log.info("=" * 80)
+        cleanup_lock(lock_file)
         sys.exit(0)
     except Exception as e:
         queuelog.log.error(f"Fatal error: {e}")
+        cleanup_lock(lock_file)
         sys.exit(1)

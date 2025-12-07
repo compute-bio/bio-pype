@@ -26,51 +26,7 @@ from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import get_module_method
 from pype.modules import create_module_parser
-
-
-def _restore_environment_from_yaml(yaml_file: str) -> int:
-    """Restore PYPE_* environment variables from pipeline runtime YAML.
-
-    This function reads the __pipeline_environment__ section from the runtime
-    YAML and restores all environment variables. The YAML is authoritative -
-    all variables are restored regardless of current environment settings.
-
-    This must be called BEFORE importing pype modules that depend on PYPE_MODULES
-    (like queues, snippets, etc.) to ensure the correct modules are loaded.
-
-    Args:
-        yaml_file: Path to pipeline_runtime.yaml file
-
-    Returns:
-        Number of environment variables restored
-
-    Raises:
-        FileNotFoundError: If YAML file doesn't exist
-        ValueError: If YAML file is invalid
-    """
-    if not os.path.isfile(yaml_file):
-        raise FileNotFoundError(f"Runtime YAML not found: {yaml_file}")
-
-    try:
-        with open(yaml_file, "rt") as f:
-            runtime_data = yaml.safe_load(f) or {}
-    except Exception as e:
-        raise ValueError(f"Failed to parse runtime YAML: {e}")
-
-    environment = runtime_data.get("__pipeline_environment__", {})
-
-    if not environment:
-        print(
-            "Warning: No environment variables found in YAML (__pipeline_environment__ section missing)",
-            file=sys.stderr,
-        )
-        return 0
-
-    # YAML is authoritative - always restore
-    # These are PYPE_* vars that define the pipeline environment
-    for key, value in environment.items():
-        os.environ[key] = value
-    return len(environment)
+from pype.utils.queues import _restore_environment_from_yaml
 
 
 def _create_minimal_profile():
@@ -303,7 +259,8 @@ def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> Non
             # Cancel jobs that are running, submitted, or pending (queued)
             if status in ("running", "submitted", "pending") and queue_id:
                 try:
-                    if queue_handler.cancel_job(queue_id):
+                    result = queue_handler.cancel({"queue_id": queue_id})
+                    if result.get("success"):
                         log.log.info(f"Cancelled job {job_id} (queue_id: {queue_id})")
                         # Update status to 'cancelled' so it can be resumed with --force-errors
                         job_data["status"] = "cancelled"

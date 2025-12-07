@@ -25,12 +25,77 @@ Example:
     handler.cancel_job(queue_id)
 """
 
+import json
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 
 import yaml
+
+
+def parse_command_data(
+    cmd: Dict[str, Any],
+    runtime_file: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Parse API command and return data dict for handler.
+
+    Simply parses the JSON message field and adds runtime context.
+    No field-specific extraction - handlers receive all data from API.
+
+    Args:
+        cmd: Command dict from API with 'message' field containing JSON string
+        runtime_file: Path to pipeline_runtime.yaml (added to result)
+
+    Returns:
+        Dict containing all fields from the parsed message plus runtime_file
+    """
+    cmd_message = cmd.get("message", "{}")
+    try:
+        data = json.loads(cmd_message) if isinstance(cmd_message, str) else cmd_message
+    except (json.JSONDecodeError, ValueError, TypeError):
+        data = {}
+
+    # Add runtime context
+    data["runtime_file"] = str(runtime_file) if runtime_file else None
+    data["_cmd"] = cmd  # Original command if needed
+
+    return data
+
+
+def execute_command(
+    handler: "QueueCommandHandler",
+    cmd: Dict[str, Any],
+    runtime_file: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Execute an API command through the handler.
+
+    Shared command execution logic used by both:
+    - Listener daemon (pype.modules.compute_bio) for inactive workers
+    - CommandWatcher (pype.utils.compute_bio_api) for active pipelines
+
+    Uses direct dispatch via getattr() - handler method names must match
+    API command_type exactly (e.g., "get_snippet_logs", "cancel").
+
+    Args:
+        handler: QueueCommandHandler instance
+        cmd: Command dict from API with 'command_type' and 'message' fields
+        runtime_file: Path to pipeline_runtime.yaml
+
+    Returns:
+        Dict with execution result (always includes 'success' key)
+    """
+    cmd_type = cmd.get("type") or cmd.get("command_type", "unknown")
+    data = parse_command_data(cmd, runtime_file)
+
+    method = getattr(handler, cmd_type, None)
+    if method is None:
+        return {"success": False, "error": f"Unknown command: {cmd_type}"}
+
+    try:
+        return method(data)
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 
 class QueueCommandHandler(ABC):
@@ -94,8 +159,8 @@ class QueueCommandHandler(ABC):
         """
 
     @abstractmethod
-    def cancel_job(self, queue_id: str) -> bool:
-        """Cancel a single job.
+    def _cancel_job_impl(self, queue_id: str) -> bool:
+        """Cancel a single job (queue-specific implementation).
 
         Args:
             queue_id: Queue-specific job identifier
@@ -106,6 +171,7 @@ class QueueCommandHandler(ABC):
         Notes:
             - Should handle already-completed jobs gracefully
             - Should NOT raise exceptions
+            - Called by cancel_job() API handler
         """
 
     @abstractmethod
@@ -147,8 +213,8 @@ class QueueCommandHandler(ABC):
             - Can return None if feature not available for this queue type
         """
 
-    def cancel_jobs(self, queue_ids: List[str]) -> bool:
-        """Cancel multiple jobs (default: calls cancel_job for each).
+    def cancel_jobs(self, queue_ids: list) -> bool:
+        """Cancel multiple jobs (default: calls _cancel_job_impl for each).
 
         Override this for batch operations (e.g., scancel job1 job2 job3).
 
@@ -160,50 +226,58 @@ class QueueCommandHandler(ABC):
         """
         success = True
         for queue_id in queue_ids:
-            if not self.cancel_job(queue_id):
+            if not self._cancel_job_impl(queue_id):
                 success = False
         return success
 
     # ===== CONCRETE METHODS - Queue-Naive Operations =====
     # Generic implementations that don't need to be overridden
 
-    def handle_get_snippet_logs(
-        self, runtime_file: Path, snippet_run_id: str, log_lines: Optional[int] = None
+    def _read_snippet_logs(
+        self, runtime_file: str, task_id: str, log_lines: Optional[int] = None
     ) -> Optional[Dict[str, Any]]:
-        """Get logs for a specific snippet run (queue-naive).
+        """Read logs for a snippet run from filesystem.
 
-        Reads logs from the filesystem based on the snippet run ID.
-        Works with any queue system.
+        Internal method called by get_snippet_logs() API handler.
 
         Args:
             runtime_file: Path to pipeline_runtime.yaml
-            snippet_run_id: ID of the snippet run to get logs for
+            task_id: ID of the snippet run to get logs for
             log_lines: Optional limit on number of lines to return
 
         Returns:
-            Dict with:
-            {
-                'stdout': str,           # Stdout log content
-                'stderr': str,           # Stderr log content
-                'timestamp': str,        # When logs were accessed
-            }
-            or None if logs not found
-
-        Notes:
-            - Looks for logs in the standard location structure
-            - Returns last N lines if log_lines specified
-            - Can be safely overridden to customize log retrieval
+            Dict with stdout and stderr content, or None if not found
         """
         try:
             # Load runtime to find job info
             with open(runtime_file, "r") as f:
                 runtime_data = yaml.safe_load(f) or {}
 
-            if snippet_run_id not in runtime_data:
+            if task_id not in runtime_data:
                 return None
 
-            job_data = runtime_data[snippet_run_id]
-            log_dir = job_data.get("log_dir") or job_data.get("log_path")
+            job_data = runtime_data[task_id]
+
+            command = job_data.get("command", "")
+            if not command or "--log" not in command.split():
+                return {
+                    "logs": "",
+                    "status": "not_found",
+                    "lines": 0,
+                    "file_size": 0,
+                    "message": "No --log path in command",
+                }
+            command_parts = command.split()
+            log_index = command_parts.index("--log")
+            if log_index + 1 >= len(command_parts):
+                return {
+                    "logs": "",
+                    "status": "not_found",
+                    "lines": 0,
+                    "file_size": 0,
+                    "message": "Invalid --log path",
+                }
+            log_dir = command_parts[log_index + 1]
 
             if not log_dir or not Path(log_dir).exists():
                 return None
@@ -228,7 +302,10 @@ class QueueCommandHandler(ABC):
                     if log_lines:
                         lines = lines[-log_lines:]
                     stderr_content = "".join(lines)
-
+            if stdout_content == "":
+                stdout_content = "<no content>"
+            if stderr_content == "":
+                stderr_content = "<no content>"
             return {
                 "stdout": stdout_content,
                 "stderr": stderr_content,
@@ -239,161 +316,83 @@ class QueueCommandHandler(ABC):
             # Log error but don't raise - fail gracefully
             return None
 
-    def handle_stop_following_logs(self, snippet_run_id: str) -> bool:
-        """Stop following logs for a snippet (queue-naive).
+    def stop_following_logs(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Stop following logs for a snippet - API command handler.
 
-        Default implementation does nothing - override if needed.
-
-        Args:
-            snippet_run_id: ID of the snippet run to stop following
-
-        Returns:
-            True if successful, False otherwise
-
-        Notes:
-            - Used by CommandWatcher to stop active log streaming
-            - Most queue systems don't need custom implementation
-            - Can override for active log following features
-        """
-        # Default: no active log following to stop
-        return True
-
-    # ===== Command Dispatcher =====
-    # Generic command execution that works for all queue types
-
-    def execute_command(self, command_type: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute a command and return results.
-
-        This dispatcher routes commands to specific handler methods.
-        Works for any queue type without needing queue-specific implementation.
+        Method name matches API command_type "stop_following_logs".
 
         Args:
-            command_type: Type of command (e.g., 'get_logs', 'cancel_job', 'job_status')
-            params: Command parameters as a dict
-                - snippet_run_id/task_id: Job identifier
-                - queue_id: Queue-specific job ID
-                - runtime_file: Path to pipeline_runtime.yaml
-                - log_type: Type of log ('stdout', 'stderr')
-                - log_lines: Number of lines to return
+            data: Should contain:
+                - task_id: ID of the snippet run to stop following
 
         Returns:
-            Dict with command results:
-            {
-                'success': bool,
-                'error': str (if failed),
-                <command-specific fields>
-            }
-
-        Supported commands:
-            - get_logs: Retrieve job logs from filesystem
-            - cancel_job: Cancel a running job
-            - job_status: Check current job status
+            Dict with success status
         """
-        try:
-            if command_type == "get_logs":
-                return self._handle_get_logs(params)
-            elif command_type == "cancel_job":
-                return self._handle_cancel_job(params)
-            elif command_type == "job_status":
-                return self._handle_job_status(params)
-            else:
-                return {
-                    "success": False,
-                    "error": f"Unknown command: {command_type}",
-                }
-        except Exception as e:
+        # Default: no active log following to stop - always succeeds
+        return {"success": True}
+
+    # ===== API Command Handlers =====
+    # Method names match API command_type exactly for direct dispatch via getattr
+
+    def get_snippet_logs(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Get logs for a snippet/task - API command handler.
+
+        Method name matches API command_type "get_snippet_logs".
+
+        Args:
+            data: Should contain (from API message):
+                - runtime_file: Path to pipeline_runtime.yaml (added by parse_command_data)
+                - task_id: Job identifier
+                - log_type: "stdout" or "stderr" (default: "stderr")
+                - log_lines or tail_lines (optional): Number of lines to return
+
+        Returns:
+            Dict with log content or error
+        """
+        runtime_file = data.get("runtime_file")
+        task_id = data.get("task_id")
+        log_type = data.get("log_type", "stderr")
+        log_lines = data.get("log_lines") or data.get("tail_lines")
+
+        if not runtime_file or not task_id:
             return {
                 "success": False,
-                "error": str(e),
-                "exception_type": type(e).__name__,
+                "error": "Missing runtime_file or task_id",
             }
 
-    def _handle_get_logs(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Get logs for a snippet/task.
-
-        Inherited by all queue handlers - no queue-specific implementation needed.
-
-        Args:
-            params: Should contain:
-                - runtime_file: Path to pipeline_runtime.yaml
-                - snippet_run_id or task_id: Job identifier
-                - log_lines (optional): Number of lines to return
-
-        Returns:
-            Dict with stdout/stderr content or error
-        """
-        runtime_file = params.get("runtime_file")
-        snippet_run_id = params.get("snippet_run_id") or params.get("task_id")
-        log_lines = params.get("log_lines")
-
-        if not runtime_file or not snippet_run_id:
-            return {
-                "success": False,
-                "error": "Missing runtime_file or snippet_run_id",
-            }
-
-        result = self.handle_get_snippet_logs(
-            Path(runtime_file), snippet_run_id, log_lines
-        )
+        result = self._read_snippet_logs(runtime_file, task_id, log_lines)
         if result:
             return {
                 "success": True,
-                "stdout": result.get("stdout", ""),
-                "stderr": result.get("stderr", ""),
+                "logs": result.get(log_type, ""),
+                "log_type": log_type,
                 "timestamp": result.get("timestamp"),
             }
         else:
             return {"success": False, "error": "Logs not found"}
 
-    def _handle_cancel_job(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Cancel a running job.
+    def cancel(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Cancel a running job - API command handler.
 
-        Inherited by all queue handlers - no queue-specific implementation needed.
+        Method name matches API command_type "cancel".
 
         Args:
-            params: Should contain:
+            data: Should contain:
                 - queue_id: Queue-specific job identifier
 
         Returns:
             Dict with cancellation success status
         """
-        queue_id = params.get("queue_id")
+        queue_id = data.get("queue_id")
         if not queue_id:
             return {"success": False, "error": "Missing queue_id"}
 
         try:
-            success = self.cancel_job(queue_id)
+            success = self._cancel_job_impl(queue_id)
             return {
                 "success": success,
                 "queue_id": queue_id,
                 "message": "Job cancelled" if success else "Cancellation failed",
-            }
-        except Exception as e:
-            return {"success": False, "queue_id": queue_id, "error": str(e)}
-
-    def _handle_job_status(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Check current job status.
-
-        Inherited by all queue handlers - no queue-specific implementation needed.
-
-        Args:
-            params: Should contain:
-                - queue_id: Queue-specific job identifier
-
-        Returns:
-            Dict with job status and optional reason
-        """
-        queue_id = params.get("queue_id")
-        if not queue_id:
-            return {"success": False, "error": "Missing queue_id"}
-
-        try:
-            status, reason = self.check_job_status(queue_id)
-            return {
-                "success": True,
-                "queue_id": queue_id,
-                "status": status,
-                "reason": reason,
             }
         except Exception as e:
             return {"success": False, "queue_id": queue_id, "error": str(e)}

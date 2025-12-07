@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 import yaml
 
 from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
+from pype.utils.queue_commands import execute_command
 
 
 def initialize_api_watcher(
@@ -229,10 +230,6 @@ class ComputeBioAPIClient:
         self.pipeline_id: Optional[int] = None
         self.pipeline_hash: Optional[str] = None
 
-        # Track active log follows for streaming: {snippet_run_id: {"log_file": str, "started_at": float}}
-        self.active_log_follows: Dict[str, Dict[str, Any]] = {}
-        self.follow_timeout_seconds = 300  # Stop following after 5 minutes
-
         # Try to get worker_id from hostname or generate random
         self.worker_id = self._generate_worker_id()
 
@@ -404,133 +401,6 @@ class ComputeBioAPIClient:
 
         return context
 
-    def _get_snippet_log_content(
-        self,
-        snippet_run_id: str,
-        log_file: str,
-        runtime_file: Path,
-        tail_lines: int = 500,
-    ) -> Dict[str, Any]:
-        """Read log file content for a specific snippet."""
-        try:
-            with open(runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-            if snippet_run_id not in runtime_data:
-                return {
-                    "logs": "",
-                    "status": "not_found",
-                    "lines": 0,
-                    "file_size": 0,
-                    "message": f"Snippet {snippet_run_id} not found",
-                }
-            snippet_entry = runtime_data[snippet_run_id]
-            command = snippet_entry.get("command", "")
-            if not command or "--log" not in command.split():
-                return {
-                    "logs": "",
-                    "status": "not_found",
-                    "lines": 0,
-                    "file_size": 0,
-                    "message": "No --log path in command",
-                }
-            command_parts = command.split()
-            log_index = command_parts.index("--log")
-            if log_index + 1 >= len(command_parts):
-                return {
-                    "logs": "",
-                    "status": "not_found",
-                    "lines": 0,
-                    "file_size": 0,
-                    "message": "Invalid --log path",
-                }
-            log_dir = command_parts[log_index + 1]
-            log_path = Path(log_dir) / log_file
-            if not log_path.exists():
-                return {"logs": "", "status": "empty", "lines": 0, "file_size": 0}
-            with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                lines_data = f.readlines()
-            if not lines_data:
-                return {
-                    "logs": "<no output>",
-                    "status": "empty",
-                    "lines": 0,
-                    "file_size": log_path.stat().st_size,
-                }
-            tail_content = (
-                lines_data[-tail_lines:] if len(lines_data) > tail_lines else lines_data
-            )
-            return {
-                "logs": "".join(tail_content),
-                "status": "ok",
-                "lines": len(tail_content),
-                "file_size": log_path.stat().st_size,
-                "total_lines": len(lines_data),
-            }
-        except Exception as e:
-            self.queuelog.log.error(f"Error reading log file: {e}")
-            return {
-                "logs": "",
-                "status": "not_found",
-                "lines": 0,
-                "file_size": 0,
-                "message": f"Error: {e}",
-            }
-
-    def process_log_command(
-        self, command: Dict[str, Any], runtime_file: Path
-    ) -> Dict[str, Any]:
-        """Process a log command from the API."""
-        snippet_run_id = command.get("snippet_run_id") or command.get("task_id")
-        log_file = command.get("log_file") or command.get("log_type", "stderr")
-        follow_mode = command.get("follow_mode", False)
-        tail_lines = command.get("tail_lines", 500)
-        if not snippet_run_id:
-            return {
-                "logs": "",
-                "status": "error",
-                "message": "Missing snippet_run_id",
-            }
-        try:
-            with open(runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-            if snippet_run_id not in runtime_data:
-                return {
-                    "logs": "",
-                    "status": "not_found",
-                    "message": f"Snippet {snippet_run_id} not found",
-                }
-            snippet_entry = runtime_data[snippet_run_id]
-            snippet_status = snippet_entry.get("status", "unknown")
-            snippet_name = snippet_entry.get("name", snippet_run_id)
-            is_running = snippet_status == "running"
-            if follow_mode and is_running:
-                self.active_log_follows[snippet_run_id] = {
-                    "log_file": log_file,
-                    "last_sent_size": 0,
-                    "started_at": time.time(),
-                }
-                self.queuelog.log.info(
-                    f"Started following logs for snippet {snippet_name} ({snippet_run_id}) - {log_file}"
-                )
-                return {
-                    "logs": "",
-                    "status": "following",
-                    "message": f"Now following {log_file} for {snippet_name}",
-                }
-            else:
-                log_content = self._get_snippet_log_content(
-                    snippet_run_id, log_file, runtime_file, tail_lines
-                )
-                if not is_running and snippet_run_id in self.active_log_follows:
-                    del self.active_log_follows[snippet_run_id]
-                # Rename 'content' to 'logs' for API consistency
-                if isinstance(log_content, dict) and "content" in log_content:
-                    log_content["logs"] = log_content.pop("content")
-                return log_content
-        except Exception as e:
-            self.queuelog.log.error(f"Error processing log command: {e}")
-            return {"logs": "", "status": "error", "message": f"Error: {e}"}
-
     def send_progress(self, runtime_file: Path) -> bool:
         """
         Send pipeline progress to compute.bio API.
@@ -558,43 +428,6 @@ class ComputeBioAPIClient:
             "runtime_data": runtime_data,
             "worker_id": self.worker_id,
         }
-
-        # Add log updates for actively followed snippets
-        if self.active_log_follows:
-            log_updates = []
-            snippets_to_remove = []
-            for snippet_run_id, follow_info in self.active_log_follows.items():
-                if snippet_run_id not in runtime_data:
-                    snippets_to_remove.append(snippet_run_id)
-                    continue
-                snippet_entry = runtime_data[snippet_run_id]
-                snippet_status = snippet_entry.get("status", "unknown")
-                if snippet_status != "running":
-                    snippets_to_remove.append(snippet_run_id)
-                    continue
-                started_at = follow_info.get("started_at", time.time())
-                if time.time() - started_at > self.follow_timeout_seconds:
-                    snippets_to_remove.append(snippet_run_id)
-                    continue
-                log_file = follow_info.get("log_file", "stderr")
-                log_content = self._get_snippet_log_content(
-                    snippet_run_id, log_file, runtime_file, tail_lines=500
-                )
-                log_updates.append(
-                    {
-                        "snippet_run_id": snippet_run_id,
-                        "log_file": log_file,
-                        "content": log_content.get("content", ""),
-                        "status": log_content.get("status", "unknown"),
-                        "lines": log_content.get("lines", 0),
-                        "total_lines": log_content.get("total_lines", 0),
-                    }
-                )
-            for snippet_run_id in snippets_to_remove:
-                if snippet_run_id in self.active_log_follows:
-                    del self.active_log_follows[snippet_run_id]
-            if log_updates:
-                payload["log_updates"] = log_updates
 
         endpoint = f"pipelines/{self.pipeline_id}/progress/"
         response = self._make_request("POST", endpoint, payload)
@@ -804,164 +637,6 @@ class CommandWatcher(threading.Thread):
             f"Command watcher initialized. Will poll every {poll_interval} seconds{handler_info}"
         )
 
-    def _handle_get_snippet_logs(self, cmd: Dict[str, Any]) -> bool:
-        """Handle get_snippet_logs command."""
-        if not self.runtime_file:
-            return False
-
-        cmd_id = cmd.get("id")
-        self.api_client.acknowledge_command(cmd_id)
-        cmd_params = cmd.copy()
-
-        # Parse command parameters from message field if present
-        if "message" in cmd and isinstance(cmd["message"], str):
-            try:
-                import json as json_module
-
-                try:
-                    parsed_msg = json_module.loads(cmd["message"])
-                except:
-                    import ast
-
-                    parsed_msg = ast.literal_eval(cmd["message"])
-                cmd_params.update(parsed_msg)
-            except:
-                pass
-
-        # Handle task_id -> snippet_run_id mapping
-        if "task_id" in cmd_params and "snippet_run_id" not in cmd_params:
-            cmd_params["snippet_run_id"] = cmd_params["task_id"]
-
-        log_result = self.api_client.process_log_command(cmd_params, self.runtime_file)
-        self.api_client.complete_command(cmd_id, success=True, result=log_result)
-        return True
-
-    def _handle_stop_following_logs(self, cmd: Dict[str, Any]) -> bool:
-        """Handle stop_following_logs command."""
-        cmd_id = cmd.get("id")
-        snippet_run_id = cmd.get("snippet_run_id")
-
-        if snippet_run_id in self.api_client.active_log_follows:
-            del self.api_client.active_log_follows[snippet_run_id]
-            self.queuelog.log.info(
-                f"Stopped following logs for snippet {snippet_run_id}"
-            )
-            self.api_client.complete_command(cmd_id, success=True)
-            return True
-        else:
-            self.api_client.complete_command(
-                cmd_id,
-                success=False,
-                message="Snippet not being followed",
-            )
-            return False
-
-    def _handle_cancel_job(self, cmd: Dict[str, Any]) -> bool:
-        """Handle cancel_job command via queue handler."""
-        if not self.queue_handler:
-            return False
-
-        cmd_id = cmd.get("id")
-        queue_id = cmd.get("queue_id") or cmd.get("job_id")
-
-        if not queue_id:
-            self.api_client.complete_command(
-                cmd_id, success=False, message="Missing queue_id or job_id"
-            )
-            return False
-
-        try:
-            self.api_client.acknowledge_command(cmd_id)
-            success = self.queue_handler.cancel_job(queue_id)
-
-            if success:
-                self.queuelog.log.info(f"Cancelled job {queue_id}")
-                self.api_client.complete_command(cmd_id, success=True)
-            else:
-                self.queuelog.log.warning(f"Failed to cancel job {queue_id}")
-                self.api_client.complete_command(
-                    cmd_id, success=False, message=f"Failed to cancel job {queue_id}"
-                )
-
-            return success
-        except Exception as e:
-            self.queuelog.log.error(f"Error cancelling job {queue_id}: {e}")
-            self.api_client.complete_command(
-                cmd_id, success=False, message=f"Error: {e}"
-            )
-            return False
-
-    def _handle_get_job_status(self, cmd: Dict[str, Any]) -> bool:
-        """Handle get_job_status command via queue handler."""
-        if not self.queue_handler:
-            return False
-
-        cmd_id = cmd.get("id")
-        queue_id = cmd.get("queue_id") or cmd.get("job_id")
-
-        if not queue_id:
-            self.api_client.complete_command(
-                cmd_id, success=False, message="Missing queue_id or job_id"
-            )
-            return False
-
-        try:
-            self.api_client.acknowledge_command(cmd_id)
-            status, reason = self.queue_handler.check_job_status(queue_id)
-
-            result = {
-                "queue_id": queue_id,
-                "status": status,
-                "reason": reason,
-            }
-
-            self.queuelog.log.debug(f"Job {queue_id} status: {status}")
-            self.api_client.complete_command(cmd_id, success=True, result=result)
-            return True
-        except Exception as e:
-            self.queuelog.log.error(f"Error checking job status for {queue_id}: {e}")
-            self.api_client.complete_command(
-                cmd_id, success=False, message=f"Error: {e}"
-            )
-            return False
-
-    def _handle_query_resources(self, cmd: Dict[str, Any]) -> bool:
-        """Handle query_resources command via queue handler."""
-        if not self.queue_handler:
-            return False
-
-        cmd_id = cmd.get("id")
-        queue_id = cmd.get("queue_id") or cmd.get("job_id")
-
-        if not queue_id:
-            self.api_client.complete_command(
-                cmd_id, success=False, message="Missing queue_id or job_id"
-            )
-            return False
-
-        try:
-            self.api_client.acknowledge_command(cmd_id)
-            resources = self.queue_handler.query_job_resources(queue_id)
-
-            if resources:
-                self.queuelog.log.debug(f"Job {queue_id} resources: {resources}")
-                self.api_client.complete_command(cmd_id, success=True, result=resources)
-                return True
-            else:
-                self.queuelog.log.debug(f"No resource data available for {queue_id}")
-                self.api_client.complete_command(
-                    cmd_id,
-                    success=False,
-                    message="Resource data not available (job may not be completed)",
-                )
-                return False
-        except Exception as e:
-            self.queuelog.log.error(f"Error querying resources for {queue_id}: {e}")
-            self.api_client.complete_command(
-                cmd_id, success=False, message=f"Error: {e}"
-            )
-            return False
-
     def run(self):
         """Main command polling loop."""
         while not self._stop_event.is_set():
@@ -975,48 +650,25 @@ class CommandWatcher(threading.Thread):
                         cmd_type = cmd.get("type") or cmd.get("command_type", "unknown")
                         cmd_id = cmd.get("id")
 
-                        # Generic commands (work with or without handler)
-                        if cmd_type == "get_snippet_logs":
-                            self._handle_get_snippet_logs(cmd)
-                        elif cmd_type == "stop_following_logs":
-                            self._handle_stop_following_logs(cmd)
-                        # Queue-specific commands (require handler)
-                        elif cmd_type == "cancel_job":
-                            if self.queue_handler:
-                                self._handle_cancel_job(cmd)
-                            else:
-                                self.api_client.complete_command(
-                                    cmd_id,
-                                    success=False,
-                                    message="Queue handler not available",
-                                )
-                        elif cmd_type == "get_job_status":
-                            if self.queue_handler:
-                                self._handle_get_job_status(cmd)
-                            else:
-                                self.api_client.complete_command(
-                                    cmd_id,
-                                    success=False,
-                                    message="Queue handler not available",
-                                )
-                        elif cmd_type == "query_resources":
-                            if self.queue_handler:
-                                self._handle_query_resources(cmd)
-                            else:
-                                self.api_client.complete_command(
-                                    cmd_id,
-                                    success=False,
-                                    message="Queue handler not available",
-                                )
-                        else:
-                            # Unknown command type
-                            self.queuelog.log.warning(
-                                f"Unknown command type: {cmd_type}"
+                        # Acknowledge command
+                        self.api_client.acknowledge_command(cmd_id)
+
+                        # Execute command through shared function
+                        if self.queue_handler:
+                            result = execute_command(
+                                self.queue_handler, cmd, self.runtime_file
                             )
                             self.api_client.complete_command(
                                 cmd_id,
+                                success=result.get("success", False),
+                                result=result,
+                            )
+                        else:
+                            # No handler available
+                            self.api_client.complete_command(
+                                cmd_id,
                                 success=False,
-                                message=f"Unknown command type: {cmd_type}",
+                                message="Queue handler not available",
                             )
 
                     except Exception as e:
