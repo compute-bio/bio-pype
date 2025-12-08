@@ -234,7 +234,11 @@ class QueueCommandHandler(ABC):
     # Generic implementations that don't need to be overridden
 
     def _read_snippet_logs(
-        self, runtime_file: str, task_id: str, log_lines: Optional[int] = None
+        self,
+        runtime_file: str,
+        task_id: str,
+        log_type: str,
+        log_lines: Optional[int] = 500,
     ) -> Optional[Dict[str, Any]]:
         """Read logs for a snippet run from filesystem.
 
@@ -283,32 +287,23 @@ class QueueCommandHandler(ABC):
                 return None
 
             # Read stdout and stderr
-            stdout_file = Path(log_dir) / "stdout"
-            stderr_file = Path(log_dir) / "stderr"
+            if log_type not in ["stdout", "stderr"]:
+                return None
+            std_log_file = Path(log_dir) / log_type
+            std_log_content = ""
 
-            stdout_content = ""
-            stderr_content = ""
-
-            if stdout_file.exists():
-                with open(stdout_file, "r") as f:
+            if std_log_file.exists():
+                with open(std_log_file, "r") as f:
                     lines = f.readlines()
                     if log_lines:
                         lines = lines[-log_lines:]
-                    stdout_content = "".join(lines)
+                    std_log_content = "".join(lines)
 
-            if stderr_file.exists():
-                with open(stderr_file, "r") as f:
-                    lines = f.readlines()
-                    if log_lines:
-                        lines = lines[-log_lines:]
-                    stderr_content = "".join(lines)
-            if stdout_content == "":
-                stdout_content = "<no content>"
-            if stderr_content == "":
-                stderr_content = "<no content>"
+            if std_log_content == "":
+                std_log_content = "<no content>"
+
             return {
-                "stdout": stdout_content,
-                "stderr": stderr_content,
+                "content": std_log_content,
                 "timestamp": str(Path(log_dir).stat().st_mtime),
             }
 
@@ -360,11 +355,11 @@ class QueueCommandHandler(ABC):
                 "error": "Missing runtime_file or task_id",
             }
 
-        result = self._read_snippet_logs(runtime_file, task_id, log_lines)
+        result = self._read_snippet_logs(runtime_file, task_id, log_type, log_lines)
         if result:
             return {
                 "success": True,
-                "logs": result.get(log_type, ""),
+                "logs": result.get("content", ""),
                 "log_type": log_type,
                 "timestamp": result.get("timestamp"),
             }
