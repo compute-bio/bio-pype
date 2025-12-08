@@ -147,7 +147,9 @@ class ParallelCommandHandler(QueueCommandHandler):
         self.task_queue = task_queue
         self.log = log
         # Use provided resource manager or create a new one
-        self.resource_manager = resource_manager or LocalResourceManager(max_cpus, max_mem)
+        self.resource_manager = resource_manager or LocalResourceManager(
+            max_cpus, max_mem
+        )
         self.running_jobs = {}  # job_id -> command mapping
 
     def submit_job(
@@ -284,7 +286,11 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
         log_parent: Parent logger for status updates
     """
     while True:
-        task_id, task_data = queue.get(True)
+        try:
+            task_id, task_data = queue.get(True)
+        except KeyboardInterrupt:
+            log_parent.log.error("KeyboardInterrupt intercepted")
+            break
 
         # Mark as running
         update_job_status(runtime_file, task_id, "running")
@@ -351,8 +357,11 @@ class ParallelQueue(BaseQueue):
         # Create handler with shared resource manager and logger
         self.task_queue = Queue()
         handler = ParallelCommandHandler(
-            MAX_CPU, MAX_MEM, self.task_queue, log=log,
-            resource_manager=self.resource_manager
+            MAX_CPU,
+            MAX_MEM,
+            self.task_queue,
+            log=log,
+            resource_manager=self.resource_manager,
         )
 
         # Initialize multiprocessing pool (will execute _worker_process)
@@ -460,7 +469,10 @@ class ParallelQueue(BaseQueue):
 
                         with open(self.runtime_file, "w") as f:
                             yaml.dump(
-                                runtime_data, f, default_flow_style=False, sort_keys=False
+                                runtime_data,
+                                f,
+                                default_flow_style=False,
+                                sort_keys=False,
                             )
 
                         self.log.log.info(
@@ -610,4 +622,10 @@ def post_run(log: Any) -> None:
     queuelog.log.info("=" * 80)
 
     queue = ParallelQueue(queuelog)
-    queue.post_run()
+    try:
+        queue.post_run()
+    except KeyboardInterrupt:
+        queuelog.log.info("\nParent caught KeyboardInterrupt! Terminating workers...")
+        queue.pool.terminate()  # Forcefully stop all worker processes
+        queue.pool.join()  # Wait for processes to actually exit
+        queuelog.log.info("Workers terminated.")
