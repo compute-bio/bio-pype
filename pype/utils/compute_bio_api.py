@@ -18,7 +18,47 @@ from urllib.request import Request, urlopen
 import yaml
 
 from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
+from pype.misc import responsive_sleep
 from pype.utils.queue_commands import execute_command
+from pype.utils.queues import get_job_entries, is_metadata_key, read_pipeline_runtime
+
+
+def create_api_client(
+    pipeline_name: str, queuelog: Any, timeout: int = 10
+) -> Optional["ComputeBioAPIClient"]:
+    """Create a ComputeBioAPIClient with configured credentials.
+
+    Initializes API client with credentials from pype configuration.
+    Returns None if API is not configured (missing token or URL).
+
+    Args:
+        pipeline_name: Display name for the pipeline in compute.bio UI
+        queuelog: Logger object for API operations
+        timeout: Request timeout in seconds (default: 10)
+
+    Returns:
+        Configured ComputeBioAPIClient instance, or None if not configured
+
+    Example:
+        api_client = create_api_client("my-pipeline", logger)
+        if api_client:
+            success = api_client.send_progress(runtime_file)
+    """
+    if not COMPUTE_BIO_TOKEN or not COMPUTE_BIO_API_URL:
+        queuelog.log.debug("compute.bio API not configured (missing token or URL)")
+        return None
+
+    try:
+        return ComputeBioAPIClient(
+            api_url=COMPUTE_BIO_API_URL,
+            token=COMPUTE_BIO_TOKEN,
+            queuelog=queuelog,
+            pipeline_name=pipeline_name,
+            timeout=timeout,
+        )
+    except Exception as e:
+        queuelog.log.error(f"Failed to initialize API client: {e}")
+        return None
 
 
 def initialize_api_watcher(
@@ -75,34 +115,30 @@ def initialize_api_watcher(
         pipeline_description = ""
         existing_run_hash = None
         try:
-            with open(runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-                if "__pipeline_metadata__" in runtime_data:
-                    metadata = runtime_data["__pipeline_metadata__"]
-                    run_name = metadata.get("run_name", "")
-                    pipeline_name = metadata.get("pipeline_name", "")
-                    pipeline_description = metadata.get("pipeline_description", "")
-                    existing_run_hash = metadata.get("run_hash")
-                    # Use run_name if provided, otherwise fallback to pipeline template name
-                    display_name = run_name if run_name else pipeline_name
-                    queuelog.log.info(f"Read pipeline metadata: {display_name}")
-                    if pipeline_description:
-                        queuelog.log.info(
-                            f"Pipeline description: {pipeline_description}"
-                        )
+            runtime_data = read_pipeline_runtime(str(runtime_file))
+            if "__pipeline_metadata__" in runtime_data:
+                metadata = runtime_data["__pipeline_metadata__"]
+                run_name = metadata.get("run_name", "")
+                pipeline_name = metadata.get("pipeline_name", "")
+                pipeline_description = metadata.get("pipeline_description", "")
+                existing_run_hash = metadata.get("run_hash")
+                # Use run_name if provided, otherwise fallback to pipeline template name
+                display_name = run_name if run_name else pipeline_name
+                queuelog.log.info(f"Read pipeline metadata: {display_name}")
+                if pipeline_description:
+                    queuelog.log.info(
+                        f"Pipeline description: {pipeline_description}"
+                    )
         except Exception as e:
             queuelog.log.debug(f"Could not read pipeline metadata: {e}")
 
         # Initialize API client with run name (or pipeline name as fallback)
         # This ensures the UI shows meaningful names instead of numeric IDs
         display_name = run_name if run_name else pipeline_name
-        api_client = ComputeBioAPIClient(
-            api_url=COMPUTE_BIO_API_URL,
-            token=COMPUTE_BIO_TOKEN,
-            queuelog=queuelog,
-            pipeline_name=display_name,
-            timeout=10,
-        )
+        api_client = create_api_client(display_name, queuelog)
+        if not api_client:
+            queuelog.log.warning("compute.bio API not configured, skipping initialization")
+            return None, None, None, False
 
         # If resuming with existing run_id and worker_id, skip registration
         if existing_run_id is not None and existing_worker_id is not None:
@@ -318,18 +354,17 @@ class ComputeBioAPIClient:
         pipeline_environment = {}
         if runtime_file:
             try:
-                with open(runtime_file, "r") as f:
-                    runtime_data = yaml.safe_load(f) or {}
-                    if "__pipeline_metadata__" in runtime_data:
-                        pipeline_metadata = runtime_data["__pipeline_metadata__"]
-                        self.queuelog.log.info(
-                            f"Collected pipeline metadata with keys: {list(pipeline_metadata.keys())}"
-                        )
-                    if "__pipeline_environment__" in runtime_data:
-                        pipeline_environment = runtime_data["__pipeline_environment__"]
-                        self.queuelog.log.info(
-                            f"Collected pipeline environment with keys: {list(pipeline_environment.keys())}"
-                        )
+                runtime_data = read_pipeline_runtime(str(runtime_file))
+                if "__pipeline_metadata__" in runtime_data:
+                    pipeline_metadata = runtime_data["__pipeline_metadata__"]
+                    self.queuelog.log.info(
+                        f"Collected pipeline metadata with keys: {list(pipeline_metadata.keys())}"
+                    )
+                if "__pipeline_environment__" in runtime_data:
+                    pipeline_environment = runtime_data["__pipeline_environment__"]
+                    self.queuelog.log.info(
+                        f"Collected pipeline environment with keys: {list(pipeline_environment.keys())}"
+                    )
             except Exception as e:
                 self.queuelog.log.debug(
                     f"Could not read pipeline metadata/environment: {e}"
@@ -418,8 +453,7 @@ class ComputeBioAPIClient:
             return False
 
         try:
-            with open(runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f)
+            runtime_data = read_pipeline_runtime(runtime_file)
         except Exception as e:
             self.queuelog.log.error(f"Failed to read pipeline_runtime.yaml: {e}")
             return False
@@ -552,7 +586,7 @@ class ProgressWatcher(threading.Thread):
             return {
                 k: v.get("status")
                 for k, v in data.items()
-                if not k.startswith("__") and isinstance(v, dict) and "status" in v
+                if not is_metadata_key(k) and isinstance(v, dict) and "status" in v
             }
 
         current_states = extract_task_states(current_data)
@@ -566,8 +600,7 @@ class ProgressWatcher(threading.Thread):
             try:
                 if self.runtime_file.exists():
                     # Read current runtime data
-                    with open(self.runtime_file, "r") as f:
-                        current_data = yaml.safe_load(f) or {}
+                    current_data = read_pipeline_runtime(str(self.runtime_file))
 
                     # Only send if state changed
                     if self._has_state_changed(current_data):
@@ -578,10 +611,7 @@ class ProgressWatcher(threading.Thread):
                         self.queuelog.log.debug("Progress skipped (no state change)")
 
                 # Sleep in small increments so we can stop quickly
-                for _ in range(self.update_interval):
-                    if self._stop_event.is_set():
-                        break
-                    time.sleep(1)
+                responsive_sleep(self._stop_event, self.update_interval)
 
             except Exception as e:
                 self.queuelog.log.error(f"Error in progress watcher: {e}")
@@ -677,10 +707,7 @@ class CommandWatcher(threading.Thread):
                         )
 
                 # Sleep in small increments
-                for _ in range(self.poll_interval):
-                    if self._stop_event.is_set():
-                        break
-                    time.sleep(1)
+                responsive_sleep(self._stop_event, self.poll_interval)
 
             except Exception as e:
                 self.queuelog.log.error(f"Error in command watcher: {e}")

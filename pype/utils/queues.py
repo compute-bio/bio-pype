@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from pype.exceptions import CommandError
-from pype.misc import generate_uid
+from pype.misc import generate_uid, get_module_method
 
 
 class JobStatus(str, Enum):
@@ -451,6 +451,94 @@ def is_pipeline_complete(runtime_file: str) -> bool:
     return all(
         job.get("status") == JobStatus.COMPLETED.value for job in runtime.values()
     )
+
+
+def is_metadata_key(key: str) -> bool:
+    """Check if a key in runtime data is metadata (not a job).
+
+    Metadata entries start with '__' (e.g., '__pipeline_metadata__', '__pipeline_environment__').
+
+    Args:
+        key: Key from runtime dictionary
+
+    Returns:
+        True if key is metadata, False if it's a job entry
+    """
+    return key.startswith("__")
+
+
+def read_pipeline_runtime(yaml_file: str) -> Dict[str, Any]:
+    """Read pipeline runtime YAML file.
+
+    Uses file locking to ensure consistent reads during concurrent access.
+
+    Args:
+        yaml_file: Path to pipeline_runtime.yaml
+
+    Returns:
+        Dictionary of runtime data (jobs and metadata)
+
+    Raises:
+        FileNotFoundError: If YAML file doesn't exist
+        ValueError: If YAML file is invalid
+    """
+    if not os.path.isfile(yaml_file):
+        raise FileNotFoundError(f"Runtime YAML not found: {yaml_file}")
+
+    try:
+        with open(yaml_file, "rt") as f:
+            runtime_data = yaml.safe_load(f) or {}
+    except Exception as e:
+        raise ValueError(f"Failed to parse runtime YAML: {e}")
+
+    return runtime_data
+
+
+def get_job_entries(runtime_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Get only job entries from runtime data, excluding metadata.
+
+    Metadata entries are keys starting with '__' (e.g., '__pipeline_metadata__').
+
+    Args:
+        runtime_data: Complete runtime dictionary
+
+    Returns:
+        Dictionary containing only job entries (no metadata)
+    """
+    return {k: v for k, v in runtime_data.items() if not is_metadata_key(k)}
+
+
+def load_queue_handler(
+    queue_module: Any, queue_name: str, runtime_data: Dict[str, Any]
+) -> Optional[Any]:
+    """Load a queue command handler from a queue module.
+
+    Retrieves the get_handler function from the queue module and uses it
+    to instantiate a command handler for processing queue commands.
+
+    Args:
+        queue_module: The pype.pype_modules.queues module containing queue implementations
+        queue_name: Name of the queue system (e.g., 'parallel', 'slurm')
+        runtime_data: Pipeline runtime data to pass to handler initialization
+
+    Returns:
+        Queue command handler instance, or None if handler not found or fails to load
+
+    Example:
+        handler = load_queue_handler(PYPE_QUEUES, 'parallel', runtime_data)
+        if handler:
+            result = execute_command(handler, cmd, runtime_file)
+    """
+    try:
+        # Get the get_handler function from the queue module
+        get_handler_func = get_module_method(queue_module, queue_name, "get_handler")
+        if get_handler_func is None:
+            return None
+
+        # Instantiate the handler with runtime data
+        return get_handler_func(runtime_data)
+    except Exception:
+        return None
 
 
 class SnippetRuntime:

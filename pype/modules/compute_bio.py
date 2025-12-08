@@ -30,29 +30,11 @@ from pype.__config__ import (
 )
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
-from pype.misc import get_module_method
+from pype.misc import create_minimal_profile, responsive_sleep
 from pype.modules import create_module_parser
-from pype.utils.compute_bio_api import ComputeBioAPIClient
+from pype.utils.compute_bio_api import create_api_client
 from pype.utils.queue_commands import execute_command
-from pype.utils.queues import _restore_environment_from_yaml
-
-
-def _create_minimal_profile():
-    """Create a minimal profile object for compute-bio mode.
-
-    Since compute-bio doesn't need a real profile, we create a minimal
-    object with __name__ and __path__ attributes for PypeLogger.
-
-    Returns:
-        Object with __name__ and __path__ attributes
-    """
-
-    class MinimalProfile:
-        def __init__(self):
-            self.__name__ = "compute-bio"
-            self.__path__ = "/dev/null"
-
-    return MinimalProfile()
+from pype.utils.queues import _restore_environment_from_yaml, load_queue_handler
 
 
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -96,8 +78,12 @@ def compute_bio_args(parser, argv, profile):
 
     args = parser.parse_args(argv)
 
-    # Setup logging with minimal profile if not provided
-    log_profile = profile if profile else _create_minimal_profile()
+    # Setup logging with minimal profile if not provided or if profile is just a string
+    # (profile parameter is a string like 'default', not a profile object)
+    if profile and hasattr(profile, '__path__') and hasattr(profile, '__name__'):
+        log_profile = profile
+    else:
+        log_profile = create_minimal_profile("compute-bio")
     log = PypeLogger("compute_bio", args.log, log_profile)
     # Note: PypeLogger already creates the main logger, use it directly
     cblog = log
@@ -157,18 +143,10 @@ def test_api_connection(queuelog):
     )
 
     # Initialize API client
-    try:
-        api_client = ComputeBioAPIClient(
-            api_url=COMPUTE_BIO_API_URL,
-            token=COMPUTE_BIO_TOKEN,
-            queuelog=queuelog,
-            pipeline_name="compute-bio-handshake",
-            timeout=10,
-        )
-        queuelog.log.info("API client initialized")
-    except Exception as e:
-        queuelog.log.error(f"Failed to initialize API client: {e}")
-        sys.exit(1)
+    api_client = create_api_client("compute-bio-handshake", queuelog)
+    if not api_client:
+        queuelog.log.error("API client not configured")
+        return
 
     # Test simple connectivity using the health check endpoint (no auth required)
     queuelog.log.info("\nTesting API connectivity (simple handshake)...")
@@ -251,13 +229,11 @@ def _process_worker_command(
         metadata = runtime_data.get("__pipeline_metadata__", {})
         queue_type = metadata.get("queue_system", "parallel")
 
-        # Get the handler from the active queue module
-        get_handler_func = get_module_method(PYPE_QUEUES, queue_type, "get_handler")
-        if not get_handler_func:
+        # Load the handler from the active queue module
+        handler = load_queue_handler(PYPE_QUEUES, queue_type, runtime_data)
+        if not handler:
             queuelog.log.error(f"        Queue module '{queue_type}' not found")
             return
-
-        handler = get_handler_func(runtime_data)
 
         # Execute command through shared function
         queuelog.log.debug(
@@ -371,17 +347,9 @@ def run_listener_daemon(queuelog):
     queuelog.log.info("=" * 80 + "\n")
 
     # Initialize API client
-    try:
-        api_client = ComputeBioAPIClient(
-            api_url=COMPUTE_BIO_API_URL,
-            token=COMPUTE_BIO_TOKEN,
-            queuelog=queuelog,
-            pipeline_name="compute-bio-listener",
-            timeout=10,
-        )
-        queuelog.log.info("API client initialized")
-    except Exception as e:
-        queuelog.log.error(f"Failed to initialize API client: {e}")
+    api_client = create_api_client("compute-bio-listener", queuelog)
+    if not api_client:
+        queuelog.log.error("Failed to initialize API client")
         cleanup_lock(lock_file)
         sys.exit(1)
 

@@ -4,6 +4,7 @@ import os
 import secrets
 import string
 import sys
+import time
 import types
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -352,3 +353,38 @@ class DefaultHelpParser(argparse.ArgumentParser):
         sys.stderr.write("error: %s\n" % message)
         self.print_help()
         sys.exit(2)
+
+
+def responsive_sleep(stop_event, duration: int) -> None:
+    """Sleep with immediate exit capability via stop_event.
+
+    Sleeps for the specified duration in 1-second intervals, checking
+    for stop event between each interval. Allows responsive shutdown
+    in threading scenarios without waiting for the full duration.
+
+    Args:
+        stop_event: threading.Event that when set causes immediate return
+        duration: Number of seconds to sleep
+    """
+    for _ in range(duration):
+        if stop_event.is_set():
+            break
+        time.sleep(1)
+
+
+def create_minimal_profile(name: str = "minimal") -> types.ModuleType:
+    """Create a minimal profile object for use with PypeLogger.
+
+    Used when a real profile object isn't available (e.g., in listener
+    daemon or resume mode). Provides __name__ and __path__ attributes
+    that PypeLogger expects.
+
+    Args:
+        name: Name for the profile (default: "minimal")
+
+    Returns:
+        Module-like object with __name__ and __path__ attributes
+    """
+    profile = types.ModuleType(name)
+    profile.__path__ = "/dev/null"
+    return profile

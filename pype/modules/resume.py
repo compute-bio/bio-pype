@@ -24,28 +24,15 @@ import yaml
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
-from pype.misc import get_module_method
+from pype.misc import create_minimal_profile, get_module_method
 from pype.modules import create_module_parser
-from pype.utils.queues import _restore_environment_from_yaml
-
-
-def _create_minimal_profile():
-    """Create a minimal profile object for resume mode.
-
-    Resume mode doesn't need a real profile since all snippet commands
-    already have the profile baked in. We just need an object with
-    __name__ and __path__ attributes.
-
-    Returns:
-        Object with __name__ and __path__ attributes
-    """
-
-    class MinimalProfile:
-        def __init__(self):
-            self.__name__ = "resume"
-            self.__path__ = "/dev/null"  # Won't be used, profile already in commands
-
-    return MinimalProfile()
+from pype.utils.queues import (
+    _restore_environment_from_yaml,
+    get_job_entries,
+    is_metadata_key,
+    load_queue_handler,
+    read_pipeline_runtime,
+)
 
 
 def _print_pipeline_status(runtime_yaml: str) -> None:
@@ -55,13 +42,11 @@ def _print_pipeline_status(runtime_yaml: str) -> None:
         runtime_yaml: Path to pipeline_runtime.yaml file
     """
     try:
-        with open(runtime_yaml, "rt") as f:
-            runtime_data = yaml.safe_load(f) or {}
-
+        runtime_data = read_pipeline_runtime(runtime_yaml)
         metadata = runtime_data.get("__pipeline_metadata__", {})
 
-        # Count jobs by status (exclude metadata entries starting with __)
-        jobs = {k: v for k, v in runtime_data.items() if not k.startswith("__")}
+        # Count jobs by status (exclude metadata entries)
+        jobs = get_job_entries(runtime_data)
 
         if not jobs:
             print("No jobs found in pipeline")
@@ -143,12 +128,8 @@ def _execute_resume(
 
     try:
         # Validate runtime YAML exists
-        if not os.path.isfile(runtime_yaml):
-            raise FileNotFoundError(f"Runtime YAML not found: {runtime_yaml}")
-
         # Read runtime YAML to extract metadata
-        with open(runtime_yaml, "rt") as f:
-            runtime_data = yaml.safe_load(f) or {}
+        runtime_data = read_pipeline_runtime(runtime_yaml)
 
         metadata = runtime_data.get("__pipeline_metadata__", {})
         environment = runtime_data.get("__pipeline_environment__", {})
@@ -166,7 +147,7 @@ def _execute_resume(
         log_dir = os.path.dirname(os.path.dirname(runtime_yaml))
 
         # Create minimal profile for PypeLogger
-        profile = _create_minimal_profile()
+        profile = create_minimal_profile("resume")
 
         # Create PypeLogger pointing to existing log directory
         log = PypeLogger(log_name, log_dir, profile)
@@ -184,17 +165,11 @@ def _execute_resume(
 
         # Try to get queue handler for job cancellation from the queue module (optional)
         # Pass runtime_data so handler uses original pipeline configuration
-        queue_handler = None
-        try:
-            get_handler = get_module_method(PYPE_QUEUES, queue, "get_handler")
-            if get_handler is not None:
-                # Pass runtime_data to restore original queue configuration (not just current environment)
-                queue_handler = get_handler(runtime_data)
-                log.log.info(
-                    f"Queue handler loaded: {queue_handler.__class__.__name__}"
-                )
-        except Exception as e:
-            log.log.debug(f"Could not load queue handler for {queue}: {e}")
+        queue_handler = load_queue_handler(PYPE_QUEUES, queue, runtime_data)
+        if queue_handler:
+            log.log.info(
+                f"Queue handler loaded: {queue_handler.__class__.__name__}"
+            )
 
         # Cancel running/submitted jobs to prevent duplicates (if handler available)
         if queue_handler:
@@ -245,12 +220,10 @@ def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> Non
         return
 
     try:
-        with open(runtime_yaml, "rt") as f:
-            runtime_data = yaml.safe_load(f) or {}
-
+        runtime_data = read_pipeline_runtime(runtime_yaml)
         cancelled_count = 0
         for job_id, job_data in runtime_data.items():
-            if job_id.startswith("__"):  # Skip metadata
+            if is_metadata_key(job_id):  # Skip metadata
                 continue
 
             status = job_data.get("status")
@@ -296,12 +269,10 @@ def _apply_force_mode(
         log: Logger instance
     """
     try:
-        with open(runtime_yaml, "rt") as f:
-            runtime_data = yaml.safe_load(f) or {}
-
+        runtime_data = read_pipeline_runtime(runtime_yaml)
         modified = 0
         for job_id, job_data in runtime_data.items():
-            if job_id.startswith("__"):  # Skip metadata
+            if is_metadata_key(job_id):  # Skip metadata
                 continue
 
             status = job_data.get("status")
