@@ -283,18 +283,19 @@ def extract_snippet_name(command: str) -> Optional[str]:
     return None
 
 
-def get_snippet_description(command: str, snippet_module: Any) -> str:
+def get_snippet_description(command: str, snippet_modules: Any) -> str:
     """Get description for a snippet.
 
     Args:
         command: command: Full pype command
-        snippet_module: The module of the snippet
+        snippet_modules: The modules in the snippets folder
 
     Returns:
         Description string or empty string
     """
-    snippet_name = extract_snippet_name(command)
 
+    snippet_name = extract_snippet_name(command)
+    snippet_modules = snippet_modules[snippet_name]
     # Case 1: .md snippet with mod dictionary
     if hasattr(snippet_module, "mod") and isinstance(snippet_module.mod, dict):
         description = snippet_module.mod.get("description", "")
@@ -752,8 +753,8 @@ class SnippetRuntime:
 
         self.runtime[self.run_id]["queue_commands"] = commands
 
-    def add_snippet_description(self, command, snippet_module):
-        description = get_snippet_description(command, snippet_module)
+    def add_snippet_description(self, command, snippet_modules):
+        description = get_snippet_description(command, snippet_modules)
         self.runtime[self.run_id]["description"] = os.linesep.join(
             [s for s in description.splitlines() if s.strip()]
         )
