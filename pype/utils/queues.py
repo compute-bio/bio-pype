@@ -295,7 +295,7 @@ def get_snippet_description(command: str, snippet_modules: Any) -> str:
     """
 
     snippet_name = extract_snippet_name(command)
-    snippet_modules = snippet_modules[snippet_name]
+    snippet_module = snippet_modules[snippet_name]
     # Case 1: .md snippet with mod dictionary
     if hasattr(snippet_module, "mod") and isinstance(snippet_module.mod, dict):
         description = snippet_module.mod.get("description", "")
