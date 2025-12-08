@@ -1,12 +1,5 @@
 """Queue management system for bio_pype.
 
-Handles job submission and monitoring across different queueing systems:
-- Local execution
-- PBS/Torque
-- SLURM
-- SGE/UGE
-- Custom queue implementations
-
 Key features:
 - Queue selection and configuration
 - Job dependency management
@@ -23,14 +16,11 @@ Functions:
 """
 
 import fcntl
-import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
-from collections import defaultdict
-from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from time import sleep
@@ -38,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
 from pype.misc import generate_uid, get_module_method
 
@@ -61,6 +52,7 @@ def yaml_dump(
     log: Any,
     profile: str,
     batch_id: Optional[str] = None,
+    snippet_module: Optional[Any] = None,
 ) -> str:
     """Dump job configuration to YAML using SnippetRuntime for consistency.
 
@@ -87,7 +79,7 @@ def yaml_dump(
     runtime = SnippetRuntime(command, log, profile)
 
     # Set the human-readable snippet name
-    runtime.snippet_name = snippet_name
+    # runtime.snippet_name = snippet_name
 
     # Build complete runtime structure with all required fields
     runtime.get_runtime(requirements, dependencies)
@@ -98,6 +90,12 @@ def yaml_dump(
     # Store batch_id if provided (used for grouping batch_snippet jobs into arrays)
     if batch_id:
         runtime.runtime[runtime.run_id]["batch_id"] = batch_id
+
+    if snippet_module:
+        runtime.add_snippet_description(snippet_name, snippet_module)
+        log.log.info(
+            f"Add snippet description for {snippet_name}:\n {runtime.runtime[runtime.run_id]['description']}"
+        )
 
     # Log submission details
     log.log.info(f"Queue yaml_dump, snippet: {snippet_name}")
@@ -243,6 +241,37 @@ def _restore_environment_from_yaml(yaml_file: str) -> int:
     for key, value in environment.items():
         os.environ[key] = value
     return len(environment)
+
+
+def get_snippet_description(snippet_name: str, snippet_module: Any) -> str:
+    """Get description for a snippet.
+
+    Args:
+        snippet_name: Name of the snippet
+        snippet_module: The module of the snippet
+
+    Returns:
+        Description string or empty string
+    """
+
+    # Case 1: .md snippet with mod dictionary
+    if hasattr(snippet_module, "mod") and isinstance(snippet_module.mod, dict):
+        description = snippet_module.mod.get("description", "")
+        return os.linesep.join([s for s in description.splitlines() if s.strip()])
+
+    # Case 2: .py snippet with add_parser function
+    if hasattr(snippet_module, "add_parser"):
+        temp_parser = ArgumentParser()
+        temp_subparsers = temp_parser.add_subparsers()
+        snippet_module.mod.add_parser(temp_subparsers, snippet_name)
+
+        # Help is stored in _choices_actions
+        for choice_action in temp_subparsers._choices_actions:
+            if choice_action.dest == snippet_name:
+                description = choice_action.help or ""
+                return description
+
+    return ""
 
 
 def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:
@@ -650,6 +679,12 @@ class SnippetRuntime:
 
         self.runtime[self.run_id]["queue_commands"] = commands
 
+    def add_snippet_description(self, snippet_name, snippet_module):
+        description = get_snippet_description(snippet_name, snippet_module)
+        self.runtime[self.run_id]["description"] = os.linesep.join(
+            [s for s in description.splitlines() if s.strip()]
+        )
+
     def submit_queue(self, retry: int = 1) -> None:
         """Execute the queue submission commands and register the job ID.
 
@@ -690,7 +725,7 @@ class SnippetRuntime:
         self.submit_attempts += 1
         if not out and self.submit_attempts <= retry:
             self.log.log.info(
-                "New attempt to submit the job on the queue, %i" % retry + 1
+                f"New attempt to submit the job on the queue, retry: {retry + 1}"
             )
             self.submit_queue(retry)
         if not out:
@@ -801,10 +836,7 @@ class SnippetRuntime:
 class ResourceManager:
     """Abstract base class for managing queue-specific resource constraints.
 
-    Different queue systems have different resource models:
-    - Local execution (parallel): CPU and memory limits
-    - SLURM/PBS with quota: Job count limits in queue
-    - SLURM/PBS unlimited: No enforcement needed
+    Different queue systems have different resource models.
 
     Each queue module implements this interface to handle its specific
     resource constraints. TaskScheduler remains queue-agnostic by
@@ -1212,7 +1244,7 @@ def check_for_blocked_jobs(
         "=" * 80,
         "WARNING: BLOCKED JOBS DETECTED",
         "=" * 80,
-        f"Pipeline has jobs that cannot make progress",
+        "Pipeline has jobs that cannot make progress",
         f"  Pending jobs: {pending_count}",
         f"  Candidate jobs (ready + running): {candidate_count}",
         f"  Blocked jobs: {blocked_count}",

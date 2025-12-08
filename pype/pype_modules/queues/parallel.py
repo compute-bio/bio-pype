@@ -21,6 +21,10 @@ from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import update_job_status, yaml_dump
+from pype.utils.snippets import snippets_modules_list
+
+PYPE_SNIPPETS_MODULES = snippets_modules_list({})
+
 
 if PYPE_NCPU:
     MAX_CPU = int(PYPE_NCPU)
@@ -574,7 +578,14 @@ def submit(
         Job run_id
     """
     run_id = yaml_dump(
-        command, snippet_name, requirements, dependencies, log, profile, batch_id
+        command,
+        snippet_name,
+        requirements,
+        dependencies,
+        log,
+        profile,
+        batch_id,
+        PYPE_SNIPPETS_MODULES[snippet_name],
     )
     return run_id
 
