@@ -92,7 +92,7 @@ def yaml_dump(
         runtime.runtime[runtime.run_id]["batch_id"] = batch_id
 
     if snippet_module:
-        runtime.add_snippet_description(snippet_name, snippet_module)
+        runtime.add_snippet_description(runtime.command, snippet_module)
         log.log.info(
             f"Add snippet description for {snippet_name}:\n {runtime.runtime[runtime.run_id]['description']}"
         )
@@ -243,16 +243,57 @@ def _restore_environment_from_yaml(yaml_file: str) -> int:
     return len(environment)
 
 
-def get_snippet_description(snippet_name: str, snippet_module: Any) -> str:
+def extract_snippet_name(command: str) -> Optional[str]:
+    """Extract snippet name from pype command string.
+
+    Command format: pype --profile X snippets --log Y SNIPPET_NAME --args...
+
+    The snippet name is the first non-flag argument AFTER --log argument and its value.
+
+    Args:
+        command: Full pype command
+
+    Returns:
+        Snippet name or None
+    """
+    try:
+        parts = command.split()
+        snippets_idx = parts.index("snippets")
+
+        # Find --log and skip it plus its value
+        log_idx = None
+        for i in range(snippets_idx + 1, len(parts)):
+            if parts[i] == "--log":
+                log_idx = i
+                break
+
+        if log_idx is not None:
+            # Skip --log and its value, then get next non-flag argument
+            for i in range(log_idx + 2, len(parts)):
+                if not parts[i].startswith("-"):
+                    return parts[i]
+        else:
+            # No --log, find first non-flag after snippets
+            for i in range(snippets_idx + 1, len(parts)):
+                if not parts[i].startswith("-"):
+                    return parts[i]
+    except (ValueError, IndexError):
+        pass
+
+    return None
+
+
+def get_snippet_description(command: str, snippet_module: Any) -> str:
     """Get description for a snippet.
 
     Args:
-        snippet_name: Name of the snippet
+        command: command: Full pype command
         snippet_module: The module of the snippet
 
     Returns:
         Description string or empty string
     """
+    snippet_name = extract_snippet_name(command)
 
     # Case 1: .md snippet with mod dictionary
     if hasattr(snippet_module, "mod") and isinstance(snippet_module.mod, dict):
@@ -711,8 +752,8 @@ class SnippetRuntime:
 
         self.runtime[self.run_id]["queue_commands"] = commands
 
-    def add_snippet_description(self, snippet_name, snippet_module):
-        description = get_snippet_description(snippet_name, snippet_module)
+    def add_snippet_description(self, command, snippet_module):
+        description = get_snippet_description(command, snippet_module)
         self.runtime[self.run_id]["description"] = os.linesep.join(
             [s for s in description.splitlines() if s.strip()]
         )
