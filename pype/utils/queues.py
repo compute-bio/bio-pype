@@ -310,7 +310,9 @@ def should_skip_job(runtime_file: str, run_id: str) -> Tuple[bool, str]:
     return False, ""
 
 
-def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> None:
+def update_job_status(
+    runtime_file: str, run_id: str, status: Optional[str], **kwargs
+) -> None:
     """Update job status in runtime YAML with file locking.
 
     Uses fcntl file locking to ensure safe concurrent access from multiple
@@ -325,7 +327,8 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
         runtime_file: Path to pipeline_runtime.yaml
         run_id: Job run ID to update
         status: New status ('pending', 'submitted', 'running', 'completed', 'failed')
-        **kwargs: Additional fields to update (queue_id, error_msg, etc.)
+                If None, only kwargs are updated (status is not modified)
+        **kwargs: Additional fields to update (queue_id, error_msg, resource_consumption, etc.)
     """
     # Ensure directory exists
     runtime_dir = os.path.dirname(runtime_file)
@@ -363,22 +366,24 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
                 if run_id not in runtime:
                     runtime[run_id] = {}
 
-                runtime[run_id]["status"] = status
+                # Only update status if provided (allows adding kwargs without changing status)
+                if status is not None:
+                    runtime[run_id]["status"] = status
 
-                # Add timestamps
-                if (
-                    status == JobStatus.SUBMITTED.value
-                    and "submitted_at" not in runtime[run_id]
-                ):
-                    runtime[run_id]["submitted_at"] = datetime.now().isoformat()
-                if (
-                    status == JobStatus.RUNNING.value
-                    and "started_at" not in runtime[run_id]
-                ):
-                    runtime[run_id]["started_at"] = datetime.now().isoformat()
+                    # Add timestamps
+                    if (
+                        status == JobStatus.SUBMITTED.value
+                        and "submitted_at" not in runtime[run_id]
+                    ):
+                        runtime[run_id]["submitted_at"] = datetime.now().isoformat()
+                    if (
+                        status == JobStatus.RUNNING.value
+                        and "started_at" not in runtime[run_id]
+                    ):
+                        runtime[run_id]["started_at"] = datetime.now().isoformat()
 
-                if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
-                    runtime[run_id]["completed_at"] = datetime.now().isoformat()
+                    if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+                        runtime[run_id]["completed_at"] = datetime.now().isoformat()
 
                 # Update additional fields
                 for key, value in kwargs.items():
@@ -411,7 +416,9 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
             if run_id not in runtime:
                 runtime[run_id] = {}
 
-            runtime[run_id]["status"] = status
+            # Only update status if provided
+            if status is not None:
+                runtime[run_id]["status"] = status
 
             for key, value in kwargs.items():
                 runtime[run_id][key] = value
@@ -423,6 +430,31 @@ def update_job_status(runtime_file: str, run_id: str, status: str, **kwargs) -> 
         except Exception:
             # Best-effort - don't crash on lock failure
             pass
+
+
+def add_resource_consumption(
+    runtime_file: str, run_id: str, resource_data: Dict[str, Any]
+) -> None:
+    """Add resource consumption data to a job entry without changing status.
+
+    This is a convenience wrapper around update_job_status that adds resource
+    consumption data (from sjeff or similar) to a completed job. The job's
+    status is not modified.
+
+    Args:
+        runtime_file: Path to pipeline_runtime.yaml
+        run_id: Job run ID to update
+        resource_data: Dict containing resource consumption data, typically:
+            - mem_used_gb: Memory used in GB
+            - cpu_used: CPU cores used
+            - time_elapsed: Wall time elapsed (HH:MM:SS format)
+            - mem_efficiency: Memory efficiency percentage
+            - cpu_efficiency: CPU efficiency percentage
+            - notes: Any additional notes from the resource query
+    """
+    update_job_status(
+        runtime_file, run_id, status=None, resource_consumption=resource_data
+    )
 
 
 def get_ready_jobs(runtime_file: str) -> List[str]:
@@ -635,7 +667,7 @@ class SnippetRuntime:
 
         if os.path.isfile(self.runtime_file):
             with open(self.runtime_file, "rt") as pipeline_runtime:
-                self.runtime = yaml.safe_load(pipeline_runtime)
+                self.runtime = yaml.safe_load(pipeline_runtime) or {}
         else:
             self.runtime = {}
 
