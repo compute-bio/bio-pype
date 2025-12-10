@@ -8,13 +8,40 @@ def load_config(config_file):
     res = {}
     if os.path.isfile(config_file):
         with open(config_file, "rt") as config:
-            for line in config:
+            for line_num, line in enumerate(config, 1):
+                # Remove inline comments (# at end of line)
+                # But preserve # inside quoted strings
+                if "#" in line:
+                    # Check if # is inside quotes
+                    in_quote = False
+                    quote_char = None
+                    for i, char in enumerate(line):
+                        if char in ('"', "'"):
+                            if not in_quote:
+                                in_quote = True
+                                quote_char = char
+                            elif char == quote_char:
+                                in_quote = False
+                        elif char == "#" and not in_quote:
+                            line = line[:i]
+                            break
+
+                # Skip full-line comments and empty lines
                 if line.startswith("#"):
                     continue
-                key, val = line.split("=")
+                if not line.strip():
+                    continue
+
+                # Parse key=value (handle values with = in them)
+                if "=" not in line:
+                    continue
+
+                key, val = line.split("=", 1)  # maxsplit=1 to handle = in values
+
                 # Strip whitespace and quotes from value
                 val = val.strip()
                 val = val.strip('"').strip("'")
+
                 res[key.strip()] = val
     return res
 
