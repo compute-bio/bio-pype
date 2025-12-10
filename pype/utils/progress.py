@@ -91,6 +91,11 @@ class ProgressDisplay:
             if not run_id.startswith("__")
         ]
 
+        # Sort by submit_at (earliest first), jobs without submit_at go to bottom
+        filtered_jobs.sort(
+            key=lambda x: (x[1].get("submit_at") is None, x[1].get("submit_at", ""))
+        )
+
         # Create a hashable representation of the current state
         import hashlib
         state_str = str((filtered_jobs, stats, resource_stats))
