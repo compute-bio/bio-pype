@@ -7,6 +7,7 @@ All orchestration logic is in BaseQueue.
 
 import os
 import shlex
+import signal
 import subprocess
 from multiprocessing import Pool, Queue
 from typing import Any, Dict, List, Optional, Tuple
@@ -136,6 +137,7 @@ class ParallelCommandHandler(QueueCommandHandler):
         task_queue: Queue,
         log: Any = None,
         resource_manager: Optional[Any] = None,
+        runtime_file: Optional[str] = None,
     ):
         """Initialize parallel command handler.
 
@@ -145,11 +147,13 @@ class ParallelCommandHandler(QueueCommandHandler):
             task_queue: Multiprocessing Queue for queuing jobs
             log: Optional logger object (PypeLogger)
             resource_manager: Optional LocalResourceManager instance (shared with queue)
+            runtime_file: Path to pipeline_runtime.yaml (for reading PIDs during cancel)
         """
         self.max_cpus = max_cpus
         self.max_mem = max_mem
         self.task_queue = task_queue
         self.log = log
+        self.runtime_file = runtime_file
         # Use provided resource manager or create a new one
         self.resource_manager = resource_manager or LocalResourceManager(
             max_cpus, max_mem
@@ -212,22 +216,59 @@ class ParallelCommandHandler(QueueCommandHandler):
         return ("unknown", None)
 
     def _cancel_job_impl(self, queue_id: str) -> bool:
-        """Cancel a local job (release resources).
+        """Cancel a local job by killing its subprocess.
 
-        Note: Cannot actually kill a running process in multiprocessing,
-        just release its resource allocation.
+        Reads the PID from the runtime YAML (stored by worker when job started)
+        and sends SIGTERM to terminate the process.
 
         Args:
-            queue_id: Job ID
+            queue_id: Job ID (run_id)
 
         Returns:
-            True if successful
+            True if successful (or job not found/already finished)
         """
+        # Release resource tracking
         if queue_id in self.resource_manager.allocated:
             self.resource_manager.release(queue_id)
 
         if queue_id in self.running_jobs:
             del self.running_jobs[queue_id]
+
+        # Try to kill the subprocess by PID (stored in runtime YAML by worker)
+        if self.runtime_file:
+            try:
+                with open(self.runtime_file, "r") as f:
+                    runtime_data = yaml.safe_load(f) or {}
+
+                job_data = runtime_data.get(queue_id, {})
+                pid = job_data.get("pid")
+
+                if pid:
+                    try:
+                        # First try SIGTERM for graceful shutdown
+                        os.kill(pid, signal.SIGTERM)
+                        if self.log:
+                            self.log.log.info(
+                                f"Sent SIGTERM to process {pid} for job {queue_id}"
+                            )
+                        return True
+                    except ProcessLookupError:
+                        # Process already exited - that's fine
+                        if self.log:
+                            self.log.log.debug(
+                                f"Process {pid} for job {queue_id} already exited"
+                            )
+                        return True
+                    except PermissionError:
+                        if self.log:
+                            self.log.log.error(
+                                f"Permission denied killing process {pid}"
+                            )
+                        return False
+            except Exception as e:
+                if self.log:
+                    self.log.log.error(f"Error cancelling job {queue_id}: {e}")
+                return False
 
         return True
 
@@ -324,17 +365,28 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
         try:
             with open(stdout, "wt") as out, open(stderr, "wt") as err:
                 proc = subprocess.Popen(command_list, stdout=out, stderr=err)
+
+                # Store PID in runtime YAML for cancellation support
+                update_job_status(runtime_file, task_id, None, pid=proc.pid)
+
                 exit_code = proc.wait()
 
-            # Update status based on exit code
+            # Clear PID and update status based on exit code
             if exit_code == 0:
-                update_job_status(runtime_file, task_id, "completed")
+                update_job_status(runtime_file, task_id, "completed", pid=None)
+            elif exit_code == -signal.SIGTERM or exit_code == -signal.SIGKILL:
+                # Process was killed by signal - mark as cancelled
+                update_job_status(
+                    runtime_file, task_id, "cancelled", pid=None,
+                    error_msg=f"Killed by signal {-exit_code}"
+                )
             else:
                 update_job_status(
-                    runtime_file, task_id, "failed", error_msg=f"Exit code: {exit_code}"
+                    runtime_file, task_id, "failed", pid=None,
+                    error_msg=f"Exit code: {exit_code}"
                 )
         except Exception as e:
-            update_job_status(runtime_file, task_id, "failed", error_msg=str(e))
+            update_job_status(runtime_file, task_id, "failed", pid=None, error_msg=str(e))
 
 
 class ParallelQueue(BaseQueue):
@@ -366,6 +418,7 @@ class ParallelQueue(BaseQueue):
             self.task_queue,
             log=log,
             resource_manager=self.resource_manager,
+            runtime_file=runtime_file,
         )
 
         # Initialize multiprocessing pool (will execute _worker_process)
@@ -585,13 +638,14 @@ def submit(
         log,
         profile,
         batch_id,
-        PYPE_SNIPPETS_MODULES[snippet_name],
+        PYPE_SNIPPETS_MODULES,
     )
     return run_id
 
 
 def get_handler(
     runtime_data: Optional[Dict[str, Any]] = None,
+    runtime_file: Optional[str] = None,
 ) -> ParallelCommandHandler:
     """Get a handler for queue operations (job cancellation, status checking, etc.).
 
@@ -601,6 +655,8 @@ def get_handler(
         runtime_data: Optional pipeline runtime data dict (from resume/metadata).
                      If provided, uses configuration from pipeline metadata.
                      If None, uses current system configuration.
+        runtime_file: Optional path to pipeline_runtime.yaml (needed for cancel
+                     operations to read PIDs).
 
     Returns:
         ParallelCommandHandler instance configured with system resources
@@ -616,7 +672,9 @@ def get_handler(
         max_mem = MAX_MEM
 
     task_queue = Queue()
-    return ParallelCommandHandler(max_cpu, max_mem, task_queue, log=None)
+    return ParallelCommandHandler(
+        max_cpu, max_mem, task_queue, log=None, runtime_file=runtime_file
+    )
 
 
 def post_run(log: Any) -> None:

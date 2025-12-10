@@ -374,20 +374,74 @@ class QueueCommandHandler(ABC):
         Args:
             data: Should contain:
                 - queue_id: Queue-specific job identifier
+                OR
+                - runtime_file: Path to pipeline_runtime.yaml (to cancel all jobs)
 
         Returns:
             Dict with cancellation success status
         """
         queue_id = data.get("queue_id")
-        if not queue_id:
-            return {"success": False, "error": "Missing queue_id"}
+        runtime_file = data.get("runtime_file")
 
-        try:
-            success = self._cancel_job_impl(queue_id)
-            return {
-                "success": success,
-                "queue_id": queue_id,
-                "message": "Job cancelled" if success else "Cancellation failed",
-            }
-        except Exception as e:
-            return {"success": False, "queue_id": queue_id, "error": str(e)}
+        # If queue_id provided, cancel single job
+        if queue_id:
+            try:
+                success = self._cancel_job_impl(queue_id)
+                return {
+                    "success": success,
+                    "queue_id": queue_id,
+                    "message": "Job cancelled" if success else "Cancellation failed",
+                }
+            except Exception as e:
+                return {"success": False, "queue_id": queue_id, "error": str(e)}
+
+        # If runtime_file provided, cancel all running/submitted jobs in pipeline
+        if runtime_file:
+            try:
+                with open(runtime_file, "r") as f:
+                    runtime_data = yaml.safe_load(f) or {}
+
+                # Collect all queue_ids for running/submitted jobs
+                queue_ids_to_cancel = []
+                cancelled_jobs = []
+
+                for run_id, job_data in runtime_data.items():
+                    # Skip metadata entries
+                    if run_id.startswith("__"):
+                        continue
+                    if not isinstance(job_data, dict):
+                        continue
+
+                    status = job_data.get("status", "")
+                    job_queue_id = job_data.get("queue_id")
+
+                    # Cancel running or submitted jobs
+                    if status in ("running", "submitted") and job_queue_id:
+                        queue_ids_to_cancel.append(job_queue_id)
+                        cancelled_jobs.append({
+                            "run_id": run_id,
+                            "queue_id": job_queue_id,
+                            "name": job_data.get("name", run_id[:12]),
+                        })
+
+                if not queue_ids_to_cancel:
+                    return {
+                        "success": True,
+                        "message": "No running jobs to cancel",
+                        "cancelled_count": 0,
+                    }
+
+                # Cancel all jobs (uses batch cancellation if available)
+                success = self.cancel_jobs(queue_ids_to_cancel)
+
+                return {
+                    "success": success,
+                    "message": f"Cancelled {len(queue_ids_to_cancel)} job(s)",
+                    "cancelled_count": len(queue_ids_to_cancel),
+                    "cancelled_jobs": cancelled_jobs,
+                }
+
+            except Exception as e:
+                return {"success": False, "error": f"Failed to cancel pipeline: {str(e)}"}
+
+        return {"success": False, "error": "Missing queue_id or runtime_file"}
