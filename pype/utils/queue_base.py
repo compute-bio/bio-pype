@@ -439,7 +439,7 @@ class BaseQueue(ABC):
         """Monitor submitted jobs for completion and status transitions.
 
         Calls _check_job_status() for each submitted job and updates YAML
-        when jobs transition to running, completed, or failed states.
+        when jobs transition to running, completed, failed, or cancelled states.
         """
         submitted = self.scheduler.get_submitted_jobs()
         for run_id, job_data in submitted:
@@ -452,6 +452,9 @@ class BaseQueue(ABC):
             elif status == "completed":
                 update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
                 self.log.log.debug(f"[COMPLETED] {run_id}")
+            elif status == "cancelled":
+                update_job_status(self.runtime_file, run_id, JobStatus.CANCELLED.value)
+                self.log.log.info(f"[CANCELLED] {run_id}")
             elif status == "failed":
                 error_msg = "Job failed"
                 if reason:
