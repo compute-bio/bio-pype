@@ -43,6 +43,10 @@ MODULE_METADATA: Dict[str, Dict[str, str]] = {
         "help": "Test and monitor compute.bio API integration",
         "description": "Test compute.bio credentials and run persistent listener daemon",
     },
+    "validate": {
+        "help": "Validate bio_pype modules (snippets, profiles, pipelines)",
+        "description": "Validate snippets, profiles, and pipelines for correctness and compatibility",
+    },
 }
 
 
