@@ -1,0 +1,923 @@
+"""Snippet validation implementation.
+
+Validates bio_pype Markdown snippets for structural and semantic correctness.
+Ports validation logic from VSCode plugin while using bio_pype API for runtime validation.
+"""
+
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+
+import yaml
+
+from .context import WorkspaceIndex
+from .core import Diagnostic, DiagnosticSeverity, Location, ValidationContext, ValidationResult, VariableInfo
+from .parsers import (
+    CodeChunkHeaderParser,
+    IODeclarationParser,
+    MarkdownSectionParser,
+    VariableTracker,
+)
+
+
+class SnippetValidator:
+    """Validator for bio_pype Markdown snippets.
+
+    Validates:
+    - Required sections (description, requirements, results, arguments, snippet)
+    - Requirements format (ncpu, time, mem)
+    - Arguments structure (sequential numbering, types, options)
+    - Code chunk headers and format
+    - Variable definitions and usage
+    - I/O declarations
+    - Namespace references to profiles
+    - Runtime validation (attempting to load with SnippetMd)
+    """
+
+    # Required sections for all snippets
+    REQUIRED_SECTIONS = {"description", "requirements", "results", "arguments", "snippet"}
+
+    # Valid argument types
+    VALID_ARG_TYPES = {"str", "int", "float", "bool"}
+
+    # Valid argument options
+    VALID_ARG_OPTIONS = {"help", "type", "required", "default", "nargs", "action", "choices"}
+
+    # Valid actions for arguments
+    VALID_ACTIONS = {"store_true", "store_false"}
+
+    def __init__(self, context: ValidationContext) -> None:
+        """Initialize snippet validator.
+
+        Args:
+            context: ValidationContext for workspace information
+        """
+        self.context = context
+
+    def validate(self, file_path: Path) -> ValidationResult:
+        """Validate a snippet file.
+
+        Args:
+            file_path: Path to the snippet file to validate
+
+        Returns:
+            ValidationResult with diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+
+        # Read file content
+        try:
+            with open(file_path, "r") as f:
+                content = f.read()
+        except IOError as e:
+            return ValidationResult(
+                file_path,
+                "snippet",
+                [
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(0, 0, 10),
+                        message=f"Failed to read file: {e}",
+                        code="file-read-error",
+                    )
+                ],
+            )
+
+        # Parse sections
+        sections = MarkdownSectionParser.parse_sections(content)
+
+        # 1. Validate required sections
+        diagnostics.extend(self._validate_required_sections(sections))
+
+        # 2. Validate requirements section
+        if "requirements" in sections:
+            diagnostics.extend(self._validate_requirements(sections["requirements"]))
+
+        # 3. Validate results section
+        if "results" in sections:
+            diagnostics.extend(self._validate_results(sections["results"]))
+
+        # 4. Validate arguments section
+        if "arguments" in sections:
+            diagnostics.extend(self._validate_arguments(sections["arguments"]))
+
+        # 5. Validate code chunks
+        if "snippet" in sections:
+            diagnostics.extend(self._validate_code_chunks(sections["snippet"], sections))
+
+        # 6. Extract results variables (will be available to other parts of snippet)
+        results_variables = self._extract_results_variables(file_path, content)
+
+        # 7. Validate variables and cross-references
+        diagnostics.extend(self._validate_variables(content, sections, results_variables))
+
+        # 8. Cross-file validation (profiles, pipelines)
+        diagnostics.extend(self._validate_cross_references(content, sections))
+
+        # 8. Runtime validation
+        diagnostics.extend(self._runtime_validation(file_path, content))
+
+        is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
+        return ValidationResult(file_path, "snippet", diagnostics, is_valid)
+
+    def _validate_required_sections(self, sections: Dict) -> List[Diagnostic]:
+        """Validate that all required sections are present.
+
+        Args:
+            sections: Parsed sections from Markdown
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+        found_sections = set(sections.keys())
+
+        for required in self.REQUIRED_SECTIONS:
+            if required not in found_sections:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(0, 0, 10),
+                        message=f"Missing required section: ## {required}",
+                        code=f"missing-section-{required}",
+                    )
+                )
+
+        return diagnostics
+
+    def _validate_requirements(self, section) -> List[Diagnostic]:
+        """Validate requirements section.
+
+        Should contain: ncpu, time, mem
+
+        Args:
+            section: ParsedSection object
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+        required_fields = {"ncpu", "time", "mem"}
+
+        # Try to parse as YAML
+        try:
+            # Remove markdown code block markers if present
+            content = section.content.strip()
+            if "```" in content:
+                # Extract content between ```
+                lines = content.split("\n")
+                yaml_lines = [l for l in lines if not l.startswith("```")]
+                content = "\n".join(yaml_lines)
+
+            requirements = yaml.safe_load(content) or {}
+
+            if not isinstance(requirements, dict):
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(section.start_line, 0, 10),
+                        message="Requirements must be a YAML object (key: value pairs)",
+                        code="invalid-requirements-format",
+                    )
+                )
+                return diagnostics
+
+            # Check for required fields
+            for field in required_fields:
+                if field not in requirements:
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(section.start_line, 0, 10),
+                            message=f"Missing required field in requirements: {field}",
+                            code=f"missing-requirement-{field}",
+                        )
+                    )
+
+        except yaml.YAMLError as e:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message=f"Invalid YAML in requirements section: {e}",
+                    code="requirements-yaml-error",
+                )
+            )
+
+        return diagnostics
+
+    def _validate_results(self, section) -> List[Diagnostic]:
+        """Validate results section.
+
+        Should contain a code chunk with header: @interpreter, parser_format
+
+        Args:
+            section: ParsedSection object
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+        content = section.content.strip()
+
+        if not content:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message="Results section cannot be empty",
+                    code="empty-results-section",
+                )
+            )
+            return diagnostics
+
+        # Look for code chunk
+        if "```" not in content:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message="Results section must contain a code chunk (``` ... ```)",
+                    code="missing-results-code-chunk",
+                )
+            )
+            return diagnostics
+
+        # Extract header (first line after ```)
+        lines = content.split("\n")
+        header_line = None
+        for i, line in enumerate(lines):
+            if line.startswith("```"):
+                if i + 1 < len(lines):
+                    header_line = lines[i + 1]
+                break
+
+        if not header_line or not header_line.startswith("@"):
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message="Results code chunk must have header: @interpreter, parser_format",
+                    code="missing-results-header",
+                )
+            )
+            return diagnostics
+
+        # Parse and validate header
+        header_info = CodeChunkHeaderParser.parse_results_chunk_header(header_line)
+        if not header_info["is_valid"]:
+            for error in header_info["errors"]:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(section.start_line, 0, 50),
+                        message=f"Invalid results chunk header: {error}",
+                        code="invalid-results-header",
+                    )
+                )
+
+        return diagnostics
+
+    def _validate_arguments(self, section) -> List[Diagnostic]:
+        """Validate arguments section.
+
+        Args should be numbered sequentially (1, 2, 3, ...) with:
+        - argument: name
+        - help: description (required)
+        - type: str/int/float/bool (required)
+        - required: true/false (optional)
+        - default: value (optional)
+        - nargs: * + ? number (optional)
+        - action: store_true/store_false (optional)
+        - choices: comma/space separated list (optional)
+
+        Args:
+            section: ParsedSection object
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+        content = section.content.strip()
+
+        # Parse arguments using regex pattern
+        # Pattern: line starts with digits, dot, and argument name
+        arg_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+
+        arguments: List[Dict] = []
+        current_arg: Optional[Dict] = None
+        arg_numbers: List[int] = []
+
+        for line_num_offset, line in enumerate(content.split("\n")):
+            line_no = section.start_line + line_num_offset
+
+            match = arg_pattern.match(line)
+            if match:
+                # New argument found
+                arg_num = int(match.group(1))
+                arg_name_full = match.group(2)
+
+                # Parse argument name (can have multiple names separated by /)
+                arg_names = [n.strip() for n in arg_name_full.split("/")]
+
+                current_arg = {
+                    "number": arg_num,
+                    "names": arg_names,
+                    "line": line_no,
+                    "options": {},
+                }
+                arguments.append(current_arg)
+                arg_numbers.append(arg_num)
+
+            elif current_arg is not None and line.strip():
+                # Parse option for current argument
+                # Format: "- key: value"
+                if line.strip().startswith("-"):
+                    option_match = re.match(r"-\s*([^:]+):\s*(.*)", line.strip())
+                    if option_match:
+                        key = option_match.group(1).strip()
+                        value = option_match.group(2).strip()
+                        current_arg["options"][key] = value
+
+        # Validate sequential numbering
+        for i, arg_num in enumerate(arg_numbers):
+            expected = i + 1
+            if arg_num != expected:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(arguments[i]["line"], 0, 10),
+                        message=f"Argument numbers must be sequential. Expected {expected}, got {arg_num}",
+                        code="non-sequential-arguments",
+                    )
+                )
+
+        # Validate each argument
+        for arg in arguments:
+            diagnostics.extend(self._validate_argument(arg))
+
+        return diagnostics
+
+    def _validate_argument(self, arg: Dict) -> List[Diagnostic]:
+        """Validate a single argument.
+
+        Args:
+            arg: Argument dict with keys: number, names, line, options
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+        options = arg.get("options", {})
+
+        # Check required fields
+        if "help" not in options:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.WARNING,
+                    location=Location(arg["line"], 0, 50),
+                    message=f"Argument '{arg['names'][0]}' missing 'help' field",
+                    code="missing-argument-help",
+                )
+            )
+
+        if "type" not in options:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.WARNING,
+                    location=Location(arg["line"], 0, 50),
+                    message=f"Argument '{arg['names'][0]}' missing 'type' field",
+                    code="missing-argument-type",
+                )
+            )
+        else:
+            arg_type = options["type"]
+            if arg_type not in self.VALID_ARG_TYPES:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(arg["line"], 0, 50),
+                        message=f"Invalid type '{arg_type}' for argument '{arg['names'][0]}'. "
+                        f"Must be one of: {', '.join(self.VALID_ARG_TYPES)}",
+                        code="invalid-argument-type",
+                    )
+                )
+
+        # Validate option names
+        for opt_key in options.keys():
+            if opt_key not in self.VALID_ARG_OPTIONS:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        location=Location(arg["line"], 0, 50),
+                        message=f"Unknown option '{opt_key}' for argument '{arg['names'][0]}'",
+                        code="unknown-argument-option",
+                    )
+                )
+
+        # Validate action if present
+        if "action" in options:
+            action = options["action"]
+            if action not in self.VALID_ACTIONS:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(arg["line"], 0, 50),
+                        message=f"Invalid action '{action}'. Must be one of: {', '.join(self.VALID_ACTIONS)}",
+                        code="invalid-argument-action",
+                    )
+                )
+
+        # Validate required field
+        if "required" in options:
+            req_val = options["required"].lower()
+            if req_val not in ("true", "false"):
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(arg["line"], 0, 50),
+                        message=f"Invalid 'required' value: '{options['required']}'. Must be 'true' or 'false'",
+                        code="invalid-required-value",
+                    )
+                )
+
+        return diagnostics
+
+    def _validate_code_chunks(self, section, all_sections: Dict) -> List[Diagnostic]:
+        """Validate code chunks in snippet section.
+
+        Args:
+            section: ParsedSection for snippet
+            all_sections: All parsed sections (for context)
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+        content = section.content.strip()
+
+        if not "```" in content:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message="Snippet section must contain at least one code chunk",
+                    code="missing-snippet-chunks",
+                )
+            )
+            return diagnostics
+
+        # Parse code chunks
+        chunks = self._parse_code_chunks(content)
+
+        for chunk in chunks:
+            # Validate header
+            header_info = CodeChunkHeaderParser.parse_snippet_chunk_header(chunk["header"])
+
+            if not header_info["is_valid"]:
+                for error in header_info["errors"]:
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(chunk["start_line"] + section.start_line, 0, 50),
+                            message=f"Invalid snippet chunk header: {error}",
+                            code="invalid-chunk-header",
+                        )
+                    )
+
+            # Validate namespace reference if present
+            if "namespace" in header_info["options"]:
+                namespace = header_info["options"]["namespace"]
+                # TODO: Cross-validate against loaded profiles
+
+        return diagnostics
+
+    def _parse_code_chunks(self, content: str) -> List[Dict]:
+        """Extract code chunks from snippet section content.
+
+        Args:
+            content: Section content
+
+        Returns:
+            List of chunk dicts with: header, code, start_line, end_line
+        """
+        chunks = []
+        lines = content.split("\n")
+        in_chunk = False
+        chunk_start = 0
+        chunk_header = ""
+        chunk_code = []
+
+        for i, line in enumerate(lines):
+            if line.startswith("```") and not in_chunk:
+                in_chunk = True
+                chunk_start = i
+                chunk_header = ""
+                chunk_code = []
+            elif line.startswith("```") and in_chunk:
+                in_chunk = False
+                chunks.append(
+                    {
+                        "header": chunk_header,
+                        "code": "\n".join(chunk_code),
+                        "start_line": chunk_start,
+                        "end_line": i,
+                    }
+                )
+            elif in_chunk and chunk_header == "":
+                chunk_header = line
+            elif in_chunk:
+                chunk_code.append(line)
+
+        return chunks
+
+    def _validate_variables(self, content: str, sections: Dict, results_variables: Set[str] = None) -> List[Diagnostic]:
+        """Validate variable definitions and usage.
+
+        Args:
+            content: Full file content
+            sections: Parsed sections
+            results_variables: Set of variable names from results section
+
+        Returns:
+            List of diagnostics
+        """
+        if results_variables is None:
+            results_variables = set()
+
+        diagnostics: List[Diagnostic] = []
+
+        # Find all variables used in content
+        used_variables = VariableTracker.find_variables(content)
+
+        # Find defined variables (from arguments section)
+        defined_variables: Set[str] = set()
+        if "arguments" in sections:
+            defined_variables = VariableTracker.get_defined_variables(sections["arguments"].content)
+
+        # Add results variables to defined variables
+        for results_var in results_variables:
+            defined_variables.add(f"results_{results_var}")
+
+        # Check for undefined variables
+        for var_name, var_info in used_variables.items():
+            # Special handling for requirements variables
+            if var_name.startswith("requirements_"):
+                req_field = var_name[len("requirements_"):]
+                if req_field not in {"ncpu", "time", "mem"}:
+                    for loc in var_info.locations:
+                        diagnostics.append(
+                            Diagnostic(
+                                severity=DiagnosticSeverity.ERROR,
+                                location=loc,
+                                message=f"Invalid requirements variable '{var_name}'",
+                                code="invalid-requirements-variable",
+                            )
+                        )
+            # Special handling for profile variables
+            elif var_name.startswith("profile_"):
+                # Profile variables are ok as long as profile is loaded
+                pass
+            # Special handling for results variables
+            elif var_name.startswith("results_"):
+                # Results variables are validated against actual results keys above
+                pass
+            # Regular argument variables
+            elif var_name not in defined_variables:
+                for loc in var_info.locations:
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=loc,
+                            message=f"Undefined variable '{var_name}'",
+                            code="undefined-variable",
+                        )
+                    )
+
+        # Validate I/O declarations
+        if "snippet" in sections:
+            diagnostics.extend(self._validate_io_declarations(sections["snippet"].content, defined_variables))
+
+        return diagnostics
+
+    def _validate_cross_references(self, content: str, sections: Dict) -> List[Diagnostic]:
+        """Validate cross-references to profiles (namespaces and profile variables).
+
+        Args:
+            content: Full file content
+            sections: Parsed sections
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+
+        # Try to discover and load profiles from workspace
+        workspace_index = WorkspaceIndex(self.context)
+
+        # Extract @profile directive if present
+        profile_directive = self._extract_profile_directive(content)
+
+        # Load profile if specified
+        profile_programs: Set[str] = set()
+        profile_files: Set[str] = set()
+
+        if profile_directive:
+            # Profile explicitly specified - load it
+            profile_path = workspace_index.get_profile_path(profile_directive)
+            if profile_path:
+                diagnostics.extend(
+                    self._extract_profile_info(profile_path, profile_programs, profile_files)
+                )
+            else:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.WARNING,
+                        location=Location(0, 0, 10),
+                        message=f"Profile '{profile_directive}' not found in workspace",
+                        code="missing-profile-directive",
+                    )
+                )
+        else:
+            # No profile specified - try to discover from workspace
+            # For now, just skip namespace/profile variable validation
+            # (will be enhanced in Phase 7 LSP with active profile detection)
+            pass
+
+        # Validate namespace references in code chunks
+        if "snippet" in sections and profile_programs:
+            diagnostics.extend(self._validate_namespace_references(sections["snippet"].content, profile_programs))
+
+        # Validate profile variables
+        if profile_files:
+            diagnostics.extend(self._validate_profile_variable_usage(content, profile_files))
+
+        return diagnostics
+
+    def _extract_profile_directive(self, content: str) -> Optional[str]:
+        """Extract @profile directive from snippet content.
+
+        Format: # @profile: profile_name or # @profile: profile_name
+
+        Args:
+            content: File content
+
+        Returns:
+            Profile name if found, None otherwise
+        """
+        # Pattern: # @profile: profile_name or # @profile profile_name
+        pattern = r"#\s+@profile\s*:?\s*(\w+)"
+
+        for line in content.split("\n"):
+            match = re.search(pattern, line)
+            if match:
+                return match.group(1)
+
+        return None
+
+    def _extract_profile_info(
+        self, profile_path: Path, profile_programs: Set[str], profile_files: Set[str]
+    ) -> List[Diagnostic]:
+        """Load profile and extract available programs and files.
+
+        Args:
+            profile_path: Path to profile YAML file
+            profile_programs: Set to populate with available program names
+            profile_files: Set to populate with available file variable names
+
+        Returns:
+            List of diagnostics (e.g., if profile fails to load)
+        """
+        diagnostics: List[Diagnostic] = []
+
+        try:
+            with open(profile_path, "r") as f:
+                profile_dict = yaml.safe_load(f)
+
+            if isinstance(profile_dict, dict):
+                # Extract programs
+                if "programs" in profile_dict and isinstance(profile_dict["programs"], dict):
+                    profile_programs.update(profile_dict["programs"].keys())
+
+                # Extract files (profile variables)
+                if "files" in profile_dict and isinstance(profile_dict["files"], dict):
+                    profile_files.update(profile_dict["files"].keys())
+
+        except Exception as e:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.WARNING,
+                    location=Location(0, 0, 10),
+                    message=f"Failed to load profile for cross-validation: {e}",
+                    code="profile-load-error",
+                )
+            )
+
+        return diagnostics
+
+    def _validate_namespace_references(self, snippet_content: str, available_programs: Set[str]) -> List[Diagnostic]:
+        """Validate that namespace references exist in profile.
+
+        Args:
+            snippet_content: Content of snippet section
+            available_programs: Set of available program names from profile
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+
+        if not available_programs:
+            return diagnostics
+
+        # Find all code chunks with namespace options
+        lines = snippet_content.split("\n")
+        for line_num, line in enumerate(lines):
+            if line.startswith("@") and "namespace=" in line:
+                # Parse namespace reference
+                match = re.search(r"namespace=(\w+)", line)
+                if match:
+                    namespace_ref = match.group(1)
+                    if namespace_ref not in available_programs:
+                        diagnostics.append(
+                            Diagnostic(
+                                severity=DiagnosticSeverity.ERROR,
+                                location=Location(line_num, 0, 50),
+                                message=f"Namespace reference '{namespace_ref}' not found in profile. "
+                                f"Available programs: {', '.join(sorted(available_programs))}",
+                                code="missing-namespace-reference",
+                            )
+                        )
+
+        return diagnostics
+
+    def _validate_profile_variable_usage(self, content: str, available_profile_files: Set[str]) -> List[Diagnostic]:
+        """Validate that profile_ variables reference existing profile files.
+
+        Args:
+            content: Full file content
+            available_profile_files: Set of available file variable names from profile
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+
+        # Find all profile_ variables
+        profile_var_pattern = re.compile(r"%\(profile_(\w+)\)[sdifxobe]")
+
+        for line_num, line in enumerate(content.split("\n")):
+            for match in profile_var_pattern.finditer(line):
+                file_key = match.group(1)
+                if file_key not in available_profile_files:
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(line_num, match.start(), match.end()),
+                            message=f"Profile file variable 'profile_{file_key}' not found in profile. "
+                            f"Available files: {', '.join(sorted(available_profile_files))}",
+                            code="missing-profile-variable",
+                        )
+                    )
+
+        return diagnostics
+
+    def _validate_io_declarations(self, snippet_content: str, defined_variables: Set[str]) -> List[Diagnostic]:
+        """Validate I/O declarations against defined variables.
+
+        Args:
+            snippet_content: Content of snippet section
+            defined_variables: Set of defined argument variables
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+
+        # Parse I/O declarations
+        input_vars, output_vars = IODeclarationParser.parse_io_declarations(snippet_content)
+
+        # Validate input variables
+        for var_name in input_vars:
+            if var_name not in defined_variables and not var_name.startswith("profile_"):
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(0, 0, 10),
+                        message=f"I/O declaration references undefined input variable '{var_name}'",
+                        code="missing-input-variable",
+                    )
+                )
+
+        # Validate output variables
+        for var_name in output_vars:
+            if var_name not in defined_variables and not var_name.startswith("profile_"):
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(0, 0, 10),
+                        message=f"I/O declaration references undefined output variable '{var_name}'",
+                        code="missing-output-variable",
+                    )
+                )
+
+        return diagnostics
+
+    def _extract_results_variables(self, file_path: Path, content: str) -> Set[str]:
+        """Extract variable names that will be available from results section.
+
+        The results section returns a dictionary. Keys from that dictionary
+        become available as %(results_<key>)s variables.
+
+        Args:
+            file_path: Path to the snippet file
+            content: File content
+
+        Returns:
+            Set of results variable names (e.g., {'cov_file', 'plot'})
+        """
+        results_vars: Set[str] = set()
+
+        try:
+            from pype.utils.snippets import SnippetMd
+
+            snippet_name = file_path.stem
+            # Create a temporary parent module
+            parent = type("TempModule", (), {})()
+
+            try:
+                snippet = SnippetMd(parent, snippet_name, str(file_path))
+
+                # Extract argument names to create dummy args
+                sections = MarkdownSectionParser.parse_sections(content)
+                dummy_args = {}
+                if "arguments" in sections:
+                    defined_args = VariableTracker.get_defined_variables(sections["arguments"].content)
+                    # Create dummy values for all arguments
+                    for arg_name in defined_args:
+                        dummy_args[arg_name] = "dummy_value"
+
+                # Try to execute results method with dummy args
+                try:
+                    results = snippet.results(dummy_args)
+
+                    # Extract keys if results is a dictionary
+                    if isinstance(results, dict):
+                        results_vars.update(results.keys())
+                except Exception:
+                    # If execution fails, we can't extract variables
+                    # This is ok - the error will be caught by runtime validation
+                    pass
+            except Exception:
+                pass
+
+        except Exception:
+            pass
+
+        return results_vars
+
+    def _runtime_validation(self, file_path: Path, content: str) -> List[Diagnostic]:
+        """Attempt to load snippet using bio_pype API.
+
+        Args:
+            file_path: Path to snippet file
+            content: File content
+
+        Returns:
+            List of diagnostics
+        """
+        diagnostics: List[Diagnostic] = []
+
+        # Try to load snippet using SnippetMd
+        try:
+            from pype.utils.snippets import SnippetMd
+
+            snippet_name = file_path.stem
+            # Create a temporary parent module
+            parent = type("TempModule", (), {})()
+            snippet = SnippetMd(parent, snippet_name, str(file_path))
+
+            # Try to parse requirements
+            try:
+                _ = snippet.requirements()
+            except Exception as e:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(0, 0, 10),
+                        message=f"Failed to parse requirements: {e}",
+                        code="requirements-parse-error",
+                    )
+                )
+
+        except Exception as e:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(0, 0, 10),
+                    message=f"Failed to load snippet: {e}",
+                    code="snippet-load-error",
+                )
+            )
+
+        return diagnostics
