@@ -15,7 +15,7 @@ from pype.validation import (
     ValidationContext,
     discover_modules,
 )
-from pype.lsp.handlers import DiagnosticsHandler, HoverHandler
+from pype.lsp.handlers import DiagnosticsHandler, HoverHandler, CompletionHandler
 
 
 # Configure logging
@@ -40,6 +40,7 @@ class BioPypeLspServer(LanguageServer):
         # Initialize handlers
         self.diagnostics_handler = DiagnosticsHandler(self)
         self.hover_handler = HoverHandler(self)
+        self.completion_handler = CompletionHandler(self)
 
         # Register LSP feature handlers
         self._register_handlers()
@@ -72,6 +73,15 @@ class BioPypeLspServer(LanguageServer):
         def hover(params: types.HoverParams) -> Optional[types.Hover]:
             """Handle hover request."""
             return self.hover_handler.get_hover_info(
+                params.text_document.uri, params.position
+            )
+
+        @self.feature(types.TEXT_DOCUMENT_COMPLETION)
+        def completion(
+            params: types.CompletionParams,
+        ) -> Optional[types.CompletionList]:
+            """Handle completion request."""
+            return self.completion_handler.get_completions(
                 params.text_document.uri, params.position
             )
 
@@ -143,6 +153,10 @@ def start_server(
                 "textDocumentSync": types.TextDocumentSyncKind.Full,
                 "diagnosticProvider": {},
                 "hoverProvider": True,
+                "completionProvider": {
+                    "resolveProvider": False,
+                    "triggerCharacters": ["%", "-"],
+                },
             }
         }
 

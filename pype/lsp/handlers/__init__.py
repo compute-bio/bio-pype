@@ -5,5 +5,6 @@ Includes handlers for diagnostics, hover, completion, and go-to-definition.
 
 from .diagnostics import DiagnosticsHandler
 from .hover import HoverHandler
+from .completion import CompletionHandler
 
-__all__ = ["DiagnosticsHandler", "HoverHandler"]
+__all__ = ["DiagnosticsHandler", "HoverHandler", "CompletionHandler"]
