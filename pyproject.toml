@@ -13,6 +13,7 @@ dependencies = [
     "psutil",
     "rich",
     "semantic-version>=2.10.0",
+    "pygls>=1.3.0,<2.0",
 ]
 authors = [
     {name = "Francesco Favero", email = "Francesco.Favero@bric.ku.dk"}
@@ -63,6 +64,10 @@ packages = [
     "pype.utils",
     "pype.modules",
     "pype.validation",
+    "pype.lsp",
+    "pype.lsp.handlers",
+    "pype.lsp.features",
+    "pype.lsp.utils",
     "pype.pype_modules",
     "pype.pype_modules.queues",
     "pype.pype_modules.pipelines",
