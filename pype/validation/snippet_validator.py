@@ -4,6 +4,7 @@ Validates bio_pype Markdown snippets for structural and semantic correctness.
 Ports validation logic from VSCode plugin while using bio_pype API for runtime validation.
 """
 
+import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
@@ -555,7 +556,8 @@ class SnippetValidator:
         if "arguments" in sections:
             defined_variables = VariableTracker.get_defined_variables(sections["arguments"].content)
 
-        # Add results variables to defined variables
+        # Add results variables to defined variables (for I/O declaration checks)
+        # Note: Results variables are still validated separately above
         for results_var in results_variables:
             defined_variables.add(f"results_{results_var}")
 
@@ -580,8 +582,19 @@ class SnippetValidator:
                 pass
             # Special handling for results variables
             elif var_name.startswith("results_"):
-                # Results variables are validated against actual results keys above
-                pass
+                # Validate that the results variable key exists in extracted results
+                key = var_name[len("results_"):]
+                if key not in results_variables:
+                    for loc in var_info.locations:
+                        available = ", ".join(sorted(results_variables)) if results_variables else "none"
+                        diagnostics.append(
+                            Diagnostic(
+                                severity=DiagnosticSeverity.ERROR,
+                                location=loc,
+                                message=f"Undefined results variable '{var_name}'. Available results variables: {available}",
+                                code="undefined-results-variable",
+                            )
+                        )
             # Regular argument variables
             elif var_name not in defined_variables:
                 for loc in var_info.locations:
@@ -639,10 +652,16 @@ class SnippetValidator:
                     )
                 )
         else:
-            # No profile specified - try to discover from workspace
-            # For now, just skip namespace/profile variable validation
-            # (will be enhanced in Phase 7 LSP with active profile detection)
-            pass
+            # No profile specified - try to use first available profile
+            available_profiles = workspace_index.all_profile_names()
+            if available_profiles:
+                # Use the first available profile (sorted for consistency)
+                first_profile = sorted(available_profiles)[0]
+                profile_path = workspace_index.get_profile_path(first_profile)
+                if profile_path:
+                    diagnostics.extend(
+                        self._extract_profile_info(profile_path, profile_programs, profile_files)
+                    )
 
         # Validate namespace references in code chunks
         if "snippet" in sections and profile_programs:
@@ -829,6 +848,8 @@ class SnippetValidator:
         The results section returns a dictionary. Keys from that dictionary
         become available as %(results_<key>)s variables.
 
+        Loads the snippet and calls snippet.results() with dummy arguments.
+
         Args:
             file_path: Path to the snippet file
             content: File content
@@ -841,15 +862,17 @@ class SnippetValidator:
         try:
             from pype.utils.snippets import SnippetMd
 
+            sections = MarkdownSectionParser.parse_sections(content)
+            if "results" not in sections:
+                return results_vars
+
             snippet_name = file_path.stem
-            # Create a temporary parent module
             parent = type("TempModule", (), {})()
 
             try:
                 snippet = SnippetMd(parent, snippet_name, str(file_path))
 
                 # Extract argument names to create dummy args
-                sections = MarkdownSectionParser.parse_sections(content)
                 dummy_args = {}
                 if "arguments" in sections:
                     defined_args = VariableTracker.get_defined_variables(sections["arguments"].content)
@@ -857,19 +880,35 @@ class SnippetValidator:
                     for arg_name in defined_args:
                         dummy_args[arg_name] = "dummy_value"
 
-                # Try to execute results method with dummy args
+                # Call results() method to get the dictionary
                 try:
-                    results = snippet.results(dummy_args)
-
-                    # Extract keys if results is a dictionary
-                    if isinstance(results, dict):
-                        results_vars.update(results.keys())
+                    results_dict = snippet.results(dummy_args)
+                    if isinstance(results_dict, dict):
+                        results_vars.update(results_dict.keys())
+                        return results_vars
                 except Exception:
-                    # If execution fails, we can't extract variables
-                    # This is ok - the error will be caught by runtime validation
+                    # If results() fails, fall back to static analysis
                     pass
+
             except Exception:
+                # If snippet loading fails, fall back to static analysis
                 pass
+
+            # Static analysis fallback: look for dictionary patterns
+            results_content = sections["results"].content
+
+            # Pattern 1: Dictionary literal definitions like {'key': ...} or {"key": ...}
+            # Matches: { "key": value, 'key2': value2 }
+            pattern_literal = r"[{,]\s*['\"](\w+)['\"]\s*:"
+            for match in re.finditer(pattern_literal, results_content):
+                key = match.group(1)
+                results_vars.add(key)
+
+            # Pattern 2: Dictionary assignment like res['key'] = value
+            pattern_assign = r"(?:res|result|results?|data|dict|output)\s*\[\s*['\"](\w+)['\"]\s*\]\s*="
+            for match in re.finditer(pattern_assign, results_content):
+                key = match.group(1)
+                results_vars.add(key)
 
         except Exception:
             pass
