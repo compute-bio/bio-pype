@@ -4,15 +4,22 @@ Validates bio_pype Markdown snippets for structural and semantic correctness.
 Ports validation logic from VSCode plugin while using bio_pype API for runtime validation.
 """
 
-import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set
 
 import yaml
 
+from pype.utils.snippets import SnippetMd
+
 from .context import WorkspaceIndex
-from .core import Diagnostic, DiagnosticSeverity, Location, ValidationContext, ValidationResult, VariableInfo
+from .core import (
+    Diagnostic,
+    DiagnosticSeverity,
+    Location,
+    ValidationContext,
+    ValidationResult,
+)
 from .parsers import (
     CodeChunkHeaderParser,
     IODeclarationParser,
@@ -36,13 +43,27 @@ class SnippetValidator:
     """
 
     # Required sections for all snippets
-    REQUIRED_SECTIONS = {"description", "requirements", "results", "arguments", "snippet"}
+    REQUIRED_SECTIONS = {
+        "description",
+        "requirements",
+        "results",
+        "arguments",
+        "snippet",
+    }
 
     # Valid argument types
     VALID_ARG_TYPES = {"str", "int", "float", "bool"}
 
     # Valid argument options
-    VALID_ARG_OPTIONS = {"help", "type", "required", "default", "nargs", "action", "choices"}
+    VALID_ARG_OPTIONS = {
+        "help",
+        "type",
+        "required",
+        "default",
+        "nargs",
+        "action",
+        "choices",
+    }
 
     # Valid actions for arguments
     VALID_ACTIONS = {"store_true", "store_false"}
@@ -104,13 +125,17 @@ class SnippetValidator:
 
         # 5. Validate code chunks
         if "snippet" in sections:
-            diagnostics.extend(self._validate_code_chunks(sections["snippet"], sections))
+            diagnostics.extend(
+                self._validate_code_chunks(sections["snippet"], sections)
+            )
 
         # 6. Extract results variables (will be available to other parts of snippet)
         results_variables = self._extract_results_variables(file_path, content)
 
         # 7. Validate variables and cross-references
-        diagnostics.extend(self._validate_variables(content, sections, results_variables))
+        diagnostics.extend(
+            self._validate_variables(content, sections, results_variables)
+        )
 
         # 8. Cross-file validation (profiles, pipelines)
         diagnostics.extend(self._validate_cross_references(content, sections))
@@ -473,14 +498,18 @@ class SnippetValidator:
 
         for chunk in chunks:
             # Validate header
-            header_info = CodeChunkHeaderParser.parse_snippet_chunk_header(chunk["header"])
+            header_info = CodeChunkHeaderParser.parse_snippet_chunk_header(
+                chunk["header"]
+            )
 
             if not header_info["is_valid"]:
                 for error in header_info["errors"]:
                     diagnostics.append(
                         Diagnostic(
                             severity=DiagnosticSeverity.ERROR,
-                            location=Location(chunk["start_line"] + section.start_line, 0, 50),
+                            location=Location(
+                                chunk["start_line"] + section.start_line, 0, 50
+                            ),
                             message=f"Invalid snippet chunk header: {error}",
                             code="invalid-chunk-header",
                         )
@@ -532,7 +561,9 @@ class SnippetValidator:
 
         return chunks
 
-    def _validate_variables(self, content: str, sections: Dict, results_variables: Set[str] = None) -> List[Diagnostic]:
+    def _validate_variables(
+        self, content: str, sections: Dict, results_variables: Set[str] = None
+    ) -> List[Diagnostic]:
         """Validate variable definitions and usage.
 
         Args:
@@ -554,7 +585,9 @@ class SnippetValidator:
         # Find defined variables (from arguments section)
         defined_variables: Set[str] = set()
         if "arguments" in sections:
-            defined_variables = VariableTracker.get_defined_variables(sections["arguments"].content)
+            defined_variables = VariableTracker.get_defined_variables(
+                sections["arguments"].content
+            )
 
         # Add results variables to defined variables (for I/O declaration checks)
         # Note: Results variables are still validated separately above
@@ -565,7 +598,7 @@ class SnippetValidator:
         for var_name, var_info in used_variables.items():
             # Special handling for requirements variables
             if var_name.startswith("requirements_"):
-                req_field = var_name[len("requirements_"):]
+                req_field = var_name[len("requirements_") :]
                 if req_field not in {"ncpu", "time", "mem"}:
                     for loc in var_info.locations:
                         diagnostics.append(
@@ -583,10 +616,14 @@ class SnippetValidator:
             # Special handling for results variables
             elif var_name.startswith("results_"):
                 # Validate that the results variable key exists in extracted results
-                key = var_name[len("results_"):]
+                key = var_name[len("results_") :]
                 if key not in results_variables:
                     for loc in var_info.locations:
-                        available = ", ".join(sorted(results_variables)) if results_variables else "none"
+                        available = (
+                            ", ".join(sorted(results_variables))
+                            if results_variables
+                            else "none"
+                        )
                         diagnostics.append(
                             Diagnostic(
                                 severity=DiagnosticSeverity.ERROR,
@@ -609,11 +646,17 @@ class SnippetValidator:
 
         # Validate I/O declarations
         if "snippet" in sections:
-            diagnostics.extend(self._validate_io_declarations(sections["snippet"].content, defined_variables))
+            diagnostics.extend(
+                self._validate_io_declarations(
+                    sections["snippet"].content, defined_variables
+                )
+            )
 
         return diagnostics
 
-    def _validate_cross_references(self, content: str, sections: Dict) -> List[Diagnostic]:
+    def _validate_cross_references(
+        self, content: str, sections: Dict
+    ) -> List[Diagnostic]:
         """Validate cross-references to profiles (namespaces and profile variables).
 
         Args:
@@ -640,7 +683,9 @@ class SnippetValidator:
             profile_path = workspace_index.get_profile_path(profile_directive)
             if profile_path:
                 diagnostics.extend(
-                    self._extract_profile_info(profile_path, profile_programs, profile_files)
+                    self._extract_profile_info(
+                        profile_path, profile_programs, profile_files
+                    )
                 )
             else:
                 diagnostics.append(
@@ -660,16 +705,24 @@ class SnippetValidator:
                 profile_path = workspace_index.get_profile_path(first_profile)
                 if profile_path:
                     diagnostics.extend(
-                        self._extract_profile_info(profile_path, profile_programs, profile_files)
+                        self._extract_profile_info(
+                            profile_path, profile_programs, profile_files
+                        )
                     )
 
         # Validate namespace references in code chunks
         if "snippet" in sections and profile_programs:
-            diagnostics.extend(self._validate_namespace_references(sections["snippet"].content, profile_programs))
+            diagnostics.extend(
+                self._validate_namespace_references(
+                    sections["snippet"].content, profile_programs
+                )
+            )
 
         # Validate profile variables
         if profile_files:
-            diagnostics.extend(self._validate_profile_variable_usage(content, profile_files))
+            diagnostics.extend(
+                self._validate_profile_variable_usage(content, profile_files)
+            )
 
         return diagnostics
 
@@ -715,7 +768,9 @@ class SnippetValidator:
 
             if isinstance(profile_dict, dict):
                 # Extract programs
-                if "programs" in profile_dict and isinstance(profile_dict["programs"], dict):
+                if "programs" in profile_dict and isinstance(
+                    profile_dict["programs"], dict
+                ):
                     profile_programs.update(profile_dict["programs"].keys())
 
                 # Extract files (profile variables)
@@ -734,7 +789,9 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _validate_namespace_references(self, snippet_content: str, available_programs: Set[str]) -> List[Diagnostic]:
+    def _validate_namespace_references(
+        self, snippet_content: str, available_programs: Set[str]
+    ) -> List[Diagnostic]:
         """Validate that namespace references exist in profile.
 
         Args:
@@ -770,7 +827,9 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _validate_profile_variable_usage(self, content: str, available_profile_files: Set[str]) -> List[Diagnostic]:
+    def _validate_profile_variable_usage(
+        self, content: str, available_profile_files: Set[str]
+    ) -> List[Diagnostic]:
         """Validate that profile_ variables reference existing profile files.
 
         Args:
@@ -801,7 +860,9 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _validate_io_declarations(self, snippet_content: str, defined_variables: Set[str]) -> List[Diagnostic]:
+    def _validate_io_declarations(
+        self, snippet_content: str, defined_variables: Set[str]
+    ) -> List[Diagnostic]:
         """Validate I/O declarations against defined variables.
 
         Args:
@@ -814,11 +875,15 @@ class SnippetValidator:
         diagnostics: List[Diagnostic] = []
 
         # Parse I/O declarations
-        input_vars, output_vars = IODeclarationParser.parse_io_declarations(snippet_content)
+        input_vars, output_vars = IODeclarationParser.parse_io_declarations(
+            snippet_content
+        )
 
         # Validate input variables
         for var_name in input_vars:
-            if var_name not in defined_variables and not var_name.startswith("profile_"):
+            if var_name not in defined_variables and not var_name.startswith(
+                "profile_"
+            ):
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
@@ -830,7 +895,9 @@ class SnippetValidator:
 
         # Validate output variables
         for var_name in output_vars:
-            if var_name not in defined_variables and not var_name.startswith("profile_"):
+            if var_name not in defined_variables and not var_name.startswith(
+                "profile_"
+            ):
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
@@ -859,61 +926,30 @@ class SnippetValidator:
         """
         results_vars: Set[str] = set()
 
-        try:
-            from pype.utils.snippets import SnippetMd
+        sections = MarkdownSectionParser.parse_sections(content)
+        if "results" not in sections:
+            return results_vars
 
-            sections = MarkdownSectionParser.parse_sections(content)
-            if "results" not in sections:
+        snippet_name = file_path.stem
+        parent = type("TempModule", (), {})()
+
+        snippet = SnippetMd(parent, snippet_name, str(file_path))
+
+        # Extract argument names to create dummy args
+        dummy_args = {}
+        if "arguments" in sections:
+            defined_args = VariableTracker.get_defined_variables(
+                sections["arguments"].content
+            )
+            # Create dummy values for all arguments
+            for arg_name in defined_args:
+                dummy_args[arg_name] = "dummy_value"
+
+            # Call results() method to get the dictionary
+            results_dict = snippet.results(dummy_args)
+            if isinstance(results_dict, dict):
+                results_vars.update(results_dict.keys())
                 return results_vars
-
-            snippet_name = file_path.stem
-            parent = type("TempModule", (), {})()
-
-            try:
-                snippet = SnippetMd(parent, snippet_name, str(file_path))
-
-                # Extract argument names to create dummy args
-                dummy_args = {}
-                if "arguments" in sections:
-                    defined_args = VariableTracker.get_defined_variables(sections["arguments"].content)
-                    # Create dummy values for all arguments
-                    for arg_name in defined_args:
-                        dummy_args[arg_name] = "dummy_value"
-
-                # Call results() method to get the dictionary
-                try:
-                    results_dict = snippet.results(dummy_args)
-                    if isinstance(results_dict, dict):
-                        results_vars.update(results_dict.keys())
-                        return results_vars
-                except Exception:
-                    # If results() fails, fall back to static analysis
-                    pass
-
-            except Exception:
-                # If snippet loading fails, fall back to static analysis
-                pass
-
-            # Static analysis fallback: look for dictionary patterns
-            results_content = sections["results"].content
-
-            # Pattern 1: Dictionary literal definitions like {'key': ...} or {"key": ...}
-            # Matches: { "key": value, 'key2': value2 }
-            pattern_literal = r"[{,]\s*['\"](\w+)['\"]\s*:"
-            for match in re.finditer(pattern_literal, results_content):
-                key = match.group(1)
-                results_vars.add(key)
-
-            # Pattern 2: Dictionary assignment like res['key'] = value
-            pattern_assign = r"(?:res|result|results?|data|dict|output)\s*\[\s*['\"](\w+)['\"]\s*\]\s*="
-            for match in re.finditer(pattern_assign, results_content):
-                key = match.group(1)
-                results_vars.add(key)
-
-        except Exception:
-            pass
-
-        return results_vars
 
     def _runtime_validation(self, file_path: Path, content: str) -> List[Diagnostic]:
         """Attempt to load snippet using bio_pype API.
