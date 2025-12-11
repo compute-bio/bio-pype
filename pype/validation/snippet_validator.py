@@ -51,6 +51,9 @@ class SnippetValidator:
         "snippet",
     }
 
+    # All valid section names (required + optional like "name")
+    VALID_SECTIONS = REQUIRED_SECTIONS | {"name"}
+
     # Valid argument types
     VALID_ARG_TYPES = {"str", "int", "float", "bool"}
 
@@ -107,6 +110,9 @@ class SnippetValidator:
 
         # Parse sections
         sections = MarkdownSectionParser.parse_sections(content)
+
+        # 0. Validate section headers (must be before other validation)
+        diagnostics.extend(self._validate_section_headers(content))
 
         # 1. Validate required sections
         diagnostics.extend(self._validate_required_sections(sections))
@@ -168,6 +174,55 @@ class SnippetValidator:
                         code=f"missing-section-{required}",
                     )
                 )
+
+        return diagnostics
+
+    def _validate_section_headers(self, content: str) -> List[Diagnostic]:
+        """Validate that all ## headers are valid section names.
+
+        Detects invalid section headers like "## my comment" which would
+        break the section parsing and confuse users. Also warns about ##
+        inside code blocks which look like section headers.
+
+        Args:
+            content: Full file content
+
+        Returns:
+            List of diagnostics for invalid headers
+        """
+        diagnostics: List[Diagnostic] = []
+        in_code_block = False
+
+        for line_num, line in enumerate(content.split("\n")):
+            # Track code blocks
+            if line.strip().startswith("```"):
+                in_code_block = not in_code_block
+
+            # Check for ## headers
+            if line.startswith("## "):
+                section_name = line[3:].strip().lower()
+
+                if in_code_block:
+                    # Error: ## inside code blocks breaks chunk parsing
+                    # Everything after ## is lost in the final script
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(line_num, 0, len(line)),
+                            message=f"Invalid '## {section_name}' inside code block. Double hashes break chunk parsing - everything after this line is lost. Use '#' for comments instead.",
+                            code="invalid-section-in-code",
+                        )
+                    )
+                elif section_name and section_name not in self.VALID_SECTIONS:
+                    # Error for invalid section headers outside code blocks
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(line_num, 0, len(line)),
+                            message=f"Invalid section header: '## {section_name}'. Valid sections are: {', '.join(sorted(self.VALID_SECTIONS))}",
+                            code="invalid-section-header",
+                        )
+                    )
 
         return diagnostics
 

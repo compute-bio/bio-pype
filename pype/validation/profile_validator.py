@@ -419,23 +419,14 @@ class ProfileValidator:
         diagnostics: List[Diagnostic] = []
 
         try:
-            from pype.utils.profiles import Profile, check_profile_files
+            from pype.utils.profiles import Profile
 
             profile_name = file_path.stem
             profile = Profile(str(file_path), profile_name)
 
-            # Check file paths
-            file_checks = check_profile_files(profile)
-            for file_key, check in file_checks.items():
-                if not check["success"]:
-                    diagnostics.append(
-                        Diagnostic(
-                            severity=DiagnosticSeverity.WARNING,
-                            location=Location(0, 0, 10),
-                            message=f"File '{file_key}' not found: {check['message']}",
-                            code="missing-profile-file",
-                        )
-                    )
+            # Successfully loaded profile - structure is valid
+            # Note: File path validation is out of scope for format validation
+            # and is already implemented in 'pype profiles check' command
 
         except Exception as e:
             diagnostics.append(

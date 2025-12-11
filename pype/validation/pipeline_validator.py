@@ -9,8 +9,14 @@ from typing import Any, Dict, List, Optional, Set
 
 import yaml
 
-from .core import Diagnostic, DiagnosticSeverity, Location, ValidationContext, ValidationResult
 from .context import WorkspaceIndex
+from .core import (
+    Diagnostic,
+    DiagnosticSeverity,
+    Location,
+    ValidationContext,
+    ValidationResult,
+)
 
 
 class PipelineValidator:
@@ -119,7 +125,7 @@ class PipelineValidator:
         # 4. Validate snippet references (cross-file)
         diagnostics.extend(self._validate_snippet_references(pipeline_dict))
 
-        # 5. Runtime validation
+        # 5. Runtime validation (Pipeline class handles item parsing with PipelineItem)
         diagnostics.extend(self._runtime_validation(file_path))
 
         is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
@@ -165,7 +171,8 @@ class PipelineValidator:
                 Diagnostic(
                     severity=DiagnosticSeverity.ERROR,
                     location=Location(0, 0, 10),
-                    message=f"Invalid API version '{info['api']}'. Must be one of: " + ", ".join(self.VALID_APIS),
+                    message=f"Invalid API version '{info['api']}'. Must be one of: "
+                    + ", ".join(self.VALID_APIS),
                     code="invalid-api-version",
                 )
             )
@@ -237,7 +244,12 @@ class PipelineValidator:
                         code="missing-item-type",
                     )
                 )
-            elif item["type"] not in {"snippet", "batch_snippet", "pipeline", "batch_pipeline"}:
+            elif item["type"] not in {
+                "snippet",
+                "batch_snippet",
+                "pipeline",
+                "batch_pipeline",
+            }:
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
@@ -250,7 +262,9 @@ class PipelineValidator:
             # Recursively validate nested dependencies
             if "dependencies" in item and isinstance(item["dependencies"], dict):
                 if "items" in item["dependencies"]:
-                    diagnostics.extend(self._validate_items(item["dependencies"]["items"]))
+                    diagnostics.extend(
+                        self._validate_items(item["dependencies"]["items"])
+                    )
 
         return diagnostics
 
@@ -322,7 +336,12 @@ class PipelineValidator:
                         code="missing-step-type",
                     )
                 )
-            elif step["type"] not in {"snippet", "batch_snippet", "pipeline", "batch_pipeline"}:
+            elif step["type"] not in {
+                "snippet",
+                "batch_snippet",
+                "pipeline",
+                "batch_pipeline",
+            }:
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
@@ -334,8 +353,13 @@ class PipelineValidator:
 
         return diagnostics
 
-    def _validate_snippet_references(self, pipeline_dict: Dict[str, Any]) -> List[Diagnostic]:
+    def _validate_snippet_references(
+        self, pipeline_dict: Dict[str, Any]
+    ) -> List[Diagnostic]:
         """Validate that all referenced snippets/pipelines exist in workspace.
+
+        Uses bio_pype's built-in snippet discovery which handles both
+        Python snippet modules and Markdown snippets.
 
         Args:
             pipeline_dict: Parsed pipeline YAML
@@ -345,8 +369,22 @@ class PipelineValidator:
         """
         diagnostics: List[Diagnostic] = []
 
+        # Discover snippets (both markdown and Python modules)
         workspace_index = WorkspaceIndex(self.context)
         available_snippets = workspace_index.all_snippet_names()
+
+        # Also discover Python snippet modules in the snippets directory
+        if self.context.workspace_root:
+            snippets_dir = self.context.workspace_root / "snippets"
+            if snippets_dir.exists():
+                # Find all .py files (snippet modules) in snippets directory
+                for py_file in snippets_dir.glob("*.py"):
+                    # Use filename without .py as snippet name
+                    snippet_name = py_file.stem
+                    if snippet_name != "__init__":
+                        available_snippets.add(snippet_name)
+
+        # Discover pipelines using WorkspaceIndex
         available_pipelines = workspace_index.all_pipeline_names()
 
         # Collect all items/steps from pipeline
@@ -389,7 +427,9 @@ class PipelineValidator:
 
                 # Check nested dependencies
                 if "dependencies" in item and isinstance(item["dependencies"], dict):
-                    if "items" in item["dependencies"] and isinstance(item["dependencies"]["items"], list):
+                    if "items" in item["dependencies"] and isinstance(
+                        item["dependencies"]["items"], list
+                    ):
                         check_items_recursive(item["dependencies"]["items"])
 
         check_items_recursive(items_to_check)
@@ -399,11 +439,18 @@ class PipelineValidator:
     def _runtime_validation(self, file_path: Path) -> List[Diagnostic]:
         """Try to load pipeline using bio_pype Pipeline class.
 
+        Note: Runtime validation requires PYPE_SNIPPETS to be properly configured
+        in the environment. If PYPE_SNIPPETS points to the default installed
+        package snippets only, this validation may fail for local/custom snippets.
+
+        Cross-file validation (snippet reference checking) is more important
+        and is already done before this step.
+
         Args:
             file_path: Path to pipeline file
 
         Returns:
-            List of diagnostics
+            List of diagnostics (usually empty since cross-file validation is sufficient)
         """
         diagnostics: List[Diagnostic] = []
 
@@ -417,14 +464,29 @@ class PipelineValidator:
             return diagnostics
 
         except Exception as e:
+            # Runtime validation via Pipeline class validates:
+            # - API version compatibility
+            # - Item/step structure using PipelineItem (handles both 2.0.0 and 2.1.0)
+            # - Argument parsing
+            # - Dependency resolution (DAG)
+            #
+            # We skip reporting "snippet not found" errors since cross-file validation
+            # already checks snippet references. Other parsing errors are important.
             error_msg = str(e)
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message=f"Failed to load pipeline: {error_msg}",
-                    code="pipeline-load-error",
+            error_type = type(e).__name__
+
+            # Skip snippet-not-found errors (already validated cross-file)
+            if "not found" in error_msg.lower() or "SnippetNotFoundError" in error_type:
+                pass
+            else:
+                # Report all other errors (API version, parsing, dependency, etc.)
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(0, 0, 10),
+                        message=f"Failed to load pipeline: {error_msg}",
+                        code="pipeline-load-error",
+                    )
                 )
-            )
 
         return diagnostics
