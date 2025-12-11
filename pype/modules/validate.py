@@ -112,6 +112,18 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
         "--no-warnings", action="store_true", help="Only show errors, hide warnings"
     )
 
+    # validate lsp (start LSP server)
+    lsp_parser = subparsers.add_parser("lsp", add_help=False, help="Start LSP server for editor integration")
+    lsp_parser.add_argument(
+        "--stdio", action="store_true", default=True, help="Use stdio for communication (default)"
+    )
+    lsp_parser.add_argument(
+        "--tcp", type=int, metavar="PORT", help="Use TCP on specified port (for debugging)"
+    )
+    lsp_parser.add_argument(
+        "--log-file", type=str, help="Log file for debugging (default: /tmp/bio_pype_lsp.log)"
+    )
+
     # Parse arguments
     args, extra = parser.parse_known_args(argv)
 
@@ -152,6 +164,8 @@ def _handle_validation(args, extra: List[str]) -> None:
         _validate_pipelines(args)
     elif validate_cmd == "all":
         _validate_all(args)
+    elif validate_cmd == "lsp":
+        _start_lsp_server(args)
     else:
         print(f"Unknown validation command: {validate_cmd}")
         sys.exit(1)
@@ -323,6 +337,25 @@ def _validate_all(args) -> None:
     # Exit code
     has_errors = any(not r.is_valid for r in results)
     sys.exit(1 if has_errors else 0)
+
+
+def _start_lsp_server(args) -> None:
+    """Start the LSP server.
+
+    Args:
+        args: Parsed arguments with stdio, tcp, log_file
+    """
+    from pype.lsp import start_server
+
+    log_file = args.log_file or "/tmp/bio_pype_lsp.log"
+
+    # Determine transport mode
+    if args.tcp:
+        print(f"Starting LSP server on TCP port {args.tcp}")
+        start_server(use_stdio=False, tcp_port=args.tcp, log_file=log_file)
+    else:
+        print("Starting LSP server on stdio")
+        start_server(use_stdio=True, log_file=log_file)
 
 
 def _print_results(results: List, format_type: str, no_warnings: bool = False) -> None:
