@@ -15,7 +15,7 @@ from pype.validation import (
     ValidationContext,
     discover_modules,
 )
-from pype.lsp.handlers import DiagnosticsHandler
+from pype.lsp.handlers import DiagnosticsHandler, HoverHandler
 
 
 # Configure logging
@@ -37,8 +37,9 @@ class BioPypeLspServer(LanguageServer):
         self.validation_context: Optional[ValidationContext] = None
         self.document_cache: dict = {}  # Cache for document content
 
-        # Initialize diagnostics handler
+        # Initialize handlers
         self.diagnostics_handler = DiagnosticsHandler(self)
+        self.hover_handler = HoverHandler(self)
 
         # Register LSP feature handlers
         self._register_handlers()
@@ -66,6 +67,13 @@ class BioPypeLspServer(LanguageServer):
         def did_save(params) -> None:
             """Handle document save."""
             self.diagnostics_handler.validate_document(params.text_document.uri)
+
+        @self.feature(types.TEXT_DOCUMENT_HOVER)
+        def hover(params: types.HoverParams) -> Optional[types.Hover]:
+            """Handle hover request."""
+            return self.hover_handler.get_hover_info(
+                params.text_document.uri, params.position
+            )
 
     def initialize_workspace(self, root_uri: str) -> None:
         """Initialize workspace with validation context.
@@ -134,6 +142,7 @@ def start_server(
             "capabilities": {
                 "textDocumentSync": types.TextDocumentSyncKind.Full,
                 "diagnosticProvider": {},
+                "hoverProvider": True,
             }
         }
 
