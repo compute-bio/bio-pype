@@ -155,9 +155,19 @@ class ValidationContext:
     loaded_snippets: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Initialize workspace_root if not provided."""
+        """Initialize workspace_root and discover modules if not already populated."""
         if self.workspace_root is None:
             self.workspace_root = Path.cwd()
+
+        # Auto-discover modules if paths are not populated
+        if self.workspace_root and not self.snippet_paths:
+            # Import here to avoid circular imports
+            from .context import _discover_modules_in_dir
+
+            snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(self.workspace_root)
+            self.snippet_paths = snippet_paths
+            self.profile_paths = profile_paths
+            self.pipeline_paths = pipeline_paths
 
     def get_available_profile_names(self) -> Set[str]:
         """Get names of all available profiles."""

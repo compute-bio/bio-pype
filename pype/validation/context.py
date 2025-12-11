@@ -40,6 +40,24 @@ def detect_module_root(file_path: Path) -> Optional[Path]:
     return None
 
 
+def _discover_modules_in_dir(workspace_root: Path) -> tuple:
+    """Internal function to discover modules without creating ValidationContext.
+
+    Used to avoid infinite recursion in ValidationContext.__post_init__.
+
+    Args:
+        workspace_root: Root directory containing snippets/, profiles/, pipelines/
+
+    Returns:
+        Tuple of (snippet_paths, profile_paths, pipeline_paths)
+    """
+    snippet_paths = list(workspace_root.glob("snippets/*.md"))
+    profile_paths = list(workspace_root.glob("profiles/*.yaml")) + list(workspace_root.glob("profiles/*.yml"))
+    pipeline_paths = list(workspace_root.glob("pipelines/*.yaml")) + list(workspace_root.glob("pipelines/*.yml"))
+
+    return sorted(snippet_paths), sorted(profile_paths), sorted(pipeline_paths)
+
+
 def discover_modules(workspace_root: Optional[Path] = None) -> ValidationContext:
     """Discover all snippets, profiles, and pipelines in a workspace.
 
@@ -61,17 +79,17 @@ def discover_modules(workspace_root: Optional[Path] = None) -> ValidationContext
         workspace_root = Path.cwd()
 
     workspace_root = workspace_root.resolve()
-    context = ValidationContext(workspace_root=workspace_root)
 
-    # Discover modules using glob patterns
-    # Assumes standard structure: workspace_root/snippets/, workspace_root/profiles/, etc.
-    snippet_paths = list(workspace_root.glob("snippets/*.md"))
-    profile_paths = list(workspace_root.glob("profiles/*.yaml")) + list(workspace_root.glob("profiles/*.yml"))
-    pipeline_paths = list(workspace_root.glob("pipelines/*.yaml")) + list(workspace_root.glob("pipelines/*.yml"))
+    # Discover modules using internal function (no ValidationContext creation)
+    snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(workspace_root)
 
-    context.snippet_paths = sorted(snippet_paths)
-    context.profile_paths = sorted(profile_paths)
-    context.pipeline_paths = sorted(pipeline_paths)
+    # Create context with discovered paths (prevents auto-discovery in __post_init__)
+    context = ValidationContext(
+        workspace_root=workspace_root,
+        snippet_paths=snippet_paths,
+        profile_paths=profile_paths,
+        pipeline_paths=pipeline_paths,
+    )
 
     return context
 
