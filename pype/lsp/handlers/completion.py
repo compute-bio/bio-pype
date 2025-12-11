@@ -45,12 +45,16 @@ class CompletionHandler:
             if not self.server.validation_context:
                 return None
 
-            # Get file content up to cursor position
-            if uri not in self.server.document_cache:
-                file_path.read_text()  # Force read if not cached
-                return None
+            # Get file content - from cache if available, otherwise read from disk
+            if uri in self.server.document_cache:
+                content = self.server.document_cache[uri]
+            else:
+                # Try to read from disk
+                if file_path.exists():
+                    content = file_path.read_text()
+                else:
+                    return None
 
-            content = self.server.document_cache[uri]
             lines = content.split("\n")
 
             # Get appropriate completions based on file type
@@ -74,7 +78,7 @@ class CompletionHandler:
             position: Cursor position
 
         Returns:
-            CompletionList with variable suggestions
+            CompletionList with variable or profile suggestions
         """
         try:
             line_num = position.line
@@ -84,14 +88,26 @@ class CompletionHandler:
             line = lines[line_num]
             char_pos = position.character
 
-            # Check if we're inside a %(...)s pattern
+            # Check if we're inside a %(...)s pattern (variables)
             if "%" in line:
-                # Find the variable pattern context
+                # Find the variable pattern context - match %(word
                 match = re.search(r"%\((\w*)$", line[:char_pos])
                 if match:
                     # User is typing a variable name
                     prefix = match.group(1)
                     suggestions = self._get_variable_completions(prefix)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
+
+            # Check if we're inside a @profile pattern
+            if "@" in line:
+                # Find the profile pattern context - match @word
+                match = re.search(r"@(\w*)$", line[:char_pos])
+                if match:
+                    # User is typing a profile name
+                    prefix = match.group(1)
+                    suggestions = self._get_profile_name_completions(line, char_pos)
                     return types.CompletionList(
                         is_incomplete=False, items=suggestions
                     )
@@ -343,9 +359,10 @@ class CompletionHandler:
                 if match:
                     defined_vars.add(match.group(1))
 
-        # Get the prefix being typed
+        # Get the prefix being typed - match %( followed by word chars
         line = lines[line_num]
-        prefix_match = re.search(r"%\((\w*)$", line[:char_pos])
+        # Match %(word without requiring end-of-string
+        prefix_match = re.search(r"%\((\w*)", line[:char_pos])
         if prefix_match:
             prefix = prefix_match.group(1).lower()
 
@@ -367,6 +384,8 @@ class CompletionHandler:
                 "lower_fa": "Lowercased FASTA",
                 "complement_fa": "Complement FASTA",
                 "sample_id": "Sample identifier",
+                "input": "Input file",
+                "output": "Output file",
             }
 
             for var_name, description in common_pipeline_vars.items():
