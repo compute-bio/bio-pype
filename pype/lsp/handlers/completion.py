@@ -366,9 +366,10 @@ class CompletionHandler:
                 for req_key, req_value in result.parsed_requirements.items():
                     variables[f"requirements_{req_key}"] = str(req_value)
 
-                # Add available profiles with profile_ prefix
-                for profile_name in result.available_profiles:
-                    variables[f"profile_{profile_name}"] = f"Profile: {profile_name}"
+                # Add available profiles with profile_ prefix (use file paths as descriptions)
+                for profile_path in validation_context.profile_paths:
+                    profile_name = profile_path.stem
+                    variables[f"profile_{profile_name}"] = str(profile_path)
 
                 logger.debug(f"Extracted {len(variables)} variables from validator for {snippet_path.name}")
             except Exception as e:
@@ -597,11 +598,12 @@ class CompletionHandler:
                                 if var_name not in variables:
                                     variables[var_name] = str(req_value)
 
-                            # Add available profiles with profile_ prefix
-                            for profile_name in result.available_profiles:
+                            # Add available profiles with profile_ prefix (use file paths as descriptions)
+                            for profile_path in validation_context.profile_paths:
+                                profile_name = profile_path.stem
                                 var_name = f"profile_{profile_name}"
                                 if var_name not in variables:
-                                    variables[var_name] = f"Profile: {profile_name}"
+                                    variables[var_name] = str(profile_path)
                             break
             except Exception as e:
                 logger.debug(f"Could not get variables from snippet validator: {e}")
@@ -645,7 +647,7 @@ class CompletionHandler:
                         )
                     )
 
-            # Add profile variables for available profiles
+            # Add profile variables for available profiles (use file paths as descriptions)
             if validation_context:
                 for profile_path in validation_context.profile_paths:
                     profile_name = profile_path.stem
@@ -655,7 +657,7 @@ class CompletionHandler:
                             types.CompletionItem(
                                 label=var_name,
                                 kind=types.CompletionItemKind.Variable,
-                                detail=f"Profile variable: {profile_name}",
+                                detail=str(profile_path),
                             )
                         )
 
