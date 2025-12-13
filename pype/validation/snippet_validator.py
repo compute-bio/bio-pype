@@ -113,15 +113,24 @@ class SnippetValidator:
         # Parse sections
         sections = MarkdownSectionParser.parse_sections(content)
 
+        # Create single SnippetMd instance early for reuse (efficient bio_pype API access)
+        snippet = None
+        try:
+            snippet_name = file_path.stem
+            parent = type("TempModule", (), {})()
+            snippet = SnippetMd(parent, snippet_name, str(file_path))
+        except Exception as e:
+            logger.debug(f"Could not create SnippetMd for bio_pype API calls: {e}")
+
         # 0. Validate section headers (must be before other validation)
         diagnostics.extend(self._validate_section_headers(content))
 
         # 1. Validate required sections
         diagnostics.extend(self._validate_required_sections(sections))
 
-        # 2. Validate requirements section
+        # 2. Validate requirements section (use SnippetMd to avoid YAML re-parsing)
         if "requirements" in sections:
-            diagnostics.extend(self._validate_requirements(sections["requirements"]))
+            diagnostics.extend(self._validate_requirements(sections["requirements"], snippet))
 
         # 3. Validate results section
         if "results" in sections:
@@ -136,15 +145,6 @@ class SnippetValidator:
             diagnostics.extend(
                 self._validate_code_chunks(sections["snippet"], sections)
             )
-
-        # Create single SnippetMd instance for reuse in extractions (efficient bio_pype API access)
-        snippet = None
-        try:
-            snippet_name = file_path.stem
-            parent = type("TempModule", (), {})()
-            snippet = SnippetMd(parent, snippet_name, str(file_path))
-        except Exception as e:
-            logger.debug(f"Could not create SnippetMd for bio_pype API calls: {e}")
 
         # 6. Extract results variables (will be available to other parts of snippet)
         results_variables, parsed_results = self._extract_results_variables(
@@ -254,13 +254,16 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _validate_requirements(self, section) -> List[Diagnostic]:
-        """Validate requirements section.
+    def _validate_requirements(self, section, snippet: Optional[SnippetMd]) -> List[Diagnostic]:
+        """Validate requirements section using SnippetMd API.
 
         Should contain: ncpu, time, mem
 
+        Uses the SnippetMd instance to parse requirements, avoiding YAML re-parsing.
+
         Args:
             section: ParsedSection object
+            snippet: SnippetMd instance (or None)
 
         Returns:
             List of diagnostics
@@ -268,12 +271,49 @@ class SnippetValidator:
         diagnostics: List[Diagnostic] = []
         required_fields = {"ncpu", "time", "mem"}
 
-        # Try to parse as YAML
+        # If SnippetMd is available, use it (avoids re-parsing YAML)
+        if snippet:
+            try:
+                requirements = snippet.requirements()
+                if not isinstance(requirements, dict):
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(section.start_line, 0, 10),
+                            message="Requirements must be a YAML object (key: value pairs)",
+                            code="invalid-requirements-format",
+                        )
+                    )
+                    return diagnostics
+
+                # Check for required fields
+                for field in required_fields:
+                    if field not in requirements:
+                        diagnostics.append(
+                            Diagnostic(
+                                severity=DiagnosticSeverity.ERROR,
+                                location=Location(section.start_line, 0, 10),
+                                message=f"Missing required field in requirements: {field}",
+                                code=f"missing-requirement-{field}",
+                            )
+                        )
+
+                return diagnostics
+            except Exception as e:
+                diagnostics.append(
+                    Diagnostic(
+                        severity=DiagnosticSeverity.ERROR,
+                        location=Location(section.start_line, 0, 10),
+                        message=f"Failed to parse requirements: {e}",
+                        code="requirements-parse-error",
+                    )
+                )
+                return diagnostics
+
+        # Fallback: parse YAML directly if SnippetMd unavailable
         try:
-            # Remove markdown code block markers if present
             content = section.content.strip()
             if "```" in content:
-                # Extract content between ```
                 lines = content.split("\n")
                 yaml_lines = [l for l in lines if not l.startswith("```")]
                 content = "\n".join(yaml_lines)
