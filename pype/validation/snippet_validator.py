@@ -156,7 +156,7 @@ class SnippetValidator:
         parsed_arguments = self._extract_parsed_arguments(sections.get("arguments"))
         # parsed_results already extracted above from _extract_results_variables
         # which uses the actual bio_pype API with UPPERCASE dummy values
-        parsed_requirements = self._extract_parsed_requirements(sections.get("requirements"))
+        parsed_requirements = self._extract_parsed_requirements(file_path, content)
         available_profiles = [p.stem for p in self.context.profile_paths]
 
         is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
@@ -673,7 +673,7 @@ class SnippetValidator:
             # Special handling for requirements variables
             if var_name.startswith("requirements_"):
                 req_field = var_name[len("requirements_") :]
-                if req_field not in {"ncpu", "time", "mem"}:
+                if req_field not in {"ncpu", "time", "mem", "gpu"}:
                     for loc in var_info.locations:
                         diagnostics.append(
                             Diagnostic(
@@ -1136,54 +1136,28 @@ class SnippetValidator:
 
         return arguments
 
-    def _extract_parsed_results(self, section) -> Dict[str, str]:
-        """Extract parsed results for completions.
+    def _extract_parsed_requirements(self, file_path: Path, content: str) -> Dict[str, Any]:
+        """Extract parsed requirements for completions using bio_pype API.
+
+        Uses SnippetMd.requirements() to get actual requirements dictionary,
+        ensuring consistency with bio_pype's parsing logic.
 
         Args:
-            section: ParsedSection object for results section
-
-        Returns:
-            Dict mapping result names to descriptions
-        """
-        if not section:
-            return {}
-
-        results = {}
-        content = section.content.strip()
-        result_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
-
-        for line in content.split("\n"):
-            match = result_pattern.match(line)
-            if match:
-                result_name = match.group(2).strip()
-                results[result_name] = f"Result: {result_name}"
-
-        return results
-
-    def _extract_parsed_requirements(self, section) -> Dict[str, Any]:
-        """Extract parsed requirements for completions.
-
-        Args:
-            section: ParsedSection object for requirements section
+            file_path: Path to the snippet file
+            content: File content
 
         Returns:
             Dict mapping requirement keys to values
         """
-        if not section:
-            return {}
-
         try:
-            content = section.content.strip()
-            # Remove code block markers if present
-            if "```" in content:
-                lines = content.split("\n")
-                yaml_lines = [l for l in lines if not l.startswith("```")]
-                content = "\n".join(yaml_lines)
+            snippet_name = file_path.stem
+            parent = type("TempModule", (), {})()
+            snippet = SnippetMd(parent, snippet_name, str(file_path))
 
-            requirements = yaml.safe_load(content) or {}
+            requirements = snippet.requirements()
             if isinstance(requirements, dict):
                 return requirements
         except Exception as e:
-            logger.debug(f"Could not parse requirements YAML: {e}")
+            logger.debug(f"Could not extract requirements from snippet: {e}")
 
         return {}

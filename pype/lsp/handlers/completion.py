@@ -362,8 +362,9 @@ class CompletionHandler:
                     variables[f"results_{result_name}"] = str(result_value)
 
                 # Add requirements with requirements_ prefix
-                for req_key in result.parsed_requirements.keys():
-                    variables[f"requirements_{req_key}"] = f"Requirement: {req_key}"
+                # Use the actual requirement values as descriptions
+                for req_key, req_value in result.parsed_requirements.items():
+                    variables[f"requirements_{req_key}"] = str(req_value)
 
                 # Add available profiles with profile_ prefix
                 for profile_name in result.available_profiles:
@@ -590,10 +591,11 @@ class CompletionHandler:
                                     variables[var_name] = str(result_value)
 
                             # Add requirements with requirements_ prefix
-                            for req_key in result.parsed_requirements.keys():
+                            # Use the actual requirement values as descriptions
+                            for req_key, req_value in result.parsed_requirements.items():
                                 var_name = f"requirements_{req_key}"
                                 if var_name not in variables:
-                                    variables[var_name] = f"Requirement: {req_key}"
+                                    variables[var_name] = str(req_value)
 
                             # Add available profiles with profile_ prefix
                             for profile_name in result.available_profiles:
