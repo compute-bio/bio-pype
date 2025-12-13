@@ -18,7 +18,6 @@ from pype.validation.core import (
     Location,
     ValidationContext,
     ValidationResult,
-    get_line_of_section
 )
 
 logger = logging.getLogger(__name__)
@@ -46,11 +45,29 @@ class ProfileValidator:
         self.profile: Profile = None
         self.profile_files = {}
         self.profile_programs = {}
+        self.file_lines = []
+
+    def _load_file_lines(self, file_path: Path) -> None:
+        """
+        Return the line number
+        """
+        if len(self.file_lines) == 0:
+            with open(file_path, 'rt') as f:
+                for line in f:
+                    self.file_lines.append(line)
+
 
     def _load_profile(self, file_path: Path) -> None:
         profile_name = file_path.stem
+        self._load_file_lines(file_path)
         self.profile = Profile(str(file_path), profile_name)
 
+    def _get_line_nr(self, words_match: List) -> int:
+        """Find line number for a section, using pre-loaded file lines."""
+        for line_nr, line in enumerate(self.file_lines):
+            if all(x in line for x in words_match):
+                return line_nr
+        return 0
 
     def _run_diagnostics(self, file_path: Path) -> List:
         diagnostics = []
@@ -91,7 +108,7 @@ class ProfileValidator:
             if isinstance(self.profile.files[profile_file], str):
                 self.profile_files[profile_file] = f"{self.profile.__name__}: {self.profile.files[profile_file]}"
             else:
-                files_line_nr = get_line_of_section(file_path, 'files:')
+                files_line_nr = self._get_line_nr([profile_file, ":"])
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
@@ -108,7 +125,7 @@ class ProfileValidator:
                     logger,
                     self.profile).namespace
             except CommandNamespaceError as e:
-                files_line_nr = get_line_of_section(file_path, 'programs:')
+                files_line_nr = self._get_line_nr([profile_program, ":"])
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
