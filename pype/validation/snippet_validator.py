@@ -4,11 +4,14 @@ Validates bio_pype Markdown snippets for structural and semantic correctness.
 Ports validation logic from VSCode plugin while using bio_pype API for runtime validation.
 """
 
+import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 from pype.utils.snippets import SnippetMd
 from pype.validation.context import WorkspaceIndex
@@ -135,7 +138,7 @@ class SnippetValidator:
             )
 
         # 6. Extract results variables (will be available to other parts of snippet)
-        results_variables = self._extract_results_variables(
+        results_variables, parsed_results = self._extract_results_variables(
             file_path, content, sections.get("results"), diagnostics)
 
         # 7. Validate variables and cross-references
@@ -149,8 +152,24 @@ class SnippetValidator:
         # 8. Runtime validation
         diagnostics.extend(self._runtime_validation(file_path, content))
 
+        # Extract parsed data for use in completions and other features
+        parsed_arguments = self._extract_parsed_arguments(sections.get("arguments"))
+        # parsed_results already extracted above from _extract_results_variables
+        # which uses the actual bio_pype API with UPPERCASE dummy values
+        parsed_requirements = self._extract_parsed_requirements(sections.get("requirements"))
+        available_profiles = [p.stem for p in self.context.profile_paths]
+
         is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
-        return ValidationResult(file_path, "snippet", diagnostics, is_valid)
+        return ValidationResult(
+            file_path,
+            "snippet",
+            diagnostics,
+            is_valid,
+            parsed_arguments=parsed_arguments,
+            parsed_results=parsed_results,
+            parsed_requirements=parsed_requirements,
+            available_profiles=available_profiles
+        )
 
     def _validate_required_sections(self, sections: Dict) -> List[Diagnostic]:
         """Validate that all required sections are present.
@@ -966,26 +985,30 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _extract_results_variables(self, file_path: Path, content: str, section, diagnostics: List[Diagnostic]) -> Set[str]:
-        """Extract variable names that will be available from results section.
+    def _extract_results_variables(self, file_path: Path, content: str, section, diagnostics: List[Diagnostic]) -> tuple[Set[str], Dict[str, Any]]:
+        """Extract variable names and values from results section.
 
         The results section returns a dictionary. Keys from that dictionary
         become available as %(results_<key>)s variables.
 
-        Loads the snippet and calls snippet.results() with dummy arguments.
+        Loads the snippet and calls snippet.results() with dummy arguments
+        (using UPPERCASE argument names to get meaningful output).
 
         Args:
             file_path: Path to the snippet file
             content: File content
+            section: Results section (ParsedSection)
+            diagnostics: List to append diagnostics to
 
         Returns:
-            Set of results variable names (e.g., {'cov_file', 'plot'})
+            Tuple of (Set of variable names, Dict of variable names to values)
         """
         results_vars: Set[str] = set()
+        results_dict: Dict[str, Any] = {}
 
         sections = MarkdownSectionParser.parse_sections(content)
         if "results" not in sections:
-            return results_vars
+            return results_vars, results_dict
 
         snippet_name = file_path.stem
         parent = type("TempModule", (), {})()
@@ -999,26 +1022,37 @@ class SnippetValidator:
                 defined_args = VariableTracker.get_defined_variables(
                     sections["arguments"].content
                 )
-                # Create dummy values for all arguments
+                # Create dummy values using UPPERCASE argument names
+                # This ensures results chunk runs with meaningful values
                 for arg_name in defined_args:
-                    dummy_args[arg_name] = "dummy_value"
+                    dummy_args[arg_name] = arg_name.upper()
 
                 # Call results() method to get the dictionary
-                results_dict = snippet.results(dummy_args)
-                if isinstance(results_dict, dict):
-                    results_vars.update(results_dict.keys())
-                    return results_vars
+                results_output = snippet.results(dummy_args)
+                if isinstance(results_output, dict):
+                    results_vars.update(results_output.keys())
+                    results_dict = results_output
+                    return results_vars, results_dict
         except FileNotFoundError:
             diagnostics.append(
                 Diagnostic(
-                    severity=DiagnosticSeverity.WARNING,
+                    severity=DiagnosticSeverity.ERROR,
                     location=Location(section.start_line, 0, 10),
-                    message=f"Results chunk could not execute."
+                    message=f"Results chunk could not execute.\n"
                     "Check for shebang line or syntax errors in the code.",
                     code="missing-results-output",
                 ))
+        except KeyError:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message=f"Results chunk could not execute.\n"
+                    "There are no corresponding arguments to replace in the chunk",
+                    code="wrong-results-argument",
+                ))
 
-        return results_vars
+        return results_vars, results_dict
 
     def _runtime_validation(self, file_path: Path, content: str) -> List[Diagnostic]:
         """Attempt to load snippet using bio_pype API.
@@ -1063,3 +1097,93 @@ class SnippetValidator:
             )
 
         return diagnostics
+
+    def _extract_parsed_arguments(self, section) -> Dict[str, str]:
+        """Extract parsed arguments with help text for completions.
+
+        Args:
+            section: ParsedSection object for arguments section
+
+        Returns:
+            Dict mapping argument names to help text
+        """
+        if not section:
+            return {}
+
+        arguments = {}
+        content = section.content.strip()
+        arg_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+        option_pattern = re.compile(r"-\s*([^:]+):\s*(.*)")
+
+        lines = content.split("\n")
+        current_arg_names = None
+
+        for line in lines:
+            match = arg_pattern.match(line)
+            if match:
+                # New argument found
+                arg_name_full = match.group(2)
+                current_arg_names = [n.strip() for n in arg_name_full.split("/")]
+            elif current_arg_names and line.strip():
+                # Parse option for current argument
+                option_match = option_pattern.match(line.strip())
+                if option_match:
+                    key = option_match.group(1).strip()
+                    value = option_match.group(2).strip()
+                    if key.lower() == "help":
+                        for arg_name in current_arg_names:
+                            arguments[arg_name] = value
+
+        return arguments
+
+    def _extract_parsed_results(self, section) -> Dict[str, str]:
+        """Extract parsed results for completions.
+
+        Args:
+            section: ParsedSection object for results section
+
+        Returns:
+            Dict mapping result names to descriptions
+        """
+        if not section:
+            return {}
+
+        results = {}
+        content = section.content.strip()
+        result_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+
+        for line in content.split("\n"):
+            match = result_pattern.match(line)
+            if match:
+                result_name = match.group(2).strip()
+                results[result_name] = f"Result: {result_name}"
+
+        return results
+
+    def _extract_parsed_requirements(self, section) -> Dict[str, Any]:
+        """Extract parsed requirements for completions.
+
+        Args:
+            section: ParsedSection object for requirements section
+
+        Returns:
+            Dict mapping requirement keys to values
+        """
+        if not section:
+            return {}
+
+        try:
+            content = section.content.strip()
+            # Remove code block markers if present
+            if "```" in content:
+                lines = content.split("\n")
+                yaml_lines = [l for l in lines if not l.startswith("```")]
+                content = "\n".join(yaml_lines)
+
+            requirements = yaml.safe_load(content) or {}
+            if isinstance(requirements, dict):
+                return requirements
+        except Exception as e:
+            logger.debug(f"Could not parse requirements YAML: {e}")
+
+        return {}

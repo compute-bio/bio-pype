@@ -15,7 +15,11 @@ from typing import Optional
 from lsprotocol import types
 from pygls.server import LanguageServer
 
-from pype.lsp.handlers import CompletionHandler, DiagnosticsHandler, HoverHandler
+from pype.lsp.handlers import (
+    CompletionHandler,
+    DiagnosticsHandler,
+    HoverHandler,
+)
 from pype.validation import (
     ValidationContext,
     discover_modules,

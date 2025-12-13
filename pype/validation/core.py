@@ -78,12 +78,20 @@ class ValidationResult:
         file_type: Type of file ('snippet', 'profile', 'pipeline')
         diagnostics: List of Diagnostic objects found during validation
         is_valid: True if no errors found (warnings/info are acceptable)
+        parsed_arguments: Dict mapping argument names to their help text (for snippets)
+        parsed_results: Dict mapping result names to descriptions (for snippets)
+        parsed_requirements: Dict mapping requirement keys to values (for snippets)
+        available_profiles: List of available profile names from validation context
     """
 
     file_path: Path
     file_type: str
     diagnostics: List[Diagnostic] = field(default_factory=list)
     is_valid: bool = True
+    parsed_arguments: Dict[str, str] = field(default_factory=dict)
+    parsed_results: Dict[str, str] = field(default_factory=dict)
+    parsed_requirements: Dict[str, Any] = field(default_factory=dict)
+    available_profiles: List[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Update is_valid based on presence of errors."""
@@ -98,6 +106,10 @@ class ValidationResult:
             "file_type": self.file_type,
             "diagnostics": [d.to_dict() for d in self.diagnostics],
             "is_valid": self.is_valid,
+            "parsed_arguments": self.parsed_arguments,
+            "parsed_results": self.parsed_results,
+            "parsed_requirements": self.parsed_requirements,
+            "available_profiles": self.available_profiles,
         }
 
 

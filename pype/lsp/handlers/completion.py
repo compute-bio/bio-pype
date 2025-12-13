@@ -11,6 +11,7 @@ from typing import List, Optional
 from lsprotocol import types
 
 from pype.utils.snippets import SnippetMd
+from pype.validation import MarkdownSectionParser
 
 logger = logging.getLogger("bio_pype_lsp.completion")
 
@@ -73,9 +74,9 @@ class CompletionHandler:
 
             # Get appropriate completions based on file type
             if file_path.suffix == ".md":
-                return self._get_snippet_completions(lines, position, validation_context)
+                return self._get_snippet_completions(lines, position, validation_context, file_path)
             elif file_path.suffix in [".yaml", ".yml"]:
-                return self._get_yaml_completions(lines, position, validation_context)
+                return self._get_yaml_completions(lines, position, validation_context, file_path)
 
         except Exception as e:
             logger.error(f"Error getting completions for {uri}: {e}", exc_info=True)
@@ -83,7 +84,7 @@ class CompletionHandler:
         return None
 
     def _get_snippet_completions(
-        self, lines: List[str], position: types.Position, validation_context
+        self, lines: List[str], position: types.Position, validation_context, file_path: Path
     ) -> Optional[types.CompletionList]:
         """Get completions for snippet (.md) files.
 
@@ -91,6 +92,7 @@ class CompletionHandler:
             lines: File lines
             position: Cursor position
             validation_context: ValidationContext with available snippets/profiles
+            file_path: Path to the snippet file being edited
 
         Returns:
             CompletionList with variable or profile suggestions
@@ -113,13 +115,18 @@ class CompletionHandler:
                 if match:
                     # User is typing a variable name
                     prefix = match.group(1)
-                    suggestions = self._get_variable_completions(prefix)
+                    # Pass the current snippet file path to extract real variables
+                    suggestions = self._get_variable_completions(
+                        prefix, validation_context=validation_context, snippet_path=file_path
+                    )
                     logger.info(f"Returning {len(suggestions)} variable completions for prefix '{prefix}'")
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
                 # Also check if cursor is right after %(
                 if line[:char_pos].rstrip().endswith("%("):
-                    suggestions = self._get_variable_completions("")  # Show all variables
+                    suggestions = self._get_variable_completions(
+                        "", validation_context=validation_context, snippet_path=file_path
+                    )  # Show all variables
                     logger.info(f"Cursor after %(, returning {len(suggestions)} variable completions")
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
@@ -146,7 +153,7 @@ class CompletionHandler:
         return None
 
     def _get_yaml_completions(
-        self, lines: List[str], position: types.Position, validation_context
+        self, lines: List[str], position: types.Position, validation_context, file_path: Path
     ) -> Optional[types.CompletionList]:
         """Get completions for YAML files (profiles/pipelines).
 
@@ -154,6 +161,7 @@ class CompletionHandler:
             lines: File lines
             position: Cursor position
             validation_context: ValidationContext with available snippets/profiles
+            file_path: Path to the YAML file being edited
 
         Returns:
             CompletionList with appropriate suggestions
@@ -185,7 +193,7 @@ class CompletionHandler:
             elif context == "variable":
                 # Completing variables in %(...)s patterns
                 suggestions = self._get_variable_completions_for_yaml(
-                    lines, line_num, char_pos
+                    lines, line_num, char_pos, validation_context=validation_context
                 )
                 return types.CompletionList(is_incomplete=False, items=suggestions)
 
@@ -320,28 +328,72 @@ class CompletionHandler:
 
         return suggestions
 
-    def _get_variable_completions(self, prefix: str) -> List[types.CompletionItem]:
+    def _get_variable_completions(self, prefix: str, validation_context=None, snippet_path=None) -> List[types.CompletionItem]:
         """Get completion suggestions for variables in snippets.
+
+        Uses parsed data from validator (already extracted, no re-parsing).
 
         Args:
             prefix: Partial variable name being typed
+            validation_context: ValidationContext for looking up snippets
+            snippet_path: Path to current snippet file (to get actual variables)
 
         Returns:
             List of CompletionItem objects
         """
         suggestions = []
+        variables = {}
 
-        # Common snippet variables
-        common_vars = {
-            "input": "Input file path",
-            "output": "Output file path",
-            "input_fa": "Input FASTA file",
-            "output_fa": "Output FASTA file",
-            "sample_id": "Sample identifier",
-            "file": "File path",
-        }
+        # If we have a snippet path, get variables from validator's parsed data
+        if snippet_path and snippet_path.exists():
+            try:
+                from pype.validation import SnippetValidator
 
-        for var_name, description in common_vars.items():
+                # Run validator to get parsed data
+                validator = SnippetValidator(validation_context)
+                result = validator.validate(snippet_path)
+
+                # Use validator's extracted data (no re-parsing!)
+                variables.update(result.parsed_arguments)
+
+                # Add results with results_ prefix
+                # Use the actual result values as descriptions
+                for result_name, result_value in result.parsed_results.items():
+                    variables[f"results_{result_name}"] = str(result_value)
+
+                # Add requirements with requirements_ prefix
+                for req_key in result.parsed_requirements.keys():
+                    variables[f"requirements_{req_key}"] = f"Requirement: {req_key}"
+
+                # Add available profiles with profile_ prefix
+                for profile_name in result.available_profiles:
+                    variables[f"profile_{profile_name}"] = f"Profile: {profile_name}"
+
+                logger.debug(f"Extracted {len(variables)} variables from validator for {snippet_path.name}")
+            except Exception as e:
+                logger.debug(f"Could not get variables from validator: {e}")
+                # Fall back to common variables
+                variables = {
+                    "input": "Input file path",
+                    "output": "Output file path",
+                    "input_fa": "Input FASTA file",
+                    "output_fa": "Output FASTA file",
+                    "sample_id": "Sample identifier",
+                    "file": "File path",
+                }
+        else:
+            # Fallback: common snippet variables
+            variables = {
+                "input": "Input file path",
+                "output": "Output file path",
+                "input_fa": "Input FASTA file",
+                "output_fa": "Output FASTA file",
+                "sample_id": "Sample identifier",
+                "file": "File path",
+            }
+
+        # Filter by prefix and create completion items
+        for var_name, description in variables.items():
             if var_name.lower().startswith(prefix.lower()):
                 suggestions.append(
                     types.CompletionItem(
@@ -353,37 +405,204 @@ class CompletionHandler:
 
         return suggestions
 
+    def _extract_argument_names(self, arguments_section: str) -> dict:
+        """Extract argument names and help text from markdown arguments section.
+
+        Uses the same parsing as SnippetValidator.
+        Format: 1. argument_name
+                   - help: description
+                   - type: str
+
+        Args:
+            arguments_section: Raw markdown arguments section
+
+        Returns:
+            Dict mapping argument names to help text
+        """
+        arguments = {}
+        # Use the same pattern as SnippetValidator._validate_arguments
+        arg_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+        option_pattern = re.compile(r"-\s*([^:]+):\s*(.*)")
+
+        lines = arguments_section.split("\n")
+        current_arg_names = None
+
+        for line in lines:
+            match = arg_pattern.match(line)
+            if match:
+                # New argument found
+                arg_name_full = match.group(2)
+                # Extract argument names (can have multiple separated by /)
+                current_arg_names = [n.strip() for n in arg_name_full.split("/")]
+            elif current_arg_names and line.strip():
+                # Parse option for current argument
+                option_match = option_pattern.match(line.strip())
+                if option_match:
+                    key = option_match.group(1).strip()
+                    value = option_match.group(2).strip()
+
+                    # Extract help text
+                    if key.lower() == "help":
+                        for arg_name in current_arg_names:
+                            arguments[arg_name] = value
+
+        return arguments
+
+    def _extract_requirements_variables(self, requirements_section: str) -> List[str]:
+        """Extract requirement variable names from requirements YAML section.
+
+        Parses YAML to extract keys that become requirements_* variables.
+        Format: ncpu: 4
+                time: 10
+                mem: 32
+
+        Args:
+            requirements_section: Raw markdown requirements section (YAML)
+
+        Returns:
+            List of requirement variable names (without requirements_ prefix)
+        """
+        import yaml
+
+        req_vars = []
+        try:
+            # Parse YAML (remove code block markers if present)
+            content = requirements_section.strip()
+            if "```" in content:
+                lines = content.split("\n")
+                yaml_lines = [l for l in lines if not l.startswith("```")]
+                content = "\n".join(yaml_lines)
+
+            requirements = yaml.safe_load(content) or {}
+
+            if isinstance(requirements, dict):
+                # Each key in the requirements dict becomes a requirements_* variable
+                req_vars = list(requirements.keys())
+        except Exception as e:
+            logger.debug(f"Could not parse requirements YAML: {e}")
+
+        return req_vars
+
+    def _extract_result_names(self, results_section: str) -> List[str]:
+        """Extract result names from markdown results section.
+
+        Uses the same parsing as SnippetValidator._validate_results.
+        Format: 1. result_name
+                   - description text
+                2. another_result
+
+        Args:
+            results_section: Raw markdown results section
+
+        Returns:
+            List of result names
+        """
+        result_names = []
+        # Use the same pattern as SnippetValidator._validate_results
+        result_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+        for line in results_section.split("\n"):
+            match = result_pattern.match(line)
+            if match:
+                # Extract result name from second capture group
+                result_name = match.group(2).strip()
+                result_names.append(result_name)
+        return result_names
+
     def _get_variable_completions_for_yaml(
-        self, lines: List[str], line_num: int, char_pos: int
+        self, lines: List[str], line_num: int, char_pos: int, validation_context=None
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for variables in YAML files.
+
+        Extracts variables from:
+        - Pipeline arguments defined earlier
+        - Snippet arguments and results
+        - Profile variables
 
         Args:
             lines: File lines
             line_num: Current line number
             char_pos: Character position in line
+            validation_context: ValidationContext for looking up snippets/profiles
 
         Returns:
             List of CompletionItem objects
         """
         suggestions = []
+        variables = {}
 
-        # Parse the YAML to find defined variables
-        # Look for variable definitions in pipeline arguments section
+        # Parse the YAML to find defined variables and snippet references
         in_arguments = False
+        in_items = False
         defined_vars = set()
+        snippet_names = set()
 
         for i, line in enumerate(lines[:line_num]):
             if "arguments:" in line:
                 in_arguments = True
+                in_items = False
+            elif "items:" in line:
+                in_items = True
+                in_arguments = False
             elif line.strip() and not line.startswith(" "):
                 in_arguments = False
+                in_items = False
 
+            # Collect argument-defined variables
             if in_arguments and "pipeline_arg" in line:
                 # Extract variable from %(var)s pattern
                 match = re.search(r"%\((\w+)\)s", line)
                 if match:
                     defined_vars.add(match.group(1))
+
+            # Collect snippet references in pipeline items
+            if in_items and "name:" in line:
+                match = re.search(r"name:\s*(\w+)", line)
+                if match:
+                    snippet_names.add(match.group(1))
+
+        # Add defined variables
+        for var in sorted(defined_vars):
+            variables[var] = "Pipeline argument"
+
+        # Extract variables from referenced snippets using validator
+        if validation_context and snippet_names:
+            try:
+                from pype.validation import SnippetValidator
+
+                for snippet_name in snippet_names:
+                    # Find the snippet in validation context
+                    for snippet_path in validation_context.snippet_paths:
+                        if snippet_path.stem == snippet_name:
+                            # Use validator to get parsed data
+                            validator = SnippetValidator(validation_context)
+                            result = validator.validate(snippet_path)
+
+                            # Add arguments with help text
+                            for arg_name, help_text in result.parsed_arguments.items():
+                                if arg_name not in variables:
+                                    variables[arg_name] = help_text
+
+                            # Add results with results_ prefix
+                            # Use the actual result values as descriptions
+                            for result_name, result_value in result.parsed_results.items():
+                                var_name = f"results_{result_name}"
+                                if var_name not in variables:
+                                    variables[var_name] = str(result_value)
+
+                            # Add requirements with requirements_ prefix
+                            for req_key in result.parsed_requirements.keys():
+                                var_name = f"requirements_{req_key}"
+                                if var_name not in variables:
+                                    variables[var_name] = f"Requirement: {req_key}"
+
+                            # Add available profiles with profile_ prefix
+                            for profile_name in result.available_profiles:
+                                var_name = f"profile_{profile_name}"
+                                if var_name not in variables:
+                                    variables[var_name] = f"Profile: {profile_name}"
+                            break
+            except Exception as e:
+                logger.debug(f"Could not get variables from snippet validator: {e}")
 
         # Get the prefix being typed - match %( followed by word chars
         line = lines[line_num]
@@ -392,18 +611,18 @@ class CompletionHandler:
         if prefix_match:
             prefix = prefix_match.group(1).lower()
 
-            # Add suggestions from defined variables
-            for var in sorted(defined_vars):
-                if var.lower().startswith(prefix):
+            # Add all extracted variables that match the prefix
+            for var_name, description in variables.items():
+                if var_name.lower().startswith(prefix):
                     suggestions.append(
                         types.CompletionItem(
-                            label=var,
+                            label=var_name,
                             kind=types.CompletionItemKind.Variable,
-                            detail="Pipeline variable",
+                            detail=description,
                         )
                     )
 
-            # Add common pipeline variables
+            # Add common pipeline variables as fallback
             common_pipeline_vars = {
                 "input_fa": "Input FASTA file",
                 "output_fa": "Output FASTA file",
@@ -415,7 +634,7 @@ class CompletionHandler:
             }
 
             for var_name, description in common_pipeline_vars.items():
-                if var_name.lower().startswith(prefix) and var_name not in defined_vars:
+                if var_name.lower().startswith(prefix) and var_name not in variables:
                     suggestions.append(
                         types.CompletionItem(
                             label=var_name,
@@ -423,5 +642,19 @@ class CompletionHandler:
                             detail=description,
                         )
                     )
+
+            # Add profile variables for available profiles
+            if validation_context:
+                for profile_path in validation_context.profile_paths:
+                    profile_name = profile_path.stem
+                    var_name = f"profile_{profile_name}"
+                    if var_name.lower().startswith(prefix) and var_name not in variables:
+                        suggestions.append(
+                            types.CompletionItem(
+                                label=var_name,
+                                kind=types.CompletionItemKind.Variable,
+                                detail=f"Profile variable: {profile_name}",
+                            )
+                        )
 
         return suggestions
