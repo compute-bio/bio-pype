@@ -259,11 +259,12 @@ class SnippetValidator:
 
         Should contain: ncpu, time, mem
 
-        Uses the SnippetMd instance to parse requirements, avoiding YAML re-parsing.
+        Uses the SnippetMd instance to parse and validate requirements.
+        This ensures consistency with how bio_pype processes requirements.
 
         Args:
             section: ParsedSection object
-            snippet: SnippetMd instance (or None)
+            snippet: SnippetMd instance
 
         Returns:
             List of diagnostics
@@ -271,55 +272,19 @@ class SnippetValidator:
         diagnostics: List[Diagnostic] = []
         required_fields = {"ncpu", "time", "mem"}
 
-        # If SnippetMd is available, use it (avoids re-parsing YAML)
-        if snippet:
-            try:
-                requirements = snippet.requirements()
-                if not isinstance(requirements, dict):
-                    diagnostics.append(
-                        Diagnostic(
-                            severity=DiagnosticSeverity.ERROR,
-                            location=Location(section.start_line, 0, 10),
-                            message="Requirements must be a YAML object (key: value pairs)",
-                            code="invalid-requirements-format",
-                        )
-                    )
-                    return diagnostics
-
-                # Check for required fields
-                for field in required_fields:
-                    if field not in requirements:
-                        diagnostics.append(
-                            Diagnostic(
-                                severity=DiagnosticSeverity.ERROR,
-                                location=Location(section.start_line, 0, 10),
-                                message=f"Missing required field in requirements: {field}",
-                                code=f"missing-requirement-{field}",
-                            )
-                        )
-
-                return diagnostics
-            except Exception as e:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(section.start_line, 0, 10),
-                        message=f"Failed to parse requirements: {e}",
-                        code="requirements-parse-error",
-                    )
+        if not snippet:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(section.start_line, 0, 10),
+                    message="Could not load snippet for requirements validation",
+                    code="snippet-load-error",
                 )
-                return diagnostics
+            )
+            return diagnostics
 
-        # Fallback: parse YAML directly if SnippetMd unavailable
         try:
-            content = section.content.strip()
-            if "```" in content:
-                lines = content.split("\n")
-                yaml_lines = [l for l in lines if not l.startswith("```")]
-                content = "\n".join(yaml_lines)
-
-            requirements = yaml.safe_load(content) or {}
-
+            requirements = snippet.requirements()
             if not isinstance(requirements, dict):
                 diagnostics.append(
                     Diagnostic(
@@ -343,13 +308,13 @@ class SnippetValidator:
                         )
                     )
 
-        except yaml.YAMLError as e:
+        except Exception as e:
             diagnostics.append(
                 Diagnostic(
                     severity=DiagnosticSeverity.ERROR,
                     location=Location(section.start_line, 0, 10),
-                    message=f"Invalid YAML in requirements section: {e}",
-                    code="requirements-yaml-error",
+                    message=f"Failed to parse requirements: {e}",
+                    code="requirements-parse-error",
                 )
             )
 
