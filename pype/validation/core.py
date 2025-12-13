@@ -162,7 +162,7 @@ class ValidationContext:
         # Auto-discover modules if paths are not populated
         if self.workspace_root and not self.snippet_paths:
             # Import here to avoid circular imports
-            from .context import _discover_modules_in_dir
+            from pype.validation.context import _discover_modules_in_dir
 
             snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(self.workspace_root)
             self.snippet_paths = snippet_paths

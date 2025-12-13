@@ -4,13 +4,19 @@ Validates bio_pype YAML profile configurations.
 Ports validation logic from VSCode plugin while using bio_pype API for runtime validation.
 """
 
-import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 
 import yaml
 
-from .core import Diagnostic, DiagnosticSeverity, Location, ValidationContext, ValidationResult
+from pype.utils.profiles import Profile
+from pype.validation.core import (
+    Diagnostic,
+    DiagnosticSeverity,
+    Location,
+    ValidationContext,
+    ValidationResult,
+)
 
 
 class ProfileValidator:
@@ -65,14 +71,19 @@ class ProfileValidator:
                 ],
             )
         except yaml.YAMLError as e:
+            # Extract line number from error if possible
+            line = 0
+            if hasattr(e, "problem_mark"):
+                line = e.problem_mark.line
+
             return ValidationResult(
                 file_path,
                 "profile",
                 [
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
-                        location=Location(0, 0, 10),
-                        message=f"Invalid YAML: {e}",
+                        location=Location(line, 0, 10),
+                        message=f"YAML syntax error: {str(e).split(chr(10))[0]}",
                         code="yaml-parse-error",
                     )
                 ],
@@ -80,6 +91,16 @@ class ProfileValidator:
 
         # Validate structure
         if not isinstance(profile_dict, dict):
+            # During keystroke editing, YAML can become temporarily malformed
+            # (e.g., user deleted a character and file is incomplete)
+            # Show a more helpful message
+            if profile_dict is None:
+                message = "Profile is empty or invalid YAML"
+            elif isinstance(profile_dict, list):
+                message = "Profile content starts with a list - should start with key: value pairs (or 'programs:', 'files:', etc.)"
+            else:
+                message = f"Profile must be a YAML object (mapping), not {type(profile_dict).__name__}"
+
             return ValidationResult(
                 file_path,
                 "profile",
@@ -87,7 +108,7 @@ class ProfileValidator:
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
                         location=Location(0, 0, 10),
-                        message="Profile must be a YAML object, not a list or scalar",
+                        message=message,
                         code="invalid-profile-structure",
                     )
                 ],
@@ -193,13 +214,19 @@ class ProfileValidator:
         program_names = set(programs.keys())
         for program_name, program_data in programs.items():
             diagnostics.extend(
-                self._validate_program(program_name, program_data, program_names, programs)
+                self._validate_program(
+                    program_name, program_data, program_names, programs
+                )
             )
 
         return diagnostics
 
     def _validate_program(
-        self, program_name: str, program_data: any, all_program_names: Set[str], all_programs: Dict
+        self,
+        program_name: str,
+        program_data: any,
+        all_program_names: Set[str],
+        all_programs: Dict,
     ) -> List[Diagnostic]:
         """Validate a single program definition.
 
@@ -273,12 +300,16 @@ class ProfileValidator:
         # Validate dependencies if present
         if "dependencies" in program_data:
             diagnostics.extend(
-                self._validate_dependencies(program_name, program_data, all_program_names, all_programs)
+                self._validate_dependencies(
+                    program_name, program_data, all_program_names, all_programs
+                )
             )
 
         return diagnostics
 
-    def _validate_namespace(self, program_name: str, namespace: str) -> List[Diagnostic]:
+    def _validate_namespace(
+        self, program_name: str, namespace: str
+    ) -> List[Diagnostic]:
         """Validate namespace format.
 
         Format: type@item or just item (defaults to path type)
@@ -329,7 +360,11 @@ class ProfileValidator:
         return diagnostics
 
     def _validate_dependencies(
-        self, program_name: str, program_data: Dict, all_program_names: Set[str], all_programs: Dict
+        self,
+        program_name: str,
+        program_data: Dict,
+        all_program_names: Set[str],
+        all_programs: Dict,
     ) -> List[Diagnostic]:
         """Validate dependencies field.
 
@@ -419,8 +454,6 @@ class ProfileValidator:
         diagnostics: List[Diagnostic] = []
 
         try:
-            from pype.utils.profiles import Profile
-
             profile_name = file_path.stem
             profile = Profile(str(file_path), profile_name)
 

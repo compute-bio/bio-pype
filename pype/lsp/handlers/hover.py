@@ -5,16 +5,15 @@ Handles snippet arguments, profile variables, pipeline steps, etc.
 """
 
 import logging
-import re
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional
 
+import yaml
 from lsprotocol import types
 
-from pype.validation import ValidationContext
-from pype.utils.snippets import SnippetMd
 from pype.lsp.utils import PipelineCommandBuilder
-
+from pype.utils.snippets import SnippetMd
+from pype.validation import ValidationContext
 
 logger = logging.getLogger("bio_pype_lsp.hover")
 
@@ -48,34 +47,58 @@ class HoverHandler:
             if not self.server.validation_context:
                 return None
 
+            # Get document content from workspace
+            try:
+                text_document = self.server.workspace.get_text_document(uri)
+                content = text_document.source
+                logger.debug(f"Using workspace content for hover: {file_path.name}")
+            except Exception as e:
+                logger.debug(f"Could not get text document from workspace: {e}")
+                # Fall back to disk
+                if file_path.exists():
+                    content = file_path.read_text()
+                    logger.debug(f"Reading hover content from disk: {file_path.name}")
+                else:
+                    logger.debug(f"No content available for hover: {file_path.name}")
+                    return None
+
             # Get appropriate handler based on file type
             if file_path.suffix == ".md":
-                return self._get_snippet_hover(file_path, position)
+                return self._get_snippet_hover(file_path, position, content)
             elif file_path.suffix in [".yaml", ".yml"]:
-                return self._get_yaml_hover(file_path, position)
+                return self._get_yaml_hover(file_path, position, content)
 
         except Exception as e:
-            logger.error(f"Error getting hover info for {uri}: {e}")
+            logger.error(f"Error getting hover info for {uri}: {e}", exc_info=True)
 
         return None
 
     def _get_snippet_hover(
-        self, file_path: Path, position: types.Position
+        self, file_path: Path, position: types.Position, content: str
     ) -> Optional[types.Hover]:
         """Get hover information for snippet (.md) files.
 
         Args:
             file_path: Path to snippet file
             position: Position in document
+            content: File content
 
         Returns:
             Hover information with argument help
         """
         try:
+            # Get the line under cursor
+            lines = content.split("\n")
+            if position.line >= len(lines):
+                return None
+
+            line = lines[position.line]
+            char_pos = position.character
+
             snippet = SnippetMd(file_path.parent, file_path.stem, str(file_path))
 
             # Get the hover content for snippet context
-            hover_content = self._get_snippet_argument_hover(snippet, position)
+            hover_content = self._get_snippet_argument_hover(snippet, line, char_pos, content)
             if hover_content:
                 return types.Hover(
                     contents=types.MarkupContent(
@@ -89,20 +112,21 @@ class HoverHandler:
         return None
 
     def _get_snippet_argument_hover(
-        self, snippet: SnippetMd, position: types.Position
+        self, snippet: SnippetMd, line: str, char_pos: int, content: str
     ) -> Optional[str]:
         """Get hover information for snippet arguments.
 
         Args:
             snippet: SnippetMd instance
-            position: Position in document
+            line: Current line text
+            char_pos: Character position in line
+            content: Full file content
 
         Returns:
             Markdown formatted hover text or None
         """
         try:
-            # For now, return general snippet info
-            # In future, parse position to find specific arguments
+            # Return general snippet info
             if "description" in snippet.mod:
                 description = snippet.mod["description"].strip()
                 if description:
@@ -114,21 +138,20 @@ class HoverHandler:
         return None
 
     def _get_yaml_hover(
-        self, file_path: Path, position: types.Position
+        self, file_path: Path, position: types.Position, content: str
     ) -> Optional[types.Hover]:
         """Get hover information for YAML files (profiles/pipelines).
 
         Args:
             file_path: Path to YAML file
             position: Position in document
+            content: File content
 
         Returns:
             Hover information with context
         """
         try:
             # Determine if profile or pipeline based on content or directory
-            content = file_path.read_text()
-
             if "programs:" in content:
                 # Likely a profile
                 return self._get_profile_hover(file_path, position, content)
@@ -177,13 +200,17 @@ class HoverHandler:
                                     version = None
                                     for k in range(i + 1, min(len(lines), i + 5)):
                                         if "namespace:" in lines[k]:
-                                            namespace = lines[k].split(":", 1)[1].strip()
+                                            namespace = (
+                                                lines[k].split(":", 1)[1].strip()
+                                            )
                                         if "version:" in lines[k]:
                                             version = lines[k].split(":", 1)[1].strip()
                                     if namespace or version:
                                         hover_text = f"**{key}**\n\n"
                                         if namespace:
-                                            hover_text += f"- Namespace: `{namespace}`\n"
+                                            hover_text += (
+                                                f"- Namespace: `{namespace}`\n"
+                                            )
                                         if version:
                                             hover_text += f"- Version: `{version}`\n"
                                         return types.Hover(
@@ -216,8 +243,6 @@ class HoverHandler:
             Hover information with pipeline step info and command preview
         """
         try:
-            import yaml
-
             data = yaml.safe_load(content)
 
             if not data or "items" not in data:
@@ -246,15 +271,15 @@ class HoverHandler:
                             hover_text = f"**Snippet: {snippet_name}**\n\n{desc}"
 
                             # Try to get step preview with requirements
-                            step_preview = cmd_builder.get_step_preview(snippet_name, {})
+                            step_preview = cmd_builder.get_step_preview(
+                                snippet_name, {}
+                            )
                             if step_preview:
                                 hover_text += f"\n\n{step_preview}"
 
                             # Try to build and show the command
                             # (Would need to parse step arguments from YAML for full command)
-                            command_info = (
-                                "\n\n**Command:** Use IDE hover/preview to see generated command"
-                            )
+                            command_info = "\n\n**Command:** Use IDE hover/preview to see generated command"
                             hover_text += command_info
 
                             return types.Hover(

@@ -11,16 +11,15 @@ from typing import Dict, List, Optional, Set
 import yaml
 
 from pype.utils.snippets import SnippetMd
-
-from .context import WorkspaceIndex
-from .core import (
+from pype.validation.context import WorkspaceIndex
+from pype.validation.core import (
     Diagnostic,
     DiagnosticSeverity,
     Location,
     ValidationContext,
     ValidationResult,
 )
-from .parsers import (
+from pype.validation.parsers import (
     CodeChunkHeaderParser,
     IODeclarationParser,
     MarkdownSectionParser,
@@ -136,7 +135,8 @@ class SnippetValidator:
             )
 
         # 6. Extract results variables (will be available to other parts of snippet)
-        results_variables = self._extract_results_variables(file_path, content)
+        results_variables = self._extract_results_variables(
+            file_path, content, sections.get("results"), diagnostics)
 
         # 7. Validate variables and cross-references
         diagnostics.extend(
@@ -769,7 +769,9 @@ class SnippetValidator:
         if "snippet" in sections and profile_programs:
             diagnostics.extend(
                 self._validate_namespace_references(
-                    sections["snippet"].content, profile_programs
+                    sections["snippet"],
+                    sections["snippet"].content,
+                    profile_programs
                 )
             )
 
@@ -845,7 +847,7 @@ class SnippetValidator:
         return diagnostics
 
     def _validate_namespace_references(
-        self, snippet_content: str, available_programs: Set[str]
+        self, section, snippet_content: str, available_programs: Set[str]
     ) -> List[Diagnostic]:
         """Validate that namespace references exist in profile.
 
@@ -873,7 +875,7 @@ class SnippetValidator:
                         diagnostics.append(
                             Diagnostic(
                                 severity=DiagnosticSeverity.ERROR,
-                                location=Location(line_num, 0, 50),
+                                location=Location(section.start_line+line_num, 0, 50),
                                 message=f"Namespace reference '{namespace_ref}' not found in profile. "
                                 f"Available programs: {', '.join(sorted(available_programs))}",
                                 code="missing-namespace-reference",
@@ -964,7 +966,7 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _extract_results_variables(self, file_path: Path, content: str) -> Set[str]:
+    def _extract_results_variables(self, file_path: Path, content: str, section, diagnostics: List[Diagnostic]) -> Set[str]:
         """Extract variable names that will be available from results section.
 
         The results section returns a dictionary. Keys from that dictionary
@@ -988,23 +990,35 @@ class SnippetValidator:
         snippet_name = file_path.stem
         parent = type("TempModule", (), {})()
 
-        snippet = SnippetMd(parent, snippet_name, str(file_path))
+        try:
+            snippet = SnippetMd(parent, snippet_name, str(file_path))
 
-        # Extract argument names to create dummy args
-        dummy_args = {}
-        if "arguments" in sections:
-            defined_args = VariableTracker.get_defined_variables(
-                sections["arguments"].content
-            )
-            # Create dummy values for all arguments
-            for arg_name in defined_args:
-                dummy_args[arg_name] = "dummy_value"
+            # Extract argument names to create dummy args
+            dummy_args = {}
+            if "arguments" in sections:
+                defined_args = VariableTracker.get_defined_variables(
+                    sections["arguments"].content
+                )
+                # Create dummy values for all arguments
+                for arg_name in defined_args:
+                    dummy_args[arg_name] = "dummy_value"
 
-            # Call results() method to get the dictionary
-            results_dict = snippet.results(dummy_args)
-            if isinstance(results_dict, dict):
-                results_vars.update(results_dict.keys())
-                return results_vars
+                # Call results() method to get the dictionary
+                results_dict = snippet.results(dummy_args)
+                if isinstance(results_dict, dict):
+                    results_vars.update(results_dict.keys())
+                    return results_vars
+        except FileNotFoundError:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.WARNING,
+                    location=Location(section.start_line, 0, 10),
+                    message=f"Results chunk could not execute."
+                    "Check for shebang line or syntax errors in the code.",
+                    code="missing-results-output",
+                ))
+
+        return results_vars
 
     def _runtime_validation(self, file_path: Path, content: str) -> List[Diagnostic]:
         """Attempt to load snippet using bio_pype API.
@@ -1020,8 +1034,6 @@ class SnippetValidator:
 
         # Try to load snippet using SnippetMd
         try:
-            from pype.utils.snippets import SnippetMd
-
             snippet_name = file_path.stem
             # Create a temporary parent module
             parent = type("TempModule", (), {})()

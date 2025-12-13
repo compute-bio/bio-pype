@@ -5,10 +5,9 @@ used in bio_pype configuration.
 """
 
 import re
-from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from .core import Location, ParsedSection, VariableInfo
+from pype.validation.core import Location, ParsedSection, VariableInfo
 
 
 class MarkdownSectionParser:

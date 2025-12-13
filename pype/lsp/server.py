@@ -4,19 +4,22 @@ Uses pygls (Python Language Server Protocol) library to provide
 real-time IDE support across multiple editors.
 """
 
+import asyncio
 import logging
+import signal
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-from pygls.server import LanguageServer
 from lsprotocol import types
+from pygls.server import LanguageServer
 
+from pype.lsp.handlers import CompletionHandler, DiagnosticsHandler, HoverHandler
 from pype.validation import (
     ValidationContext,
     discover_modules,
 )
-from pype.lsp.handlers import DiagnosticsHandler, HoverHandler, CompletionHandler
-
 
 # Configure logging
 logger = logging.getLogger("bio_pype_lsp")
@@ -35,10 +38,13 @@ class BioPypeLspServer(LanguageServer):
 
         self.workspace_root: Optional[Path] = None
         self.validation_context: Optional[ValidationContext] = None
-        self.document_cache: dict = {}  # Cache for document content
 
-        # Initialize handlers
-        self.diagnostics_handler = DiagnosticsHandler(self)
+        # Thread pool executor for running validation and other CPU-bound operations
+        # without blocking the main LSP event loop
+        self.executor_pool = ThreadPoolExecutor(max_workers=5)
+
+        # Initialize handlers (debounce_delay=0.1 for responsive validation)
+        self.diagnostics_handler = DiagnosticsHandler(self, debounce_delay=0.1)
         self.hover_handler = HoverHandler(self)
         self.completion_handler = CompletionHandler(self)
 
@@ -51,38 +57,55 @@ class BioPypeLspServer(LanguageServer):
         @self.feature(types.TEXT_DOCUMENT_DID_OPEN)
         def did_open(params) -> None:
             """Handle document open."""
-            self.diagnostics_handler.validate_document(params.text_document.uri)
+            uri = params.text_document.uri
+            logger.info(f"Document opened: {uri}")
+            asyncio.create_task(self.diagnostics_handler.validate_document(uri))
 
         @self.feature(types.TEXT_DOCUMENT_DID_CHANGE)
-        def did_change(params) -> None:
-            """Handle document change (with debouncing)."""
+        async def did_change(params) -> None:
+            """Handle document change - real-time validation with debouncing."""
             uri = params.text_document.uri
-            # Store content from params if available
-            if hasattr(params.text_document, "text"):
-                self.document_cache[uri] = params.text_document.text
-            # TODO: Use async debouncing in future:
-            # await self.diagnostics_handler.validate_document_debounced(uri)
-            self.diagnostics_handler.validate_document(uri)
+            logger.info(f"Document changed: {uri}")
+            # Validate with debouncing (500ms delay) - avoids validating on every keystroke
+            await self.diagnostics_handler.validate_document_debounced(uri)
 
         @self.feature(types.TEXT_DOCUMENT_DID_SAVE)
         def did_save(params) -> None:
             """Handle document save."""
-            self.diagnostics_handler.validate_document(params.text_document.uri)
+            uri = params.text_document.uri
+            logger.info(f"Document saved: {uri}")
+            asyncio.create_task(self.diagnostics_handler.validate_document(uri))
+
+        @self.feature(types.TEXT_DOCUMENT_DID_CLOSE)
+        def did_close(params) -> None:
+            """Handle document close."""
+            uri = params.text_document.uri
+            logger.info(f"Document closed: {uri}")
 
         @self.feature(types.TEXT_DOCUMENT_HOVER)
-        def hover(params: types.HoverParams) -> Optional[types.Hover]:
+        async def hover(params: types.HoverParams) -> Optional[types.Hover]:
             """Handle hover request."""
-            return self.hover_handler.get_hover_info(
-                params.text_document.uri, params.position
+            # Run hover handler in executor pool to avoid blocking
+            loop = asyncio.get_event_loop()
+            return await loop.run_in_executor(
+                self.executor_pool,
+                self.hover_handler.get_hover_info,
+                params.text_document.uri,
+                params.position
             )
 
         @self.feature(types.TEXT_DOCUMENT_COMPLETION)
-        def completion(
+        async def completion(
             params: types.CompletionParams,
         ) -> Optional[types.CompletionList]:
             """Handle completion request."""
-            return self.completion_handler.get_completions(
-                params.text_document.uri, params.position
+            # Run completion handler in executor pool to avoid blocking
+            loop = asyncio.get_event_loop()
+            return await loop.run_in_executor(
+                self.executor_pool,
+                self.completion_handler.get_completions,
+                params.text_document.uri,
+                params.position
             )
 
     def initialize_workspace(self, root_uri: str) -> None:
@@ -96,8 +119,56 @@ class BioPypeLspServer(LanguageServer):
             root_path = Path(root_uri.replace("file://", ""))
             self.workspace_root = root_path
 
-            # Discover modules using existing validation infrastructure
+            logger.info(f"Initializing workspace at: {root_path}")
+
+            # Try to discover modules at root first
+            logger.info(f"Searching for modules at: {root_path}/snippets/, {root_path}/profiles/, {root_path}/pipelines/")
             self.validation_context = discover_modules(root_path)
+
+            # If not found at root, search subdirectories and aggregate ALL results
+            if (
+                not self.validation_context.snippet_paths
+                and not self.validation_context.profile_paths
+                and not self.validation_context.pipeline_paths
+            ):
+                logger.info(
+                    f"No modules found at root, searching subdirectories recursively..."
+                )
+                all_snippets = []
+                all_profiles = []
+                all_pipelines = []
+
+                # Search immediate subdirectories only (one level deep)
+                for subdir in sorted(root_path.glob("*")):
+                    if not subdir.is_dir():
+                        continue
+                    try:
+                        context = discover_modules(subdir)
+                        if context.snippet_paths:
+                            logger.debug(f"Found {len(context.snippet_paths)} snippets in {subdir}")
+                            all_snippets.extend(context.snippet_paths)
+                        if context.profile_paths:
+                            logger.debug(f"Found {len(context.profile_paths)} profiles in {subdir}")
+                            all_profiles.extend(context.profile_paths)
+                        if context.pipeline_paths:
+                            logger.debug(f"Found {len(context.pipeline_paths)} pipelines in {subdir}")
+                            all_pipelines.extend(context.pipeline_paths)
+                    except Exception as e:
+                        # Skip directories that can't be discovered
+                        logger.debug(f"Could not discover modules in {subdir}: {e}")
+                        pass
+
+                # Create context with aggregated results
+                if all_snippets or all_profiles or all_pipelines:
+                    from pype.validation.core import ValidationContext
+                    self.validation_context = ValidationContext(
+                        workspace_root=root_path,
+                        snippet_paths=sorted(set(all_snippets)),  # Remove duplicates
+                        profile_paths=sorted(set(all_profiles)),
+                        pipeline_paths=sorted(set(all_pipelines)),
+                    )
+                    logger.info(f"Found modules in subdirectories: {len(all_snippets)} snippets, {len(all_profiles)} profiles, {len(all_pipelines)} pipelines")
+
             logger.info(f"Initialized workspace at {root_path}")
             logger.info(
                 f"Found {len(self.validation_context.snippet_paths)} snippets, "
@@ -107,7 +178,6 @@ class BioPypeLspServer(LanguageServer):
         except Exception as e:
             logger.error(f"Failed to initialize workspace: {e}")
             raise
-
 
 
 def start_server(
@@ -122,17 +192,28 @@ def start_server(
         tcp_port: Optional TCP port for debugging
         log_file: Optional log file path
     """
-    # Configure logging
+    # Configure logging to both file and stderr
+    log_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
     if log_file:
-        logging.basicConfig(
-            filename=log_file,
-            level=logging.DEBUG,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        )
+        # Log to file at DEBUG level
+        file_handler = logging.FileHandler(log_file)
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(logging.Formatter(log_format))
+
+        # Also log to stderr at INFO level
+        stderr_handler = logging.StreamHandler(sys.stderr)
+        stderr_handler.setLevel(logging.INFO)
+        stderr_handler.setFormatter(logging.Formatter(log_format))
+
+        root_logger = logging.getLogger()
+        root_logger.setLevel(logging.DEBUG)
+        root_logger.addHandler(file_handler)
+        root_logger.addHandler(stderr_handler)
     else:
         logging.basicConfig(
             level=logging.INFO,
-            format="%(name)s - %(levelname)s - %(message)s",
+            format=log_format,
         )
 
     logger.info("Starting bio_pype LSP server")
@@ -155,7 +236,7 @@ def start_server(
                 "hoverProvider": True,
                 "completionProvider": {
                     "resolveProvider": False,
-                    "triggerCharacters": ["%", "-"],
+                    "triggerCharacters": ["%", "(", "-", "@"],
                 },
             }
         }
@@ -165,13 +246,29 @@ def start_server(
         """Handle initialization complete."""
         logger.info("Initialization complete")
 
+    # Setup signal handling for graceful shutdown
+    def signal_handler(signum, frame):
+        """Handle termination signals."""
+        logger.info(f"Received signal {signum}, shutting down...")
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+
     # Start server
-    if use_stdio:
-        logger.info("Starting server on stdio")
-        server.start_io()
-    elif tcp_port:
-        logger.info(f"Starting server on TCP port {tcp_port}")
-        server.start_tcp("127.0.0.1", tcp_port)
-    else:
-        logger.error("Must specify either stdio or tcp_port")
-        raise ValueError("Must specify either stdio or tcp_port")
+    try:
+        if use_stdio:
+            logger.info("Starting server on stdio")
+            server.start_io()
+        elif tcp_port:
+            logger.info(f"Starting server on TCP port {tcp_port}")
+            server.start_tcp("127.0.0.1", tcp_port)
+        else:
+            logger.error("Must specify either stdio or tcp_port")
+            raise ValueError("Must specify either stdio or tcp_port")
+    except KeyboardInterrupt:
+        logger.info("Server interrupted, shutting down...")
+        sys.exit(0)
+    except Exception as e:
+        logger.error(f"Server error: {e}", exc_info=True)
+        sys.exit(1)

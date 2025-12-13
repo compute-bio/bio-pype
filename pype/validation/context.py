@@ -4,11 +4,10 @@ Manages workspace discovery, module caching, and shared state
 across validation operations.
 """
 
-import os
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, Optional, Set
 
-from .core import ValidationContext
+from pype.validation.core import ValidationContext
 
 
 def detect_module_root(file_path: Path) -> Optional[Path]:
@@ -52,8 +51,12 @@ def _discover_modules_in_dir(workspace_root: Path) -> tuple:
         Tuple of (snippet_paths, profile_paths, pipeline_paths)
     """
     snippet_paths = list(workspace_root.glob("snippets/*.md"))
-    profile_paths = list(workspace_root.glob("profiles/*.yaml")) + list(workspace_root.glob("profiles/*.yml"))
-    pipeline_paths = list(workspace_root.glob("pipelines/*.yaml")) + list(workspace_root.glob("pipelines/*.yml"))
+    profile_paths = list(workspace_root.glob("profiles/*.yaml")) + list(
+        workspace_root.glob("profiles/*.yml")
+    )
+    pipeline_paths = list(workspace_root.glob("pipelines/*.yaml")) + list(
+        workspace_root.glob("pipelines/*.yml")
+    )
 
     return sorted(snippet_paths), sorted(profile_paths), sorted(pipeline_paths)
 
@@ -81,7 +84,9 @@ def discover_modules(workspace_root: Optional[Path] = None) -> ValidationContext
     workspace_root = workspace_root.resolve()
 
     # Discover modules using internal function (no ValidationContext creation)
-    snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(workspace_root)
+    snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(
+        workspace_root
+    )
 
     # Create context with discovered paths (prevents auto-discovery in __post_init__)
     context = ValidationContext(

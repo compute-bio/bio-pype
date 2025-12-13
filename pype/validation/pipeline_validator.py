@@ -3,14 +3,14 @@
 Validates bio_pype YAML pipeline configurations.
 """
 
-import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Set
 
 import yaml
 
-from .context import WorkspaceIndex
-from .core import (
+from pype.utils.pipeline import Pipeline
+from pype.validation.context import WorkspaceIndex
+from pype.validation.core import (
     Diagnostic,
     DiagnosticSeverity,
     Location,
@@ -64,14 +64,19 @@ class PipelineValidator:
             with open(file_path, "r") as f:
                 pipeline_dict = yaml.safe_load(f)
         except yaml.YAMLError as e:
+            # Extract line number from error if possible
+            line = 0
+            if hasattr(e, "problem_mark"):
+                line = e.problem_mark.line
+
             return ValidationResult(
                 file_path,
                 "pipeline",
                 [
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
-                        location=Location(0, 0, 10),
-                        message=f"Invalid YAML: {e}",
+                        location=Location(line, 0, 10),
+                        message=f"YAML syntax error: {str(e).split(chr(10))[0]}",
                         code="yaml-parse-error",
                     )
                 ],
@@ -91,6 +96,14 @@ class PipelineValidator:
             )
 
         if not isinstance(pipeline_dict, dict):
+            # During keystroke editing, YAML can become temporarily malformed
+            if pipeline_dict is None:
+                message = "Pipeline is empty or invalid YAML"
+            elif isinstance(pipeline_dict, list):
+                message = "Pipeline content starts with a list - should start with 'api:' or 'info:' section"
+            else:
+                message = f"Pipeline must be a YAML object (mapping), not {type(pipeline_dict).__name__}"
+
             return ValidationResult(
                 file_path,
                 "pipeline",
@@ -98,7 +111,7 @@ class PipelineValidator:
                     Diagnostic(
                         severity=DiagnosticSeverity.ERROR,
                         location=Location(0, 0, 10),
-                        message="Pipeline must be a YAML object",
+                        message=message,
                         code="invalid-pipeline-structure",
                     )
                 ],
@@ -455,8 +468,6 @@ class PipelineValidator:
         diagnostics: List[Diagnostic] = []
 
         try:
-            from pype.utils.pipeline import Pipeline
-
             pipeline_name = file_path.stem
             pipeline = Pipeline(str(file_path), pipeline_name)
 

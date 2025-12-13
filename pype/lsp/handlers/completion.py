@@ -6,12 +6,11 @@ Provides intelligent code completion for snippets, profiles, variables, and argu
 import logging
 import re
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import List, Optional
 
 from lsprotocol import types
 
 from pype.utils.snippets import SnippetMd
-
 
 logger = logging.getLogger("bio_pype_lsp.completion")
 
@@ -41,41 +40,57 @@ class CompletionHandler:
         """
         try:
             file_path = Path(uri.replace("file://", ""))
+            logger.info(f"Completion requested at {file_path.name}:{position.line}:{position.character}")
 
-            if not self.server.validation_context:
-                return None
-
-            # Get file content - from cache if available, otherwise read from disk
-            if uri in self.server.document_cache:
-                content = self.server.document_cache[uri]
-            else:
-                # Try to read from disk
+            # Get file content from workspace
+            try:
+                text_document = self.server.workspace.get_text_document(uri)
+                content = text_document.source
+            except Exception as e:
+                logger.debug(f"Could not get text document from workspace: {e}")
+                # Fall back to disk
                 if file_path.exists():
                     content = file_path.read_text()
                 else:
+                    logger.debug(f"File not found: {file_path}")
                     return None
+
+            # Auto-detect module root and get validation context (like diagnostics does)
+            from pype.validation import detect_module_root, discover_modules
+
+            workspace_root = detect_module_root(file_path)
+            if not workspace_root:
+                # Fallback: same as diagnostics
+                workspace_root = file_path.parent.parent.parent
+                logger.debug(f"Using fallback workspace root: {workspace_root}")
+            else:
+                logger.debug(f"Auto-detected module root: {workspace_root}")
+
+            validation_context = discover_modules(workspace_root)
+            logger.debug(f"Completion context: {len(validation_context.snippet_paths)} snippets, {len(validation_context.profile_paths)} profiles, {len(validation_context.pipeline_paths)} pipelines")
 
             lines = content.split("\n")
 
             # Get appropriate completions based on file type
             if file_path.suffix == ".md":
-                return self._get_snippet_completions(lines, position)
+                return self._get_snippet_completions(lines, position, validation_context)
             elif file_path.suffix in [".yaml", ".yml"]:
-                return self._get_yaml_completions(lines, position)
+                return self._get_yaml_completions(lines, position, validation_context)
 
         except Exception as e:
-            logger.error(f"Error getting completions for {uri}: {e}")
+            logger.error(f"Error getting completions for {uri}: {e}", exc_info=True)
 
         return None
 
     def _get_snippet_completions(
-        self, lines: List[str], position: types.Position
+        self, lines: List[str], position: types.Position, validation_context
     ) -> Optional[types.CompletionList]:
         """Get completions for snippet (.md) files.
 
         Args:
             lines: File lines
             position: Cursor position
+            validation_context: ValidationContext with available snippets/profiles
 
         Returns:
             CompletionList with variable or profile suggestions
@@ -83,34 +98,47 @@ class CompletionHandler:
         try:
             line_num = position.line
             if line_num >= len(lines):
+                logger.debug(f"Line {line_num} beyond file length {len(lines)}")
                 return None
 
             line = lines[line_num]
             char_pos = position.character
+            logger.debug(f"Snippet completion: line='{line}' char_pos={char_pos}")
 
             # Check if we're inside a %(...)s pattern (variables)
             if "%" in line:
-                # Find the variable pattern context - match %(word
-                match = re.search(r"%\((\w*)$", line[:char_pos])
+                # Find the variable pattern context - match %(word (without $ anchor to work mid-typing)
+                # Also handle case where user just typed %( with nothing after
+                match = re.search(r"%\((\w*)", line[:char_pos])
                 if match:
                     # User is typing a variable name
                     prefix = match.group(1)
                     suggestions = self._get_variable_completions(prefix)
-                    return types.CompletionList(
-                        is_incomplete=False, items=suggestions
-                    )
+                    logger.info(f"Returning {len(suggestions)} variable completions for prefix '{prefix}'")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
+
+                # Also check if cursor is right after %(
+                if line[:char_pos].rstrip().endswith("%("):
+                    suggestions = self._get_variable_completions("")  # Show all variables
+                    logger.info(f"Cursor after %(, returning {len(suggestions)} variable completions")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
 
             # Check if we're inside a @profile pattern
             if "@" in line:
-                # Find the profile pattern context - match @word
-                match = re.search(r"@(\w*)$", line[:char_pos])
+                # Find the profile pattern context - match @word (without $ anchor to work mid-typing)
+                match = re.search(r"@(\w*)", line[:char_pos])
                 if match:
                     # User is typing a profile name
                     prefix = match.group(1)
-                    suggestions = self._get_profile_name_completions(line, char_pos)
-                    return types.CompletionList(
-                        is_incomplete=False, items=suggestions
-                    )
+                    suggestions = self._get_profile_name_completions(line, char_pos, validation_context)
+                    logger.info(f"Returning {len(suggestions)} profile completions for prefix '{prefix}'")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
+
+                # Also check if cursor is right after @
+                if line[:char_pos].rstrip().endswith("@"):
+                    suggestions = self._get_profile_name_completions(line, char_pos, validation_context)
+                    logger.info(f"Cursor after @, returning {len(suggestions)} profile completions")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
 
         except Exception as e:
             logger.debug(f"Error getting snippet completions: {e}")
@@ -118,13 +146,14 @@ class CompletionHandler:
         return None
 
     def _get_yaml_completions(
-        self, lines: List[str], position: types.Position
+        self, lines: List[str], position: types.Position, validation_context
     ) -> Optional[types.CompletionList]:
         """Get completions for YAML files (profiles/pipelines).
 
         Args:
             lines: File lines
             position: Cursor position
+            validation_context: ValidationContext with available snippets/profiles
 
         Returns:
             CompletionList with appropriate suggestions
@@ -132,36 +161,33 @@ class CompletionHandler:
         try:
             line_num = position.line
             if line_num >= len(lines):
+                logger.debug(f"YAML: Line {line_num} beyond file length {len(lines)}")
                 return None
 
             line = lines[line_num]
             char_pos = position.character
+            logger.debug(f"YAML completion: line='{line}' char_pos={char_pos}")
 
             # Detect context from current line and surrounding context
             context = self._detect_yaml_context(lines, line_num)
+            logger.debug(f"YAML context detected: {context}")
 
             if context == "snippet_name":
                 # Completing snippet names in pipeline
-                suggestions = self._get_snippet_name_completions(line, char_pos)
-                return types.CompletionList(
-                    is_incomplete=False, items=suggestions
-                )
+                suggestions = self._get_snippet_name_completions(line, char_pos, validation_context)
+                return types.CompletionList(is_incomplete=False, items=suggestions)
 
             elif context == "profile_name":
                 # Completing profile names
-                suggestions = self._get_profile_name_completions(line, char_pos)
-                return types.CompletionList(
-                    is_incomplete=False, items=suggestions
-                )
+                suggestions = self._get_profile_name_completions(line, char_pos, validation_context)
+                return types.CompletionList(is_incomplete=False, items=suggestions)
 
             elif context == "variable":
                 # Completing variables in %(...)s patterns
                 suggestions = self._get_variable_completions_for_yaml(
                     lines, line_num, char_pos
                 )
-                return types.CompletionList(
-                    is_incomplete=False, items=suggestions
-                )
+                return types.CompletionList(is_incomplete=False, items=suggestions)
 
             elif context == "argument_key":
                 # Completing argument keys (prefixes like -i, -o, etc)
@@ -212,13 +238,14 @@ class CompletionHandler:
         return None
 
     def _get_snippet_name_completions(
-        self, line: str, char_pos: int
+        self, line: str, char_pos: int, validation_context
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for snippet names.
 
         Args:
             line: Current line
             char_pos: Character position in line
+            validation_context: ValidationContext with available snippets
 
         Returns:
             List of CompletionItem objects
@@ -231,7 +258,7 @@ class CompletionHandler:
             prefix = prefix_match.group(1).lower()
 
             # Get all available snippets
-            for snippet_path in self.server.validation_context.snippet_paths:
+            for snippet_path in validation_context.snippet_paths:
                 snippet_name = snippet_path.stem
                 if snippet_name.lower().startswith(prefix):
                     # Try to get description
@@ -256,13 +283,14 @@ class CompletionHandler:
         return suggestions
 
     def _get_profile_name_completions(
-        self, line: str, char_pos: int
+        self, line: str, char_pos: int, validation_context
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for profile names.
 
         Args:
             line: Current line
             char_pos: Character position in line
+            validation_context: ValidationContext with available profiles
 
         Returns:
             List of CompletionItem objects
@@ -279,7 +307,7 @@ class CompletionHandler:
             prefix = prefix_match.group(1).lower()
 
             # Get all available profiles
-            for profile_path in self.server.validation_context.profile_paths:
+            for profile_path in validation_context.profile_paths:
                 profile_name = profile_path.stem
                 if profile_name.lower().startswith(prefix):
                     suggestions.append(
@@ -292,9 +320,7 @@ class CompletionHandler:
 
         return suggestions
 
-    def _get_variable_completions(
-        self, prefix: str
-    ) -> List[types.CompletionItem]:
+    def _get_variable_completions(self, prefix: str) -> List[types.CompletionItem]:
         """Get completion suggestions for variables in snippets.
 
         Args:
