@@ -378,6 +378,58 @@ class SnippetValidator:
 
         return diagnostics
 
+    def _parse_arguments(self, content: str, start_line: int) -> List[Dict]:
+        """Parse arguments section into structured format (shared by validation and extraction).
+
+        Format: 1. arg_name / alias
+                   - help: description
+                   - type: str
+                   - options: ...
+
+        Args:
+            content: Arguments section content
+            start_line: Starting line number in file
+
+        Returns:
+            List of argument dicts with keys: number, names, line, options
+        """
+        arg_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+
+        arguments: List[Dict] = []
+        current_arg: Optional[Dict] = None
+
+        for line_num_offset, line in enumerate(content.split("\n")):
+            line_no = start_line + line_num_offset
+
+            match = arg_pattern.match(line)
+            if match:
+                # New argument found
+                arg_num = int(match.group(1))
+                arg_name_full = match.group(2)
+
+                # Parse argument name (can have multiple names separated by /)
+                arg_names = [n.strip() for n in arg_name_full.split("/")]
+
+                current_arg = {
+                    "number": arg_num,
+                    "names": arg_names,
+                    "line": line_no,
+                    "options": {},
+                }
+                arguments.append(current_arg)
+
+            elif current_arg is not None and line.strip():
+                # Parse option for current argument
+                # Format: "- key: value"
+                if line.strip().startswith("-"):
+                    option_match = re.match(r"-\s*([^:]+):\s*(.*)", line.strip())
+                    if option_match:
+                        key = option_match.group(1).strip()
+                        value = option_match.group(2).strip()
+                        current_arg["options"][key] = value
+
+        return arguments
+
     def _validate_arguments(self, section) -> List[Diagnostic]:
         """Validate arguments section.
 
@@ -400,44 +452,11 @@ class SnippetValidator:
         diagnostics: List[Diagnostic] = []
         content = section.content.strip()
 
-        # Parse arguments using regex pattern
-        # Pattern: line starts with digits, dot, and argument name
-        arg_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
+        # Use shared parsing method
+        arguments = self._parse_arguments(content, section.start_line)
 
-        arguments: List[Dict] = []
-        current_arg: Optional[Dict] = None
-        arg_numbers: List[int] = []
-
-        for line_num_offset, line in enumerate(content.split("\n")):
-            line_no = section.start_line + line_num_offset
-
-            match = arg_pattern.match(line)
-            if match:
-                # New argument found
-                arg_num = int(match.group(1))
-                arg_name_full = match.group(2)
-
-                # Parse argument name (can have multiple names separated by /)
-                arg_names = [n.strip() for n in arg_name_full.split("/")]
-
-                current_arg = {
-                    "number": arg_num,
-                    "names": arg_names,
-                    "line": line_no,
-                    "options": {},
-                }
-                arguments.append(current_arg)
-                arg_numbers.append(arg_num)
-
-            elif current_arg is not None and line.strip():
-                # Parse option for current argument
-                # Format: "- key: value"
-                if line.strip().startswith("-"):
-                    option_match = re.match(r"-\s*([^:]+):\s*(.*)", line.strip())
-                    if option_match:
-                        key = option_match.group(1).strip()
-                        value = option_match.group(2).strip()
-                        current_arg["options"][key] = value
+        # Extract argument numbers for validation
+        arg_numbers = [arg["number"] for arg in arguments]
 
         # Validate sequential numbering
         for i, arg_num in enumerate(arg_numbers):
@@ -1099,7 +1118,7 @@ class SnippetValidator:
         return diagnostics
 
     def _extract_parsed_arguments(self, section) -> Dict[str, str]:
-        """Extract parsed arguments with help text for completions.
+        """Extract parsed arguments with help text for completions (reuses shared parsing).
 
         Args:
             section: ParsedSection object for arguments section
@@ -1110,29 +1129,16 @@ class SnippetValidator:
         if not section:
             return {}
 
-        arguments = {}
         content = section.content.strip()
-        arg_pattern = re.compile(r"^\s*(\d+)\.\s+(.+)")
-        option_pattern = re.compile(r"-\s*([^:]+):\s*(.*)")
+        # Use shared parsing method
+        parsed_args = self._parse_arguments(content, section.start_line)
 
-        lines = content.split("\n")
-        current_arg_names = None
-
-        for line in lines:
-            match = arg_pattern.match(line)
-            if match:
-                # New argument found
-                arg_name_full = match.group(2)
-                current_arg_names = [n.strip() for n in arg_name_full.split("/")]
-            elif current_arg_names and line.strip():
-                # Parse option for current argument
-                option_match = option_pattern.match(line.strip())
-                if option_match:
-                    key = option_match.group(1).strip()
-                    value = option_match.group(2).strip()
-                    if key.lower() == "help":
-                        for arg_name in current_arg_names:
-                            arguments[arg_name] = value
+        # Extract help text for each argument
+        arguments = {}
+        for arg in parsed_args:
+            help_text = arg.get("options", {}).get("help", "")
+            for name in arg["names"]:
+                arguments[name] = help_text
 
         return arguments
 
