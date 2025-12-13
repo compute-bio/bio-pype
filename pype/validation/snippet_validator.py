@@ -137,9 +137,18 @@ class SnippetValidator:
                 self._validate_code_chunks(sections["snippet"], sections)
             )
 
+        # Create single SnippetMd instance for reuse in extractions (efficient bio_pype API access)
+        snippet = None
+        try:
+            snippet_name = file_path.stem
+            parent = type("TempModule", (), {})()
+            snippet = SnippetMd(parent, snippet_name, str(file_path))
+        except Exception as e:
+            logger.debug(f"Could not create SnippetMd for bio_pype API calls: {e}")
+
         # 6. Extract results variables (will be available to other parts of snippet)
         results_variables, parsed_results = self._extract_results_variables(
-            file_path, content, sections.get("results"), diagnostics)
+            snippet, sections.get("results"), diagnostics)
 
         # 7. Validate variables and cross-references
         diagnostics.extend(
@@ -156,7 +165,7 @@ class SnippetValidator:
         parsed_arguments = self._extract_parsed_arguments(sections.get("arguments"))
         # parsed_results already extracted above from _extract_results_variables
         # which uses the actual bio_pype API with UPPERCASE dummy values
-        parsed_requirements = self._extract_parsed_requirements(file_path, content)
+        parsed_requirements = self._extract_parsed_requirements(snippet)
         available_profiles = [p.stem for p in self.context.profile_paths]
 
         is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
@@ -953,18 +962,17 @@ class SnippetValidator:
 
         return diagnostics
 
-    def _extract_results_variables(self, file_path: Path, content: str, section, diagnostics: List[Diagnostic]) -> tuple[Set[str], Dict[str, Any]]:
-        """Extract variable names and values from results section.
+    def _extract_results_variables(self, snippet: Optional[SnippetMd], section, diagnostics: List[Diagnostic]) -> tuple[Set[str], Dict[str, Any]]:
+        """Extract variable names and values from results section using SnippetMd.
 
         The results section returns a dictionary. Keys from that dictionary
         become available as %(results_<key>)s variables.
 
-        Loads the snippet and calls snippet.results() with dummy arguments
-        (using UPPERCASE argument names to get meaningful output).
+        Calls snippet.results() with dummy arguments (using UPPERCASE argument
+        names to get meaningful output).
 
         Args:
-            file_path: Path to the snippet file
-            content: File content
+            snippet: SnippetMd instance (or None to skip extraction)
             section: Results section (ParsedSection)
             diagnostics: List to append diagnostics to
 
@@ -974,33 +982,29 @@ class SnippetValidator:
         results_vars: Set[str] = set()
         results_dict: Dict[str, Any] = {}
 
-        sections = MarkdownSectionParser.parse_sections(content)
-        if "results" not in sections:
+        if not snippet or not section:
             return results_vars, results_dict
 
-        snippet_name = file_path.stem
-        parent = type("TempModule", (), {})()
-
         try:
-            snippet = SnippetMd(parent, snippet_name, str(file_path))
-
-            # Extract argument names to create dummy args
+            # Extract argument names from snippet's arguments using ArgumentList
             dummy_args = {}
-            if "arguments" in sections:
-                defined_args = VariableTracker.get_defined_variables(
-                    sections["arguments"].content
-                )
+            if "arguments" in snippet.mod:
+                arg_list = ArgumentList("snippet", snippet.mod["arguments"])
                 # Create dummy values using UPPERCASE argument names
                 # This ensures results chunk runs with meaningful values
-                for arg_name in defined_args:
-                    dummy_args[arg_name] = arg_name.upper()
+                for arg_dict in arg_list.arguments:
+                    arg_names = arg_dict.get("argument", "").split("/")
+                    for arg_name in arg_names:
+                        arg_name = arg_name.strip()
+                        if arg_name:
+                            dummy_args[arg_name] = arg_name.upper()
 
-                # Call results() method to get the dictionary
-                results_output = snippet.results(dummy_args)
-                if isinstance(results_output, dict):
-                    results_vars.update(results_output.keys())
-                    results_dict = results_output
-                    return results_vars, results_dict
+            # Call results() method to get the dictionary
+            results_output = snippet.results(dummy_args)
+            if isinstance(results_output, dict):
+                results_vars.update(results_output.keys())
+                results_dict = results_output
+                return results_vars, results_dict
         except FileNotFoundError:
             diagnostics.append(
                 Diagnostic(
@@ -1102,24 +1106,22 @@ class SnippetValidator:
             logger.debug(f"Could not extract arguments using ArgumentList: {e}")
             return {}
 
-    def _extract_parsed_requirements(self, file_path: Path, content: str) -> Dict[str, Any]:
-        """Extract parsed requirements for completions using bio_pype API.
+    def _extract_parsed_requirements(self, snippet: Optional[SnippetMd]) -> Dict[str, Any]:
+        """Extract parsed requirements for completions using SnippetMd API.
 
-        Uses SnippetMd.requirements() to get actual requirements dictionary,
-        ensuring consistency with bio_pype's parsing logic.
+        Uses the reused SnippetMd instance to call requirements() and get the
+        actual requirements dictionary, ensuring consistency with bio_pype's parsing.
 
         Args:
-            file_path: Path to the snippet file
-            content: File content
+            snippet: SnippetMd instance (or None to skip extraction)
 
         Returns:
             Dict mapping requirement keys to values
         """
-        try:
-            snippet_name = file_path.stem
-            parent = type("TempModule", (), {})()
-            snippet = SnippetMd(parent, snippet_name, str(file_path))
+        if not snippet:
+            return {}
 
+        try:
             requirements = snippet.requirements()
             if isinstance(requirements, dict):
                 return requirements
