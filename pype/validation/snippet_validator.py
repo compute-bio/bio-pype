@@ -158,8 +158,8 @@ class SnippetValidator:
         # 8. Cross-file validation (profiles, pipelines)
         diagnostics.extend(self._validate_cross_references(content, sections))
 
-        # 8. Runtime validation
-        diagnostics.extend(self._runtime_validation(file_path, content))
+        # 8. Runtime validation (reuse SnippetMd instance)
+        diagnostics.extend(self._runtime_validation(snippet))
 
         # Extract parsed data for use in completions and other features
         parsed_arguments = self._extract_parsed_arguments(sections.get("arguments"))
@@ -1026,45 +1026,40 @@ class SnippetValidator:
 
         return results_vars, results_dict
 
-    def _runtime_validation(self, file_path: Path, content: str) -> List[Diagnostic]:
-        """Attempt to load snippet using bio_pype API.
+    def _runtime_validation(self, snippet: Optional[SnippetMd]) -> List[Diagnostic]:
+        """Perform runtime validation using the reused SnippetMd instance.
+
+        Validates that the snippet can be loaded and requirements parsed.
 
         Args:
-            file_path: Path to snippet file
-            content: File content
+            snippet: SnippetMd instance (or None if creation failed)
 
         Returns:
             List of diagnostics
         """
         diagnostics: List[Diagnostic] = []
 
-        # Try to load snippet using SnippetMd
-        try:
-            snippet_name = file_path.stem
-            # Create a temporary parent module
-            parent = type("TempModule", (), {})()
-            snippet = SnippetMd(parent, snippet_name, str(file_path))
-
-            # Try to parse requirements
-            try:
-                _ = snippet.requirements()
-            except Exception as e:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(0, 0, 10),
-                        message=f"Failed to parse requirements: {e}",
-                        code="requirements-parse-error",
-                    )
+        if not snippet:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(0, 0, 10),
+                    message="Could not create SnippetMd instance for runtime validation",
+                    code="snippet-load-error",
                 )
+            )
+            return diagnostics
 
+        # Try to parse requirements (ensures bio_pype can parse it)
+        try:
+            _ = snippet.requirements()
         except Exception as e:
             diagnostics.append(
                 Diagnostic(
                     severity=DiagnosticSeverity.ERROR,
                     location=Location(0, 0, 10),
-                    message=f"Failed to load snippet: {e}",
-                    code="snippet-load-error",
+                    message=f"Failed to parse requirements: {e}",
+                    code="requirements-parse-error",
                 )
             )
 
