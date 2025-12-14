@@ -82,6 +82,8 @@ class ValidationResult:
         parsed_results: Dict mapping result names to descriptions (for snippets)
         parsed_requirements: Dict mapping requirement keys to values (for snippets)
         available_profiles: List of available profile names from validation context
+        profile_files: Dict mapping file keys to "profile_name: path" descriptions (for profile_* completions)
+        profile_programs: Dict mapping program names to namespace strings (for namespace= completions)
     """
 
     file_path: Path
@@ -92,6 +94,8 @@ class ValidationResult:
     parsed_results: Dict[str, str] = field(default_factory=dict)
     parsed_requirements: Dict[str, Any] = field(default_factory=dict)
     available_profiles: List[str] = field(default_factory=list)
+    profile_files: Dict[str, str] = field(default_factory=dict)
+    profile_programs: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Update is_valid based on presence of errors."""

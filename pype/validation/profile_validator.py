@@ -104,36 +104,37 @@ class ProfileValidator:
                     code="profile-load-error",
                 )
             )
-        for profile_file in self.profile.files:
-            if isinstance(self.profile.files[profile_file], str):
-                self.profile_files[profile_file] = f"{self.profile.__name__}: {self.profile.files[profile_file]}"
-            else:
-                files_line_nr = self._get_line_nr([profile_file, ":"])
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(files_line_nr, 0, 10),
-                        message=f"Profile file: {profile_file} is not a string",
-                        code="profile-file-error",
+        if self.profile:
+            for profile_file in self.profile.files:
+                if isinstance(self.profile.files[profile_file], str):
+                    self.profile_files[profile_file] = f"{self.profile.__name__}: {self.profile.files[profile_file]}"
+                else:
+                    files_line_nr = self._get_line_nr([profile_file, ":"])
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(files_line_nr, 0, 10),
+                            message=f"Profile file: {profile_file} is not a string",
+                            code="profile-file-error",
+                        )
                     )
-                )
 
-        for profile_program in self.profile.programs:
-            try:
-                self.profile_programs[profile_program] = Namespace(
-                    self.profile.programs[profile_program],
-                    logger,
-                    self.profile).namespace
-            except CommandNamespaceError as e:
-                files_line_nr = self._get_line_nr([profile_program, ":"])
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(files_line_nr, 0, 10),
-                        message=f"Profile program {profile_program} error: {e}",
-                        code="profile-program-error",
+            for profile_program in self.profile.programs:
+                try:
+                    self.profile_programs[profile_program] = Namespace(
+                        self.profile.programs[profile_program],
+                        logger,
+                        self.profile).namespace
+                except CommandNamespaceError as e:
+                    files_line_nr = self._get_line_nr([profile_program, ":"])
+                    diagnostics.append(
+                        Diagnostic(
+                            severity=DiagnosticSeverity.ERROR,
+                            location=Location(files_line_nr, 0, 10),
+                            message=f"Profile program {profile_program} error: {e}",
+                            code="profile-program-error",
+                        )
                     )
-                )
         return diagnostics
 
 
@@ -166,7 +167,7 @@ class ProfileValidator:
         diagnostics = self._run_diagnostics(file_path)
         return self.profile, diagnostics
 
-    def extract_profile_files(self) -> Dict[str, str]:
+    def extract_profile_files(self, profile_path: Path) -> Dict[str, str]:
         """Extract profile files from a loaded Profile object.
 
         Args:
@@ -176,9 +177,11 @@ class ProfileValidator:
             Dict mapping file keys to file paths, or empty dict if profile is None
         """
 
+
+        diagnostics = self._run_diagnostics(profile_path)
         return self.profile_files
 
-    def extract_profile_programs(self) -> Dict[str, str]:
+    def extract_profile_programs(self, profile_path: Path) -> Dict[str, str]:
         """Extract profile programs from a loaded Profile object.
 
         Args:
@@ -187,5 +190,5 @@ class ProfileValidator:
         Returns:
             Dict mapping file keys to file paths, or empty dict if profile is None
         """
-
+        diagnostics = self._run_diagnostics(profile_path)
         return self.profile_programs

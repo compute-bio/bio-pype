@@ -28,6 +28,7 @@ from pype.validation.parsers import (
     MarkdownSectionParser,
     VariableTracker,
 )
+from pype.validation.profile_validator import ProfileValidator
 
 
 class SnippetValidator:
@@ -80,6 +81,17 @@ class SnippetValidator:
             context: ValidationContext for workspace information
         """
         self.context = context
+        # Load profile using ProfileValidator (one-time load with validation)
+        self.profile_validator = None
+        self.profile = None
+        self.profile_diagnostics: List[Diagnostic] = []
+
+
+    def _load_profile_validator(self, context: ValidationContext, profile_path: Path):
+        self.profile_validator = ProfileValidator(self.context)
+        self.profile, self.profile_diagnostics = self.profile_validator.load_profile(
+            profile_path
+        )
 
     def validate(self, file_path: Path) -> ValidationResult:
         """Validate a snippet file.
@@ -156,7 +168,9 @@ class SnippetValidator:
         )
 
         # 8. Cross-file validation (profiles, pipelines)
-        diagnostics.extend(self._validate_cross_references(content, sections))
+        profile_diagnostic, profile_files_dict, profile_programs_dict = self._validate_cross_references(
+            content, sections)
+        diagnostics.extend(profile_diagnostic)
 
         # 8. Runtime validation (reuse SnippetMd instance)
         diagnostics.extend(self._runtime_validation(snippet))
@@ -168,6 +182,11 @@ class SnippetValidator:
         parsed_requirements = self._extract_parsed_requirements(snippet)
         available_profiles = [p.stem for p in self.context.profile_paths]
 
+        # Extract profile files and programs for completions
+        # profile_files, profile_programs = self._extract_profile_completions(
+        #     content, diagnostics
+        # )
+
         is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
         return ValidationResult(
             file_path,
@@ -177,7 +196,9 @@ class SnippetValidator:
             parsed_arguments=parsed_arguments,
             parsed_results=parsed_results,
             parsed_requirements=parsed_requirements,
-            available_profiles=available_profiles
+            available_profiles=available_profiles,
+            profile_files=profile_files_dict,
+            profile_programs=profile_programs_dict
         )
 
     def _validate_required_sections(self, sections: Dict) -> List[Diagnostic]:
@@ -436,9 +457,17 @@ class SnippetValidator:
 
             return diagnostics
         except Exception as e:
+            diagnostics.append(
+                Diagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    location=Location(0, 0, 50),
+                    message=f"Arguments section can't be properly parsed {e}",
+                    code="error-argument-parsing",
+                )
+            )
             logger.debug(f"Could not validate arguments using ArgumentList: {e}")
             # Fallback to manual parsing if ArgumentList fails
-            return []
+            return diagnostics
 
     def _validate_argument(self, arg: Dict) -> List[Diagnostic]:
         """Validate a single argument.
@@ -538,7 +567,7 @@ class SnippetValidator:
         diagnostics: List[Diagnostic] = []
         content = section.content.strip()
 
-        if not "```" in content:
+        if "```" not in content:
             diagnostics.append(
                 Diagnostic(
                     severity=DiagnosticSeverity.ERROR,
@@ -737,13 +766,7 @@ class SnippetValidator:
         if profile_directive:
             # Profile explicitly specified - load it
             profile_path = workspace_index.get_profile_path(profile_directive)
-            if profile_path:
-                diagnostics.extend(
-                    self._extract_profile_info(
-                        profile_path, profile_programs, profile_files
-                    )
-                )
-            else:
+            if not profile_path:
                 diagnostics.append(
                     Diagnostic(
                         severity=DiagnosticSeverity.WARNING,
@@ -765,6 +788,9 @@ class SnippetValidator:
                             profile_path, profile_programs, profile_files
                         )
                     )
+        profile_files_dict, profile_programs_dict = self._extract_profile_completions(
+            content, diagnostics
+        )
 
         # Validate namespace references in code chunks
         if "snippet" in sections and profile_programs:
@@ -772,17 +798,17 @@ class SnippetValidator:
                 self._validate_namespace_references(
                     sections["snippet"],
                     sections["snippet"].content,
-                    profile_programs
+                    profile_programs.keys()
                 )
             )
 
         # Validate profile variables
-        if profile_files:
+        if profile_files_dict:
             diagnostics.extend(
-                self._validate_profile_variable_usage(content, profile_files)
+                self._validate_profile_variable_usage(content, profile_files_dict.keys())
             )
 
-        return diagnostics
+        return diagnostics, profile_files_dict, profile_programs_dict
 
     def _extract_profile_directive(self, content: str) -> Optional[str]:
         """Extract @profile directive from snippet content.
@@ -818,34 +844,17 @@ class SnippetValidator:
         Returns:
             List of diagnostics (e.g., if profile fails to load)
         """
-        diagnostics: List[Diagnostic] = []
 
-        try:
-            with open(profile_path, "r") as f:
-                profile_dict = yaml.safe_load(f)
+        if self.profile is None or profile_name != self.profile.__name__:
+            self._load_profile_validator(self.context, profile_path)
+            ## reset the error position in the profile_diagnostics
+            for diag_indx, profile_diagnostic in enumerate(self.profile_diagnostics):
+                profile_diagnostic.location= Location(0, 0, 10)
+                self.profile_diagnostics[diag_indx] = profile_diagnostic
 
-            if isinstance(profile_dict, dict):
-                # Extract programs
-                if "programs" in profile_dict and isinstance(
-                    profile_dict["programs"], dict
-                ):
-                    profile_programs.update(profile_dict["programs"].keys())
-
-                # Extract files (profile variables)
-                if "files" in profile_dict and isinstance(profile_dict["files"], dict):
-                    profile_files.update(profile_dict["files"].keys())
-
-        except Exception as e:
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.WARNING,
-                    location=Location(0, 0, 10),
-                    message=f"Failed to load profile for cross-validation: {e}",
-                    code="profile-load-error",
-                )
-            )
-
-        return diagnostics
+        profile_files = self.profile_validator.profile_files.keys()
+        profile_programs = self.profile_validator.profile_programs.keys()
+        return self.profile_diagnostics
 
     def _validate_namespace_references(
         self, section, snippet_content: str, available_programs: Set[str]
@@ -1129,3 +1138,61 @@ class SnippetValidator:
             logger.debug(f"Could not extract requirements from snippet: {e}")
 
         return {}
+
+    def _extract_profile_completions(
+        self, content: str, diagnostics_list: List[Diagnostic]
+    ) -> tuple[Dict[str, str], Dict[str, str]]:
+        """Extract profile files and programs for completions.
+
+        Determines the active profile, loads it with ProfileValidator, and extracts:
+        - Files: for profile_<file_key> completions with "profile_name: file_path" descriptions
+        - Programs: for namespace=<program_name> suggestions with namespace strings
+
+        Adds any profile loading diagnostics to the snippet diagnostics list.
+
+        Args:
+            content: File content to extract @profile: directive
+            diagnostics_list: List to append profile diagnostics to
+
+        Returns:
+            Tuple of (profile_files_dict, profile_programs_dict)
+            - profile_files_dict: {file_key: "profile_name: file_path"}
+            - profile_programs_dict: {program_name: "namespace_string"}
+        """
+        profile_files: Dict[str, str] = {}
+        profile_programs: Dict[str, str] = {}
+
+        workspace_index = WorkspaceIndex(self.context)
+
+        # Get available profile paths
+        all_profile_names = workspace_index.all_profile_names()
+        if not all_profile_names:
+            return profile_files, profile_programs
+
+        # Determine which profile to use
+        profile_name = self._extract_profile_directive(content)
+        if not profile_name:
+            # Fall back to first available profile
+            profile_name = sorted(all_profile_names)[0]
+
+        profile_path = workspace_index.get_profile_path(profile_name)
+        if not profile_path:
+            return profile_files, profile_programs
+        if self.profile is None or profile_name != self.profile.__name__:
+            self._load_profile_validator(self.context, profile_path)
+            ## reset the error position in the profile_diagnostics
+            for diag_indx, profile_diagnostic in enumerate(self.profile_diagnostics):
+                profile_diagnostic.location= Location(0, 0, 10)
+                self.profile_diagnostics[diag_indx] = profile_diagnostic
+            # Add profile diagnostics to snippet diagnostics
+            # (so profile validation errors show up in the snippet)
+            diagnostics_list.extend(self.profile_diagnostics)
+
+            # Extract files and format for completions: file_key -> "profile_name: file_path"
+            profile_files = self.profile_validator.extract_profile_files(profile_path)
+
+            # Extract programs and format for completions: program_name -> namespace_string
+            profile_programs = self.profile_validator.extract_profile_programs(profile_path)
+
+
+        return profile_files, profile_programs

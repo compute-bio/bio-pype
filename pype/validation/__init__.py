@@ -37,7 +37,7 @@ Example usage:
     print(json.dumps(result.to_dict(), indent=2))
 """
 
-from .core import (
+from pype.validation.core import (
     Diagnostic,
     DiagnosticSeverity,
     Location,
@@ -46,11 +46,11 @@ from .core import (
     ValidationResult,
     VariableInfo,
 )
-from .context import discover_modules, detect_module_root
-from .parsers import MarkdownSectionParser, VariableTracker
-from .snippet_validator import SnippetValidator
-from .profile_validator import ProfileValidator
-from .pipeline_validator import PipelineValidator
+from pype.validation.context import discover_modules, detect_module_root
+from pype.validation.parsers import MarkdownSectionParser, VariableTracker
+from pype.validation.snippet_validator import SnippetValidator
+from pype.validation.profile_validator import ProfileValidator
+from pype.validation.pipeline_validator import PipelineValidator
 
 __all__ = [
     # Core types
