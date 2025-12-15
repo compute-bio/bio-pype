@@ -137,6 +137,44 @@ class CompletionHandler:
                     logger.info(f"Cursor after %(, returning {len(suggestions)} variable completions")
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
+            # Check if we're inside an _input_ or _output_ declaration
+            if "_input_:" in line or "_output_:" in line:
+                # Extract what's being typed after _input_: or _output_:
+                input_match = re.search(r"_input_:\s+(.*)$", line[:char_pos])
+                output_match = re.search(r"_output_:\s+(.*)$", line[:char_pos])
+
+                if input_match or output_match:
+                    # Get the partial word being typed
+                    partial_text = (input_match or output_match).group(1)
+                    # Get the last word being typed (after the last space)
+                    prefix = partial_text.split()[-1] if partial_text else ""
+
+                    suggestions = self._get_io_variable_completions(
+                        prefix, validation_context=validation_context, snippet_path=file_path
+                    )
+                    logger.info(f"Returning {len(suggestions)} I/O variable completions for prefix '{prefix}'")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
+
+            # Check if we're inside a namespace= pattern in code chunk header
+            if "namespace=" in line and line.lstrip().startswith("@"):
+                # Code chunk header with namespace parameter - match namespace=word
+                match = re.search(r"namespace=(\w*)", line[:char_pos])
+                if match:
+                    prefix = match.group(1)
+                    suggestions = self._get_namespace_completions(
+                        prefix, validation_context=validation_context, snippet_path=file_path
+                    )
+                    logger.info(f"Returning {len(suggestions)} namespace completions for prefix '{prefix}'")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
+
+                # Also check if cursor is right after namespace=
+                if line[:char_pos].rstrip().endswith("namespace="):
+                    suggestions = self._get_namespace_completions(
+                        "", validation_context=validation_context, snippet_path=file_path
+                    )  # Show all namespaces
+                    logger.info(f"Cursor after namespace=, returning {len(suggestions)} namespace completions")
+                    return types.CompletionList(is_incomplete=False, items=suggestions)
+
             # Check if we're inside a @profile pattern
             if "@" in line:
                 # Find the profile pattern context - match @word (without $ anchor to work mid-typing)
@@ -329,6 +367,102 @@ class CompletionHandler:
                             detail="Profile",
                         )
                     )
+
+        return suggestions
+
+    def _get_namespace_completions(
+        self, prefix: str, validation_context=None, snippet_path=None
+    ) -> List[types.CompletionItem]:
+        """Get completion suggestions for namespace= parameter in code chunk headers.
+
+        Args:
+            prefix: Partial namespace name being typed
+            validation_context: ValidationContext for looking up snippets
+            snippet_path: Path to current snippet file (to get available namespaces)
+
+        Returns:
+            List of CompletionItem objects
+        """
+        suggestions = []
+
+        # If we have a snippet path, get available namespaces from the validator
+        if snippet_path and snippet_path.exists():
+            try:
+                # Run validator to get parsed data including profile_programs_dict
+                validator = SnippetValidator(validation_context)
+                result = validator.validate(snippet_path)
+
+                # Get available programs (namespaces) from the profile
+                # profile_programs is Dict[str, str] where keys are program names
+                # and values are namespace strings (e.g., "command-line-args")
+                if result.profile_programs:
+                    for program_name, namespace_string in result.profile_programs.items():
+                        if program_name.lower().startswith(prefix.lower()):
+                            suggestions.append(
+                                types.CompletionItem(
+                                    label=program_name,
+                                    kind=types.CompletionItemKind.Value,
+                                    detail=f"Namespace: {namespace_string}",
+                                    documentation=f"Program: {program_name}\nNamespace: {namespace_string}",
+                                )
+                            )
+
+                    logger.debug(
+                        f"Extracted {len(suggestions)} namespace suggestions from profile for {snippet_path.name}"
+                    )
+            except Exception as e:
+                logger.debug(f"Could not get namespaces from validator: {e}")
+
+        return suggestions
+
+    def _get_io_variable_completions(
+        self, prefix: str, validation_context=None, snippet_path=None
+    ) -> List[types.CompletionItem]:
+        """Get completion suggestions for variables in _input_ and _output_ declarations.
+
+        Args:
+            prefix: Partial variable name being typed
+            validation_context: ValidationContext for looking up snippets
+            snippet_path: Path to current snippet file (to get available I/O variables)
+
+        Returns:
+            List of CompletionItem objects
+        """
+        suggestions = []
+        variables = {}
+
+        # If we have a snippet path, get available variables from the validator
+        if snippet_path and snippet_path.exists():
+            try:
+                # Run validator to get parsed data
+                validator = SnippetValidator(validation_context)
+                result = validator.validate(snippet_path)
+
+                # Valid variables for I/O declarations are:
+                # 1. All argument names (long names only)
+                for arg_name, help_text in result.parsed_arguments.items():
+                    variables[arg_name] = f"Argument: {help_text}"
+
+                # 2. Profile variables (profile_<key> for each file in profile)
+                for profile_key, profile_value in result.profile_files.items():
+                    variables[f"profile_{profile_key}"] = f"Profile: {profile_value}"
+
+                logger.debug(
+                    f"Extracted {len(variables)} I/O variables from validator for {snippet_path.name}"
+                )
+            except Exception as e:
+                logger.debug(f"Could not get I/O variables from validator: {e}")
+
+        # Filter by prefix and create completion items
+        for var_name, description in variables.items():
+            if var_name.lower().startswith(prefix.lower()):
+                suggestions.append(
+                    types.CompletionItem(
+                        label=var_name,
+                        kind=types.CompletionItemKind.Variable,
+                        detail=description,
+                    )
+                )
 
         return suggestions
 
