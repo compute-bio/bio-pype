@@ -169,3 +169,37 @@ API integration is disabled by default. If you want to ensure it's disabled:
 If API credentials are not configured, pipelines run normally without web monitoring::
 
     WARNING: compute.bio API not configured. Pipeline progress will not be sent to API.
+
+CLI Commands
+^^^^^^^^^^^^
+
+Bio_pype provides CLI commands for testing and running the compute.bio integration.
+
+**Test API connectivity**::
+
+    pype compute-bio --test
+
+Tests the API connection without creating any records. Verifies that
+``COMPUTE_BIO_API_URL`` and ``COMPUTE_BIO_TOKEN`` are set correctly.
+
+**Run listener daemon**::
+
+    pype compute-bio --run
+
+    # With custom log directory
+    pype compute-bio --run --log /path/to/logs
+
+Starts a persistent daemon that monitors compute.bio for commands sent to
+pipelines running on this machine. The daemon:
+
+- Polls for commands every 10 seconds
+- Processes commands for inactive workers (pipelines that finished or crashed)
+- Handles log requests, job cancellation, and other remote commands
+- Uses a lock file to prevent multiple daemons on the same machine
+
+**Daemon usage notes:**
+
+- Run in the background: ``nohup pype compute-bio --run &``
+- Only one daemon should run per machine
+- The daemon handles commands for all pipelines registered from this host
+- Press Ctrl+C to stop the daemon gracefully

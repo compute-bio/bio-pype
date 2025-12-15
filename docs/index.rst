@@ -11,7 +11,7 @@ scripts and analyses.
    about
    install
    configure
-   extra
+   repos
 
 .. toctree::
    :maxdepth: 2
@@ -32,6 +32,7 @@ scripts and analyses.
    :maxdepth: 2
    :caption: Advanced Features
 
+   validation
    progress
    resume
 

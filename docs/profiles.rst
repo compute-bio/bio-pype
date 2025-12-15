@@ -32,19 +32,23 @@ Profiles must be organized as a Python module:
 Profile Format
 ~~~~~~~~~~~~~~
 
-Profiles are written in YAML format with these sections:
+Profiles are written in YAML format with three main sections:
 
 .. code:: yaml
 
    info:
-     description: Brief description of the profile
-     date: Creation or last update date
+     description: Brief description of the profile  # required
+     date: Creation or last update date             # required
 
    files:
-     # Reference data and resource paths
-     
+     # Reference data paths (all values must be strings)
+     genome_fa: /path/to/genome.fa
+
    programs:
-     # Software and execution environment configuration
+     # Software namespace configurations
+     bwa:
+       namespace: env_module@bwa   # required
+       version: 0.7.17             # required
 
 --------------
 
@@ -62,12 +66,12 @@ Provides metadata about the profile.
      description: hg38 profile using 1000 Genomes GRCh38DH reference
      date: 17/10/2019
 
-**Fields:** - ``description`` (required): Clear explanation of profile
-purpose and use case - ``date`` (required): Profile creation or last
-update date
+**Required fields:**
 
-**Additional optional fields:** You can add any custom fields needed for
-documentation:
+- ``description``: Clear explanation of profile purpose and use case
+- ``date``: Profile creation or last update date
+
+**Optional fields:** You can add custom fields for documentation:
 
 .. code:: yaml
 
@@ -75,7 +79,6 @@ documentation:
      description: hg38 profile for cluster environment
      date: 17/10/2019
      genome_build: hg38
-     programs_load: env_modules
 
 2. Files Section
 ~~~~~~~~~~~~~~~~
@@ -90,37 +93,36 @@ available to snippets as variables prefixed with ``profile_``.
      genome_build: hg38
      genome_fa: /path/to/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa
      genome_len: /path/to/reference/GRCh38DH.len
-     
+
      # Variant databases
      dbSNP: /path/to/dbsnp138.vcf.gz
      cosmic: /path/to/Cosmic_v90.vcf.gz
      gnomAD: /path/to/af-only-gnomad.hg38.vcf.gz
-     known_indels: /path/to/Homo_sapiens_assembly38.known_indels.vcf.gz
-     mills_indels: /path/to/Mills_and_1000G_gold_standard.indels.hg38.vcf.gz
-     
+
      # Calling regions
      wxs_regions: /path/to/exome_calling_regions.v1.interval_list
      wgs_regions: /path/to/wgs_calling_regions.hg38.interval_list
-     
-     # Other resources
-     funcotator_germline: /path/to/funcotator/funcotator_dataSources.v1.7.20200521g
-     funcotator_somatic: /path/to/funcotator/funcotator_dataSources.v1.7.20200521s
-     somalier_sites: /path/to/databases/somalier/sites.hg38.vcf.gz
 
-**Key Points:** - Use absolute paths for portability - Keys can be any
-valid YAML identifier - Access in snippets as ``%(profile_key_name)s`` -
-Use underscores in key names (not hyphens)
+**Requirements:**
 
-**Common file types:** - Reference genomes (FASTA, with indices) -
-Variant databases (VCF/BCF files) - Interval/BED files for regions -
-Annotation databases - Known sites for recalibration - Panel of normals
-for variant calling
+- All values must be strings (file paths or identifiers)
+- Use absolute paths for portability
+- Use underscores in key names (not hyphens)
+
+**Usage in snippets:** Access as ``%(profile_key_name)s``
+
+**Common file types:**
+
+- Reference genomes (FASTA, with indices)
+- Variant databases (VCF/BCF files)
+- Interval/BED files for regions
+- Annotation databases
 
 3. Programs Section
 ~~~~~~~~~~~~~~~~~~~
 
 Configures software execution environments. Each program specifies how
-it should be executed.
+it should be executed and is referenced by name in snippet ``namespace=`` options.
 
 .. code:: yaml
 
@@ -131,31 +133,29 @@ it should be executed.
        modulepath: /services/tools/modulefiles
        dependencies:
          - tools
-         
+
      samtools:
        namespace: env_module@samtools
        version: 1.14
        modulepath: /services/tools/modulefiles
        dependencies:
          - tools
-         
+
      gatk4:
-       namespace: env_module@gatk
-       version: 4.1.9.0
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         - java8
+       namespace: docker@broadinstitute/gatk
+       version: 4.2.0.0
+       extra_args: --bind /data:/data
 
-**Program Configuration Fields:**
+**Required fields for each program:**
 
--  ``namespace`` (required): Execution environment specification (see
-   Namespaces section)
--  ``version`` (required): Software version
--  ``modulepath`` (for environment modules): Path to module files
--  ``dependencies`` (for environment modules): List of modules to load
-   first
--  ``extra_args`` (for containers): Additional runtime arguments
+- ``namespace``: Execution environment (see Namespace Types below)
+- ``version``: Software version string
+
+**Optional fields:**
+
+- ``modulepath``: Path to module files (for ``env_module`` namespace)
+- ``dependencies``: List of modules to load first (for ``env_module``)
+- ``extra_args``: Additional runtime arguments (for ``docker`` namespace)
 
 --------------
 
@@ -287,209 +287,70 @@ specific runtime used depends on your Bio_pype configuration.
 Complete Profile Examples
 -------------------------
 
-Example 1: HPC Cluster with Environment Modules
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Environment Modules Profile
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code:: yaml
 
    info:
-     description: hg38 profile using 1000 genome project human reference GRCh38DH
+     description: hg38 profile using GRCh38DH reference
      date: 17/10/2019
 
-   genome_build: 'hg38'
-   programs_load: env_modules
-
    files:
-     genome_build: hg38
-     genome_fa: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/GRCh38_full_analysis_set_plus_decoy_hla.fa
-     genome_len: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/GRCh38DH.len
-     cosmic: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/Cosmic_v90.dictsorted.vcf.gz
-     dbSNP: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/Homo_sapiens_assembly38.dbsnp138.vcf.gz
-     known_indels: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/Homo_sapiens_assembly38.known_indels.vcf.gz
-     mills_indels: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/Mills_and_1000G_gold_standard.indels.hg38.vcf.gz
-     ExAC: /home/projects/cu_10027/data/genomes/exac/hg38/ExAC.r1.hg38.sites.vep.vcf.gz
-     gnomAD: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/af-only-gnomad.hg38.vcf.gz
-     common_ExAC: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/small_exac_common_3.hg38.vcf.gz
-     mutect_pon: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/1000g_pon.hg38.vcf.gz
-     wxs_regions: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/exome_calling_regions.v1.interval_list
-     wgs_regions: /home/projects/cu_10027/data/genomes/hg38/1000genomes/GRCh38DH/wgs_calling_regions.hg38.interval_list
-     gencode_bed: /home/projects/cu_10027/data/genomes/hg38/gencode/gencode.v30.delly.bed.gz
-     gencode_excl: /home/projects/cu_10027/data/genomes/hg38/gencode/human.hg38.excl.tsv
-     snpEff_db: /home/projects/cu_10027/data/databases/snpEff/v4.2/GRCh38.82
-     funcotator_germline: /home/projects/cu_10027/data/databases/funcotator/funcotator_dataSources.v1.7.20200521g
-     funcotator_somatic: /home/projects/cu_10027/data/databases/funcotator/funcotator_dataSources.v1.7.20200521s
-     somalier_sites: /home/projects/cu_10027/data/databases/somalier/sites.hg38.vcf.gz
+     genome_fa: /data/genomes/hg38/GRCh38_full_analysis_set_plus_decoy_hla.fa
+     genome_len: /data/genomes/hg38/GRCh38DH.len
+     dbSNP: /data/genomes/hg38/Homo_sapiens_assembly38.dbsnp138.vcf.gz
+     known_indels: /data/genomes/hg38/Homo_sapiens_assembly38.known_indels.vcf.gz
+     wgs_regions: /data/genomes/hg38/wgs_calling_regions.hg38.interval_list
 
    programs:
      bwa:
        namespace: env_module@bwa
-       version: 0.7.15
+       version: 0.7.17
        modulepath: /services/tools/modulefiles
        dependencies:
          - tools
-         
+
      samtools:
        namespace: env_module@samtools
        version: 1.14
        modulepath: /services/tools/modulefiles
        dependencies:
          - tools
-         
+
      gatk4:
        namespace: env_module@gatk
-       version: 4.1.9.0
+       version: 4.2.0.0
        modulepath: /services/tools/modulefiles
        dependencies:
          - tools
-         - java8
-         
-     picard:
-       namespace: env_module@gatk
-       version: 4.1.9.0
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - java8
-         - R
-         - tools
-         
-     fastqc:
-       namespace: env_module@fastqc
-       version: 0.11.8
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - perl
-         - java8
-         
-     java8:
-       namespace: env_module@java
-       version: 1.8.0
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     perl:
-       namespace: env_module@perl
-       version: 5.20.2
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     tabix:
-       namespace: env_module@tabix
-       version: 1.2.1
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     htslib:
-       namespace: env_module@htslib
-       version: 1.9
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     mosdepth:
-       namespace: env_module@mosdepth
-       version: 0.3.1
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - htslib
-         - tools
-         
-     multiqc:
-       namespace: env_module@multiqc
-       version: 1.9
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - anaconda3
-         
-     anaconda3:
-       namespace: env_module@anaconda3
-       version: 2020.07
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     cov_tool:
-       namespace: env_module@cov_tool
-       version: '0.5.6'
-       modulepath: /home/projects/cu_10027/apps/modulefiles
-       dependencies:
-         - R
-         
-     R:
-       namespace: env_module@R
-       version: '3.6.1'
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - gcc
-         - intel
-         - tools
-         
-     intel:
-       namespace: env_module@intel
-       version: perflibs
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     gcc:
-       namespace: env_module@gcc
-       version: 8.2.0
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
-     somalier:
-       namespace: env_module@somalier
-       version: 0.2.11
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-         
+         - java11
+
      tools:
        namespace: env_module@tools
        version: ''
        modulepath: /services/tools/modulefiles
-       
-     torque:
-       namespace: env_module@torque
-       version: 6.1.0
-       modulepath: /cm/shared/modulefiles
 
-Example 2: Container-based Profile
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Container-based Profile
+~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code:: yaml
 
    info:
-     description: hg38 profile using 1000 genome project human reference GRCh38DH
+     description: hg38 profile using containers
      date: 17/10/2019
 
-   genome_build: 'hg38'
-   programs_load: env_modules
-
    files:
-     genome_build: 'hg38'
-     genome_build_vep: 'GRCh38'
-     genome_build_vep_version: '104'
-     genome_fa: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/GRCh38_full_analysis_set_plus_decoy_hla.fa
-     genome_len: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/GRCh38DH.len
-     gc_wig: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/GRCh38DH.gc50.wig.gz
-     cosmic: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/Cosmic_v90.dictsorted.vcf.gz
-     dbSNP: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/Homo_sapiens_assembly38.dbsnp138.vcf.gz
-     known_indels: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/Homo_sapiens_assembly38.known_indels.vcf.gz
-     mills_indels: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/Mills_and_1000G_gold_standard.indels.hg38.vcf.gz
-     gnomAD: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/af-only-gnomad.hg38.vcf.gz
-     common_ExAC: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/small_exac_common_3.hg38.vcf.gz
-     mutect_pon: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/1000g_pon.hg38.vcf.gz
-     wxs_regions: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/exome_calling_regions.v1.interval_list
-     wxs_regions_bed: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/wgs_calling_regions.hg38.bed.gz
-     wgs_regions: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/wgs_calling_regions.hg38.interval_list
-     wgs_regions_bed: /projects/bricsoftware/data/genome_reference/ref/hg38/GRCh38DH/wgs_calling_regions.hg38.bed.gz
-     somalier_sites: /projects/weischenfeldt_lab-AUDIT/data/genome_reference/variants/hg38/somalier.sites.hg38.wgs.vcf.gz
+     genome_fa: /data/genomes/hg38/GRCh38_full_analysis_set.fa
+     genome_len: /data/genomes/hg38/GRCh38.len
+     dbSNP: /data/genomes/hg38/dbsnp138.vcf.gz
 
    programs:
+     gatk4:
+       namespace: docker@broadinstitute/gatk
+       version: 4.2.0.0
+       extra_args: --bind /data:/data
+
      parabricks:
        namespace: docker@sif/clara-parabricks
        version: '4.5.1'
@@ -633,49 +494,99 @@ Profile Structure Summary
 .. code:: yaml
 
    info:
-     description: <string>  # Required
-     date: <string>         # Required
-     # Any additional custom fields
+     description: <string>  # required
+     date: <string>         # required
 
    files:
-     <key>: <absolute_path>  # Accessible as %(profile_<key>)s
+     <key>: <string>        # all values must be strings
 
    programs:
      <program_name>:
-       namespace: <namespace_specification>  # Required
-       version: <version_string>             # Required
-       modulepath: <path>                    # For env_module only
-       dependencies: [<list>]                # For env_module only
-       extra_args: <string>                  # For docker only
+       namespace: <namespace>  # required
+       version: <string>       # required
+       modulepath: <path>      # env_module only
+       dependencies: [<list>]  # env_module only
+       extra_args: <string>    # docker only
 
-Namespace Format Reference
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
+Namespace Formats
+~~~~~~~~~~~~~~~~~
 
 .. list-table::
-   :widths: 33 33 33
+   :widths: 25 35 40
    :header-rows: 1
 
    * - Type
      - Format
      - Example
-   * - Path
+   * - System PATH
      - ``path``
      - ``path``
    * - Environment Module
-     - ``env_module@<module_name>``
+     - ``env_module@<module>``
      - ``env_module@bwa``
-   * - Docker/Singularity
-     - ``docker@<img>``
-     - ``docker@biocontainers/bwa``
-   
+   * - Container
+     - ``docker@<image>``
+     - ``docker@broadinstitute/gatk``
 
-Variable Access in Snippets
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Using Profile Values in Snippets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
--  **Profile files**: ``%(profile_<key_name>)s``
--  **Arguments**: ``%(argument_name)s``
--  **Results**: ``%(results_<key_name>)s``
+Profile file values are accessed in snippets using ``%(profile_<key>)s`` syntax.
+See :ref:`snippets` for complete variable substitution documentation.
+
+--------------
+
+Profile CLI Commands
+--------------------
+
+Bio_pype provides CLI commands for managing and validating profiles.
+
+pype profiles info
+~~~~~~~~~~~~~~~~~~
+
+List available profiles or show details of a specific profile::
+
+    # List all available profiles
+    pype profiles info --all
+
+    # Show details of a specific profile
+    pype profiles info --profile hg38_cluster
+
+pype profiles check
+~~~~~~~~~~~~~~~~~~~
+
+Validate a profile's files and programs::
+
+    # Check both files and programs
+    pype profiles check my_profile
+
+    # Check only file paths exist
+    pype profiles check my_profile --files
+
+    # Check only program namespaces are valid
+    pype profiles check my_profile --programs
+
+    # Specify log directory
+    pype profiles check my_profile --log /path/to/logs
+
+**Output:** Shows validation results for each file path (exists/missing) and
+each program namespace (valid/invalid).
+
+pype profiles pull
+~~~~~~~~~~~~~~~~~~
+
+Pull container images for all docker-namespace programs in a profile::
+
+    # Pull all container images
+    pype profiles pull my_profile
+
+    # Force re-pull even if images exist
+    pype profiles pull my_profile --force
+
+    # Use custom cache directory
+    pype profiles pull my_profile --cache /path/to/singularity/cache
+
+**Requires:** ``PYPE_SINGULARITY_CACHE`` configured or ``--cache`` specified.
 
 --------------
 

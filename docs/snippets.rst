@@ -5,7 +5,6 @@
 Snippets
 ========
 
-
 A snippet is the basic execution unit of Bio_pype. Snippets define
 reusable computational tasks and can be written in two formats:
 
@@ -21,6 +20,23 @@ of control and portability.
 
 Markdown Snippets (Recommended)
 -------------------------------
+
+Section Reference
+~~~~~~~~~~~~~~~~~
+
+Markdown snippets use ``##`` headers to define sections:
+
+**Required sections:**
+
+- ``## description`` - Brief explanation of the snippet's purpose
+- ``## requirements`` - Resource requirements (YAML with ncpu, time, mem)
+- ``## results`` - Output file definitions (code chunk returning YAML/JSON dict)
+- ``## arguments`` - Command-line arguments (numbered list format)
+- ``## snippet`` - Execution code chunks
+
+**Optional sections:**
+
+- ``## name`` - Custom friendly name for job tracking
 
 Complete Example
 ~~~~~~~~~~~~~~~~
@@ -108,23 +124,29 @@ extension), not the title. The title is for documentation only.
 3. Requirements (Required)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Specifies computational resources for job schedulers.
+Specifies computational resources for job schedulers. All three fields
+are required.
 
 .. code:: markdown
 
    ## requirements
 
    ​```yaml
-   ncpu: 4          # Number of CPU cores
-   time: '02:00:00' # Max runtime (HH:MM:SS)
-   mem: 8gb         # Memory allocation
+   ncpu: 4          # Number of CPU cores (required)
+   time: '02:00:00' # Max runtime HH:MM:SS (required)
+   mem: 8gb         # Memory allocation (required)
    ​```
+
+**Required fields:** ``ncpu``, ``time``, ``mem``
+
+These values can be referenced in code chunks using ``%(requirements_ncpu)s``,
+``%(requirements_time)s``, ``%(requirements_mem)s``.
 
 4. Results (Required)
 ^^^^^^^^^^^^^^^^^^^^^
 
-Defines output files as a YAML dictionary. Must return key-value pairs
-mapping result names to file paths.
+Defines output files as a dictionary. The code chunk must execute and print
+key-value pairs that map result names to file paths.
 
 .. code:: markdown
 
@@ -137,15 +159,21 @@ mapping result names to file paths.
    printf 'output_index: %(output_dir)s/alignment.bam.bai'
    ​```
 
-**Key points:** - Must include ``yaml`` format specifier in code chunk
-header - Use ``%(variable)s`` syntax to reference arguments - Output
-keys are prefixed with ``results_`` when used in snippet chunks
+**Header format:** ``@interpreter, parser_format``
+
+- ``interpreter``: Command to execute the chunk (e.g., ``/bin/sh``, ``python``)
+- ``parser_format``: Must be ``yaml`` or ``json``
+
+**Key points:**
+
+- The chunk must print valid YAML or JSON dictionary output
+- Use ``%(variable)s`` syntax to reference arguments
+- Output keys become available as ``%(results_keyname)s`` in snippet chunks
 
 5. Arguments (Required)
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-Defines command-line interface using numbered list format (parsed by
-``argparse``).
+Defines command-line interface using numbered list format.
 
 .. code:: markdown
 
@@ -167,10 +195,35 @@ Defines command-line interface using numbered list format (parsed by
        - type: int
        - default: 4
 
-**Argument format:** - ``argument_name/short_flag`` (e.g., ``input/i``
-creates ``--input`` and ``-i``) - Standard ``argparse`` parameters:
-``help``, ``type``, ``required``, ``default``, ``nargs``, ``choices``,
-etc.
+   4. verbose/v
+       - help: Enable verbose output
+       - action: store_true
+
+**Argument format:** ``argument_name/short_flag`` (e.g., ``input/i``
+creates ``--input`` and ``-i``)
+
+**Valid argument options:**
+
+.. list-table::
+   :widths: 20 80
+   :header-rows: 1
+
+   * - Option
+     - Description
+   * - ``help``
+     - Description text for the argument
+   * - ``type``
+     - Data type: ``str``, ``int``, ``float``, or ``bool``
+   * - ``required``
+     - ``true`` or ``false`` - whether argument is mandatory
+   * - ``default``
+     - Default value if argument not provided
+   * - ``nargs``
+     - Number of values: ``*`` (zero or more), ``+`` (one or more), ``?`` (zero or one), or integer
+   * - ``action``
+     - Special action: ``store_true`` or ``store_false``
+   * - ``choices``
+     - Comma or space separated list of valid values
 
 6. Name (Optional)
 ^^^^^^^^^^^^^^^^^^
@@ -237,9 +290,10 @@ Variables are substituted using Python string formatting:
 
 **Variable sources:**
 
-1. **Arguments**: Use argument name directly
+1. **Arguments**: Use the long argument name directly
 
    -  ``--input`` → ``%(input)s``
+   -  Note: Only the long name works (e.g., ``%(input)s`` not ``%(i)s``)
 
 2. **Profile files**: Prefixed with ``profile_``
 
@@ -249,96 +303,64 @@ Variables are substituted using Python string formatting:
 
    -  Results key ``output_bam`` → ``%(results_output_bam)s``
 
+4. **Requirements**: Prefixed with ``requirements_``
+
+   -  ``%(requirements_ncpu)s``, ``%(requirements_time)s``, ``%(requirements_mem)s``
+
 Input/Output Declarations
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Use blockquotes to declare dependencies:
+Use blockquotes to declare dependencies for each code chunk:
 
 .. code:: markdown
 
-   > _input_: var1 var2 var3*
+   > _input_: var1 var2 profile_genome_fa*
 
    ​```bash
    # Code chunk
    ​```
 
-   > _output_: results_key1 results_key2
+   > _output_: results_output_file
 
-**Input declaration:** - Lists variables required by the chunk -
-Variables with ``*`` indicate profile or results variables (e.g.,
-``profile_*`` or ``results_*``)
+**Input declaration (``_input_``):**
 
-**Output declaration:** - Lists which results keys this chunk produces -
-Used for dependency tracking
+- Lists variables the chunk reads/uses
+- Variable names must match defined arguments or profile/results variables
+- Append ``*`` to indicate the variable comes from profile or results (optional hint)
+
+**Output declaration (``_output_``):**
+
+- Lists which results keys this chunk produces
+- Used for dependency tracking between chunks
+
+**Wildcards:** The ``*``, ``~``, and ``..`` suffixes are optional hints
+for documentation and are stripped during validation.
 
 --------------
 
 Namespaces
 ----------
 
-Namespaces define the execution environment for code chunks. Set in
-profile files or chunk headers.
-
-Supported Namespaces
-~~~~~~~~~~~~~~~~~~~~
-
-1. Path (Default)
-^^^^^^^^^^^^^^^^^
-
-Executes commands from system PATH.
+Namespaces define the execution environment for code chunks. They are
+configured in profile files and referenced in snippet chunk headers using
+``namespace=program_name``.
 
 .. code:: markdown
 
    ​```bash
-   @/bin/sh, chunk1, namespace=path
+   @/bin/sh, chunk1, namespace=samtools
 
    samtools view -h alignment.bam
    ​```
 
-2. Environment Modules
-^^^^^^^^^^^^^^^^^^^^^^
+The ``namespace=samtools`` references a program defined in the active profile.
+Bio_pype supports three namespace types:
 
-Loads modules before execution (requires Environment Modules system).
+- **path**: Uses programs from system PATH
+- **env_module@name**: Loads Environment Modules before execution
+- **docker@image**: Runs inside a container (Docker/Singularity/uDocker)
 
-.. code:: yaml
-
-   # In profile
-   programs:         
-     samtools_env:
-       namespace: env_module@samtools
-       version: 1.14
-       modulepath: /services/tools/modulefiles
-       dependencies:
-         - tools
-
-.. code:: markdown
-
-   ​```bash
-   @/bin/sh, chunk1, namespace=samtools_env
-
-   samtools view -h alignment.bam
-   ​```
-
-3. Docker/Singularity/uDocker
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Executes chunk inside a container.
-
-.. code:: yaml
-
-   # In profile
-   programs:
-     samtools_env:
-       namespace: docker@quay.io/biocontainers/samtools
-       version: 1.15
-
-.. code:: markdown
-
-   ​```bash
-   @/bin/sh, chunk1, namespace=samtools_env
-
-   samtools view -h alignment.bam
-   ​```
+See :ref:`profiles` for detailed namespace configuration.
 
 --------------
 
@@ -678,27 +700,49 @@ Additional Resources
 Quick Reference
 ---------------
 
-Markdown Section Headers
-~~~~~~~~~~~~~~~~~~~~~~~~
+Markdown Sections
+~~~~~~~~~~~~~~~~~
 
--  ``## description`` - Snippet description
--  ``## requirements`` - Resource requirements (YAML)
--  ``## results`` - Output file definitions (returns YAML dict)
--  ``## arguments`` - Command-line arguments (numbered list)
--  ``## name`` - Optional friendly name
--  ``## snippet`` - Execution code chunks
+**Required:** ``description``, ``requirements``, ``results``, ``arguments``, ``snippet``
+
+**Optional:** ``name``
+
+Requirements Fields
+~~~~~~~~~~~~~~~~~~~
+
+**Required:** ``ncpu``, ``time``, ``mem``
+
+Argument Options
+~~~~~~~~~~~~~~~~
+
+``help``, ``type``, ``required``, ``default``, ``nargs``, ``action``, ``choices``
+
+**Valid types:** ``str``, ``int``, ``float``, ``bool``
+
+**Valid actions:** ``store_true``, ``store_false``
 
 Variable Prefixes
 ~~~~~~~~~~~~~~~~~
 
--  Arguments: ``%(arg_name)s``
--  Profile: ``%(profile_key)s``
+-  Arguments: ``%(arg_name)s`` (long name only)
+-  Profile files: ``%(profile_key)s``
 -  Results: ``%(results_key)s``
+-  Requirements: ``%(requirements_key)s``
+
+Results Chunk Header
+~~~~~~~~~~~~~~~~~~~~
+
+``@interpreter, parser_format`` where parser_format is ``yaml`` or ``json``
+
+Snippet Chunk Header
+~~~~~~~~~~~~~~~~~~~~
+
+``@interpreter, chunk_name [, namespace=program] [, stdout=next_chunk]``
 
 Python Required Functions
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
--  ``requirements()`` - Return resource dict
+-  ``requirements()`` - Return resource dict with ncpu, time, mem
 -  ``results(argv)`` - Return output files dict
 -  ``add_parser(subparsers, module_name)`` - Create parser
 -  ``<snippet_name>(...)`` - Main execution function

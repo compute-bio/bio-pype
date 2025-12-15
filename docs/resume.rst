@@ -309,31 +309,10 @@ Runtime YAML files can be inspected directly::
 
     $ cat logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-Example content::
+The file contains job statuses, pipeline metadata (``__pipeline_metadata__``),
+and environment variables (``__pipeline_environment__``).
 
-    __pipeline_metadata__:
-      pipeline_name: genomic_analysis
-      run_name: sample1_analysis
-      submission_time: '2025-01-15 10:00:00'
-      queue_system: slurm
-      run_id: '251112224941'
-
-    __pipeline_environment__:
-      PYPE_MODULES: /path/to/custom_modules
-      PYPE_LOGDIR: /path/to/logs
-
-    align_reads_abc123:
-      name: Align reads
-      status: completed
-      command: bwa mem ref.fa sample1.fq
-      queue_id: '12345'
-      started_at: '2025-01-15 10:05:00'
-      completed_at: '2025-01-15 10:30:00'
-
-    sort_bam_def456:
-      name: Sort BAM
-      status: pending
-      command: samtools sort aligned.bam
+See :ref:`logs` for the complete runtime YAML structure and examples.
 
 Troubleshooting
 ---------------
