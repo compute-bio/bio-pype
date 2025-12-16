@@ -314,27 +314,96 @@ Use blockquotes to declare dependencies for each code chunk:
 
 .. code:: markdown
 
-   > _input_: var1 var2 profile_genome_fa*
+   > _input_: input_file profile_genome_fa*
 
    ​```bash
    # Code chunk
    ​```
 
-   > _output_: results_output_file
+   > _output_: results_aligned_bam
 
 **Input declaration (``_input_``):**
 
-- Lists variables the chunk reads/uses
+Specifies which variables the chunk reads. This tells Docker/Singularity which
+files and directories need to be mounted into the container as **read-only (ro)**.
+
 - Variable names must match defined arguments or profile/results variables
-- Append ``*`` to indicate the variable comes from profile or results (optional hint)
+- Supports wildcard suffixes to control which related files are bound
+- All input files are mounted read-only for safety
 
 **Output declaration (``_output_``):**
 
-- Lists which results keys this chunk produces
-- Used for dependency tracking between chunks
+Specifies which results keys this chunk produces. Docker/Singularity mounts the
+parent directory of each output file as **read-write (rw)**.
 
-**Wildcards:** The ``*``, ``~``, and ``..`` suffixes are optional hints
-for documentation and are stripped during validation.
+- Lists which results keys this chunk produces
+- Parent directory is automatically bound (no wildcard pattern needed)
+- Output files must be written to the mounted directory
+
+**Wildcard Suffixes (Input Only):**
+
+Wildcards are only used in ``_input_`` declarations to control how Docker/Singularity
+binds files into containers. They instruct the system which related files should
+be included alongside the specified path.
+
+.. list-table::
+   :widths: 15 35 50
+   :header-rows: 1
+
+   * - Wildcard
+     - Meaning
+     - Use Case
+   * - ``*``
+     - Recursive all matches
+     - Bind all files with matching prefix (e.g., if the value of the variable is ``genome.fa``
+	   the bind will be applied to	``genome.fa.*``)
+   * - ``~``
+     - Directory containing file
+     - Bind the entire directory (useful for complex data structures)
+   * - ``..``
+     - Related file extensions
+     - Bind all files with same basename but different extensions (e.g., if the value of the
+	   variable is ``genome.fa`` the bind will be applied to ``genome.fa.*``)
+   * - none
+     - Exact match only
+     - Bind only the specified file
+
+**Examples:**
+
+.. code:: markdown
+
+   > _input_: genome_file* config_dir~ bam_file..
+   > _output_: results_output_bam results_output_log
+
+**Input mounting** (read-only):
+
+Given these argument values::
+
+   --genome_file=/data/genome.fa
+   --config_dir=/etc/config/settings.conf
+   --bam_file=/results/alignment.bam
+
+The system binds:
+
+- ``genome_file*``: ``/data/genome.fa``, ``/data/genome.fa.fai``, ``/data/genome.fa.gz``, etc. (all matching files)
+- ``config_dir~``: Entire ``/etc/config/`` directory
+- ``bam_file..``: ``/results/alignment.bam``, ``/results/alignment.bam.bai``, ``/results/alignment.bam.md5``, etc.
+- Exact match (no suffix): Only that specific file
+
+All input mounts are read-only.
+
+**Output mounting** (read-write):
+
+Given these results definitions::
+
+   output_bam: /work/results/aligned.bam
+   output_log: /work/results/aligned.log
+
+The system binds:
+
+- Parent directory ``/work/results/`` as read-write
+- Both output files are written to this mounted directory
+- No wildcard patterns needed for outputs
 
 --------------
 
