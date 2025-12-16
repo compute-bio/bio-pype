@@ -5,33 +5,28 @@
 Pipelines
 =========
 
-A pipeline file (in YAML format) describes a sequence of computational steps that transform and
-connect data.
-Each step can be either a pipeline (complex multi-action unit) or a snippet (atomic reusable
-component).
-Dependencies between steps define their execution order.
-The file can be written using different API styles, which are described below
+A pipeline file (in YAML format) describes a sequence of computational steps
+that transform and connect data. Each step can be either a pipeline (complex
+multi-action unit) or a snippet (atomic reusable component). Dependencies
+between steps define their execution order.
 
 .. note::
-  The API 2.1.0 pipeline structure is designed to be readable, declarative, and easy to write and parse, while
-  preserving full expressiveness for complex workflows (including batched, composite, and dependent
-  pipeline steps) as API 2.0.0. In fact, the API 2.1.0 is the suggested format to use for all new pipelines.
+  API 2.1.0 is recommended for new pipelines. It provides a flat, declarative
+  structure that is easier to read and write while supporting complex workflows.
 
 Info Section
 ------------
 
-Required Fields
-^^^^^^^^^^^^^^^
+**Required fields:**
 
-- description: Brief explanation of pipeline purpose
-- api: API version indicating in which format version the file will be parsed
+- ``description``: Brief explanation of pipeline purpose
+- ``api``: API version (``2.1.0`` recommended, ``2.0.0`` supported)
 
-Optional Fields
-^^^^^^^^^^^^^^^
+**Optional fields:**
 
-- arguments: Documentation for pipeline arguments
-- defaults: Default values for arguments
-- batches: Batch processing configurations
+- ``arguments``: Documentation for pipeline arguments
+- ``defaults``: Default values for arguments
+- ``batches``: Batch processing configurations
 
 Example with all fields:
 
@@ -57,14 +52,20 @@ Example with all fields:
 Steps/Items
 -----------
 
+**Step types:**
+
+- ``snippet``: Single task execution
+- ``pipeline``: Nested pipeline execution
+- ``batch_snippet``: Parallel snippet execution across batch items
+- ``batch_pipeline``: Parallel pipeline execution across batch items
 
 .. tabs::
    .. tab:: API 2.1.0
 
       Defines all pipeline components at a single hierarchical level.
-      Dependencies determine execution.
+      Dependencies determine execution order.
 
-      Each step key (step_1_align_reads, step_2_recalibrate, etc.) is a unique identifier for referencing that step in dependencies.
+      Each step key is a unique identifier used in ``depends_on`` lists.
 
 
       .. code-block:: yaml
@@ -521,8 +522,44 @@ Here's a tested example combining multiple features:
         :name: complete-pipeline
 
 This pipeline:
+
 1. Takes a FASTA file as input
 2. Reverses the sequences
 3. Creates complement sequences
 4. Converts to lowercase
 5. Demonstrates dependency management
+
+--------------
+
+Quick Reference
+---------------
+
+Info Section
+~~~~~~~~~~~~
+
+**Required:** ``description``, ``api``
+
+**Optional:** ``arguments``, ``defaults``, ``batches``
+
+Step Structure (API 2.1.0)
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   steps:
+     step_id:
+       name: snippet_or_pipeline_name
+       type: snippet|pipeline|batch_snippet|batch_pipeline
+       depends_on: [list_of_step_ids]
+       arguments:
+         --arg: value
+
+Argument Types
+~~~~~~~~~~~~~~
+
+- Simple: ``--arg: '%(variable)s'`` or ``--arg: fixed_value``
+- List: ``--arg: ['%(val1)s', '%(val2)s']``
+- Batch: ``value: '%(var)s'`` with ``type: batch_file_arg``
+- Composite: ``value: {snippet_name, result_key, result_arguments}`` with ``type: composite_arg``
+
+See :ref:`composite_arguments` for details on composite arguments.
