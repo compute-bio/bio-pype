@@ -92,7 +92,7 @@ html_context = {
     "bitbucket_user": "ffavero",
     "bitbucket_repo": "bio_pype",
     "bitbucket_version": "pype2",
-    "conf_py_path": "docs", 
+    "conf_py_path": "/docs/", 
 }
 
 # Extension settings
