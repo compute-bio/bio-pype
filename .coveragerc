@@ -1,0 +1,42 @@
+[run]
+# Only measure the pype source code
+source = pype
+# Omit test files, temp files, and installed packages
+omit =
+    */tests/*
+    */test_*.py
+    */__pycache__/*
+    */site-packages/*
+    */distutils/*
+    /tmp/*
+
+[report]
+# Exclude lines from coverage
+exclude_lines =
+    # Standard pragma
+    pragma: no cover
+
+    # Debug statements
+    def __repr__
+    if self\.debug:
+    if settings\.DEBUG
+    if TYPE_CHECKING:
+
+    # Defensive programming
+    raise AssertionError
+    raise NotImplementedError
+
+    # Non-runnable code
+    if 0:
+    if __name__ == .__main__.:
+    if sys.version_info
+
+    # Abstract methods
+    @abstractmethod
+    @abc.abstractmethod
+
+# Ignore completely unimportant files
+ignore_errors = True
+
+[html]
+directory = htmlcov
