@@ -18,7 +18,7 @@ dependencies = [
 authors = [
     {name = "Francesco Favero", email = "Francesco.Favero@bric.ku.dk"}
 ]
-license = {text = "GPLv3"}
+license = {text = "GPL-3.0"}
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
@@ -26,7 +26,6 @@ classifiers = [
     "Intended Audience :: Healthcare Industry",
     "Intended Audience :: Information Technology",
     "Operating System :: OS Independent",
-    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Programming Language :: Python :: 3.4",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: Implementation :: CPython",
@@ -66,7 +65,6 @@ packages = [
     "pype.validation",
     "pype.lsp",
     "pype.lsp.handlers",
-    "pype.lsp.features",
     "pype.lsp.utils",
     "pype.pype_modules",
     "pype.pype_modules.queues",
