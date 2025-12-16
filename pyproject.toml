@@ -18,7 +18,7 @@ dependencies = [
 authors = [
     {name = "Francesco Favero", email = "Francesco.Favero@bric.ku.dk"}
 ]
-license = {text = "GPL-3.0"}
+license = {text = "MIT"}
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
