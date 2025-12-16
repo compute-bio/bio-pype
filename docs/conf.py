@@ -88,10 +88,11 @@ html_css_files = [
 
 # Theme-specific options
 html_context = {
-    'display_github': True,
-    'github_user': 'ffavero',
-    'github_repo': 'bio_pype',
-    'github_version': 'master/docs/',
+    "display_bitbucket": True,
+    "bitbucket_user": "ffavero",
+    "bitbucket_repo": "bio_pype",
+    "bitbucket_version": "pype2",
+    "conf_py_path": "docs", 
 }
 
 # Extension settings
