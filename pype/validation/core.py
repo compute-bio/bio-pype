@@ -84,6 +84,7 @@ class ValidationResult:
         available_profiles: List of available profile names from validation context
         profile_files: Dict mapping file keys to "profile_name: path" descriptions (for profile_* completions)
         profile_programs: Dict mapping program names to namespace strings (for namespace= completions)
+        friendly_name: str snippet friendly name (for snippet)
     """
 
     file_path: Path
@@ -96,6 +97,7 @@ class ValidationResult:
     available_profiles: List[str] = field(default_factory=list)
     profile_files: Dict[str, str] = field(default_factory=dict)
     profile_programs: Dict[str, str] = field(default_factory=dict)
+    friendly_name: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Update is_valid based on presence of errors."""
@@ -180,7 +182,9 @@ class ValidationContext:
             # Import here to avoid circular imports
             from pype.validation.context import _discover_modules_in_dir
 
-            snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(self.workspace_root)
+            snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(
+                self.workspace_root
+            )
             self.snippet_paths = snippet_paths
             self.profile_paths = profile_paths
             self.pipeline_paths = pipeline_paths

@@ -5,8 +5,6 @@ Provides intelligent code completion for snippets, profiles, variables, and argu
 
 import logging
 import re
-import yaml
-
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,12 +12,10 @@ from lsprotocol import types
 
 from pype.utils.snippets import SnippetMd
 from pype.validation import (
-    MarkdownSectionParser,
     SnippetValidator,
     detect_module_root,
     discover_modules,
 )
-
 
 logger = logging.getLogger("bio_pype_lsp.completion")
 
@@ -49,7 +45,9 @@ class CompletionHandler:
         """
         try:
             file_path = Path(uri.replace("file://", ""))
-            logger.info(f"Completion requested at {file_path.name}:{position.line}:{position.character}")
+            logger.info(
+                f"Completion requested at {file_path.name}:{position.line}:{position.character}"
+            )
 
             # Get file content from workspace
             try:
@@ -75,15 +73,27 @@ class CompletionHandler:
                 logger.debug(f"Auto-detected module root: {workspace_root}")
 
             validation_context = discover_modules(workspace_root)
-            logger.debug(f"Completion context: {len(validation_context.snippet_paths)} snippets, {len(validation_context.profile_paths)} profiles, {len(validation_context.pipeline_paths)} pipelines")
+            logger.debug(
+                f"Completion context: {len(validation_context.snippet_paths)} snippets, {len(validation_context.profile_paths)} profiles, {len(validation_context.pipeline_paths)} pipelines"
+            )
 
             lines = content.split("\n")
 
             # Get appropriate completions based on file type
             if file_path.suffix == ".md":
-                return self._get_snippet_completions(lines, position, validation_context, file_path)
+                # Store validation result in shared cache for other handlers to use
+                validation_result = SnippetValidator(validation_context).validate(
+                    file_path
+                )
+                self.server.validation_cache[uri] = validation_result
+
+                return self._get_snippet_completions(
+                    lines, position, validation_context, file_path
+                )
             elif file_path.suffix in [".yaml"]:
-                return self._get_yaml_completions(lines, position, validation_context, file_path)
+                return self._get_yaml_completions(
+                    lines, position, validation_context, file_path
+                )
 
         except Exception as e:
             logger.error(f"Error getting completions for {uri}: {e}", exc_info=True)
@@ -91,7 +101,11 @@ class CompletionHandler:
         return None
 
     def _get_snippet_completions(
-        self, lines: List[str], position: types.Position, validation_context, file_path: Path
+        self,
+        lines: List[str],
+        position: types.Position,
+        validation_context,
+        file_path: Path,
     ) -> Optional[types.CompletionList]:
         """Get completions for snippet (.md) files.
 
@@ -124,17 +138,24 @@ class CompletionHandler:
                     prefix = match.group(1)
                     # Pass the current snippet file path to extract real variables
                     suggestions = self._get_variable_completions(
-                        prefix, validation_context=validation_context, snippet_path=file_path
+                        prefix,
+                        snippet_path=file_path,
                     )
-                    logger.info(f"Returning {len(suggestions)} variable completions for prefix '{prefix}'")
+                    logger.info(
+                        f"Returning {len(suggestions)} variable completions for prefix '{prefix}'"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
                 # Also check if cursor is right after %(
                 if line[:char_pos].rstrip().endswith("%("):
                     suggestions = self._get_variable_completions(
-                        "", validation_context=validation_context, snippet_path=file_path
+                        "",
+                        validation_context=validation_context,
+                        snippet_path=file_path,
                     )  # Show all variables
-                    logger.info(f"Cursor after %(, returning {len(suggestions)} variable completions")
+                    logger.info(
+                        f"Cursor after %(, returning {len(suggestions)} variable completions"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
             # Check if we're inside an _input_ or _output_ declaration
@@ -150,9 +171,12 @@ class CompletionHandler:
                     prefix = partial_text.split()[-1] if partial_text else ""
 
                     suggestions = self._get_io_variable_completions(
-                        prefix, validation_context=validation_context, snippet_path=file_path
+                        prefix,
+                        snippet_path=file_path,
                     )
-                    logger.info(f"Returning {len(suggestions)} I/O variable completions for prefix '{prefix}'")
+                    logger.info(
+                        f"Returning {len(suggestions)} I/O variable completions for prefix '{prefix}'"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
             # Check if we're inside a namespace= pattern in code chunk header
@@ -162,17 +186,23 @@ class CompletionHandler:
                 if match:
                     prefix = match.group(1)
                     suggestions = self._get_namespace_completions(
-                        prefix, validation_context=validation_context, snippet_path=file_path
+                        prefix,
+                        snippet_path=file_path,
                     )
-                    logger.info(f"Returning {len(suggestions)} namespace completions for prefix '{prefix}'")
+                    logger.info(
+                        f"Returning {len(suggestions)} namespace completions for prefix '{prefix}'"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
                 # Also check if cursor is right after namespace=
                 if line[:char_pos].rstrip().endswith("namespace="):
                     suggestions = self._get_namespace_completions(
-                        "", validation_context=validation_context, snippet_path=file_path
+                        "",
+                        snippet_path=file_path,
                     )  # Show all namespaces
-                    logger.info(f"Cursor after namespace=, returning {len(suggestions)} namespace completions")
+                    logger.info(
+                        f"Cursor after namespace=, returning {len(suggestions)} namespace completions"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
             # Check if we're inside a @profile pattern
@@ -182,14 +212,22 @@ class CompletionHandler:
                 if match:
                     # User is typing a profile name
                     prefix = match.group(1)
-                    suggestions = self._get_profile_name_completions(line, char_pos, validation_context)
-                    logger.info(f"Returning {len(suggestions)} profile completions for prefix '{prefix}'")
+                    suggestions = self._get_profile_name_completions(
+                        line, char_pos, validation_context
+                    )
+                    logger.info(
+                        f"Returning {len(suggestions)} profile completions for prefix '{prefix}'"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
                 # Also check if cursor is right after @
                 if line[:char_pos].rstrip().endswith("@"):
-                    suggestions = self._get_profile_name_completions(line, char_pos, validation_context)
-                    logger.info(f"Cursor after @, returning {len(suggestions)} profile completions")
+                    suggestions = self._get_profile_name_completions(
+                        line, char_pos, validation_context
+                    )
+                    logger.info(
+                        f"Cursor after @, returning {len(suggestions)} profile completions"
+                    )
                     return types.CompletionList(is_incomplete=False, items=suggestions)
 
         except Exception as e:
@@ -198,7 +236,11 @@ class CompletionHandler:
         return None
 
     def _get_yaml_completions(
-        self, lines: List[str], position: types.Position, validation_context, file_path: Path
+        self,
+        lines: List[str],
+        position: types.Position,
+        validation_context,
+        file_path: Path,
     ) -> Optional[types.CompletionList]:
         """Get completions for YAML files (profiles/pipelines).
 
@@ -227,12 +269,16 @@ class CompletionHandler:
 
             if context == "snippet_name":
                 # Completing snippet names in pipeline
-                suggestions = self._get_snippet_name_completions(line, char_pos, validation_context)
+                suggestions = self._get_snippet_name_completions(
+                    line, char_pos, validation_context
+                )
                 return types.CompletionList(is_incomplete=False, items=suggestions)
 
             elif context == "profile_name":
                 # Completing profile names
-                suggestions = self._get_profile_name_completions(line, char_pos, validation_context)
+                suggestions = self._get_profile_name_completions(
+                    line, char_pos, validation_context
+                )
                 return types.CompletionList(is_incomplete=False, items=suggestions)
 
             elif context == "variable":
@@ -371,13 +417,12 @@ class CompletionHandler:
         return suggestions
 
     def _get_namespace_completions(
-        self, prefix: str, validation_context=None, snippet_path=None
+        self, prefix: str, snippet_path=None
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for namespace= parameter in code chunk headers.
 
         Args:
             prefix: Partial namespace name being typed
-            validation_context: ValidationContext for looking up snippets
             snippet_path: Path to current snippet file (to get available namespaces)
 
         Returns:
@@ -387,16 +432,23 @@ class CompletionHandler:
 
         # If we have a snippet path, get available namespaces from the validator
         if snippet_path and snippet_path.exists():
+            uri = self.server.path_to_uri(snippet_path)
+            if uri not in self.server.validation_cache:
+                return suggestions
+
             try:
                 # Run validator to get parsed data including profile_programs_dict
-                validator = SnippetValidator(validation_context)
-                result = validator.validate(snippet_path)
+
+                result = self.server.validation_cache[uri]
 
                 # Get available programs (namespaces) from the profile
                 # profile_programs is Dict[str, str] where keys are program names
                 # and values are namespace strings (e.g., "command-line-args")
                 if result.profile_programs:
-                    for program_name, namespace_string in result.profile_programs.items():
+                    for (
+                        program_name,
+                        namespace_string,
+                    ) in result.profile_programs.items():
                         if program_name.lower().startswith(prefix.lower()):
                             suggestions.append(
                                 types.CompletionItem(
@@ -416,7 +468,7 @@ class CompletionHandler:
         return suggestions
 
     def _get_io_variable_completions(
-        self, prefix: str, validation_context=None, snippet_path=None
+        self, prefix: str, snippet_path=None
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for variables in _input_ and _output_ declarations.
 
@@ -433,11 +485,12 @@ class CompletionHandler:
 
         # If we have a snippet path, get available variables from the validator
         if snippet_path and snippet_path.exists():
+            uri = self.server.path_to_uri(snippet_path)
+            if uri not in self.server.validation_cache:
+                return suggestions
             try:
                 # Run validator to get parsed data
-                validator = SnippetValidator(validation_context)
-                result = validator.validate(snippet_path)
-
+                result = self.server.validation_cache[uri]
                 # Valid variables for I/O declarations are:
                 # 1. All argument names (long names only)
                 for arg_name, help_text in result.parsed_arguments.items():
@@ -466,7 +519,9 @@ class CompletionHandler:
 
         return suggestions
 
-    def _get_variable_completions(self, prefix: str, validation_context=None, snippet_path=None) -> List[types.CompletionItem]:
+    def _get_variable_completions(
+        self, prefix: str, snippet_path=None
+    ) -> List[types.CompletionItem]:
         """Get completion suggestions for variables in snippets.
 
         Uses parsed data from validator (already extracted, no re-parsing).
@@ -484,12 +539,12 @@ class CompletionHandler:
 
         # If we have a snippet path, get variables from validator's parsed data
         if snippet_path and snippet_path.exists():
+            uri = self.server.path_to_uri(snippet_path)
+            if uri not in self.server.validation_cache:
+                return suggestions
             try:
-
-
                 # Run validator to get parsed data
-                validator = SnippetValidator(validation_context)
-                result = validator.validate(snippet_path)
+                result = self.server.validation_cache[uri]
 
                 # Use validator's extracted data (no re-parsing!)
                 variables.update(result.parsed_arguments)
@@ -513,11 +568,12 @@ class CompletionHandler:
                 #     profile_name = profile_path.stem
                 #     variables[f"profile_{profile_name}"] = str(profile_path)
 
-                logger.debug(f"Extracted {len(variables)} variables from validator for {snippet_path.name}")
+                logger.debug(
+                    f"Extracted {len(variables)} variables from validator for {snippet_path.name}"
+                )
             except Exception as e:
                 logger.debug(f"Could not get variables from validator: {e}")
                 # Fall back to common variables
-
 
         # Filter by prefix and create completion items
         for var_name, description in variables.items():
@@ -591,7 +647,6 @@ class CompletionHandler:
         # Extract variables from referenced snippets using validator
         if validation_context and snippet_names:
             try:
-
                 for snippet_name in snippet_names:
                     # Find the snippet in validation context
                     for snippet_path in validation_context.snippet_paths:
@@ -651,7 +706,10 @@ class CompletionHandler:
                 for profile_path in validation_context.profile_paths:
                     profile_name = profile_path.stem
                     var_name = f"profile_{profile_name}"
-                    if var_name.lower().startswith(prefix) and var_name not in variables:
+                    if (
+                        var_name.lower().startswith(prefix)
+                        and var_name not in variables
+                    ):
                         suggestions.append(
                             types.CompletionItem(
                                 label=var_name,

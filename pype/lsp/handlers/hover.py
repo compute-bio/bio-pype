@@ -1,19 +1,17 @@
 """Hover information handler for LSP server.
 
 Provides contextual information when hovering over elements in code.
-Handles snippet arguments, profile variables, pipeline steps, etc.
+Handles snippet descriptions, section headers, variables, and YAML keys.
 """
 
 import logging
+import re
 from pathlib import Path
 from typing import Optional
 
-import yaml
 from lsprotocol import types
 
-from pype.lsp.utils import PipelineCommandBuilder
-from pype.utils.snippets import SnippetMd
-from pype.validation import ValidationContext
+from pype.validation.core import ValidationResult
 
 logger = logging.getLogger("bio_pype_lsp.hover")
 
@@ -64,7 +62,7 @@ class HoverHandler:
 
             # Get appropriate handler based on file type
             if file_path.suffix == ".md":
-                return self._get_snippet_hover(file_path, position, content)
+                return self._get_snippet_hover(file_path, position, content, uri)
             elif file_path.suffix in [".yaml", ".yml"]:
                 return self._get_yaml_hover(file_path, position, content)
 
@@ -74,7 +72,7 @@ class HoverHandler:
         return None
 
     def _get_snippet_hover(
-        self, file_path: Path, position: types.Position, content: str
+        self, file_path: Path, position: types.Position, content: str, uri: str = None
     ) -> Optional[types.Hover]:
         """Get hover information for snippet (.md) files.
 
@@ -82,12 +80,18 @@ class HoverHandler:
             file_path: Path to snippet file
             position: Position in document
             content: File content
+            uri: Document URI (for accessing cached validation results)
 
         Returns:
-            Hover information with argument help
+            Hover information with basic details
         """
+        if file_path and file_path.exists():
+            uri = self.server.path_to_uri(file_path)
+            if uri not in self.server.validation_cache:
+                return None
+
+        validation_results: ValidationResult = self.server.validation_cache[uri]
         try:
-            # Get the line under cursor
             lines = content.split("\n")
             if position.line >= len(lines):
                 return None
@@ -95,45 +99,134 @@ class HoverHandler:
             line = lines[position.line]
             char_pos = position.character
 
-            snippet = SnippetMd(file_path.parent, file_path.stem, str(file_path))
-
-            # Get the hover content for snippet context
-            hover_content = self._get_snippet_argument_hover(snippet, line, char_pos, content)
-            if hover_content:
-                return types.Hover(
-                    contents=types.MarkupContent(
-                        kind=types.MarkupKind.Markdown, value=hover_content
+            # Check if hovering over a section header
+            if line.strip().startswith("##"):
+                section = line.strip().replace("##", "").strip()
+                if section == "name":
+                    validation_results.friendly_name
+                    hover_text = f"**Section:** `{section}`\n\n_{validation_results.friendly_name}_"
+                    return types.Hover(
+                        contents=types.MarkupContent(
+                            kind=types.MarkupKind.Markdown, value=hover_text
+                        )
                     )
-                )
+                else:
+                    hover_text = f"**Section:** `{section}`"
+                    return types.Hover(
+                        contents=types.MarkupContent(
+                            kind=types.MarkupKind.Markdown, value=hover_text
+                        )
+                    )
+
+            # Check if hovering over a variable reference
+            if "%" in line and "(" in line:
+                # Extract variable name at cursor
+                var_match = self._extract_variable_at_position(line, char_pos)
+                if var_match:
+                    var_name = var_match
+                    if var_name.startswith("results_"):
+                        var_name = var_name.replace("results_", "")
+                        hover_text = f"**Results:** `{var_name}`"
+                        try:
+                            var_text = validation_results.parsed_results[var_name]
+                            hover_text = f"{hover_text}\n\n{var_text}"
+                        except KeyError:
+                            pass
+
+                    elif var_name.startswith("requirements_"):
+                        var_name = var_name.replace("requirements_", "")
+                        hover_text = f"**Resource requirements:** `{var_name}`"
+                        try:
+                            logger.info(
+                                "req: ".join(
+                                    validation_results.parsed_requirements.keys()
+                                )
+                            )
+                            var_text = validation_results.parsed_requirements[var_name]
+                            hover_text = f"{hover_text}\n\n{var_text}"
+                        except KeyError:
+                            pass
+                    elif var_name.startswith("profile_"):
+                        hover_text = f"**Profile files:** `{var_name}`"
+                        try:
+                            var_text = validation_results.profile_files[
+                                var_name.replace("profile_", "")
+                            ]
+                            hover_text = f"{hover_text}\n\n{var_text}"
+                        except KeyError:
+                            pass
+                    else:
+                        hover_text = f"**Arguments:** `{var_name}`"
+                        try:
+                            var_text = validation_results.parsed_arguments[var_name]
+                            hover_text = f"{hover_text}\n\n{var_text}"
+                        except KeyError:
+                            pass
+
+                    return types.Hover(
+                        contents=types.MarkupContent(
+                            kind=types.MarkupKind.Markdown, value=hover_text
+                        )
+                    )
+            elif line.startswith("@") and "namespace" in line:
+                # extract namespace
+                var_match = self._extract_namespace_at_position(line, char_pos)
+                if var_match:
+                    var_name = var_match
+                    hover_text = f"**Namespace:** `{var_name}`"
+                    try:
+                        var_text = validation_results.profile_programs[var_name]
+                        hover_text = f"{hover_text}\n\n{var_text}"
+                    except KeyError:
+                        pass
+                    return types.Hover(
+                        contents=types.MarkupContent(
+                            kind=types.MarkupKind.Markdown, value=hover_text
+                        )
+                    )
 
         except Exception as e:
             logger.debug(f"Error getting snippet hover: {e}")
 
         return None
 
-    def _get_snippet_argument_hover(
-        self, snippet: SnippetMd, line: str, char_pos: int, content: str
-    ) -> Optional[str]:
-        """Get hover information for snippet arguments.
+    def _extract_namespace_at_position(self, line: str, char_pos: int) -> Optional[str]:
+        """Extract namespace name at cursor position.
+
+        Handles patterns like namespace=fastqc in code chunk headers.
+        Example: @/bin/sh, fastqc, namespace=fastqc
 
         Args:
-            snippet: SnippetMd instance
             line: Current line text
             char_pos: Character position in line
-            content: Full file content
 
         Returns:
-            Markdown formatted hover text or None
+            Namespace name or None
         """
-        try:
-            # Return general snippet info
-            if "description" in snippet.mod:
-                description = snippet.mod["description"].strip()
-                if description:
-                    return f"**{snippet.module_name}**\n\n{description}"
+        # Match namespace=<name> where name is alphanumeric or underscore
+        for match in re.finditer(r"namespace=(\w+)", line):
+            start, end = match.span()
+            if start <= char_pos <= end:
+                return match.group(1)
+        return None
 
-        except Exception as e:
-            logger.debug(f"Error getting snippet argument hover: {e}")
+    def _extract_variable_at_position(self, line: str, char_pos: int) -> Optional[str]:
+        """Extract variable name at cursor position.
+
+        Handles patterns like %(variable_name)s, %(count)d, %(value)f, etc.
+
+        Args:
+            line: Current line text
+            char_pos: Character position in line
+
+        Returns:
+            Variable name or None
+        """
+        # Find all variables in the line - matches format specifiers %i, %s, %f
+        for match in re.finditer(r"%\(([a-zA-Z_][a-zA-Z0-9_]*)\)[isf]", line):
+            start, end = match.span()
+            if start <= char_pos <= end:
+                return match.group(1)
 
         return None
 
@@ -175,52 +268,28 @@ class HoverHandler:
             content: File content
 
         Returns:
-            Hover information with program/file details
+            Hover information with basic key details
         """
         try:
-            # Parse the YAML to find what's at the cursor position
             lines = content.split("\n")
             line_num = position.line
 
-            if line_num < len(lines):
-                line = lines[line_num]
+            if line_num >= len(lines):
+                return None
 
-                # Check if hovering over a program or file key
-                if ":" in line:
-                    key = line.split(":")[0].strip()
+            line = lines[line_num]
 
-                    # Look for program or file definitions
-                    for i in range(max(0, line_num - 5), min(len(lines), line_num + 5)):
-                        if i == line_num:
-                            # Check if this is under 'programs:' section
-                            for j in range(i - 1, -1, -1):
-                                if "programs:" in lines[j]:
-                                    # Extract version/namespace info
-                                    namespace = None
-                                    version = None
-                                    for k in range(i + 1, min(len(lines), i + 5)):
-                                        if "namespace:" in lines[k]:
-                                            namespace = (
-                                                lines[k].split(":", 1)[1].strip()
-                                            )
-                                        if "version:" in lines[k]:
-                                            version = lines[k].split(":", 1)[1].strip()
-                                    if namespace or version:
-                                        hover_text = f"**{key}**\n\n"
-                                        if namespace:
-                                            hover_text += (
-                                                f"- Namespace: `{namespace}`\n"
-                                            )
-                                        if version:
-                                            hover_text += f"- Version: `{version}`\n"
-                                        return types.Hover(
-                                            contents=types.MarkupContent(
-                                                kind=types.MarkupKind.Markdown,
-                                                value=hover_text,
-                                            )
-                                        )
-                                    break
-                            break
+            # Extract the key being hovered over
+            if ":" in line:
+                key = line.split(":")[0].strip()
+                if key and not key.startswith("#"):
+                    hover_text = f"**Key:** `{key}`"
+                    return types.Hover(
+                        contents=types.MarkupContent(
+                            kind=types.MarkupKind.Markdown,
+                            value=hover_text,
+                        )
+                    )
 
         except Exception as e:
             logger.debug(f"Error getting profile hover: {e}")
@@ -232,65 +301,34 @@ class HoverHandler:
     ) -> Optional[types.Hover]:
         """Get hover information for pipeline YAML files.
 
-        Special feature: Shows generated command line for pipeline steps.
-
         Args:
             file_path: Path to pipeline file
             position: Position in document
             content: File content
 
         Returns:
-            Hover information with pipeline step info and command preview
+            Hover information with basic key details
         """
         try:
-            data = yaml.safe_load(content)
-
-            if not data or "items" not in data:
-                return None
-
-            # Find which item the cursor is over
             lines = content.split("\n")
             line_num = position.line
+
+            if line_num >= len(lines):
+                return None
+
             line = lines[line_num]
 
-            # Initialize command builder for generating commands
-            cmd_builder = PipelineCommandBuilder(self.server.validation_context)
-
-            # Look for 'name:' field to identify the snippet
-            if "name:" in line:
-                snippet_name = line.split(":", 1)[1].strip()
-
-                # Find the snippet in validation context
-                for snippet_path in self.server.validation_context.snippet_paths:
-                    if snippet_path.stem == snippet_name:
-                        try:
-                            snippet = SnippetMd(
-                                snippet_path.parent, snippet_name, str(snippet_path)
-                            )
-                            desc = snippet.mod.get("description", "").strip()
-                            hover_text = f"**Snippet: {snippet_name}**\n\n{desc}"
-
-                            # Try to get step preview with requirements
-                            step_preview = cmd_builder.get_step_preview(
-                                snippet_name, {}
-                            )
-                            if step_preview:
-                                hover_text += f"\n\n{step_preview}"
-
-                            # Try to build and show the command
-                            # (Would need to parse step arguments from YAML for full command)
-                            command_info = "\n\n**Command:** Use IDE hover/preview to see generated command"
-                            hover_text += command_info
-
-                            return types.Hover(
-                                contents=types.MarkupContent(
-                                    kind=types.MarkupKind.Markdown,
-                                    value=hover_text,
-                                )
-                            )
-                        except Exception as e:
-                            logger.debug(f"Error processing snippet hover: {e}")
-                            pass
+            # Extract the key being hovered over
+            if ":" in line:
+                key = line.split(":")[0].strip()
+                if key and not key.startswith("#"):
+                    hover_text = f"**Key:** `{key}`"
+                    return types.Hover(
+                        contents=types.MarkupContent(
+                            kind=types.MarkupKind.Markdown,
+                            value=hover_text,
+                        )
+                    )
 
         except Exception as e:
             logger.debug(f"Error getting pipeline hover: {e}")

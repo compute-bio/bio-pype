@@ -178,7 +178,9 @@ class SnippetValidator:
         # 4. Validate results section
         if "results" in sections:
             self._validate_results(sections["results"])
-
+        # 4. Validate results section
+        if "name" in sections:
+            self._validate_name(sections["name"])
         # 5. Validate code chunks
         if "snippet" in sections:
             self._validate_code_chunks(sections["snippet"])
@@ -206,6 +208,7 @@ class SnippetValidator:
             available_profiles=available_profiles,
             profile_files=self.profile_files_dict,
             profile_programs=self.profile_programs_dict,
+            friendly_name=self.friendly_name,
         )
 
     def _validate_required_sections(self, sections: Dict) -> None:
@@ -295,9 +298,6 @@ class SnippetValidator:
 
         Args:
             section: ParsedSection object
-
-        Returns:
-            List of diagnostics
         """
         content = section.content.strip()
 
@@ -364,7 +364,6 @@ class SnippetValidator:
                 arg_name = arg_name.strip()
                 if arg_name:
                     dummy_args[arg_name] = arg_name.upper()
-
             # Call results() method to get the dictionary
             self.results_dict = self.snippet.results(dummy_args)
             if not isinstance(self.results_dict, dict):
@@ -395,6 +394,120 @@ class SnippetValidator:
                 "Results chunk could not execute.\n"
                 "There are no corresponding arguments to replace in the chunk",
                 "wrong-results-argument",
+            )
+        except Exception as e:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                section.start_line,
+                0,
+                10,
+                "Results chunk could not execute.\nOr has an empty output",
+                "results-chunk-error",
+            )
+
+    def _validate_name(self, section) -> None:
+        """Validate name optional section.
+
+        Should contain a code chunk with header: @interpreter
+
+        Args:
+            section: ParsedSection object
+        """
+        content = section.content.strip()
+
+        if not content:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                section.start_line,
+                0,
+                10,
+                "Name section, if included, cannot be empty",
+                "empty-name-section",
+            )
+            return
+
+        # Look for code chunk
+        if "```" not in content:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                section.start_line,
+                0,
+                10,
+                "Name section, if included, must contain a code chunk (``` ... ```)",
+                "missing-name-code-chunk",
+            )
+            return
+
+        # Extract header (first line after ```)
+        lines = content.split("\n")
+        header_line = None
+        for i, line in enumerate(lines):
+            if line.startswith("```"):
+                if i + 1 < len(lines):
+                    header_line = lines[i + 1]
+                break
+
+        if not header_line or not header_line.startswith("@"):
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                section.start_line,
+                0,
+                10,
+                "Name code chunk, if included, must have header: @interpretert",
+                "missing-name-header",
+            )
+
+        # Parse and validate header
+        header_info = CodeChunkHeaderParser.parse_name_chunk_header(header_line)
+        if not header_info["is_valid"]:
+            for error in header_info["errors"]:
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    section.start_line,
+                    0,
+                    50,
+                    f"Invalid name chunk header: {error}",
+                    "invalid-name-header",
+                )
+        try:
+            # Extract argument names from snippet's arguments using ArgumentList
+            dummy_args = {}
+            # Create dummy values using UPPERCASE argument names
+            # This ensures results chunk runs with meaningful values
+            for arg_name in self.arguments_dict.keys():
+                arg_name = arg_name.strip()
+                if arg_name:
+                    dummy_args[arg_name] = arg_name.upper()
+            # Call results() method to get the dictionary
+            self.friendly_name = self.snippet.friendly_name(dummy_args)
+            if not isinstance(self.friendly_name, str):
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    section.start_line,
+                    0,
+                    10,
+                    "Name output must be a string",
+                    "invalid-name-output",
+                )
+        except FileNotFoundError:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                section.start_line,
+                0,
+                10,
+                "Name chunk could not execute.\n"
+                "Check for shebang line or syntax errors in the code.",
+                "missing-name-output",
+            )
+        except KeyError:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                section.start_line,
+                0,
+                10,
+                "Name chunk could not execute.\n"
+                "There are no corresponding arguments to replace in the chunk",
+                "wrong-name-argument",
             )
 
     def _validate_arguments(self, section) -> None:
@@ -613,13 +726,6 @@ class SnippetValidator:
         # Use only long argument names for snippet template validation
         defined_variables = set(self.arguments_long_names)
 
-        # Add results variables to defined variables (for I/O declaration checks)
-        results_variables = set(
-            f"results_{results_var}" for results_var in self.results_dict.keys()
-        )
-        requirements_variables = set(
-            f"requirements_{req_var}" for req_var in self.requirements_dict.keys()
-        )
         # Check for undefined variables
         for var_name, var_info in used_variables.items():
             # Special handling for profile variables
@@ -790,9 +896,6 @@ class SnippetValidator:
         Args:
             content: Full file content
             available_profile_files: Set of available file variable names from profile
-
-        Returns:
-            List of diagnostics
         """
         available_profile_files = set(self.profile_files_dict.keys())
 

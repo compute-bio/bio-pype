@@ -6,9 +6,8 @@ text change events.
 
 import asyncio
 import logging
-import tempfile
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict
 
 from lsprotocol import types
 
@@ -131,7 +130,7 @@ class DiagnosticsHandler:
                 validator,
                 file_path,
                 content,
-                validation_context
+                validation_context,
             )
 
             # Convert to LSP diagnostics
@@ -143,8 +142,7 @@ class DiagnosticsHandler:
             self.server.publish_diagnostics(uri, lsp_diagnostics)
 
             logger.info(
-                f"✓ Validated {file_path.name}: "
-                f"{len(result.diagnostics)} diagnostics"
+                f"✓ Validated {file_path.name}: {len(result.diagnostics)} diagnostics"
             )
 
         except Exception as e:
@@ -152,7 +150,9 @@ class DiagnosticsHandler:
             # Don't crash validation - just log and continue
             self.server.publish_diagnostics(uri, [])
 
-    def _validate_with_content(self, validator, file_path: Path, content: str, validation_context):
+    def _validate_with_content(
+        self, validator, file_path: Path, content: str, validation_context
+    ):
         """Validate file content using the workspace content, not disk.
 
         Creates a temp file with the editor content and validates it.
@@ -176,7 +176,9 @@ class DiagnosticsHandler:
                 num_profiles = len(validation_context.profile_paths)
                 num_pipelines = len(validation_context.pipeline_paths)
                 logger.info(f"  Module root: {validation_context.workspace_root}")
-                logger.info(f"  Available: {num_snippets} snippets, {num_profiles} profiles, {num_pipelines} pipelines")
+                logger.info(
+                    f"  Available: {num_snippets} snippets, {num_profiles} profiles, {num_pipelines} pipelines"
+                )
 
             # Create a temp file with the current editor content
             # Place it in the same directory as the original file so validators
@@ -186,16 +188,22 @@ class DiagnosticsHandler:
 
             try:
                 temp_path.write_text(content)
-                logger.debug(f"Created temp file with editor content: {temp_path} ({len(content)} chars)")
+                logger.debug(
+                    f"Created temp file with editor content: {temp_path} ({len(content)} chars)"
+                )
 
                 # Validate the temp file (contains current editor content)
                 logger.info(f"Calling validator.validate({temp_path.name})")
                 result = validator.validate(temp_path)
 
-                logger.info(f"Validation complete: {len(result.diagnostics)} diagnostics found")
+                logger.info(
+                    f"Validation complete: {len(result.diagnostics)} diagnostics found"
+                )
                 if result.diagnostics:
                     for diag in result.diagnostics:
-                        logger.info(f"  - {diag.severity.name}: {diag.message} (code: {diag.code})")
+                        logger.info(
+                            f"  - {diag.severity.name}: {diag.message} (code: {diag.code})"
+                        )
                 return result
 
             finally:
@@ -210,7 +218,10 @@ class DiagnosticsHandler:
         except Exception as e:
             logger.error(f"Validation error for {file_path.name}: {e}", exc_info=True)
             from pype.validation.core import ValidationResult
-            return ValidationResult(file_path=file_path, file_type="unknown", diagnostics=[])
+
+            return ValidationResult(
+                file_path=file_path, file_type="unknown", diagnostics=[]
+            )
 
     def _get_validator_for_file(self, file_path: Path, validation_context):
         """Get appropriate validator for file type.

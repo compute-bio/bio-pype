@@ -47,10 +47,15 @@ class BioPypeLspServer(LanguageServer):
         # without blocking the main LSP event loop
         self.executor_pool = ThreadPoolExecutor(max_workers=5)
 
+        # Shared cache: stores validation results per file URI
+        # This allows handlers to share cached validation data without re-validating
+        self.validation_cache: dict = {}  # {uri: ValidationResult}
+        self.completion_handler = CompletionHandler(self)
+
         # Initialize handlers (debounce_delay=0.1 for responsive validation)
         self.diagnostics_handler = DiagnosticsHandler(self, debounce_delay=0.1)
+
         self.hover_handler = HoverHandler(self)
-        self.completion_handler = CompletionHandler(self)
 
         # Register LSP feature handlers
         self._register_handlers()
@@ -95,7 +100,7 @@ class BioPypeLspServer(LanguageServer):
                 self.executor_pool,
                 self.hover_handler.get_hover_info,
                 params.text_document.uri,
-                params.position
+                params.position,
             )
 
         @self.feature(types.TEXT_DOCUMENT_COMPLETION)
@@ -109,8 +114,22 @@ class BioPypeLspServer(LanguageServer):
                 self.executor_pool,
                 self.completion_handler.get_completions,
                 params.text_document.uri,
-                params.position
+                params.position,
             )
+
+    def path_to_uri(self, file_path: Path) -> str:
+        """Convert filesystem path to LSP URI format.
+
+        Args:
+            file_path: Filesystem path (Path object or string)
+
+        Returns:
+            URI in file:// format
+        """
+        if isinstance(file_path, str):
+            file_path = Path(file_path)
+        # Convert to absolute path and add file:// scheme
+        return file_path.absolute().as_uri()
 
     def initialize_workspace(self, root_uri: str) -> None:
         """Initialize workspace with validation context.
@@ -126,7 +145,9 @@ class BioPypeLspServer(LanguageServer):
             logger.info(f"Initializing workspace at: {root_path}")
 
             # Try to discover modules at root first
-            logger.info(f"Searching for modules at: {root_path}/snippets/, {root_path}/profiles/, {root_path}/pipelines/")
+            logger.info(
+                f"Searching for modules at: {root_path}/snippets/, {root_path}/profiles/, {root_path}/pipelines/"
+            )
             self.validation_context = discover_modules(root_path)
 
             # If not found at root, search subdirectories and aggregate ALL results
@@ -149,13 +170,19 @@ class BioPypeLspServer(LanguageServer):
                     try:
                         context = discover_modules(subdir)
                         if context.snippet_paths:
-                            logger.debug(f"Found {len(context.snippet_paths)} snippets in {subdir}")
+                            logger.debug(
+                                f"Found {len(context.snippet_paths)} snippets in {subdir}"
+                            )
                             all_snippets.extend(context.snippet_paths)
                         if context.profile_paths:
-                            logger.debug(f"Found {len(context.profile_paths)} profiles in {subdir}")
+                            logger.debug(
+                                f"Found {len(context.profile_paths)} profiles in {subdir}"
+                            )
                             all_profiles.extend(context.profile_paths)
                         if context.pipeline_paths:
-                            logger.debug(f"Found {len(context.pipeline_paths)} pipelines in {subdir}")
+                            logger.debug(
+                                f"Found {len(context.pipeline_paths)} pipelines in {subdir}"
+                            )
                             all_pipelines.extend(context.pipeline_paths)
                     except Exception as e:
                         # Skip directories that can't be discovered
@@ -165,13 +192,16 @@ class BioPypeLspServer(LanguageServer):
                 # Create context with aggregated results
                 if all_snippets or all_profiles or all_pipelines:
                     from pype.validation.core import ValidationContext
+
                     self.validation_context = ValidationContext(
                         workspace_root=root_path,
                         snippet_paths=sorted(set(all_snippets)),  # Remove duplicates
                         profile_paths=sorted(set(all_profiles)),
                         pipeline_paths=sorted(set(all_pipelines)),
                     )
-                    logger.info(f"Found modules in subdirectories: {len(all_snippets)} snippets, {len(all_profiles)} profiles, {len(all_pipelines)} pipelines")
+                    logger.info(
+                        f"Found modules in subdirectories: {len(all_snippets)} snippets, {len(all_profiles)} profiles, {len(all_pipelines)} pipelines"
+                    )
 
             logger.info(f"Initialized workspace at {root_path}")
             logger.info(
