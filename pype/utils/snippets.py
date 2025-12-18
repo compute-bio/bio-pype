@@ -732,5 +732,6 @@ class ChunksCommands:
     def run_chunks(self) -> None:
         """Run the chunks."""
         for chunk_id in self.run_order:
+            self.commands[chunk_id].release_stdout()
             self.commands[chunk_id].run(local_script=True)
             self.commands[chunk_id].close()

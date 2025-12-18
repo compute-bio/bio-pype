@@ -433,6 +433,20 @@ class Command:
         self.procin.run(local_script)
         self.stdin = self.procin.stdout
 
+    def release_stdout(self) -> None:
+        """Release stdout to terminal (for final commands in execution).
+
+        Use this for terminal commands where output should be visible to the user.
+        """
+        self.stdout = None
+
+    def capture_stdout(self) -> None:
+        """Capture stdout for piping (for intermediate commands).
+
+        Use this to ensure stdout is captured in subprocess.PIPE for piping to another command.
+        """
+        self.stdout = subprocess.PIPE
+
     def child_close(self) -> None:
         """Close child process."""
         try:
