@@ -7,7 +7,7 @@ Ports validation logic from VSCode plugin while using bio_pype API for runtime v
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 
 from pype.utils.snippets import ArgumentList, SnippetMd
 from pype.validation.context import WorkspaceIndex
@@ -80,7 +80,7 @@ class SnippetValidator:
         """
         self.context = context
         self.diagnostics: List[Diagnostic] = []
-        self.snippet: SnippetMd = None
+        self.snippet: Optional[SnippetMd] = None
         self.results_dict: Dict = {}
         self.requirements_dict: Dict = {}
         self.arguments_dict: Dict = {}
@@ -593,14 +593,15 @@ class SnippetValidator:
             )
 
         if "type" not in options:
-            self._add_diagnostic(
-                DiagnosticSeverity.WARNING,
-                arg["line"],
-                0,
-                50,
-                f"Argument '{arg['names'][0]}' missing 'type' field",
-                "missing-argument-type",
-            )
+            if "action" not in options:
+                self._add_diagnostic(
+                    DiagnosticSeverity.WARNING,
+                    arg["line"],
+                    0,
+                    50,
+                    f"Argument '{arg['names'][0]}' missing 'type' field",
+                    "missing-argument-type",
+                )
         else:
             arg_type = options["type"]
             if arg_type not in self.VALID_ARG_TYPES:
@@ -876,7 +877,7 @@ class SnippetValidator:
         for line_num, line in enumerate(lines):
             if line.startswith("@") and "namespace=" in line:
                 # Parse namespace reference
-                match = re.search(r"namespace=(\w+)", line)
+                match = re.search(r"namespace=([\w-]+)", line)
                 if match:
                     namespace_ref = match.group(1)
                     if namespace_ref not in available_programs:
