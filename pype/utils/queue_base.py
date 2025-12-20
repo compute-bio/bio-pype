@@ -21,16 +21,17 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Tuple
 
+from pype.utils.progress import ProgressDisplay
 from pype.utils.queues import (
     JobStatus,
     ResourceManager,
     TaskScheduler,
+    cascade_cancel_dependents,
     check_for_blocked_jobs,
     handle_graceful_shutdown,
     show_final_summary,
     update_job_status,
 )
-from pype.utils.progress import ProgressDisplay
 
 
 class BaseQueue(ABC):
@@ -163,9 +164,7 @@ class BaseQueue(ABC):
 
                     # Count how many jobs have failed or completed
                     stats = self.scheduler.get_stats()
-                    has_completed_or_failed = (
-                        stats["completed"] + stats["failed"]
-                    ) > 0
+                    has_completed_or_failed = (stats["completed"] + stats["failed"]) > 0
 
                     # Only trigger blocking check if:
                     # - We have no ready jobs (all pending blocked by dependencies), AND
@@ -281,8 +280,9 @@ class BaseQueue(ABC):
             requirements = job_data.get("requirements", {})
             # Check if handler accepts run_id parameter (newer handlers)
             import inspect
+
             sig = inspect.signature(self.handler.submit_job)
-            if 'run_id' in sig.parameters:
+            if "run_id" in sig.parameters:
                 return self.handler.submit_job(command, requirements, run_id=run_id)
             else:
                 # Fallback for old handlers without run_id parameter
@@ -351,6 +351,7 @@ class BaseQueue(ABC):
         Returns:
             ResourceManager instance
         """
+
         # Default no-op resource manager
         class NoOpResourceManager(ResourceManager):
             def can_allocate(self, *args, **kwargs) -> bool:
@@ -440,6 +441,9 @@ class BaseQueue(ABC):
 
         Calls _check_job_status() for each submitted job and updates YAML
         when jobs transition to running, completed, failed, or cancelled states.
+
+        When a job fails, automatically cancels all jobs that depend on it
+        (cascade cancellation).
         """
         submitted = self.scheduler.get_submitted_jobs()
         for run_id, job_data in submitted:
@@ -466,6 +470,68 @@ class BaseQueue(ABC):
                     error_msg=error_msg,
                 )
                 self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
+
+                # Cascade cancel all dependent jobs
+                self._cascade_cancel_on_failure(run_id)
+
+    def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
+        """Cancel all jobs that depend on a failed job (cascade cancellation).
+
+        Finds all jobs (transitively) that depend on the failed job and:
+        - Cancels submitted/running jobs via handler.cancel_jobs()
+          (monitoring will detect and update status)
+        - Marks pending jobs as cancelled in runtime YAML
+
+        Args:
+            failed_job_id: Run ID of the job that failed
+        """
+        # Find all jobs that need to be cancelled
+        to_cancel = cascade_cancel_dependents(
+            self.runtime_file,
+            failed_job_id,
+            self.log,
+        )
+
+        if not to_cancel:
+            return
+
+        # Separate jobs with queue_id (submitted/running) from pending jobs
+        jobs_with_queue_id = [
+            (run_id, queue_id, name) for run_id, queue_id, name in to_cancel if queue_id
+        ]
+        pending_jobs = [
+            (run_id, name) for run_id, queue_id, name in to_cancel if not queue_id
+        ]
+
+        # Cancel submitted/running jobs via queue system
+        # Monitoring will detect the cancellation and update YAML
+        if jobs_with_queue_id:
+            queue_ids = [queue_id for _, queue_id, _ in jobs_with_queue_id]
+            job_names = ", ".join([name for _, _, name in jobs_with_queue_id])
+            self.log.log.warning(
+                f"Cascade cancelling {len(jobs_with_queue_id)} submitted/running job(s) "
+                f"that depend on failed job {failed_job_id}: {job_names}"
+            )
+
+            try:
+                self.handler.cancel_jobs(queue_ids)
+            except Exception as e:
+                self.log.log.error(f"Failed to cancel jobs via queue system: {e}")
+
+        # Mark pending jobs as cancelled (they haven't been submitted yet)
+        if pending_jobs:
+            self.log.log.warning(
+                f"Marking {len(pending_jobs)} pending job(s) as cancelled "
+                f"due to failed dependency {failed_job_id}"
+            )
+            for run_id, name in pending_jobs:
+                update_job_status(
+                    self.runtime_file,
+                    run_id,
+                    JobStatus.CANCELLED.value,
+                    error_msg=f"Dependency failed: {failed_job_id}",
+                )
+                self.log.log.info(f"[CASCADE CANCEL] {name} ({run_id})")
 
     def _show_progress(self, total_jobs: int) -> None:
         """Display current progress.

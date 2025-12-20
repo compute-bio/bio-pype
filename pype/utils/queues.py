@@ -1408,6 +1408,78 @@ def handle_graceful_shutdown(
             )
 
 
+def cascade_cancel_dependents(
+    runtime_file: str,
+    failed_job_id: str,
+    log: Any,
+) -> List[Tuple[str, str, str]]:
+    """Find all jobs that depend on a failed job (transitively) for cancellation.
+
+    Builds a reverse dependency graph and finds all jobs that transitively
+    depend on the failed job. Returns information needed to cancel them.
+
+    Args:
+        runtime_file: Path to pipeline_runtime.yaml
+        failed_job_id: ID of the job that failed
+        log: Logger object
+
+    Returns:
+        List of tuples: (run_id, queue_id, job_name) for jobs to cancel
+        Only includes jobs with queue_id (submitted/running jobs)
+    """
+    try:
+        runtime_data = _read_runtime_file_locked(runtime_file)
+    except Exception as e:
+        log.log.error(f"Failed to read runtime file for cascade cancel: {e}")
+        return []
+
+    # Build reverse dependency graph: run_id -> list of run_ids that depend on it
+    reverse_deps = {}
+    for run_id, job_data in runtime_data.items():
+        if is_metadata_key(run_id) or not isinstance(job_data, dict):
+            continue
+
+        dependencies = job_data.get("dependencies", [])
+        for dep_id in dependencies:
+            if dep_id not in reverse_deps:
+                reverse_deps[dep_id] = []
+            reverse_deps[dep_id].append(run_id)
+
+    # Find all transitive dependents using BFS
+    to_cancel = []
+    visited = set()
+    queue = [failed_job_id]
+
+    while queue:
+        current_id = queue.pop(0)
+        if current_id in visited:
+            continue
+        visited.add(current_id)
+
+        # Get all jobs that directly depend on current_id
+        dependents = reverse_deps.get(current_id, [])
+        for dep_run_id in dependents:
+            if dep_run_id in visited:
+                continue
+
+            # Check if job is submitted or running (has queue_id)
+            job_data = runtime_data.get(dep_run_id, {})
+            status = job_data.get("status", "")
+            queue_id = job_data.get("queue_id")
+            job_name = job_data.get("name", dep_run_id[:12])
+
+            if status in ("submitted", "running") and queue_id:
+                to_cancel.append((dep_run_id, queue_id, job_name))
+            elif status == "pending":
+                # Pending jobs without queue_id - will be marked cancelled in YAML
+                to_cancel.append((dep_run_id, None, job_name))
+
+            # Continue traversing to find transitive dependents
+            queue.append(dep_run_id)
+
+    return to_cancel
+
+
 def setup_api_watchers(
     runtime_file: str,
     log_path: str,
