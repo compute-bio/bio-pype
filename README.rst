@@ -41,30 +41,30 @@ Basic Usage
 Available Commands::
 
     $ pype
-    usage: pype [-p PROFILE] {pipelines,profiles,repos,snippets} ...
 
-    A framework for managing bioinformatics workflows and tools
+    usage: pype [-p PROFILE]
+                {compute_bio,pipelines,profiles,repos,resume,snippets,validate}
+                ...
 
-    Commands:
-        pipelines       Execute and manage analysis workflows
-        profiles       Configure execution environments
-        repos         Manage module repositories
-        snippets      Run individual analysis tasks
+    A python pipeliens manager oriented for bioinformatics
 
-    Options:
-      -p PROFILE, --profile PROFILE
-                        Select execution profile (default: default)
+    positional arguments:
+        compute_bio     Test and monitor compute.bio API integration
+        pipelines       Execute pipeline workflows
+        profiles        Manage execution profiles
+        repos           Manage pype modules
+        resume          Resume a previous pipeline run
+        snippets        Execute individual snippet tasks
+        validate        Validate bio_pype modules (snippets, profiles,
+                        pipelines)
 
-Repository Management
----------------------
+    options:
+    -p PROFILE, --profile PROFILE
+                        Choose the pype profile from the available options (see
+                        pype profiles). Default: None
 
-List available repositories::
+    This is version 2.0.99b - Francesco Favero - 22 December 2025
 
-    $ pype repos list
-
-Install a repository::
-
-    $ pype repos install -f <repo-name>
 
 Advanced Configuration
 ----------------------
