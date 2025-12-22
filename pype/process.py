@@ -92,6 +92,8 @@ class Volume:
         Sets up volume string templates and generates unique binding paths
         to avoid conflicts between multiple volumes.
         """
+        self.path = str(Path(self.path))
+
         self.volume_str = "--volume=%(host_file)s:%(docker_file)s:%(mode)s"
         self.mode = "rw" if self.output else "ro"
         self.to_bind = os.path.dirname(self.path) if self.output else self.path

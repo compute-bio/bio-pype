@@ -17,11 +17,11 @@ Key components:
 
 import re
 from copy import copy
-from typing import List, Dict, Any, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
+from pype.exceptions import ArgumentError
 from pype.misc import xopen
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES
-from pype.exceptions import ArgumentError, BatchArgumentError
 
 
 def compose_batch_description(

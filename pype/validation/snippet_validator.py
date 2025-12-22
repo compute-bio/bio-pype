@@ -901,7 +901,7 @@ class SnippetValidator:
         available_profile_files = set(self.profile_files_dict.keys())
 
         # Find all profile_ variables
-        profile_var_pattern = re.compile(r"%\(profile_(\w+)\)[sdifxobe]")
+        profile_var_pattern = re.compile(r"%\(profile_(\w+)\)[sif]")
 
         for line_num, line in enumerate(content.split("\n")):
             for match in profile_var_pattern.finditer(line):

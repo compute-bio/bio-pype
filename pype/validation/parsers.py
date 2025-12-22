@@ -137,13 +137,13 @@ class VariableTracker:
     """Track variable definitions and usage in Markdown content.
 
     Tracks Python-style string formatting variables: %(var_name)format
-    Format can be: s, d, i, f, x, o, b, e (Python format specifiers)
+    Format can be: s, i, f(Python format specifiers)
 
     This tracks variables used in code, not bash variables like ${var}.
     """
 
     # Pattern for Python-style variable formatting: %(varname)format
-    VARIABLE_PATTERN = re.compile(r"%\((\w+)\)[sdifxobe]")
+    VARIABLE_PATTERN = re.compile(r"%\((\w+)\)[sif]")
 
     @staticmethod
     def find_variables(content: str) -> Dict[str, VariableInfo]:

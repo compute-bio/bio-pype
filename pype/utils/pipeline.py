@@ -33,7 +33,6 @@ from pype.exceptions import (
     PipelineError,
     PipelineItemError,
     PipelineVersionError,
-    SnippetError,
     SnippetNotFoundError,
 )
 from pype.misc import generate_uid, get_module_method, package_files
@@ -43,7 +42,7 @@ from pype.utils.arguments import (
     compose_batch_description,
     get_arg_from_string,
 )
-from pype.utils.queues import JobStatus
+from pype.utils.snippets import Snippet
 
 
 def get_visible_pipelines() -> List[str]:
@@ -90,7 +89,7 @@ def get_pipelines(subparsers, pipes: Dict[str, Any]) -> Dict[str, Any]:
             pass
         except Exception as e:
             raise PipelineError(
-                f"Failed to load pipelines", context={"error": str(e)}
+                "Failed to load pipelines", context={"error": str(e)}
             ) from e
     return pipes
 
@@ -331,7 +330,11 @@ def dump_arguments(
 
 
 class PipelineItem:
-    def __init__(self, item: Dict[str, Any]):
+    def __init__(
+        self,
+        item: Dict[str, Any],
+        pype_snippets_modules: Dict = PYPE_SNIPPETS_MODULES,
+    ):
         self.name = item["name"]
         self.step_id = item.get("step_id")  # For DAG execution tracking
         self.arguments = PipelineItemArguments()
@@ -346,7 +349,8 @@ class PipelineItem:
         self.type = item["type"]
         self.jobs = []
         self.requirements = {}
-        self.depends_on = item.get("depends_on", [])  # Flat list of dependency step IDs
+        self.depends_on = item.get("depends_on", [])
+        self.snippet: Optional[Snippet] = None  # Flat list of dependency step IDs
 
         try:
             self.requirements = item["requirements"]
@@ -355,8 +359,8 @@ class PipelineItem:
                 # At least print the missing snippet to
                 # be fixed within issue #3
                 try:
-                    snippet = copy(PYPE_SNIPPETS_MODULES[self.name])
-                    self.requirements = snippet.requirements()
+                    self.snippet = copy(pype_snippets_modules[self.name])
+                    self.requirements = self.snippet.requirements()
                 except KeyError:
                     raise SnippetNotFoundError(self.name)
 
@@ -387,7 +391,7 @@ class PipelineItem:
         log: Any,
         jobs: List[Any],
         progress: Optional[Any] = None,
-    ) -> List[Any]:
+    ) -> Optional[List[Any]]:
         """Run pipeline item (without recursively running dependencies).
 
         In DAG execution model, dependencies are handled by Pipeline.submit(),
@@ -406,8 +410,8 @@ class PipelineItem:
         Returns:
             List of job results
         """
-        self.jobs = []
-        item_run = None
+        self.jobs: List = []
+        item_run: Optional[list[Any]] = None
 
         # Support deprecated nested dependencies (for backwards compatibility)
         try:
@@ -447,7 +451,9 @@ class PipelineItem:
 
 
 class Pipeline:
-    def __init__(self, path: str, name: str):
+    def __init__(
+        self, path: str, name: str, pype_snippets_module: Dict = PYPE_SNIPPETS_MODULES
+    ):
         self.__path__ = path
         self.__name__ = name
         self.__results__ = []
@@ -483,7 +489,7 @@ class Pipeline:
             )
 
         for x in self.items:
-            item = PipelineItem(x)
+            item = PipelineItem(x, pype_snippets_module)
             self.pipelineitems.append(item)
             # Track by step_id for DAG dependency resolution
             if hasattr(item, "step_id") and item.step_id:
@@ -757,7 +763,6 @@ def exec_snippet_unit(
     """
     arg_str = []
     results = None
-    snippet = copy(PYPE_SNIPPETS_MODULES[item.name])
 
     if not isinstance(arg_dict, dict):
         raise ArgumentError(
@@ -767,10 +772,11 @@ def exec_snippet_unit(
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     log.log.info("Snippet %s relevant item.arguments: %s" % (item.name, arg_dict))
+    snippet = item.snippet
     friendly_name = snippet.friendly_name(arg_dict)
 
     # Generate unique job ID for this snippet execution
-    job_id = "%s_%s" % (item.name, generate_uid(10)[-10:])
+    # job_id = "%s_%s" % (item.name, generate_uid(10)[-10:])
 
     try:
         results = snippet.results(arg_dict)

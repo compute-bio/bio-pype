@@ -24,7 +24,12 @@ import yaml
 
 from pype.__config__ import PYPE_SNIPPETS, PYPE_TMP
 from pype.argparse import ArgumentParser
-from pype.exceptions import SnippetError, SnippetExecutionError, SnippetNotFoundError
+from pype.exceptions import (
+    SnippetError,
+    SnippetNotFoundError,
+    SnippetResultsArgumentError,
+    SnippetResultsTemplateSobstitutionError,
+)
 from pype.misc import (
     basename_no_extension,
     bases_format,
@@ -35,7 +40,9 @@ from pype.misc import (
 from pype.process import Command
 
 
-def snippets_modules_list(snippets_dict: Dict[str, Any]) -> Dict[str, Any]:
+def snippets_modules_list(
+    snippets_dict: Dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
+) -> Dict[str, Any]:
     """Load Python snippet modules.
 
     Args:
@@ -48,17 +55,19 @@ def snippets_modules_list(snippets_dict: Dict[str, Any]) -> Dict[str, Any]:
         SnippetError: If snippet loading fails
     """
     try:
-        snippets_modules = package_modules(PYPE_SNIPPETS)
+        snippets_modules = package_modules(pype_snippets)
         for snippets_module in sorted(snippets_modules):
             snippet_name = snippets_module.split(".")[-1]
-            snippet_i = Snippet(PYPE_SNIPPETS, snippet_name, snippets_module)
+            snippet_i = Snippet(pype_snippets, snippet_name, snippets_module)
             snippets_dict[snippet_name] = snippet_i
-        return snippets_md_list(snippets_dict)
+        return snippets_md_list(snippets_dict, pype_snippets)
     except Exception as e:
         raise SnippetError(f"Failed to load snippet modules: {str(e)}")
 
 
-def snippets_md_list(snippets_dict: Dict[str, Any]) -> Dict[str, Any]:
+def snippets_md_list(
+    snippets_dict: Dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
+) -> Dict[str, Any]:
     """Load Markdown snippet modules.
 
     Args:
@@ -71,10 +80,10 @@ def snippets_md_list(snippets_dict: Dict[str, Any]) -> Dict[str, Any]:
         SnippetError: If snippet loading fails
     """
     try:
-        snippets_modules = package_files(PYPE_SNIPPETS, "md")
+        snippets_modules = package_files(pype_snippets, "md")
         for snippets_module in sorted(snippets_modules):
             snippet_name = os.path.basename(os.path.splitext(snippets_module)[0])
-            snippet_i = SnippetMd(PYPE_SNIPPETS, snippet_name, snippets_module)
+            snippet_i = SnippetMd(pype_snippets, snippet_name, snippets_module)
             snippets_dict[snippet_name] = snippet_i
         return snippets_dict
     except Exception as e:
@@ -105,14 +114,14 @@ class Snippet:
             self.module_name = module_name
 
             # Try to get as attribute first (if already cached)
-            self.mod = getattr(parent, self.module_name, None)
+            self.mod: Optional[Any] = getattr(parent, self.module_name, None)
 
             # If not found, try dynamic import with full module path
             if self.mod is None:
                 self.mod = importlib.import_module(module_def)
                 # Cache it in parent for future access
                 setattr(parent, self.module_name, self.mod)
-        except Exception as e:
+        except Exception:
             raise SnippetNotFoundError(module_name)
 
     def check_results_enabled(self) -> bool:
@@ -141,7 +150,17 @@ class Snippet:
 
     def results(self, args: Dict[str, Any]) -> Any:
         """Get results from the snippet."""
-        return self.mod.results(args)
+        try:
+            return self.mod.results(args)
+        except KeyError as e:
+            missing_key = e.args[0]
+            # Find which template variables are used in the code
+            available_keys = set(args.keys())
+            raise SnippetResultsArgumentError(
+                snippet_name=self.module_name,
+                missing_key=missing_key,
+                available_keys=available_keys,
+            ) from e
 
     def add_parser(self, subparsers: Any) -> Any:
         """Add argument parser for the snippet."""
@@ -432,7 +451,29 @@ class CodeChunk:
                 args_replace[arg_key] = " ".join(arg_value)
             else:
                 args_replace[arg_key] = arg_value
-        code_main = "\n".join(self.code) % args_replace
+
+        try:
+            code_main = "\n".join(self.code) % args_replace
+        except KeyError as e:
+            missing_key = e.args[0]
+            # Find which template variables are used in the code
+            template_vars = set(re.findall(r"%\((\w+)\)", "\n".join(self.code)))
+            available_keys = set(args_replace.keys())
+            missing_keys = template_vars - available_keys
+
+            raise SnippetResultsTemplateSobstitutionError(
+                snippet_name=self.snippet_name,
+                chunk_id=self.id,
+                missing_key=missing_key,
+                template_vars=template_vars,
+                available_keys=available_keys,
+                missing_keys=missing_keys,
+            ) from e
+        except (ValueError, TypeError) as e:
+            raise ValueError(
+                f"Template substitution failed in snippet '{self.snippet_name}', chunk '{self.id}': {e}"
+            ) from e
+
         with open(self.code_file, "wt") as code_file:
             code_file.write("#!%s\n\n" % self.program)
             code_file.write(code_main)

@@ -17,7 +17,7 @@ using the metadata registry. All modules use this function to maintain consisten
 while preserving their distinctive argument structures.
 """
 
-from typing import Any, Dict
+from typing import Dict
 
 from pype.argparse import ArgumentParser, _SubParsersAction
 

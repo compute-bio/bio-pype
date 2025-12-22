@@ -6,10 +6,9 @@ The Profile class handles all YAML loading, parsing, and structure validation.
 
 import logging
 from pathlib import Path
-from typing import Dict, Optional, List
-from typing_extensions import NoDefault
+from typing import Dict, List, Optional
 
-from pype.exceptions import ProfileError, CommandNamespaceError
+from pype.exceptions import CommandNamespaceError, ProfileError
 from pype.process import Namespace
 from pype.utils.profiles import Profile
 from pype.validation.core import (
@@ -42,7 +41,7 @@ class ProfileValidator:
         """
         self.context = context
 
-        self.profile: Profile = None
+        self.profile: Optional[Profile] = None
         self.profile_files = {}
         self.profile_programs = {}
         self.file_lines = []
@@ -52,10 +51,9 @@ class ProfileValidator:
         Return the line number
         """
         if len(self.file_lines) == 0:
-            with open(file_path, 'rt') as f:
+            with open(file_path, "rt") as f:
                 for line in f:
                     self.file_lines.append(line)
-
 
     def _load_profile(self, file_path: Path) -> None:
         profile_name = file_path.stem
@@ -107,7 +105,9 @@ class ProfileValidator:
         if self.profile:
             for profile_file in self.profile.files:
                 if isinstance(self.profile.files[profile_file], str):
-                    self.profile_files[profile_file] = f"{self.profile.__name__}: {self.profile.files[profile_file]}"
+                    self.profile_files[profile_file] = (
+                        f"{self.profile.__name__}: {self.profile.files[profile_file]}"
+                    )
                 else:
                     files_line_nr = self._get_line_nr([profile_file, ":"])
                     diagnostics.append(
@@ -122,9 +122,8 @@ class ProfileValidator:
             for profile_program in self.profile.programs:
                 try:
                     self.profile_programs[profile_program] = Namespace(
-                        self.profile.programs[profile_program],
-                        logger,
-                        self.profile).namespace
+                        self.profile.programs[profile_program], logger, self.profile
+                    ).namespace
                 except CommandNamespaceError as e:
                     files_line_nr = self._get_line_nr([profile_program, ":"])
                     diagnostics.append(
@@ -136,7 +135,6 @@ class ProfileValidator:
                         )
                     )
         return diagnostics
-
 
     def validate(self, file_path: Path) -> ValidationResult:
         """Validate a profile file by attempting to load it with the Profile class.
@@ -176,7 +174,6 @@ class ProfileValidator:
         Returns:
             Dict mapping file keys to file paths, or empty dict if profile is None
         """
-
 
         diagnostics = self._run_diagnostics(profile_path)
         return self.profile_files

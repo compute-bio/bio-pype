@@ -222,3 +222,30 @@ def reload_pype_queues():
         )
 
     return PYPE_QUEUES
+
+
+def reload_pype_snippets():
+    """Reload PYPE_SNIPPETS module after environment variable changes.
+
+    This is useful when environment variables (like PYPE_MODULES) are changed
+    after initial import, such as during pipeline resume operations.
+
+    Returns:
+        Reloaded PYPE_SNIPPETS module
+    """
+    global PYPE_SNIPPETS
+
+    pype_modules = os.environ.get("PYPE_MODULES")
+
+    if pype_modules:
+        PYPE_SNIPPETS = import_and_default(
+            os.path.join(pype_modules, "snippets"),
+            "snippets",
+            DEFAULT_PYPE_MODULES_PATH,
+        )
+    else:
+        PYPE_SNIPPETS = import_and_default(
+            os.environ.get("PYPE_SNIPPETS"), "snippets", DEFAULT_PYPE_MODULES_PATH
+        )
+
+    return PYPE_SNIPPETS

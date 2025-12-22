@@ -1,14 +1,25 @@
 """Pipeline validation implementation.
 
-Validates bio_pype YAML pipeline configurations.
+Validates bio_pype YAML pipeline configurations (API 2.1.0 only).
+Uses the Pipeline class for all structural validation via exceptions.
 """
 
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional
 
-import yaml
-
+from pype.__config__ import reload_pype_snippets
+from pype.exceptions import (
+    PipelineError,
+    PipelineItemError,
+    PipelineVersionError,
+    SnippetNotFoundError,
+    SnippetResultsArgumentError,
+    SnippetResultsTemplateSobstitutionError,
+)
+from pype.utils.arguments import get_arg_from_string
 from pype.utils.pipeline import Pipeline
+from pype.utils.snippets import snippets_modules_list
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
     Diagnostic,
@@ -20,25 +31,18 @@ from pype.validation.core import (
 
 
 class PipelineValidator:
-    """Validator for bio_pype YAML pipelines.
-
-    Validates both old format (2.0.0 with nested items) and new format
-    (2.1.0 with flat steps and depends_on).
+    """Validator for bio_pype YAML pipelines (API 2.1.0 only).
 
     Validates:
-    - YAML structure and parsing
-    - API version (2.0.0 or 2.1.0)
-    - Info section (description, arguments, defaults)
-    - Items/Steps structure
-    - Snippet references (all snippets must exist)
-    - Argument usage (pipeline arguments referenced correctly)
-    - DAG structure (no circular dependencies)
-    - Argument formats (%(name)s style)
-    - Runtime validation (attempting to load with Pipeline class)
+    - YAML syntax and structure
+    - API version (2.1.0 only)
+    - Pipeline structure (steps, info section)
+    - Item types and required fields
+    - Snippet/pipeline references
+    - All validation via Pipeline class exceptions
     """
 
-    # Valid pipeline API versions
-    VALID_APIS = {"2.0.0", "2.1.0"}
+    VALID_APIS = {"2.1.0", "2.0.0"}
 
     def __init__(self, context: ValidationContext) -> None:
         """Initialize pipeline validator.
@@ -47,6 +51,11 @@ class PipelineValidator:
             context: ValidationContext for workspace information
         """
         self.context = context
+        self.diagnostics: List[Diagnostic] = []
+        self.pipeline: Optional[Pipeline] = None
+        self.file_lines: List[str] = []
+        self.workspace_index = WorkspaceIndex(self.context)
+        self.pype_snippets_modules: Optional[dict] = None
 
     def validate(self, file_path: Path) -> ValidationResult:
         """Validate a pipeline file.
@@ -57,447 +66,575 @@ class PipelineValidator:
         Returns:
             ValidationResult with diagnostics
         """
-        diagnostics: List[Diagnostic] = []
+        self.diagnostics = []
+        self.pipeline = None
 
-        # 1. Parse YAML
+        # Load file into memory for line number lookup
         try:
             with open(file_path, "r") as f:
-                pipeline_dict = yaml.safe_load(f)
-        except yaml.YAMLError as e:
-            # Extract line number from error if possible
-            line = 0
-            if hasattr(e, "problem_mark"):
-                line = e.problem_mark.line
-
-            return ValidationResult(
-                file_path,
-                "pipeline",
-                [
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(line, 0, 10),
-                        message=f"YAML syntax error: {str(e).split(chr(10))[0]}",
-                        code="yaml-parse-error",
-                    )
-                ],
-            )
+                self.file_lines = f.readlines()
         except Exception as e:
-            return ValidationResult(
-                file_path,
-                "pipeline",
-                [
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(0, 0, 10),
-                        message=f"Failed to read file: {e}",
-                        code="file-read-error",
-                    )
-                ],
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Failed to read file: {e}",
+                "file-read-error",
             )
+            return ValidationResult(file_path, "pipeline", self.diagnostics, False)
 
-        if not isinstance(pipeline_dict, dict):
-            # During keystroke editing, YAML can become temporarily malformed
-            if pipeline_dict is None:
-                message = "Pipeline is empty or invalid YAML"
-            elif isinstance(pipeline_dict, list):
-                message = "Pipeline content starts with a list - should start with 'api:' or 'info:' section"
-            else:
-                message = f"Pipeline must be a YAML object (mapping), not {type(pipeline_dict).__name__}"
+        # Load pipeline - all validation happens via exceptions
+        self._load_pipeline(file_path)
 
-            return ValidationResult(
-                file_path,
-                "pipeline",
-                [
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(0, 0, 10),
-                        message=message,
-                        code="invalid-pipeline-structure",
-                    )
-                ],
-            )
+        is_valid = not any(
+            d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
+        )
+        return ValidationResult(file_path, "pipeline", self.diagnostics, is_valid)
 
-        # 2. Validate info section
-        diagnostics.extend(self._validate_info(pipeline_dict))
-
-        # 3. Validate items or steps
-        if "items" in pipeline_dict:
-            diagnostics.extend(self._validate_items(pipeline_dict["items"]))
-        elif "steps" in pipeline_dict:
-            diagnostics.extend(self._validate_steps(pipeline_dict["steps"]))
-        else:
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message="Pipeline must have either 'items' (API 2.0.0) or 'steps' (API 2.1.0)",
-                    code="missing-items-or-steps",
-                )
-            )
-
-        # 4. Validate snippet references (cross-file)
-        diagnostics.extend(self._validate_snippet_references(pipeline_dict))
-
-        # 5. Runtime validation (Pipeline class handles item parsing with PipelineItem)
-        diagnostics.extend(self._runtime_validation(file_path))
-
-        is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
-        return ValidationResult(file_path, "pipeline", diagnostics, is_valid)
-
-    def _validate_info(self, pipeline_dict: Dict[str, Any]) -> List[Diagnostic]:
-        """Validate pipeline info section.
+    def _add_diagnostic(
+        self,
+        severity: DiagnosticSeverity,
+        line: int,
+        start_char: int,
+        end_char: int,
+        message: str,
+        code: str,
+    ) -> None:
+        """Add a diagnostic to the list.
 
         Args:
-            pipeline_dict: Parsed pipeline YAML
-
-        Returns:
-            List of diagnostics
+            severity: Diagnostic severity level
+            line: Line number (0-based)
+            start_char: Starting character position
+            end_char: Ending character position
+            message: Diagnostic message
+            code: Diagnostic error code
         """
-        diagnostics: List[Diagnostic] = []
-
-        if "info" not in pipeline_dict:
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message="Missing required 'info' section",
-                    code="missing-info-section",
-                )
+        self.diagnostics.append(
+            Diagnostic(
+                severity=severity,
+                location=Location(line, start_char, end_char),
+                message=message,
+                code=code,
             )
-            return diagnostics
+        )
 
-        info = pipeline_dict["info"]
-        if not isinstance(info, dict):
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message="'info' section must be a YAML object",
-                    code="invalid-info-section",
-                )
-            )
-            return diagnostics
-
-        # Check for API version (optional, defaults to 2.0.0 if not specified)
-        if "api" in info and info["api"] not in self.VALID_APIS:
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message=f"Invalid API version '{info['api']}'. Must be one of: "
-                    + ", ".join(self.VALID_APIS),
-                    code="invalid-api-version",
-                )
-            )
-
-        # Check for description
-        if "description" not in info:
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.WARNING,
-                    location=Location(0, 0, 10),
-                    message="Missing 'info.description' field",
-                    code="missing-description",
-                )
-            )
-
-        return diagnostics
-
-    def _validate_items(self, items: Any) -> List[Diagnostic]:
-        """Validate pipeline items (API 2.0.0 nested structure).
-
-        Args:
-            items: Items list from pipeline
-
-        Returns:
-            List of diagnostics
-        """
-        diagnostics: List[Diagnostic] = []
-
-        if not isinstance(items, list):
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message="'items' must be a list",
-                    code="invalid-items-format",
-                )
-            )
-            return diagnostics
-
-        for idx, item in enumerate(items):
-            if not isinstance(item, dict):
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Item {idx} must be a YAML object",
-                        code="invalid-item-format",
-                    )
-                )
-                continue
-
-            # Validate required item fields
-            if "name" not in item:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Item {idx} missing 'name' field",
-                        code="missing-item-name",
-                    )
-                )
-
-            if "type" not in item:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Item {idx} missing 'type' field (must be 'snippet', 'batch_snippet', 'pipeline', or 'batch_pipeline')",
-                        code="missing-item-type",
-                    )
-                )
-            elif item["type"] not in {
-                "snippet",
-                "batch_snippet",
-                "pipeline",
-                "batch_pipeline",
-            }:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Item {idx} has invalid type '{item['type']}' (must be 'snippet', 'batch_snippet', 'pipeline', or 'batch_pipeline')",
-                        code="invalid-item-type",
-                    )
-                )
-
-            # Recursively validate nested dependencies
-            if "dependencies" in item and isinstance(item["dependencies"], dict):
-                if "items" in item["dependencies"]:
-                    diagnostics.extend(
-                        self._validate_items(item["dependencies"]["items"])
-                    )
-
-        return diagnostics
-
-    def _validate_steps(self, steps: Any) -> List[Diagnostic]:
-        """Validate pipeline steps (API 2.1.0 flat structure).
-
-        Args:
-            steps: Steps list from pipeline
-
-        Returns:
-            List of diagnostics
-        """
-        diagnostics: List[Diagnostic] = []
-
-        if not isinstance(steps, list):
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message="'steps' must be a list",
-                    code="invalid-steps-format",
-                )
-            )
-            return diagnostics
-
-        step_ids: Set[str] = set()
-
-        for idx, step in enumerate(steps):
-            if not isinstance(step, dict):
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Step {idx} must be a YAML object",
-                        code="invalid-step-format",
-                    )
-                )
-                continue
-
-            # Validate required step fields
-            if "step_id" not in step:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Step {idx} missing 'step_id' field",
-                        code="missing-step-id",
-                    )
-                )
-            else:
-                step_ids.add(step["step_id"])
-
-            if "name" not in step:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Step {idx} missing 'name' field",
-                        code="missing-step-name",
-                    )
-                )
-
-            if "type" not in step:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Step {idx} missing 'type' field (must be 'snippet', 'batch_snippet', 'pipeline', or 'batch_pipeline')",
-                        code="missing-step-type",
-                    )
-                )
-            elif step["type"] not in {
-                "snippet",
-                "batch_snippet",
-                "pipeline",
-                "batch_pipeline",
-            }:
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(idx, 0, 10),
-                        message=f"Step {idx} has invalid type '{step['type']}' (must be 'snippet', 'batch_snippet', 'pipeline', or 'batch_pipeline')",
-                        code="invalid-step-type",
-                    )
-                )
-
-        return diagnostics
-
-    def _validate_snippet_references(
-        self, pipeline_dict: Dict[str, Any]
-    ) -> List[Diagnostic]:
-        """Validate that all referenced snippets/pipelines exist in workspace.
-
-        Uses bio_pype's built-in snippet discovery which handles both
-        Python snippet modules and Markdown snippets.
-
-        Args:
-            pipeline_dict: Parsed pipeline YAML
-
-        Returns:
-            List of diagnostics
-        """
-        diagnostics: List[Diagnostic] = []
-
-        # Discover snippets (both markdown and Python modules)
-        workspace_index = WorkspaceIndex(self.context)
-        available_snippets = workspace_index.all_snippet_names()
-
-        # Also discover Python snippet modules in the snippets directory
-        if self.context.workspace_root:
-            snippets_dir = self.context.workspace_root / "snippets"
-            if snippets_dir.exists():
-                # Find all .py files (snippet modules) in snippets directory
-                for py_file in snippets_dir.glob("*.py"):
-                    # Use filename without .py as snippet name
-                    snippet_name = py_file.stem
-                    if snippet_name != "__init__":
-                        available_snippets.add(snippet_name)
-
-        # Discover pipelines using WorkspaceIndex
-        available_pipelines = workspace_index.all_pipeline_names()
-
-        # Collect all items/steps from pipeline
-        items_to_check = []
-        if "items" in pipeline_dict and isinstance(pipeline_dict["items"], list):
-            items_to_check.extend(pipeline_dict["items"])
-        if "steps" in pipeline_dict and isinstance(pipeline_dict["steps"], list):
-            items_to_check.extend(pipeline_dict["steps"])
-
-        # Recursively check all items
-        def check_items_recursive(items: List[Any]) -> None:
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-
-                item_type = item.get("type")
-                if item_type in ("snippet", "batch_snippet"):
-                    snippet_name = item.get("name")
-                    if snippet_name and snippet_name not in available_snippets:
-                        diagnostics.append(
-                            Diagnostic(
-                                severity=DiagnosticSeverity.ERROR,
-                                location=Location(0, 0, 10),
-                                message=f"Snippet '{snippet_name}' not found. Available: {', '.join(sorted(available_snippets))}",
-                                code="missing-snippet-reference",
-                            )
-                        )
-
-                elif item_type in ("pipeline", "batch_pipeline"):
-                    pipeline_name = item.get("name")
-                    if pipeline_name and pipeline_name not in available_pipelines:
-                        diagnostics.append(
-                            Diagnostic(
-                                severity=DiagnosticSeverity.ERROR,
-                                location=Location(0, 0, 10),
-                                message=f"Pipeline '{pipeline_name}' not found. Available: {', '.join(sorted(available_pipelines))}",
-                                code="missing-pipeline-reference",
-                            )
-                        )
-
-                # Check nested dependencies
-                if "dependencies" in item and isinstance(item["dependencies"], dict):
-                    if "items" in item["dependencies"] and isinstance(
-                        item["dependencies"]["items"], list
-                    ):
-                        check_items_recursive(item["dependencies"]["items"])
-
-        check_items_recursive(items_to_check)
-
-        return diagnostics
-
-    def _runtime_validation(self, file_path: Path) -> List[Diagnostic]:
-        """Try to load pipeline using bio_pype Pipeline class.
-
-        Note: Runtime validation requires PYPE_SNIPPETS to be properly configured
-        in the environment. If PYPE_SNIPPETS points to the default installed
-        package snippets only, this validation may fail for local/custom snippets.
-
-        Cross-file validation (snippet reference checking) is more important
-        and is already done before this step.
+    def _load_pipeline(self, file_path: Path) -> None:
+        """Load pipeline using Pipeline class. All validation via exceptions.
 
         Args:
             file_path: Path to pipeline file
-
-        Returns:
-            List of diagnostics (usually empty since cross-file validation is sufficient)
         """
-        diagnostics: List[Diagnostic] = []
-
+        ## import Pipeline only after setting PYPE_MODULES
+        os.environ["PYPE_MODULES"] = str(file_path.parents[1])
+        pype_snippets = reload_pype_snippets()
+        self.pype_snippets_modules = snippets_modules_list({}, pype_snippets)
         try:
-            pipeline_name = file_path.stem
-            pipeline = Pipeline(str(file_path), pipeline_name)
+            self.pipeline = Pipeline(
+                str(file_path), file_path.stem, self.pype_snippets_modules
+            )
+            # self.pipeline = Pipeline(str(file_path), file_path.stem)
 
-            # If we got here, the pipeline loaded successfully
-            return diagnostics
+            # Validate each pipeline item's arguments
+            self._validate_pipeline_items()
+
+        except PipelineVersionError as e:
+            # API version error (catches 2.0.0, invalid versions, etc.)
+            line = self._get_line_nr("api:")
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Invalid or unsupported API version. Only API 2.1.0 is supported. {e}",
+                "invalid-api-version",
+            )
+
+        except SnippetNotFoundError as e:
+            # Missing snippet reference
+            snippet_name = e.context.get("snippet_name", "")
+            line = self._get_line_nr(snippet_name)
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Snippet '{snippet_name}' not found: {e}",
+                "missing-snippet",
+            )
+
+        except PipelineItemError as e:
+            # Step/item configuration error
+            item_name = e.context.get("item_name", "")
+            line = self._get_line_nr(item_name)
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Pipeline item error: {e}",
+                "pipeline-item-error",
+            )
+
+        except PipelineError as e:
+            # General pipeline structure error
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Pipeline structure error: {e}",
+                "pipeline-structure-error",
+            )
 
         except Exception as e:
-            # Runtime validation via Pipeline class validates:
-            # - API version compatibility
-            # - Item/step structure using PipelineItem (handles both 2.0.0 and 2.1.0)
-            # - Argument parsing
-            # - Dependency resolution (DAG)
-            #
-            # We skip reporting "snippet not found" errors since cross-file validation
-            # already checks snippet references. Other parsing errors are important.
-            error_msg = str(e)
-            error_type = type(e).__name__
+            # Catch-all for unexpected errors
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Failed to load pipeline: {e}",
+                "pipeline-load-error",
+            )
 
-            # Skip snippet-not-found errors (already validated cross-file)
-            if "not found" in error_msg.lower() or "SnippetNotFoundError" in error_type:
-                pass
+    def _validate_pipeline_items(self) -> None:
+        """Validate each pipeline item's arguments and composite_args.
+
+        Iterates through all pipeline items and validates their arguments
+        by attempting to convert them to argv format. Catches specific
+        exceptions to provide meaningful diagnostics.
+        """
+        if not self.pipeline:
+            return
+
+        for item in self.pipeline.pipelineitems:
+            # Validate the item's main arguments
+            self._validate_item_arguments(item)
+
+    def _validate_item_arguments(self, item: Any) -> None:
+        """Validate a single pipeline item's arguments.
+
+        Args:
+            item: PipelineItem instance to validate
+
+        Validates:
+        - Arguments defined in pipeline match snippet's argparse interface
+        - Composite arguments reference valid snippets
+        - Composite arguments have valid result keys
+
+        Note: Most validation (snippet existence, basic structure) already
+        happens in Pipeline/PipelineItem constructors. This method focuses
+        on validating arguments against snippet interfaces and composite args.
+        """
+        item_type = getattr(item, "type", "unknown")
+
+        # Only validate snippet and batch_snippet types (not pipeline types)
+        if item_type in ("snippet", "batch_snippet"):
+            self._validate_snippet_arguments(item)
+
+        # Validate each argument
+        for argument in item.arguments.arguments:
+            # Recursively validate composite arguments
+            if hasattr(argument, "type") and argument.type == "composite_arg":
+                self._validate_composite_argument(argument, item)
+
+    def _extract_snippet_arguments(
+        self, snippet_module: Any, item_name: str
+    ) -> Dict[str, Any]:
+        """Extract expected arguments from a snippet by inspecting its parser.
+
+        Args:
+            snippet_module: The snippet module (Snippet or SnippetMd instance)
+            item_name: Name of the snippet
+
+        Returns:
+            Dictionary mapping argument strings (e.g., '-i', '--input') to their actions,
+            or empty dict if extraction fails
+        """
+        import re
+        import sys
+        from io import StringIO
+
+        from pype.argparse import ArgumentParser
+
+        # Create a temporary parser
+        temp_parser = ArgumentParser(add_help=False)
+        temp_subparsers = temp_parser.add_subparsers()
+
+        snippet_parser = None
+
+        try:
+            if hasattr(snippet_module, "argparse"):
+                # SnippetMd: argparse() adds arguments to the parser
+                snippet_parser = snippet_module.argparse(temp_subparsers)
             else:
-                # Report all other errors (API version, parsing, dependency, etc.)
-                diagnostics.append(
-                    Diagnostic(
-                        severity=DiagnosticSeverity.ERROR,
-                        location=Location(0, 0, 10),
-                        message=f"Failed to load pipeline: {error_msg}",
-                        code="pipeline-load-error",
+                # Python Snippet: Try calling with --help and capture output
+                old_stdout = sys.stdout
+                old_stderr = sys.stderr
+                sys.stdout = StringIO()
+                sys.stderr = StringIO()
+
+                try:
+                    # Create minimal dummy objects
+                    class DummyLog:
+                        class DummyLogger:
+                            def info(self, msg):
+                                pass
+
+                            def error(self, msg):
+                                pass
+
+                            def warning(self, msg):
+                                pass
+
+                            def debug(self, msg):
+                                pass
+
+                        def __init__(self):
+                            self.log = self.DummyLogger()
+                            self.__path__ = "/tmp"
+
+                    class DummyProfile:
+                        def __init__(self):
+                            self.files = {}
+                            self.genome_build = "unknown"
+                            self.programs = {}
+
+                    dummy_log = DummyLog()
+                    dummy_profile = DummyProfile()
+
+                    # Call snippet with --help to get argument info
+                    snippet_module.snippet(
+                        temp_subparsers, ["--help"], dummy_profile, dummy_log
                     )
+                except SystemExit:
+                    # Expected when --help is used
+                    pass
+                finally:
+                    sys.stdout = old_stdout
+                    sys.stderr = old_stderr
+
+                # Try the direct parser approach as well
+                snippet_parser = snippet_module.add_parser(temp_subparsers)
+
+        except Exception:
+            # If anything fails, return empty dict
+            return {}
+
+        # Extract arguments from parser's _actions
+        snippet_expected_args = {}
+        if snippet_parser and hasattr(snippet_parser, "_actions"):
+            for action in snippet_parser._actions:
+                if hasattr(action, "option_strings") and action.option_strings:
+                    for opt_string in action.option_strings:
+                        snippet_expected_args[opt_string] = action
+
+        return snippet_expected_args
+
+    def _validate_snippet_arguments(self, item: Any) -> None:
+        """Validate pipeline item arguments against snippet's argparse interface.
+
+        Args:
+            item: PipelineItem instance (must be snippet or batch_snippet type)
+
+        Checks if the arguments defined in the pipeline item match what the
+        snippet expects by inspecting the snippet's add_parser() method.
+        """
+
+        if not self.pype_snippets_modules:
+            return
+
+        item_name = getattr(item, "name", "unknown")
+
+        # Check if snippet exists in loaded modules
+        if item_name not in self.pype_snippets_modules:
+            # Already caught during Pipeline construction, skip
+            return
+
+        try:
+            snippet_module = self.pype_snippets_modules[item_name]
+
+            # Extract expected arguments from snippet
+            snippet_expected_args = self._extract_snippet_arguments(
+                snippet_module, item_name
+            )
+
+            # Get the argument keys defined in pipeline item
+            pipeline_arg_keys = set()
+            for argument in item.arguments.arguments:
+                if hasattr(argument, "key"):
+                    pipeline_arg_keys.add(argument.key)
+
+            # Build set of required arguments
+            required_args = set()
+            for opt_string, action in snippet_expected_args.items():
+                if getattr(action, "required", False):
+                    required_args.add(opt_string)
+
+            # Check if pipeline arguments are recognized by snippet
+            for pipeline_key in pipeline_arg_keys:
+                if pipeline_key not in snippet_expected_args:
+                    # Try to find the specific argument line within the step
+                    line = self._get_line_nr(
+                        pipeline_key, in_section=f"name: {item_name}"
+                    )
+                    if line == 0:
+                        # Fallback to finding the step itself
+                        line = self._get_line_nr(item_name, context="name:")
+                    self._add_diagnostic(
+                        DiagnosticSeverity.ERROR,
+                        line,
+                        0,
+                        10,
+                        f"Argument '{pipeline_key}' in item '{item_name}' not recognized by snippet. "
+                        f"Expected arguments: {sorted(snippet_expected_args.keys())}",
+                        "unknown-argument",
+                    )
+
+            # Check if required arguments are provided
+            # Note: Pipeline arguments might use template variables like %(var)s
+            # We check if at least one variant of each required arg is present
+            for req_arg in required_args:
+                # Get all option strings for this required argument
+                action = snippet_expected_args[req_arg]
+                option_strings = set(action.option_strings)
+
+                # Check if any variant is provided in pipeline
+                if not pipeline_arg_keys.intersection(option_strings):
+                    # Find the step's arguments section for more accurate reporting
+                    line = self._get_line_nr(
+                        "arguments:", in_section=f"name: {item_name}"
+                    )
+                    if line == 0:
+                        # Fallback to finding the step itself
+                        line = self._get_line_nr(item_name, context="name:")
+                    self._add_diagnostic(
+                        DiagnosticSeverity.ERROR,
+                        line,
+                        0,
+                        10,
+                        f"Required argument missing in item '{item_name}': {option_strings}",
+                        "missing-required-argument",
+                    )
+
+        except Exception as e:
+            # Report validation errors - if we can't inspect the snippet's arguments,
+            # there's likely a real problem that will cause runtime failures
+            line = self._get_line_nr(item_name)
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Failed to validate arguments for snippet '{item_name}': {e}",
+                "snippet-argument-validation-error",
+            )
+
+    def _validate_composite_argument(self, argument: Any, item: Any) -> None:
+        """Validate a composite argument's internal structure.
+
+        Args:
+            argument: CompositeArgument instance
+            item: Parent PipelineItem
+
+        Validates:
+        - Snippet referenced in composite_arg exists
+        - Result key exists in snippet's results() method
+        - Nested result_arguments are valid
+        """
+        from copy import copy
+
+        item_name = getattr(item, "name", "unknown")
+        arg_key = getattr(argument, "key", "unknown")
+
+        # Get step_id for more accurate line number lookup
+        step_id = getattr(item, "step_id", None)
+
+        # Use the properly loaded snippets modules from pipeline context
+        if not self.pype_snippets_modules:
+            return
+
+        try:
+            # Get snippet name and result key from the composite argument definition
+            if (
+                not hasattr(argument, "argument")
+                or "pipeline_arg" not in argument.argument
+            ):
+                return
+
+            composite_def = argument.argument["pipeline_arg"]
+            if not isinstance(composite_def, dict):
+                return
+
+            snippet_name = composite_def.get("snippet_name")
+            result_key = composite_def.get("result_key")
+
+            if not snippet_name or not result_key:
+                ## should return an erro that the composite arg
+                # is not formatted correctly
+                return
+
+            # Check if snippet exists in the properly loaded modules
+            if snippet_name not in self.pype_snippets_modules:
+                # Report error at the step level
+                line = self._get_line_nr(step_id) if step_id else 0
+                if line == 0:
+                    line = self._get_line_nr(item_name, context="name:")
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line,
+                    0,
+                    10,
+                    f"Snippet '{snippet_name}' not found (referenced in composite argument '{arg_key}')",
+                    "missing-snippet-composite",
+                )
+                return
+
+            # Validate that result_key exists by calling results() with mock data
+            # Use copy() like pipeline.py does
+            try:
+                snippet_module = copy(self.pype_snippets_modules[snippet_name])
+
+                # Build minimal mock arguments from result_arguments
+                mock_args = {}
+                if hasattr(argument, "arguments"):
+                    for arg_i in argument.arguments.arguments:
+                        arg_info = get_arg_from_string(arg_i.value)
+                        if arg_info["arg"]:
+                            # Use a dummy value for validation
+                            mock_args[arg_i.key] = arg_info["arg"].upper()
+
+                # Try to get results - this will fail if result_key doesn't exist
+                if mock_args:
+                    results_dict = snippet_module.results(mock_args)
+                    if result_key not in results_dict:
+                        # Report error at the step level
+                        line = self._get_line_nr(step_id) if step_id else 0
+                        if line == 0:
+                            line = self._get_line_nr(item_name, context="name:")
+                        self._add_diagnostic(
+                            DiagnosticSeverity.ERROR,
+                            line,
+                            0,
+                            10,
+                            f"Result key '{result_key}' not found in snippet '{snippet_name}'. "
+                            f"Available keys: {list(results_dict.keys())} (in composite argument '{arg_key}')",
+                            "invalid-result-key",
+                        )
+
+            except SnippetResultsTemplateSobstitutionError as e:
+                # Template substitution error in snippet results
+                line = self._get_line_nr(snippet_name)
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line,
+                    0,
+                    10,
+                    f"Template substitution error in composite argument '{arg_key}': {e}",
+                    "snippet-template-error",
+                )
+            except SnippetResultsArgumentError as e:
+                line = self._get_line_nr(snippet_name)
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line,
+                    0,
+                    10,
+                    f"Argument error in composite argument '{arg_key}': {e}",
+                    "snippet-results-error",
                 )
 
-        return diagnostics
+            except Exception as e:
+                # Other errors during results() call - might be OK if snippet needs specific args
+                # Don't report these as errors since we're using mock data
+                line = self._get_line_nr(snippet_name)
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line,
+                    0,
+                    10,
+                    f"Failed to parse the composite arguements: {e}",
+                    "composite-argument-error",
+                )
+
+        except Exception as e:
+            # Unexpected error in validation logic itself
+            line = self._get_line_nr(item_name)
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Error validating composite argument '{arg_key}' in item '{item_name}': {e}",
+                "composite-arg-validation-error",
+            )
+
+    def _get_line_nr(
+        self,
+        search_str: str,
+        context: Optional[str] = None,
+        after_line: int = 0,
+        in_section: Optional[str] = None,
+    ) -> int:
+        """Find line number containing search string with context awareness.
+
+        Args:
+            search_str: String to search for in file
+            context: Optional YAML key that should precede search_str on the same line
+                    (e.g., "name:" to find "name: my_snippet")
+            after_line: Only search after this line number (0-based)
+            in_section: Optional section identifier to search within (e.g., "step_id:")
+
+        Returns:
+            Line number (0-based) or 0 if not found
+
+        Examples:
+            # Find first occurrence of "my_snippet"
+            _get_line_nr("my_snippet")
+
+            # Find "my_snippet" where line contains "name: my_snippet"
+            _get_line_nr("my_snippet", context="name:")
+
+            # Find within a specific step
+            _get_line_nr("my_snippet", in_section="step_reverse:")
+        """
+        if not search_str:
+            return 0
+
+        # If we have a section to search within, find it first
+        section_start = after_line
+        section_end = len(self.file_lines)
+
+        if in_section:
+            # Find the section start
+            for i, line in enumerate(self.file_lines[after_line:], start=after_line):
+                if in_section in line:
+                    section_start = i
+                    # Find section end (next section at same or lower indent level)
+                    base_indent = len(line) - len(line.lstrip())
+                    for j, next_line in enumerate(
+                        self.file_lines[i + 1 :], start=i + 1
+                    ):
+                        if next_line.strip() and not next_line.strip().startswith("#"):
+                            next_indent = len(next_line) - len(next_line.lstrip())
+                            if next_indent <= base_indent:
+                                section_end = j
+                                break
+                    break
+
+        # Search within the range
+        for i, line in enumerate(
+            self.file_lines[section_start:section_end], start=section_start
+        ):
+            if context:
+                # Look for pattern like "context search_str" (e.g., "name: snippet_name")
+                if context in line and search_str in line:
+                    return i
+            else:
+                # Simple search
+                if search_str in line:
+                    return i
+
+        return 0
