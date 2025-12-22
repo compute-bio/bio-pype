@@ -2,6 +2,9 @@
 
 Validates bio_pype Markdown snippets for structural and semantic correctness.
 Ports validation logic from VSCode plugin while using bio_pype API for runtime validation.
+
+This module serves as the reference implementation for the validation pattern.
+Other validators (profile, pipeline) follow the same structure.
 """
 
 import logging
@@ -136,6 +139,17 @@ class SnippetValidator:
         Returns:
             ValidationResult with diagnostics
         """
+        # Reset state for fresh validation
+        self.diagnostics = []
+        self.snippet = None
+        self.results_dict = {}
+        self.requirements_dict = {}
+        self.arguments_dict = {}
+        self.arguments_long_names = set()
+        self.friendly_name = ""
+        self.profile_files_dict = {}
+        self.profile_programs_dict = {}
+
         # Read file content
         try:
             with open(file_path, "r") as f:

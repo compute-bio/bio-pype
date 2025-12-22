@@ -133,6 +133,9 @@ class DiagnosticsHandler:
                 validation_context,
             )
 
+            # Cache validation result for hover/completion handlers
+            self.server.validation_cache[uri] = result
+
             # Convert to LSP diagnostics
             lsp_diagnostics = [
                 self._convert_diagnostic(diag) for diag in result.diagnostics

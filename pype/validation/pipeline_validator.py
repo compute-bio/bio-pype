@@ -2,6 +2,8 @@
 
 Validates bio_pype YAML pipeline configurations (API 2.1.0 only).
 Uses the Pipeline class for all structural validation via exceptions.
+
+Structure follows the snippet validator pattern for consistency.
 """
 
 import os
@@ -30,6 +32,39 @@ from pype.validation.core import (
 )
 
 
+class _DummyLogger:
+    """Dummy logger for snippet argument extraction."""
+
+    def info(self, msg):
+        pass
+
+    def error(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def debug(self, msg):
+        pass
+
+
+class _DummyLog:
+    """Dummy log object for snippet argument extraction."""
+
+    def __init__(self):
+        self.log = _DummyLogger()
+        self.__path__ = "/tmp"
+
+
+class _DummyProfile:
+    """Dummy profile for snippet argument extraction."""
+
+    def __init__(self):
+        self.files = {}
+        self.genome_build = "unknown"
+        self.programs = {}
+
+
 class PipelineValidator:
     """Validator for bio_pype YAML pipelines (API 2.1.0 only).
 
@@ -40,6 +75,8 @@ class PipelineValidator:
     - Item types and required fields
     - Snippet/pipeline references
     - All validation via Pipeline class exceptions
+
+    Structure follows the snippet validator pattern for consistency.
     """
 
     VALID_APIS = {"2.1.0", "2.0.0"}
@@ -52,45 +89,18 @@ class PipelineValidator:
         """
         self.context = context
         self.diagnostics: List[Diagnostic] = []
-        self.pipeline: Optional[Pipeline] = None
         self.file_lines: List[str] = []
+        self.pipeline: Optional[Pipeline] = None
         self.workspace_index = WorkspaceIndex(self.context)
         self.pype_snippets_modules: Optional[dict] = None
 
-    def validate(self, file_path: Path) -> ValidationResult:
-        """Validate a pipeline file.
+        # Caches for performance
+        self._snippet_args_cache: Dict[str, Dict[str, Any]] = {}
+        self._results_cache: Dict[str, Dict[str, Any]] = {}
 
-        Args:
-            file_path: Path to the pipeline file to validate
-
-        Returns:
-            ValidationResult with diagnostics
-        """
-        self.diagnostics = []
-        self.pipeline = None
-
-        # Load file into memory for line number lookup
-        try:
-            with open(file_path, "r") as f:
-                self.file_lines = f.readlines()
-        except Exception as e:
-            self._add_diagnostic(
-                DiagnosticSeverity.ERROR,
-                0,
-                0,
-                10,
-                f"Failed to read file: {e}",
-                "file-read-error",
-            )
-            return ValidationResult(file_path, "pipeline", self.diagnostics, False)
-
-        # Load pipeline - all validation happens via exceptions
-        self._load_pipeline(file_path)
-
-        is_valid = not any(
-            d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
-        )
-        return ValidationResult(file_path, "pipeline", self.diagnostics, is_valid)
+        # Reusable dummy objects for argument extraction
+        self._dummy_log = _DummyLog()
+        self._dummy_profile = _DummyProfile()
 
     def _add_diagnostic(
         self,
@@ -101,16 +111,7 @@ class PipelineValidator:
         message: str,
         code: str,
     ) -> None:
-        """Add a diagnostic to the list.
-
-        Args:
-            severity: Diagnostic severity level
-            line: Line number (0-based)
-            start_char: Starting character position
-            end_char: Ending character position
-            message: Diagnostic message
-            code: Diagnostic error code
-        """
+        """Add a diagnostic to the list."""
         self.diagnostics.append(
             Diagnostic(
                 severity=severity,
@@ -120,27 +121,123 @@ class PipelineValidator:
             )
         )
 
+    def _load_file_lines(self, file_path: Path) -> None:
+        """Load file into memory for line number lookup."""
+        if not self.file_lines:
+            with open(file_path, "r") as f:
+                self.file_lines = f.readlines()
+
+    def _get_line_nr(
+        self,
+        search_str: str,
+        context: Optional[str] = None,
+        in_step: Optional[str] = None,
+        in_arg: Optional[str] = None,
+    ) -> int:
+        """Find line number containing search string, optionally within a specific step/argument.
+
+        Args:
+            search_str: String to search for in file
+            context: Optional prefix that should appear before search_str on the same line
+                    (e.g., "name:" to find "name: my_snippet")
+            in_step: Optional step_id to search within (e.g., "step_reverse_fa")
+                    When provided, only searches within that step's YAML block
+            in_arg: Optional argument key to search within (e.g., "--bam")
+                    When provided along with in_step, narrows search to that argument's block
+
+        Returns:
+            Line number (0-based) or 0 if not found
+        """
+        if not search_str:
+            return 0
+
+        # Determine search range
+        start_line = 0
+        end_line = len(self.file_lines)
+
+        if in_step:
+            # Find the step block boundaries
+            step_pattern = f"{in_step}:"
+            step_found = False
+            step_indent = 0
+
+            for i, line in enumerate(self.file_lines):
+                if step_pattern in line and not step_found:
+                    start_line = i
+                    step_found = True
+                    # Get the indentation level of this step
+                    step_indent = len(line) - len(line.lstrip())
+                elif step_found:
+                    # Check if we've exited the step block
+                    # (another key at same or lower indent level)
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#"):
+                        current_indent = len(line) - len(line.lstrip())
+                        if current_indent <= step_indent and ":" in stripped:
+                            end_line = i
+                            break
+
+            if not step_found:
+                # Step not found, fall back to full file search
+                start_line = 0
+                end_line = len(self.file_lines)
+
+        # If in_arg is specified, further narrow to that argument's block
+        if in_arg and start_line < end_line:
+            arg_pattern = f"{in_arg}:"
+            arg_found = False
+            arg_indent = 0
+            arg_start = start_line
+            arg_end = end_line
+
+            for i in range(start_line, end_line):
+                line = self.file_lines[i]
+                if arg_pattern in line and not arg_found:
+                    arg_start = i
+                    arg_found = True
+                    arg_indent = len(line) - len(line.lstrip())
+                elif arg_found:
+                    # Check if we've exited the argument block
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#"):
+                        current_indent = len(line) - len(line.lstrip())
+                        if current_indent <= arg_indent:
+                            arg_end = i
+                            break
+
+            if arg_found:
+                start_line = arg_start
+                end_line = arg_end
+
+        # Search within the range
+        for line_nr in range(start_line, end_line):
+            line = self.file_lines[line_nr]
+            if context:
+                if context in line and search_str in line:
+                    return line_nr
+            else:
+                if search_str in line:
+                    return line_nr
+
+        return 0
+
     def _load_pipeline(self, file_path: Path) -> None:
-        """Load pipeline using Pipeline class. All validation via exceptions.
+        """Load pipeline using Pipeline class. Handles exceptions as diagnostics.
 
         Args:
             file_path: Path to pipeline file
         """
-        ## import Pipeline only after setting PYPE_MODULES
+        # Set PYPE_MODULES environment variable for snippet loading
         os.environ["PYPE_MODULES"] = str(file_path.parents[1])
         pype_snippets = reload_pype_snippets()
         self.pype_snippets_modules = snippets_modules_list({}, pype_snippets)
+
         try:
             self.pipeline = Pipeline(
                 str(file_path), file_path.stem, self.pype_snippets_modules
             )
-            # self.pipeline = Pipeline(str(file_path), file_path.stem)
-
-            # Validate each pipeline item's arguments
-            self._validate_pipeline_items()
 
         except PipelineVersionError as e:
-            # API version error (catches 2.0.0, invalid versions, etc.)
             line = self._get_line_nr("api:")
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
@@ -152,9 +249,8 @@ class PipelineValidator:
             )
 
         except SnippetNotFoundError as e:
-            # Missing snippet reference
             snippet_name = e.context.get("snippet_name", "")
-            line = self._get_line_nr(snippet_name)
+            line = self._get_line_nr(snippet_name, context="name:")
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 line,
@@ -165,9 +261,8 @@ class PipelineValidator:
             )
 
         except PipelineItemError as e:
-            # Step/item configuration error
             item_name = e.context.get("item_name", "")
-            line = self._get_line_nr(item_name)
+            line = self._get_line_nr(item_name, context="name:")
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 line,
@@ -178,7 +273,6 @@ class PipelineValidator:
             )
 
         except PipelineError as e:
-            # General pipeline structure error
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 0,
@@ -189,7 +283,6 @@ class PipelineValidator:
             )
 
         except Exception as e:
-            # Catch-all for unexpected errors
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 0,
@@ -200,17 +293,11 @@ class PipelineValidator:
             )
 
     def _validate_pipeline_items(self) -> None:
-        """Validate each pipeline item's arguments and composite_args.
-
-        Iterates through all pipeline items and validates their arguments
-        by attempting to convert them to argv format. Catches specific
-        exceptions to provide meaningful diagnostics.
-        """
+        """Validate each pipeline item's arguments and composite_args."""
         if not self.pipeline:
             return
 
         for item in self.pipeline.pipelineitems:
-            # Validate the item's main arguments
             self._validate_item_arguments(item)
 
     def _validate_item_arguments(self, item: Any) -> None:
@@ -223,10 +310,6 @@ class PipelineValidator:
         - Arguments defined in pipeline match snippet's argparse interface
         - Composite arguments reference valid snippets
         - Composite arguments have valid result keys
-
-        Note: Most validation (snippet existence, basic structure) already
-        happens in Pipeline/PipelineItem constructors. This method focuses
-        on validating arguments against snippet interfaces and composite args.
         """
         item_type = getattr(item, "type", "unknown")
 
@@ -245,6 +328,8 @@ class PipelineValidator:
     ) -> Dict[str, Any]:
         """Extract expected arguments from a snippet by inspecting its parser.
 
+        Results are cached by item_name for performance.
+
         Args:
             snippet_module: The snippet module (Snippet or SnippetMd instance)
             item_name: Name of the snippet
@@ -253,7 +338,10 @@ class PipelineValidator:
             Dictionary mapping argument strings (e.g., '-i', '--input') to their actions,
             or empty dict if extraction fails
         """
-        import re
+        # Check cache first
+        if item_name in self._snippet_args_cache:
+            return self._snippet_args_cache[item_name]
+
         import sys
         from io import StringIO
 
@@ -277,37 +365,10 @@ class PipelineValidator:
                 sys.stderr = StringIO()
 
                 try:
-                    # Create minimal dummy objects
-                    class DummyLog:
-                        class DummyLogger:
-                            def info(self, msg):
-                                pass
-
-                            def error(self, msg):
-                                pass
-
-                            def warning(self, msg):
-                                pass
-
-                            def debug(self, msg):
-                                pass
-
-                        def __init__(self):
-                            self.log = self.DummyLogger()
-                            self.__path__ = "/tmp"
-
-                    class DummyProfile:
-                        def __init__(self):
-                            self.files = {}
-                            self.genome_build = "unknown"
-                            self.programs = {}
-
-                    dummy_log = DummyLog()
-                    dummy_profile = DummyProfile()
-
                     # Call snippet with --help to get argument info
+                    # Uses pre-created dummy objects for performance
                     snippet_module.snippet(
-                        temp_subparsers, ["--help"], dummy_profile, dummy_log
+                        temp_subparsers, ["--help"], self._dummy_profile, self._dummy_log
                     )
                 except SystemExit:
                     # Expected when --help is used
@@ -320,7 +381,8 @@ class PipelineValidator:
                 snippet_parser = snippet_module.add_parser(temp_subparsers)
 
         except Exception:
-            # If anything fails, return empty dict
+            # If anything fails, cache and return empty dict
+            self._snippet_args_cache[item_name] = {}
             return {}
 
         # Extract arguments from parser's _actions
@@ -331,6 +393,8 @@ class PipelineValidator:
                     for opt_string in action.option_strings:
                         snippet_expected_args[opt_string] = action
 
+        # Cache the result
+        self._snippet_args_cache[item_name] = snippet_expected_args
         return snippet_expected_args
 
     def _validate_snippet_arguments(self, item: Any) -> None:
@@ -338,15 +402,12 @@ class PipelineValidator:
 
         Args:
             item: PipelineItem instance (must be snippet or batch_snippet type)
-
-        Checks if the arguments defined in the pipeline item match what the
-        snippet expects by inspecting the snippet's add_parser() method.
         """
-
         if not self.pype_snippets_modules:
             return
 
         item_name = getattr(item, "name", "unknown")
+        step_id = getattr(item, "step_id", None)
 
         # Check if snippet exists in loaded modules
         if item_name not in self.pype_snippets_modules:
@@ -376,13 +437,8 @@ class PipelineValidator:
             # Check if pipeline arguments are recognized by snippet
             for pipeline_key in pipeline_arg_keys:
                 if pipeline_key not in snippet_expected_args:
-                    # Try to find the specific argument line within the step
-                    line = self._get_line_nr(
-                        pipeline_key, in_section=f"name: {item_name}"
-                    )
-                    if line == 0:
-                        # Fallback to finding the step itself
-                        line = self._get_line_nr(item_name, context="name:")
+                    # Search for the argument within this step's block
+                    line = self._get_line_nr(pipeline_key, in_step=step_id)
                     self._add_diagnostic(
                         DiagnosticSeverity.ERROR,
                         line,
@@ -394,22 +450,14 @@ class PipelineValidator:
                     )
 
             # Check if required arguments are provided
-            # Note: Pipeline arguments might use template variables like %(var)s
-            # We check if at least one variant of each required arg is present
             for req_arg in required_args:
-                # Get all option strings for this required argument
                 action = snippet_expected_args[req_arg]
                 option_strings = set(action.option_strings)
 
                 # Check if any variant is provided in pipeline
                 if not pipeline_arg_keys.intersection(option_strings):
-                    # Find the step's arguments section for more accurate reporting
-                    line = self._get_line_nr(
-                        "arguments:", in_section=f"name: {item_name}"
-                    )
-                    if line == 0:
-                        # Fallback to finding the step itself
-                        line = self._get_line_nr(item_name, context="name:")
+                    # Report at the step's name line
+                    line = self._get_line_nr(item_name, context="name:", in_step=step_id)
                     self._add_diagnostic(
                         DiagnosticSeverity.ERROR,
                         line,
@@ -420,9 +468,7 @@ class PipelineValidator:
                     )
 
         except Exception as e:
-            # Report validation errors - if we can't inspect the snippet's arguments,
-            # there's likely a real problem that will cause runtime failures
-            line = self._get_line_nr(item_name)
+            line = self._get_line_nr(item_name, context="name:", in_step=step_id)
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 line,
@@ -447,12 +493,9 @@ class PipelineValidator:
         from copy import copy
 
         item_name = getattr(item, "name", "unknown")
+        step_id = getattr(item, "step_id", None)
         arg_key = getattr(argument, "key", "unknown")
 
-        # Get step_id for more accurate line number lookup
-        step_id = getattr(item, "step_id", None)
-
-        # Use the properly loaded snippets modules from pipeline context
         if not self.pype_snippets_modules:
             return
 
@@ -472,16 +515,12 @@ class PipelineValidator:
             result_key = composite_def.get("result_key")
 
             if not snippet_name or not result_key:
-                ## should return an erro that the composite arg
-                # is not formatted correctly
                 return
 
             # Check if snippet exists in the properly loaded modules
             if snippet_name not in self.pype_snippets_modules:
-                # Report error at the step level
-                line = self._get_line_nr(step_id) if step_id else 0
-                if line == 0:
-                    line = self._get_line_nr(item_name, context="name:")
+                # Search within the specific argument block for more accurate line
+                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -493,27 +532,29 @@ class PipelineValidator:
                 return
 
             # Validate that result_key exists by calling results() with mock data
-            # Use copy() like pipeline.py does
             try:
-                snippet_module = copy(self.pype_snippets_modules[snippet_name])
-
                 # Build minimal mock arguments from result_arguments
                 mock_args = {}
                 if hasattr(argument, "arguments"):
                     for arg_i in argument.arguments.arguments:
                         arg_info = get_arg_from_string(arg_i.value)
                         if arg_info["arg"]:
-                            # Use a dummy value for validation
                             mock_args[arg_i.key] = arg_info["arg"].upper()
 
                 # Try to get results - this will fail if result_key doesn't exist
                 if mock_args:
-                    results_dict = snippet_module.results(mock_args)
+                    # Use cached results if available
+                    cache_key = f"{snippet_name}:{sorted(mock_args.items())}"
+                    if cache_key in self._results_cache:
+                        results_dict = self._results_cache[cache_key]
+                    else:
+                        snippet_module = copy(self.pype_snippets_modules[snippet_name])
+                        results_dict = snippet_module.results(mock_args)
+                        self._results_cache[cache_key] = results_dict
+
                     if result_key not in results_dict:
-                        # Report error at the step level
-                        line = self._get_line_nr(step_id) if step_id else 0
-                        if line == 0:
-                            line = self._get_line_nr(item_name, context="name:")
+                        # Search within the specific argument block
+                        line = self._get_line_nr(result_key, in_step=step_id, in_arg=arg_key)
                         self._add_diagnostic(
                             DiagnosticSeverity.ERROR,
                             line,
@@ -525,8 +566,7 @@ class PipelineValidator:
                         )
 
             except SnippetResultsTemplateSobstitutionError as e:
-                # Template substitution error in snippet results
-                line = self._get_line_nr(snippet_name)
+                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -535,8 +575,9 @@ class PipelineValidator:
                     f"Template substitution error in composite argument '{arg_key}': {e}",
                     "snippet-template-error",
                 )
+
             except SnippetResultsArgumentError as e:
-                line = self._get_line_nr(snippet_name)
+                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -547,21 +588,18 @@ class PipelineValidator:
                 )
 
             except Exception as e:
-                # Other errors during results() call - might be OK if snippet needs specific args
-                # Don't report these as errors since we're using mock data
-                line = self._get_line_nr(snippet_name)
+                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
                     0,
                     10,
-                    f"Failed to parse the composite arguements: {e}",
+                    f"Failed to parse the composite arguments: {e}",
                     "composite-argument-error",
                 )
 
         except Exception as e:
-            # Unexpected error in validation logic itself
-            line = self._get_line_nr(item_name)
+            line = self._get_line_nr(arg_key, in_step=step_id)
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 line,
@@ -571,70 +609,44 @@ class PipelineValidator:
                 "composite-arg-validation-error",
             )
 
-    def _get_line_nr(
-        self,
-        search_str: str,
-        context: Optional[str] = None,
-        after_line: int = 0,
-        in_section: Optional[str] = None,
-    ) -> int:
-        """Find line number containing search string with context awareness.
+    def validate(self, file_path: Path) -> ValidationResult:
+        """Validate a pipeline file.
 
         Args:
-            search_str: String to search for in file
-            context: Optional YAML key that should precede search_str on the same line
-                    (e.g., "name:" to find "name: my_snippet")
-            after_line: Only search after this line number (0-based)
-            in_section: Optional section identifier to search within (e.g., "step_id:")
+            file_path: Path to the pipeline file to validate
 
         Returns:
-            Line number (0-based) or 0 if not found
-
-        Examples:
-            # Find first occurrence of "my_snippet"
-            _get_line_nr("my_snippet")
-
-            # Find "my_snippet" where line contains "name: my_snippet"
-            _get_line_nr("my_snippet", context="name:")
-
-            # Find within a specific step
-            _get_line_nr("my_snippet", in_section="step_reverse:")
+            ValidationResult with diagnostics
         """
-        if not search_str:
-            return 0
+        # Reset state for fresh validation
+        self.diagnostics = []
+        self.file_lines = []
+        self.pipeline = None
+        self.pype_snippets_modules = None
+        self._snippet_args_cache = {}
+        self._results_cache = {}
 
-        # If we have a section to search within, find it first
-        section_start = after_line
-        section_end = len(self.file_lines)
+        # Load file for line number lookup
+        try:
+            self._load_file_lines(file_path)
+        except IOError as e:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Failed to read file: {e}",
+                "file-read-error",
+            )
+            return ValidationResult(file_path, "pipeline", self.diagnostics, False)
 
-        if in_section:
-            # Find the section start
-            for i, line in enumerate(self.file_lines[after_line:], start=after_line):
-                if in_section in line:
-                    section_start = i
-                    # Find section end (next section at same or lower indent level)
-                    base_indent = len(line) - len(line.lstrip())
-                    for j, next_line in enumerate(
-                        self.file_lines[i + 1 :], start=i + 1
-                    ):
-                        if next_line.strip() and not next_line.strip().startswith("#"):
-                            next_indent = len(next_line) - len(next_line.lstrip())
-                            if next_indent <= base_indent:
-                                section_end = j
-                                break
-                    break
+        # Load pipeline (handles exceptions internally)
+        self._load_pipeline(file_path)
 
-        # Search within the range
-        for i, line in enumerate(
-            self.file_lines[section_start:section_end], start=section_start
-        ):
-            if context:
-                # Look for pattern like "context search_str" (e.g., "name: snippet_name")
-                if context in line and search_str in line:
-                    return i
-            else:
-                # Simple search
-                if search_str in line:
-                    return i
+        # Validate pipeline items if loaded successfully
+        self._validate_pipeline_items()
 
-        return 0
+        is_valid = not any(
+            d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
+        )
+        return ValidationResult(file_path, "pipeline", self.diagnostics, is_valid)

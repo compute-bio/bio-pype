@@ -87,7 +87,23 @@ class HoverHandler:
         """
         if file_path and file_path.exists():
             uri = self.server.path_to_uri(file_path)
-            if uri not in self.server.validation_cache:
+
+        # If no cached validation, run validation now
+        if uri not in self.server.validation_cache:
+            try:
+                from pype.validation import SnippetValidator, detect_module_root, discover_modules
+
+                workspace_root = detect_module_root(file_path)
+                if not workspace_root:
+                    workspace_root = file_path.parent.parent.parent
+
+                validation_context = discover_modules(workspace_root)
+                validator = SnippetValidator(validation_context)
+                result = validator.validate(file_path)
+                self.server.validation_cache[uri] = result
+                logger.debug(f"On-demand validation for hover: {file_path.name}")
+            except Exception as e:
+                logger.debug(f"Could not validate for hover: {e}")
                 return None
 
         validation_results: ValidationResult = self.server.validation_cache[uri]

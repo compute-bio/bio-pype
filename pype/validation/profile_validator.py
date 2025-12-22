@@ -31,6 +31,8 @@ class ProfileValidator:
     - Structure validation
     - Program conversion to ProfileProgram objects
     - All attribute setting and validation
+
+    Structure follows the snippet validator pattern for consistency.
     """
 
     def __init__(self, context: ValidationContext) -> None:
@@ -40,101 +42,126 @@ class ProfileValidator:
             context: ValidationContext for workspace information
         """
         self.context = context
-
+        self.diagnostics: List[Diagnostic] = []
+        self.file_lines: List[str] = []
         self.profile: Optional[Profile] = None
-        self.profile_files = {}
-        self.profile_programs = {}
-        self.file_lines = []
+        self.profile_files: Dict[str, str] = {}
+        self.profile_programs: Dict[str, str] = {}
+
+    def _add_diagnostic(
+        self,
+        severity: DiagnosticSeverity,
+        line: int,
+        start_char: int,
+        end_char: int,
+        message: str,
+        code: str,
+    ) -> None:
+        """Add a diagnostic to the list."""
+        self.diagnostics.append(
+            Diagnostic(
+                severity=severity,
+                location=Location(line, start_char, end_char),
+                message=message,
+                code=code,
+            )
+        )
 
     def _load_file_lines(self, file_path: Path) -> None:
-        """
-        Return the line number
-        """
-        if len(self.file_lines) == 0:
+        """Load file into memory for line number lookup."""
+        if not self.file_lines:
             with open(file_path, "rt") as f:
-                for line in f:
-                    self.file_lines.append(line)
+                self.file_lines = f.readlines()
 
-    def _load_profile(self, file_path: Path) -> None:
-        profile_name = file_path.stem
-        self._load_file_lines(file_path)
-        self.profile = Profile(str(file_path), profile_name)
+    def _get_line_nr(self, words_match: List[str]) -> int:
+        """Find line number for a section, using pre-loaded file lines.
 
-    def _get_line_nr(self, words_match: List) -> int:
-        """Find line number for a section, using pre-loaded file lines."""
+        Args:
+            words_match: List of words that must all appear on the line
+
+        Returns:
+            0-based line number, or 0 if not found
+        """
         for line_nr, line in enumerate(self.file_lines):
             if all(x in line for x in words_match):
                 return line_nr
         return 0
 
-    def _run_diagnostics(self, file_path: Path) -> List:
-        diagnostics = []
+    def _load_profile(self, file_path: Path) -> None:
+        """Load profile using Profile class. Handles exceptions as diagnostics.
+
+        Args:
+            file_path: Path to profile file
+        """
+        if self.profile is not None:
+            return  # Already loaded
 
         try:
-            if self.profile is None:
-                self._load_profile(file_path)
-
-            # Successfully loaded profile - structure is valid
-            # The Profile class has:
-            # - Loaded the YAML
-            # - Parsed it
-            # - Validated structure
-            # - Converted programs to ProfileProgram objects
+            profile_name = file_path.stem
+            self.profile = Profile(str(file_path), profile_name)
 
         except ProfileError as e:
-            # Profile class raised a validation error
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message=f"Profile validation failed: {e}",
-                    code="profile-error",
-                )
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Profile validation failed: {e}",
+                "profile-error",
             )
 
         except Exception as e:
-            # Other unexpected errors
-            diagnostics.append(
-                Diagnostic(
-                    severity=DiagnosticSeverity.ERROR,
-                    location=Location(0, 0, 10),
-                    message=f"Failed to load profile: {e}",
-                    code="profile-load-error",
-                )
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Failed to load profile: {e}",
+                "profile-load-error",
             )
-        if self.profile:
-            for profile_file in self.profile.files:
-                if isinstance(self.profile.files[profile_file], str):
-                    self.profile_files[profile_file] = (
-                        f"{self.profile.__name__}: {self.profile.files[profile_file]}"
-                    )
-                else:
-                    files_line_nr = self._get_line_nr([profile_file, ":"])
-                    diagnostics.append(
-                        Diagnostic(
-                            severity=DiagnosticSeverity.ERROR,
-                            location=Location(files_line_nr, 0, 10),
-                            message=f"Profile file: {profile_file} is not a string",
-                            code="profile-file-error",
-                        )
-                    )
 
-            for profile_program in self.profile.programs:
-                try:
-                    self.profile_programs[profile_program] = Namespace(
-                        self.profile.programs[profile_program], logger, self.profile
-                    ).namespace
-                except CommandNamespaceError as e:
-                    files_line_nr = self._get_line_nr([profile_program, ":"])
-                    diagnostics.append(
-                        Diagnostic(
-                            severity=DiagnosticSeverity.ERROR,
-                            location=Location(files_line_nr, 0, 10),
-                            message=f"Profile program {profile_program} error: {e}",
-                            code="profile-program-error",
-                        )
-                    )
-        return diagnostics
+    def _validate_files(self) -> None:
+        """Validate profile files and extract file mappings."""
+        if not self.profile:
+            return
+
+        for profile_file in self.profile.files:
+            file_value = self.profile.files[profile_file]
+            if isinstance(file_value, str):
+                self.profile_files[profile_file] = (
+                    f"{self.profile.__name__}: {file_value}"
+                )
+            else:
+                line_nr = self._get_line_nr([profile_file, ":"])
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line_nr,
+                    0,
+                    10,
+                    f"Profile file: {profile_file} is not a string",
+                    "profile-file-error",
+                )
+
+    def _validate_programs(self) -> None:
+        """Validate profile programs and extract program mappings."""
+        if not self.profile:
+            return
+
+        for profile_program in self.profile.programs:
+            try:
+                self.profile_programs[profile_program] = Namespace(
+                    self.profile.programs[profile_program], logger, self.profile
+                ).namespace
+            except CommandNamespaceError as e:
+                line_nr = self._get_line_nr([profile_program, ":"])
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line_nr,
+                    0,
+                    10,
+                    f"Profile program {profile_program} error: {e}",
+                    "profile-program-error",
+                )
 
     def validate(self, file_path: Path) -> ValidationResult:
         """Validate a profile file by attempting to load it with the Profile class.
@@ -148,13 +175,44 @@ class ProfileValidator:
         Returns:
             ValidationResult with diagnostics
         """
-        diagnostics = self._run_diagnostics(file_path)
+        # Reset state for fresh validation
+        self.diagnostics = []
+        self.file_lines = []
+        self.profile = None
+        self.profile_files = {}
+        self.profile_programs = {}
 
-        is_valid = not any(d.severity == DiagnosticSeverity.ERROR for d in diagnostics)
-        return ValidationResult(file_path, "profile", diagnostics, is_valid)
+        # Load file for line number lookup
+        try:
+            self._load_file_lines(file_path)
+        except IOError as e:
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                0,
+                0,
+                10,
+                f"Failed to read file: {e}",
+                "file-read-error",
+            )
+            return ValidationResult(file_path, "profile", self.diagnostics, False)
 
-    def load_profile(self, file_path: Path) -> tuple[Optional[Profile], list]:
+        # Load profile (handles exceptions internally)
+        self._load_profile(file_path)
+
+        # Validate profile components
+        self._validate_files()
+        self._validate_programs()
+
+        is_valid = not any(
+            d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
+        )
+        return ValidationResult(file_path, "profile", self.diagnostics, is_valid)
+
+    def load_profile(self, file_path: Path) -> tuple[Optional[Profile], List[Diagnostic]]:
         """Load a profile and return it with any diagnostics.
+
+        This method uses cached data if available (from a previous validate() call),
+        otherwise it performs validation first.
 
         Args:
             file_path: Path to the profile file
@@ -162,30 +220,49 @@ class ProfileValidator:
         Returns:
             Tuple of (Profile object or None, list of diagnostics)
         """
-        diagnostics = self._run_diagnostics(file_path)
-        return self.profile, diagnostics
+        # If not yet validated, run validation first
+        if self.profile is None and not self.diagnostics:
+            self._load_file_lines(file_path)
+            self._load_profile(file_path)
+            self._validate_files()
+            self._validate_programs()
+
+        return self.profile, self.diagnostics
 
     def extract_profile_files(self, profile_path: Path) -> Dict[str, str]:
         """Extract profile files from a loaded Profile object.
 
+        Uses cached data if available (from a previous validate() or load_profile() call).
+
         Args:
-            profile: Profile object (or None if profile failed to load)
+            profile_path: Path to the profile file
 
         Returns:
             Dict mapping file keys to file paths, or empty dict if profile is None
         """
+        # Ensure profile is loaded
+        if self.profile is None and not self.diagnostics:
+            self._load_file_lines(profile_path)
+            self._load_profile(profile_path)
+            self._validate_files()
 
-        diagnostics = self._run_diagnostics(profile_path)
         return self.profile_files
 
     def extract_profile_programs(self, profile_path: Path) -> Dict[str, str]:
         """Extract profile programs from a loaded Profile object.
 
+        Uses cached data if available (from a previous validate() or load_profile() call).
+
         Args:
-            profile: Profile object (or None if profile failed to load)
+            profile_path: Path to the profile file
 
         Returns:
-            Dict mapping file keys to file paths, or empty dict if profile is None
+            Dict mapping program names to namespace strings, or empty dict if profile is None
         """
-        diagnostics = self._run_diagnostics(profile_path)
+        # Ensure profile is loaded
+        if self.profile is None and not self.diagnostics:
+            self._load_file_lines(profile_path)
+            self._load_profile(profile_path)
+            self._validate_programs()
+
         return self.profile_programs
