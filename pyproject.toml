@@ -76,4 +76,4 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-"*" = ["*.yaml", "*.yml", "*.json". "*.md"]
+"*" = ["*.yaml", "*.yml", "*.json", "*.md"]
