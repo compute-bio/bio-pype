@@ -97,6 +97,7 @@ class ValidationResult:
     available_profiles: List[str] = field(default_factory=list)
     profile_files: Dict[str, str] = field(default_factory=dict)
     profile_programs: Dict[str, str] = field(default_factory=dict)
+    parsed_pipeline_arguments: Dict[str, str] = field(default_factory=dict)
     friendly_name: Optional[str] = None
 
     def __post_init__(self) -> None:

@@ -243,9 +243,9 @@ class DiagnosticsHandler:
             # YAML file - determine if profile or pipeline based on parent directory
             parent_name = file_path.parent.name.lower()
 
-            if "profile" in parent_name:
+            if "profiles" in parent_name:
                 return ProfileValidator(validation_context)
-            elif "pipeline" in parent_name:
+            elif "pipelines" in parent_name:
                 return PipelineValidator(validation_context)
             else:
                 # Default to pipeline for unknown YAML files

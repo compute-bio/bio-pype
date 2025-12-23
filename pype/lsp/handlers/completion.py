@@ -12,6 +12,7 @@ from lsprotocol import types
 
 from pype.utils.snippets import SnippetMd
 from pype.validation import (
+    PipelineValidator,
     SnippetValidator,
     detect_module_root,
     discover_modules,
@@ -91,6 +92,12 @@ class CompletionHandler:
                     lines, position, validation_context, file_path
                 )
             elif file_path.suffix in [".yaml"]:
+                # Store validation result in shared cache for other handlers to use
+                validation_result = PipelineValidator(validation_context).validate(
+                    file_path
+                )
+                self.server.validation_cache[uri] = validation_result
+
                 return self._get_yaml_completions(
                     lines, position, validation_context, file_path
                 )
@@ -130,13 +137,28 @@ class CompletionHandler:
 
             # Check if we're inside a %(...)s pattern (variables)
             if "%" in line:
-                # Find the variable pattern context - match %(word (without $ anchor to work mid-typing)
-                # Also handle case where user just typed %( with nothing after
-                match = re.search(r"%\((\w*)", line[:char_pos])
-                if match:
-                    # User is typing a variable name
-                    prefix = match.group(1)
-                    # Pass the current snippet file path to extract real variables
+                # Find which %(...)s pattern the cursor is inside of
+                # Look for all %( patterns and check which one we're currently inside
+                matches = list(re.finditer(r"%\((\w*?)(?:\)s)?", line))
+                current_match = None
+
+                for match in matches:
+                    # Check if cursor is within this %(... pattern
+                    # Find the closing )s or assume it continues to the next pattern/end
+                    start = match.start()
+                    # Look for closing )s after the match
+                    closing = line.find(")s", match.end())
+                    if closing == -1:
+                        closing = len(line)  # No closing found, assume open pattern
+                    else:
+                        closing += 2  # Include the )s
+
+                    if start <= char_pos <= closing:
+                        current_match = match
+                        break
+
+                if current_match:
+                    prefix = current_match.group(1)
                     suggestions = self._get_variable_completions(
                         prefix,
                         snippet_path=file_path,
@@ -150,7 +172,6 @@ class CompletionHandler:
                 if line[:char_pos].rstrip().endswith("%("):
                     suggestions = self._get_variable_completions(
                         "",
-                        validation_context=validation_context,
                         snippet_path=file_path,
                     )  # Show all variables
                     logger.info(
@@ -284,7 +305,11 @@ class CompletionHandler:
             elif context == "variable":
                 # Completing variables in %(...)s patterns
                 suggestions = self._get_variable_completions_for_yaml(
-                    lines, line_num, char_pos, validation_context=validation_context
+                    lines,
+                    line_num,
+                    char_pos,
+                    validation_context=validation_context,
+                    file_path=file_path,
                 )
                 return types.CompletionList(is_incomplete=False, items=suggestions)
 
@@ -589,20 +614,25 @@ class CompletionHandler:
         return suggestions
 
     def _get_variable_completions_for_yaml(
-        self, lines: List[str], line_num: int, char_pos: int, validation_context=None
+        self,
+        lines: List[str],
+        line_num: int,
+        char_pos: int,
+        validation_context=None,
+        file_path: Path = None,
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for variables in YAML files.
 
-        Extracts variables from:
-        - Pipeline arguments defined earlier
-        - Snippet arguments and results
-        - Profile variables
+        For pipeline files, uses the validation cache to get all parsed arguments.
+        Supports multiple variables on the same line by finding which pattern
+        the cursor is currently inside.
 
         Args:
             lines: File lines
             line_num: Current line number
             char_pos: Character position in line
             validation_context: ValidationContext for looking up snippets/profiles
+            file_path: Path to the YAML file being edited
 
         Returns:
             List of CompletionItem objects
@@ -610,112 +640,64 @@ class CompletionHandler:
         suggestions = []
         variables = {}
 
-        # Parse the YAML to find defined variables and snippet references
-        in_arguments = False
-        in_items = False
-        defined_vars = set()
-        snippet_names = set()
-
-        for i, line in enumerate(lines[:line_num]):
-            if "arguments:" in line:
-                in_arguments = True
-                in_items = False
-            elif "items:" in line:
-                in_items = True
-                in_arguments = False
-            elif line.strip() and not line.startswith(" "):
-                in_arguments = False
-                in_items = False
-
-            # Collect argument-defined variables
-            if in_arguments and "pipeline_arg" in line:
-                # Extract variable from %(var)s pattern
-                match = re.search(r"%\((\w+)\)s", line)
-                if match:
-                    defined_vars.add(match.group(1))
-
-            # Collect snippet references in pipeline items
-            if in_items and "name:" in line:
-                match = re.search(r"name:\s*(\w+)", line)
-                if match:
-                    snippet_names.add(match.group(1))
-
-        # Add defined variables
-        for var in sorted(defined_vars):
-            variables[var] = "Pipeline argument"
-
-        # Extract variables from referenced snippets using validator
-        if validation_context and snippet_names:
+        # Try to get variables from validation cache (for pipelines)
+        if file_path:
             try:
-                for snippet_name in snippet_names:
-                    # Find the snippet in validation context
-                    for snippet_path in validation_context.snippet_paths:
-                        if snippet_path.stem == snippet_name:
-                            # Use validator to get parsed data
-                            validator = SnippetValidator(validation_context)
-                            result = validator.validate(snippet_path)
-                            # Add arguments with help text
-                            for arg_name, help_text in result.parsed_arguments.items():
-                                if arg_name not in variables:
-                                    variables[arg_name] = help_text
-                            break
-            except Exception as e:
-                logger.debug(f"Could not get variables from snippet validator: {e}")
-
-        # Get the prefix being typed - match %( followed by word chars
-        line = lines[line_num]
-        # Match %(word without requiring end-of-string
-        prefix_match = re.search(r"%\((\w*)", line[:char_pos])
-        if prefix_match:
-            prefix = prefix_match.group(1).lower()
-
-            # Add all extracted variables that match the prefix
-            for var_name, description in variables.items():
-                if var_name.lower().startswith(prefix):
-                    suggestions.append(
-                        types.CompletionItem(
-                            label=var_name,
-                            kind=types.CompletionItemKind.Variable,
-                            detail=description,
-                        )
-                    )
-
-            # Add common pipeline variables as fallback
-            common_pipeline_vars = {
-                "input_fa": "Input FASTA file",
-                "output_fa": "Output FASTA file",
-                "lower_fa": "Lowercased FASTA",
-                "complement_fa": "Complement FASTA",
-                "sample_id": "Sample identifier",
-                "input": "Input file",
-                "output": "Output file",
-            }
-
-            for var_name, description in common_pipeline_vars.items():
-                if var_name.lower().startswith(prefix) and var_name not in variables:
-                    suggestions.append(
-                        types.CompletionItem(
-                            label=var_name,
-                            kind=types.CompletionItemKind.Variable,
-                            detail=description,
-                        )
-                    )
-
-            # Add profile variables for available profiles (use file paths as descriptions)
-            if validation_context:
-                for profile_path in validation_context.profile_paths:
-                    profile_name = profile_path.stem
-                    var_name = f"profile_{profile_name}"
+                uri = f"file://{file_path}"
+                if uri in self.server.validation_cache:
+                    result = self.server.validation_cache[uri]
+                    # Use pipeline arguments if available
                     if (
-                        var_name.lower().startswith(prefix)
-                        and var_name not in variables
+                        result.file_type == "pipeline"
+                        and result.parsed_pipeline_arguments
                     ):
-                        suggestions.append(
-                            types.CompletionItem(
-                                label=var_name,
-                                kind=types.CompletionItemKind.Variable,
-                                detail=str(profile_path),
-                            )
+                        variables.update(result.parsed_pipeline_arguments)
+                        logger.debug(
+                            f"Using {len(variables)} pipeline arguments from validation cache"
                         )
+            except Exception as e:
+                logger.debug(f"Could not get variables from validation cache: {e}")
+
+        # Find which %(...)s pattern the cursor is inside of
+        line = lines[line_num]
+        # Find all %( patterns in the line
+        matches = list(re.finditer(r"%\((\w*?)(?:\)s)?", line))
+        current_match = None
+
+        for match in matches:
+            # Check if cursor is within this %(... pattern
+            start = match.start()
+            # Look for closing )s after the match
+            closing = line.find(")s", match.end())
+            if closing == -1:
+                closing = len(line)  # No closing found, assume open pattern
+            else:
+                closing += 2  # Include the )s
+
+            if start <= char_pos <= closing:
+                current_match = match
+                break
+
+        # If we found the pattern containing the cursor, get the prefix
+        prefix = ""
+        if current_match:
+            prefix = current_match.group(1).lower()
+        elif line[:char_pos].rstrip().endswith("%("):
+            # Cursor is right after %(
+            prefix = ""
+        else:
+            # No variable pattern found
+            return suggestions
+
+        # Filter variables by prefix and create completion items
+        for var_name, description in variables.items():
+            if var_name.lower().startswith(prefix):
+                suggestions.append(
+                    types.CompletionItem(
+                        label=var_name,
+                        kind=types.CompletionItemKind.Variable,
+                        detail=description,
+                    )
+                )
 
         return suggestions

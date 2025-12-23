@@ -6,11 +6,18 @@ Uses the Pipeline class for all structural validation via exceptions.
 Structure follows the snippet validator pattern for consistency.
 """
 
+import logging
 import os
+import sys
+from copy import copy
+from io import StringIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+logger = logging.getLogger("bio_pype_lsp.validation")
+
 from pype.__config__ import reload_pype_snippets
+from pype.argparse import ArgumentParser
 from pype.exceptions import (
     PipelineError,
     PipelineItemError,
@@ -20,7 +27,7 @@ from pype.exceptions import (
     SnippetResultsTemplateSobstitutionError,
 )
 from pype.utils.arguments import get_arg_from_string
-from pype.utils.pipeline import Pipeline
+from pype.utils.pipeline import Pipeline, pipeline_argparse_ui
 from pype.utils.snippets import snippets_modules_list
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
@@ -342,11 +349,6 @@ class PipelineValidator:
         if item_name in self._snippet_args_cache:
             return self._snippet_args_cache[item_name]
 
-        import sys
-        from io import StringIO
-
-        from pype.argparse import ArgumentParser
-
         # Create a temporary parser
         temp_parser = ArgumentParser(add_help=False)
         temp_subparsers = temp_parser.add_subparsers()
@@ -368,7 +370,10 @@ class PipelineValidator:
                     # Call snippet with --help to get argument info
                     # Uses pre-created dummy objects for performance
                     snippet_module.snippet(
-                        temp_subparsers, ["--help"], self._dummy_profile, self._dummy_log
+                        temp_subparsers,
+                        ["--help"],
+                        self._dummy_profile,
+                        self._dummy_log,
                     )
                 except SystemExit:
                     # Expected when --help is used
@@ -396,6 +401,51 @@ class PipelineValidator:
         # Cache the result
         self._snippet_args_cache[item_name] = snippet_expected_args
         return snippet_expected_args
+
+    def _extract_pipeline_arguments(self) -> Dict[str, str]:
+        """Extract all pipeline arguments using pipeline_argparse_ui.
+
+        This function uses the pipeline's own argument parsing logic to get all
+        variables, including those auto-generated from the YAML structure.
+
+        Returns:
+            Dictionary mapping argument names to their descriptions
+        """
+        if not self.pipeline:
+            return {}
+
+        try:
+            # Create a temporary parser with subparsers
+            temp_parser = ArgumentParser(add_help=False)
+            temp_subparsers = temp_parser.add_subparsers()
+
+            # Call pipeline_argparse_ui to build the argument parser
+            # This mimics how the pipeline parses arguments at runtime
+            parse_snippets = pipeline_argparse_ui(
+                self.pipeline, temp_subparsers, self._dummy_log
+            )
+
+            # Extract arguments from the parser
+            pipeline_args = {}
+            if hasattr(parse_snippets, "_action_groups"):
+                # Loop through all action groups (Required, Optional, Batches)
+                for group in parse_snippets._action_groups:
+                    if hasattr(group, "_group_actions"):
+                        for action in group._group_actions:
+                            if hasattr(action, "dest") and action.dest:
+                                # Get the help text from the action
+                                help_text = getattr(action, "help", "")
+                                if help_text:
+                                    pipeline_args[action.dest] = help_text
+                                else:
+                                    # Fall back to dest name if no help text
+                                    pipeline_args[action.dest] = action.dest
+
+            return pipeline_args
+
+        except Exception as e:
+            logger.debug(f"Could not extract pipeline arguments: {e}")
+            return {}
 
     def _validate_snippet_arguments(self, item: Any) -> None:
         """Validate pipeline item arguments against snippet's argparse interface.
@@ -457,7 +507,9 @@ class PipelineValidator:
                 # Check if any variant is provided in pipeline
                 if not pipeline_arg_keys.intersection(option_strings):
                     # Report at the step's name line
-                    line = self._get_line_nr(item_name, context="name:", in_step=step_id)
+                    line = self._get_line_nr(
+                        item_name, context="name:", in_step=step_id
+                    )
                     self._add_diagnostic(
                         DiagnosticSeverity.ERROR,
                         line,
@@ -490,7 +542,6 @@ class PipelineValidator:
         - Result key exists in snippet's results() method
         - Nested result_arguments are valid
         """
-        from copy import copy
 
         item_name = getattr(item, "name", "unknown")
         step_id = getattr(item, "step_id", None)
@@ -554,7 +605,9 @@ class PipelineValidator:
 
                     if result_key not in results_dict:
                         # Search within the specific argument block
-                        line = self._get_line_nr(result_key, in_step=step_id, in_arg=arg_key)
+                        line = self._get_line_nr(
+                            result_key, in_step=step_id, in_arg=arg_key
+                        )
                         self._add_diagnostic(
                             DiagnosticSeverity.ERROR,
                             line,
@@ -649,4 +702,10 @@ class PipelineValidator:
         is_valid = not any(
             d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
         )
-        return ValidationResult(file_path, "pipeline", self.diagnostics, is_valid)
+        result = ValidationResult(file_path, "pipeline", self.diagnostics, is_valid)
+
+        # Extract pipeline arguments for completions
+        if self.pipeline:
+            result.parsed_pipeline_arguments = self._extract_pipeline_arguments()
+
+        return result
