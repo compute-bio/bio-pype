@@ -8,17 +8,17 @@ Structure follows the snippet validator pattern for consistency.
 
 import logging
 import os
+import re
 import sys
 from copy import copy
 from io import StringIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger("bio_pype_lsp.validation")
-
 from pype.__config__ import reload_pype_snippets
 from pype.argparse import ArgumentParser
 from pype.exceptions import (
+    InvalidTemplateVariableMixError,
     PipelineError,
     PipelineItemError,
     PipelineVersionError,
@@ -28,6 +28,7 @@ from pype.exceptions import (
 )
 from pype.utils.arguments import get_arg_from_string
 from pype.utils.pipeline import Pipeline, pipeline_argparse_ui
+from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
@@ -37,6 +38,8 @@ from pype.validation.core import (
     ValidationContext,
     ValidationResult,
 )
+
+logger = logging.getLogger("bio_pype_lsp.validation")
 
 
 class _DummyLogger:
@@ -277,6 +280,29 @@ class PipelineValidator:
                 10,
                 f"Pipeline item error: {e}",
                 "pipeline-item-error",
+            )
+
+        except InvalidTemplateVariableMixError as e:
+            # Extract the offending value from the error message and find its line
+            message = str(e)
+            # The error message contains the value in quotes, e.g.:
+            # "...in argument '-o': '%(var)s_suffix'..."
+            # Look for the pattern: in argument 'KEY': 'VALUE'
+            value_match = re.search(r"in argument '[^']+': '([^']+)'", message)
+            if value_match:
+                offending_value = value_match.group(1)
+                # Search for the exact value in the file to find its line
+                line = self._get_line_nr(offending_value)
+            else:
+                line = 0
+
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Invalid argument format: {message}",
+                "invalid-template-variable-mix",
             )
 
         except PipelineError as e:
@@ -674,8 +700,6 @@ class PipelineValidator:
         # Reset state for fresh validation
         self.diagnostics = []
         self.file_lines = []
-        self.pipeline = None
-        self.pype_snippets_modules = None
         self._snippet_args_cache = {}
         self._results_cache = {}
 
@@ -694,15 +718,27 @@ class PipelineValidator:
             return ValidationResult(file_path, "pipeline", self.diagnostics, False)
 
         # Load pipeline (handles exceptions internally)
-        self._load_pipeline(file_path)
+        if self.pipeline is None:
+            self._load_pipeline(file_path)
 
+        snippets_descriptions = {}
+        for snippet_name, snippet_module in self.pype_snippets_modules.items():
+            snippets_descriptions[snippet_name] = snippet_module_description(
+                snippet_module
+            )
         # Validate pipeline items if loaded successfully
         self._validate_pipeline_items()
 
         is_valid = not any(
             d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
         )
-        result = ValidationResult(file_path, "pipeline", self.diagnostics, is_valid)
+        result = ValidationResult(
+            file_path,
+            "pipeline",
+            self.diagnostics,
+            is_valid,
+            available_snippets=snippets_descriptions,
+        )
 
         # Extract pipeline arguments for completions
         if self.pipeline:

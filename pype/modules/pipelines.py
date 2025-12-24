@@ -16,7 +16,7 @@ Example:
 import os
 import sys
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import yaml
 
@@ -220,12 +220,12 @@ def pipelines_args(
             "Example: --run-name 'Alignment Sample GBM00409N'"
         ),
     )
-    pipelines_list = get_pipelines(lastparsers, {})
+    pipelines_list: Dict[str, Any] = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
         used_pipeline = args.pipeline
         if used_pipeline in pipelines_list.keys():
-            profile_dict = get_profiles({})
+            profile_dict: Dict[str, Any] = get_profiles({})
             try:
                 profile = profile_dict[profile]
             except KeyError:

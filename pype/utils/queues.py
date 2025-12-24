@@ -283,19 +283,16 @@ def extract_snippet_name(command: str) -> Optional[str]:
     return None
 
 
-def get_snippet_description(command: str, snippet_modules: Any) -> str:
-    """Get description for a snippet.
+def snippet_module_description(snippet_module: Any) -> str:
+    """description from a snippet module.
 
     Args:
-        command: command: Full pype command
-        snippet_modules: The modules in the snippets folder
+        snippet_module: A snippet module
 
     Returns:
         Description string or empty string
     """
-
-    snippet_name = extract_snippet_name(command)
-    snippet_module = snippet_modules[snippet_name]
+    snippet_name = snippet_module.module_name
     # Case 1: .md snippet with mod dictionary
     if hasattr(snippet_module, "mod") and isinstance(snippet_module.mod, dict):
         description = snippet_module.mod.get("description", "")
@@ -314,6 +311,22 @@ def get_snippet_description(command: str, snippet_modules: Any) -> str:
                 return description
 
     return ""
+
+
+def get_snippet_description(command: str, snippet_modules: Any) -> str:
+    """Get description for a snippet.
+
+    Args:
+        command: command: Full pype command
+        snippet_modules: The modules in the snippets folder
+
+    Returns:
+        Description string or empty string
+    """
+
+    snippet_name = extract_snippet_name(command)
+    snippet_module = snippet_modules[snippet_name]
+    return snippet_module_description(snippet_module)
 
 
 def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:

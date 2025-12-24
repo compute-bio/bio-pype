@@ -124,6 +124,14 @@ class ArgumentError(PypeError):
         super().__init__(f"Argument error: {message}", context)
 
 
+class InvalidTemplateVariableMixError(ArgumentError):
+    """Raised when template variables are mixed with static text in pipeline arguments."""
+
+    def __init__(self, message: str, argument_key: Optional[str] = None, **kwargs):
+        context = {"argument_key": argument_key, **kwargs}
+        super().__init__(message, argument_key, **context)
+
+
 class BatchArgumentError(ArgumentError):
     """Error in batch argument processing."""
 

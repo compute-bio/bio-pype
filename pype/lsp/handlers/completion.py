@@ -5,6 +5,7 @@ Provides intelligent code completion for snippets, profiles, variables, and argu
 
 import logging
 import re
+from ast import Return
 from pathlib import Path
 from typing import List, Optional
 
@@ -291,7 +292,7 @@ class CompletionHandler:
             if context == "snippet_name":
                 # Completing snippet names in pipeline
                 suggestions = self._get_snippet_name_completions(
-                    line, char_pos, validation_context
+                    line, char_pos, validation_context, file_path=file_path
                 )
                 return types.CompletionList(is_incomplete=False, items=suggestions)
 
@@ -338,8 +339,12 @@ class CompletionHandler:
 
         line = lines[line_num]
 
-        # Check if we're in a pipeline (looking for 'name:' field)
-        if "name:" in line and "items:" in "".join(lines[:line_num]):
+        # Check if we're completing snippet names
+        # Either in pipeline items (name:) or in composite arguments (snippet_name:)
+        if "snippet_name:" in line:
+            return "snippet_name"
+        # For pipeline items, check if "name:" is in the line and we're under a "steps:" section
+        if "name:" in line and "steps:" in "".join(lines[:line_num]):
             return "snippet_name"
 
         # Check if we're completing variables
@@ -362,14 +367,23 @@ class CompletionHandler:
         return None
 
     def _get_snippet_name_completions(
-        self, line: str, char_pos: int, validation_context
+        self,
+        line: str,
+        char_pos: int,
+        validation_context,
+        file_path: Optional[Path] = None,
     ) -> List[types.CompletionItem]:
         """Get completion suggestions for snippet names.
+
+        Handles both:
+        - Pipeline items: name: snippet_name
+        - Composite arguments: snippet_name: snippet_name
 
         Args:
             line: Current line
             char_pos: Character position in line
             validation_context: ValidationContext with available snippets
+            file_path: Path to the YAML file being edited (for cache lookup)
 
         Returns:
             List of CompletionItem objects
@@ -377,30 +391,41 @@ class CompletionHandler:
         suggestions = []
 
         # Extract what the user has typed so far
-        prefix_match = re.search(r"name:\s*(\w*)$", line[:char_pos])
+        # Handle both "name:" and "snippet_name:" patterns
+        prefix_match = re.search(r"(?:name|snippet_name):\s*(\w*)$", line[:char_pos])
         if prefix_match:
             prefix = prefix_match.group(1).lower()
 
-            # Get all available snippets
-            for snippet_path in validation_context.snippet_paths:
-                snippet_name = snippet_path.stem
-                if snippet_name.lower().startswith(prefix):
-                    # Try to get description
-                    description = ""
-                    try:
-                        snippet = SnippetMd(
-                            snippet_path.parent, snippet_name, str(snippet_path)
-                        )
-                        description = snippet.mod.get("description", "").strip()
-                    except Exception:
-                        pass
+            # Try to get snippets from validation cache first
+            available_snippets = {}
+            if file_path:
+                try:
+                    uri = f"file://{file_path}"
+                    if uri in self.server.validation_cache:
+                        result = self.server.validation_cache[uri]
+                        if (
+                            hasattr(result, "available_snippets")
+                            and result.available_snippets
+                        ):
+                            available_snippets = result.available_snippets
+                            logger.debug(
+                                f"Using {len(available_snippets)} snippets from validation cache"
+                            )
+                except Exception as e:
+                    logger.debug(f"Could not get snippets from validation cache: {e}")
 
+            # If cache is empty, fall back to filesystem paths
+            if not available_snippets:
+                return suggestions
+
+            # Create completion items
+            for snippet_name, description in available_snippets.items():
+                if snippet_name.lower().startswith(prefix):
                     suggestions.append(
                         types.CompletionItem(
                             label=snippet_name,
                             kind=types.CompletionItemKind.Function,
                             detail=description,
-                            documentation=description,
                         )
                     )
 

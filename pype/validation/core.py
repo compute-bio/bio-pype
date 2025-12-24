@@ -82,6 +82,7 @@ class ValidationResult:
         parsed_results: Dict mapping result names to descriptions (for snippets)
         parsed_requirements: Dict mapping requirement keys to values (for snippets)
         available_profiles: List of available profile names from validation context
+        available_snippets: Dict mapping snippets names to their descriptions (for pipelines)
         profile_files: Dict mapping file keys to "profile_name: path" descriptions (for profile_* completions)
         profile_programs: Dict mapping program names to namespace strings (for namespace= completions)
         friendly_name: str snippet friendly name (for snippet)
@@ -95,6 +96,7 @@ class ValidationResult:
     parsed_results: Dict[str, str] = field(default_factory=dict)
     parsed_requirements: Dict[str, Any] = field(default_factory=dict)
     available_profiles: List[str] = field(default_factory=list)
+    available_snippets: Dict[str, str] = field(default_factory=dict)
     profile_files: Dict[str, str] = field(default_factory=dict)
     profile_programs: Dict[str, str] = field(default_factory=dict)
     parsed_pipeline_arguments: Dict[str, str] = field(default_factory=dict)
@@ -117,6 +119,7 @@ class ValidationResult:
             "parsed_results": self.parsed_results,
             "parsed_requirements": self.parsed_requirements,
             "available_profiles": self.available_profiles,
+            "available_snippets": self.available_snippets,
         }
 
 
