@@ -100,7 +100,18 @@ class DiagnosticsHandler:
             else:
                 logger.info(f"Auto-detected module root: {workspace_root}")
 
-            validation_context = discover_modules(workspace_root)
+            # Check validation context cache first to avoid repeated module discovery
+            if workspace_root in self.server.validation_context_cache:
+                validation_context = self.server.validation_context_cache[
+                    workspace_root
+                ]
+                logger.debug(f"Using cached validation context for {workspace_root}")
+            else:
+                validation_context = discover_modules(workspace_root)
+                self.server.validation_context_cache[workspace_root] = (
+                    validation_context
+                )
+                logger.info(f"Discovered and cached modules for {workspace_root}")
 
             # Get appropriate validator based on file type
             validator = self._get_validator_for_file(file_path, validation_context)
@@ -246,13 +257,25 @@ class DiagnosticsHandler:
             if "profiles" in parent_name:
                 return ProfileValidator(validation_context)
             elif "pipelines" in parent_name:
-                return PipelineValidator(validation_context)
+                return PipelineValidator(
+                    validation_context,
+                    server_caches={
+                        "snippet_modules": self.server.snippet_modules_cache,
+                        "snippet_args": self.server.snippet_args_cache,
+                    },
+                )
             else:
                 # Default to pipeline for unknown YAML files
                 logger.info(
                     f"Defaulting to pipeline validator for {file_path.name} (parent: {parent_name})"
                 )
-                return PipelineValidator(self.server.validation_context)
+                return PipelineValidator(
+                    self.server.validation_context,
+                    server_caches={
+                        "snippet_modules": self.server.snippet_modules_cache,
+                        "snippet_args": self.server.snippet_args_cache,
+                    },
+                )
         return None
 
     def _convert_diagnostic(self, pype_diag) -> types.Diagnostic:
