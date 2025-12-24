@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
+from pype.exceptions import SnippetResultsTemplateSobstitutionError
 from pype.utils.snippets import ArgumentList, SnippetMd
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
@@ -399,7 +400,7 @@ class SnippetValidator:
                 "Check for shebang line or syntax errors in the code.",
                 "missing-results-output",
             )
-        except KeyError:
+        except SnippetResultsTemplateSobstitutionError:
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 section.start_line,
@@ -513,7 +514,7 @@ class SnippetValidator:
                 "Check for shebang line or syntax errors in the code.",
                 "missing-name-output",
             )
-        except KeyError:
+        except SnippetResultsTemplateSobstitutionError:
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 section.start_line,
