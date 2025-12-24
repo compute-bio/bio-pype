@@ -91,11 +91,16 @@ class PipelineValidator:
 
     VALID_APIS = {"2.1.0", "2.0.0"}
 
-    def __init__(self, context: ValidationContext) -> None:
+    def __init__(
+        self, context: ValidationContext, server_caches: Optional[dict] = None
+    ) -> None:
         """Initialize pipeline validator.
 
         Args:
             context: ValidationContext for workspace information
+            server_caches: Optional dict with server-level caches:
+                - 'snippet_modules': Cache for loaded snippet modules
+                - 'snippet_args': Cache for parsed snippet arguments
         """
         self.context = context
         self.diagnostics: List[Diagnostic] = []
@@ -104,7 +109,17 @@ class PipelineValidator:
         self.workspace_index = WorkspaceIndex(self.context)
         self.pype_snippets_modules: Optional[dict] = None
 
-        # Caches for performance
+        # Server-level caches (shared across all validators)
+        if server_caches:
+            self._server_snippet_modules_cache = server_caches.get(
+                "snippet_modules", {}
+            )
+            self._server_snippet_args_cache = server_caches.get("snippet_args", {})
+        else:
+            self._server_snippet_modules_cache = {}
+            self._server_snippet_args_cache = {}
+
+        # Instance-level caches (for backwards compatibility)
         self._snippet_args_cache: Dict[str, Dict[str, Any]] = {}
         self._results_cache: Dict[str, Dict[str, Any]] = {}
 
@@ -238,9 +253,23 @@ class PipelineValidator:
             file_path: Path to pipeline file
         """
         # Set PYPE_MODULES environment variable for snippet loading
-        os.environ["PYPE_MODULES"] = str(file_path.parents[1])
-        pype_snippets = reload_pype_snippets()
-        self.pype_snippets_modules = snippets_modules_list({}, pype_snippets)
+        pype_modules_path = str(file_path.parents[1])
+        os.environ["PYPE_MODULES"] = pype_modules_path
+
+        # Check server cache first to avoid expensive reload_pype_snippets()
+        if pype_modules_path in self._server_snippet_modules_cache:
+            self.pype_snippets_modules = self._server_snippet_modules_cache[
+                pype_modules_path
+            ]
+            logger.debug(f"Using cached snippet modules for {pype_modules_path}")
+        else:
+            pype_snippets = reload_pype_snippets()
+            self.pype_snippets_modules = snippets_modules_list({}, pype_snippets)
+            # Cache for future validations
+            self._server_snippet_modules_cache[pype_modules_path] = (
+                self.pype_snippets_modules
+            )
+            logger.debug(f"Loaded and cached snippet modules for {pype_modules_path}")
 
         try:
             self.pipeline = Pipeline(
@@ -371,7 +400,11 @@ class PipelineValidator:
             Dictionary mapping argument strings (e.g., '-i', '--input') to their actions,
             or empty dict if extraction fails
         """
-        # Check cache first
+        # Check server-level cache first (shared across all validations)
+        if item_name in self._server_snippet_args_cache:
+            return self._server_snippet_args_cache[item_name]
+
+        # Fall back to instance cache for backwards compatibility
         if item_name in self._snippet_args_cache:
             return self._snippet_args_cache[item_name]
 
@@ -413,7 +446,7 @@ class PipelineValidator:
 
         except Exception:
             # If anything fails, cache and return empty dict
-            self._snippet_args_cache[item_name] = {}
+            self._server_snippet_args_cache[item_name] = {}
             return {}
 
         # Extract arguments from parser's _actions
@@ -424,8 +457,8 @@ class PipelineValidator:
                     for opt_string in action.option_strings:
                         snippet_expected_args[opt_string] = action
 
-        # Cache the result
-        self._snippet_args_cache[item_name] = snippet_expected_args
+        # Cache the result in server-level cache (shared across validations)
+        self._server_snippet_args_cache[item_name] = snippet_expected_args
         return snippet_expected_args
 
     def _extract_pipeline_arguments(self) -> Dict[str, str]:

@@ -74,7 +74,19 @@ class CompletionHandler:
             else:
                 logger.debug(f"Auto-detected module root: {workspace_root}")
 
-            validation_context = discover_modules(workspace_root)
+            # Check validation context cache first to avoid repeated module discovery
+            if workspace_root in self.server.validation_context_cache:
+                validation_context = self.server.validation_context_cache[
+                    workspace_root
+                ]
+                logger.debug(f"Using cached validation context for {workspace_root}")
+            else:
+                validation_context = discover_modules(workspace_root)
+                self.server.validation_context_cache[workspace_root] = (
+                    validation_context
+                )
+                logger.debug(f"Discovered and cached modules for {workspace_root}")
+
             logger.debug(
                 f"Completion context: {len(validation_context.snippet_paths)} snippets, {len(validation_context.profile_paths)} profiles, {len(validation_context.pipeline_paths)} pipelines"
             )
@@ -83,21 +95,37 @@ class CompletionHandler:
 
             # Get appropriate completions based on file type
             if file_path.suffix == ".md":
-                # Store validation result in shared cache for other handlers to use
-                validation_result = SnippetValidator(validation_context).validate(
-                    file_path
-                )
-                self.server.validation_cache[uri] = validation_result
+                # Check cache first - only validate if not already cached
+                if uri not in self.server.validation_cache:
+                    validation_result = SnippetValidator(validation_context).validate(
+                        file_path
+                    )
+                    self.server.validation_cache[uri] = validation_result
+                    logger.debug(f"Validated and cached snippet: {file_path.name}")
+                else:
+                    logger.debug(
+                        f"Using cached validation for snippet: {file_path.name}"
+                    )
 
                 return self._get_snippet_completions(
                     lines, position, validation_context, file_path
                 )
             elif file_path.suffix in [".yaml"]:
-                # Store validation result in shared cache for other handlers to use
-                validation_result = PipelineValidator(validation_context).validate(
-                    file_path
-                )
-                self.server.validation_cache[uri] = validation_result
+                # Check cache first - only validate if not already cached
+                if uri not in self.server.validation_cache:
+                    validation_result = PipelineValidator(
+                        validation_context,
+                        server_caches={
+                            "snippet_modules": self.server.snippet_modules_cache,
+                            "snippet_args": self.server.snippet_args_cache,
+                        },
+                    ).validate(file_path)
+                    self.server.validation_cache[uri] = validation_result
+                    logger.debug(f"Validated and cached pipeline: {file_path.name}")
+                else:
+                    logger.debug(
+                        f"Using cached validation for pipeline: {file_path.name}"
+                    )
 
                 return self._get_yaml_completions(
                     lines, position, validation_context, file_path
@@ -339,17 +367,18 @@ class CompletionHandler:
 
         line = lines[line_num]
 
-        # Check if we're completing snippet names
-        # Either in pipeline items (name:) or in composite arguments (snippet_name:)
-        if "snippet_name:" in line:
-            return "snippet_name"
-        # For pipeline items, check if "name:" is in the line and we're under a "steps:" section
-        if "name:" in line and "steps:" in "".join(lines[:line_num]):
-            return "snippet_name"
+        is_argument_line = line.strip().startswith("-")
 
         # Check if we're completing variables
-        if "%" in line and "(" in line:
+        if "%" in line and "(" in line and is_argument_line:
             return "variable"
+        # Check if we're completing snippet names
+        # Either in pipeline items (name:) or in composite arguments (snippet_name:)
+        elif "snippet_name:" in line:
+            return "snippet_name"
+        # For pipeline items, check if "name:" is in the line and we're under a "steps:" section
+        elif "name:" in line and "steps:" in "".join(lines[:line_num]):
+            return "snippet_name"
 
         # Check if in arguments section
         if "arguments:" in line or (

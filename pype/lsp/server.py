@@ -50,6 +50,19 @@ class BioPypeLspServer(LanguageServer):
         # Shared cache: stores validation results per file URI
         # This allows handlers to share cached validation data without re-validating
         self.validation_cache: dict = {}  # {uri: ValidationResult}
+
+        # Validation context cache: stores module discovery results per workspace root
+        # This prevents repeated filesystem scanning in handlers
+        self.validation_context_cache: dict = {}  # {workspace_root: ValidationContext}
+
+        # Snippet modules cache: stores loaded snippet modules per PYPE_MODULES path
+        # Avoids expensive reload_pype_snippets() on every validation (100-500ms)
+        self.snippet_modules_cache: dict = {}  # {pype_modules_path: snippet_modules}
+
+        # Snippet arguments cache: stores parsed snippet arguments per snippet name
+        # Avoids re-extracting arguments for same snippets across validations
+        self.snippet_args_cache: dict = {}  # {snippet_name: args_dict}
+
         self.completion_handler = CompletionHandler(self)
 
         # Initialize handlers (debounce_delay=0.1 for responsive validation)
@@ -157,7 +170,7 @@ class BioPypeLspServer(LanguageServer):
                 and not self.validation_context.pipeline_paths
             ):
                 logger.info(
-                    f"No modules found at root, searching subdirectories recursively..."
+                    "No modules found at root, searching subdirectories recursively..."
                 )
                 all_snippets = []
                 all_profiles = []
