@@ -162,7 +162,7 @@ it should be executed and is referenced by name in snippet ``namespace=`` option
 Namespace Types
 ---------------
 
-Namespaces define how programs are executed. Bio_pype supports three
+Namespaces define how programs are executed. Bio_pype supports four
 main types:
 
 1. Path
@@ -203,7 +203,7 @@ Loads software using the Environment Modules system.
        modulepath: /services/tools/modulefiles
        dependencies:
          - tools
-         
+
      samtools:
        namespace: env_module@samtools
        version: 1.14
@@ -211,7 +211,7 @@ Loads software using the Environment Modules system.
        dependencies:
          - tools
          - htslib
-         
+
      gatk4:
        namespace: env_module@gatk
        version: 4.1.9.0
@@ -253,7 +253,7 @@ Runs programs inside containers.
        namespace: docker@broadinstitute/gatk
        version: 4.2.0.0
        extra_args: --bind /data:/data,/scratch:/scratch
-       
+
      parabricks:
        namespace: docker@sif/clara-parabricks
        version: 4.5.1
@@ -281,6 +281,211 @@ GPU support with Singularity) - Multiple binds:
 
 **Note:** The system supports Docker, Singularity, and uDocker. The
 specific runtime used depends on your Bio_pype configuration.
+
+4. Conda Environments
+~~~~~~~~~~~~~~~~~~~~~
+
+Runs programs within conda environments. Supports both name-based
+(standard conda environments) and path-based (custom installation
+locations).
+
+**Format:** ``conda@<environment_name>``
+
+.. code:: yaml
+
+   programs:
+     # Name-based conda environment (standard location)
+     severus:
+       namespace: conda@severus_env
+       dependencies:
+         - conda
+       environment:
+         channels:
+           - conda-forge
+           - bioconda
+           - defaults
+         dependencies:
+           - python>=3.8
+           - samtools>=1.14
+           - networkx>=2.6
+           - biopython
+
+     # Path-based conda environment (custom location)
+     analysis_tools:
+       namespace: conda@analysis
+       path: /home/projects/custom_envs
+       dependencies:
+         - conda
+       environment:
+         channels:
+           - conda-forge
+         dependencies:
+           - pandas>=1.5
+           - scipy>=1.9
+           - matplotlib>=3.5
+
+     # Reference to conda via environment module
+     conda:
+       namespace: env_module@conda
+       version: 23.1.0
+       modulepath: /services/tools/modulefiles
+
+**Fields:**
+
+- ``namespace``: Format is ``conda@<environment_name>``
+- ``path``: (Optional) Custom directory for the environment. If specified:
+
+  - Environment created at ``<path>/<environment_name>``
+  - Uses ``conda run -p <path>/<environment_name>`` for execution
+
+- ``environment``: (Optional) Conda environment specification embedded in profile:
+
+  - ``channels``: List of conda channels
+  - ``dependencies``: List of packages to install
+  - Note: The ``name`` field is automatically added from ``namespace``
+
+- ``dependencies``: List of programs to load before conda (typically ``env_module@conda``)
+
+**Behavior:**
+
+- **Without path**: Uses ``conda run -n <environment_name>`` (standard conda location)
+- **With path**: Uses ``conda run -p <path>/<environment_name>`` (custom location)
+- **With environment spec**: Can be created automatically with ``pype profiles pull --create``
+- **Without environment spec**: Must exist before use
+
+**Usage in snippet:**
+
+.. code:: markdown
+
+   ​```bash
+   @/bin/sh, analysis, namespace=severus
+
+   # Runs in conda environment 'severus_env'
+   python analysis_script.py input.txt output.txt
+   ​```
+
+**Creating environments:**
+
+If your profile includes environment specifications, you can create
+missing environments using:
+
+.. code:: bash
+
+   # Check which environments exist
+   pype profiles pull my_profile
+
+   # Create missing environments from specifications
+   pype profiles pull my_profile --create
+
+   # Use custom conda executable
+   pype profiles pull my_profile --conda /path/to/conda --create
+
+**Environment specifications** allow you to define conda environments
+directly in your profile, ensuring reproducibility without requiring
+separate environment.yaml files.
+
+--------------
+
+Understanding Dependencies
+--------------------------
+
+Dependencies allow programs to load prerequisite software before
+execution. This is particularly useful when:
+
+- Conda is available only via environment modules
+- Multiple environment modules must be loaded in sequence
+- Software has complex loading requirements
+
+Dependency Resolution
+~~~~~~~~~~~~~~~~~~~~~
+
+When a program with dependencies is used, Bio_pype:
+
+1. Processes all dependencies in order
+2. Loads/activates each dependency
+3. Executes the main program
+4. Cleans up in reverse order
+
+**Currently supported dependency combinations:**
+
+- ``env_module`` programs can depend on other ``env_module`` programs
+- ``conda`` programs can depend on ``env_module`` programs (to load conda)
+- ``path`` and ``docker`` programs ignore dependencies
+
+Example: Conda via Environment Module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A common pattern on HPC systems where conda is provided via modules:
+
+.. code:: yaml
+
+   programs:
+     # Load conda via environment module
+     conda:
+       namespace: env_module@conda
+       version: 23.1.0
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
+
+     tools:
+       namespace: env_module@tools
+       version: ''
+       modulepath: /services/tools/modulefiles
+
+     # Conda environment that depends on conda module
+     my_analysis:
+       namespace: conda@analysis_env
+       version: 1.0.0
+       dependencies:
+         - conda  # Loads conda module first
+       environment:
+         channels:
+           - conda-forge
+         dependencies:
+           - python>=3.8
+           - pandas
+
+**Execution flow for** ``my_analysis``:
+
+1. Load ``tools`` module
+2. Load ``conda`` module
+3. Execute ``conda run -n analysis_env <command>``
+
+Example: Multiple Module Dependencies
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Loading multiple environment modules in sequence:
+
+.. code:: yaml
+
+   programs:
+     tools:
+       namespace: env_module@tools
+       version: ''
+       modulepath: /services/tools/modulefiles
+
+     htslib:
+       namespace: env_module@htslib
+       version: 1.16
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
+
+     samtools:
+       namespace: env_module@samtools
+       version: 1.16
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
+         - htslib
+
+**Execution flow for** ``samtools``:
+
+1. Load ``tools`` module
+2. Load ``htslib`` module
+3. Load ``samtools`` module
+4. Execute command
 
 --------------
 
@@ -355,6 +560,137 @@ Container-based Profile
        namespace: docker@sif/clara-parabricks
        version: '4.5.1'
        extra_args: '--nv'
+
+Conda-based Profile
+~~~~~~~~~~~~~~~~~~~
+
+.. code:: yaml
+
+   info:
+     description: hg38 profile using conda environments
+     date: 25/12/2025
+
+   files:
+     genome_fa: /data/genomes/hg38/GRCh38_full_analysis_set.fa
+     genome_len: /data/genomes/hg38/GRCh38.len
+     dbSNP: /data/genomes/hg38/dbsnp138.vcf.gz
+     wgs_regions: /data/genomes/hg38/wgs_calling_regions.hg38.interval_list
+
+   programs:
+     # Conda loaded via environment module (common on HPC)
+     conda:
+       namespace: env_module@conda
+       version: 23.1.0
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
+
+     tools:
+       namespace: env_module@tools
+       version: ''
+       modulepath: /services/tools/modulefiles
+
+     # QC tools in standard conda location
+     qc_env:
+       namespace: conda@qc_tools
+       dependencies:
+         - conda
+       environment:
+         channels:
+           - conda-forge
+           - bioconda
+         dependencies:
+           - fastqc=0.12.1
+           - multiqc=1.14
+           - samtools=1.17
+
+     # Analysis tools in custom location
+     analysis:
+       namespace: conda@severus_analysis
+       path: /home/projects/custom_conda_envs
+       dependencies:
+         - conda
+       environment:
+         channels:
+           - conda-forge
+           - bioconda
+           - defaults
+         dependencies:
+           - python>=3.8
+           - samtools>=1.14
+           - networkx>=2.6
+           - pygraphviz
+           - pydot
+           - matplotlib-base
+           - biopython
+           - numpy
+           - pysam
+           - plotly
+
+     # Pre-existing conda environment (no spec)
+     base_python:
+       namespace: conda@base
+       dependencies:
+         - conda
+
+Mixed Profile (Recommended)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Combining different namespace types for flexibility:
+
+.. code:: yaml
+
+   info:
+     description: hg38 profile with mixed execution environments
+     date: 25/12/2025
+
+   files:
+     genome_fa: /data/genomes/hg38/GRCh38_full_analysis_set.fa
+     dbSNP: /data/genomes/hg38/dbsnp138.vcf.gz
+
+   programs:
+     # System tools via environment modules
+     tools:
+       namespace: env_module@tools
+       version: ''
+       modulepath: /services/tools/modulefiles
+
+     # Conda via environment module
+     conda:
+       namespace: env_module@conda
+       version: 23.1.0
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
+
+     # Alignment via environment module
+     bwa:
+       namespace: env_module@bwa
+       version: 0.7.17
+       modulepath: /services/tools/modulefiles
+       dependencies:
+         - tools
+
+     # Variant calling via container
+     gatk4:
+       namespace: docker@broadinstitute/gatk
+       version: 4.2.0.0
+       extra_args: --bind /data:/data
+
+     # Analysis via conda
+     analysis:
+       namespace: conda@analysis_env
+       dependencies:
+         - conda
+       environment:
+         channels:
+           - conda-forge
+           - bioconda
+         dependencies:
+           - python>=3.8
+           - pandas
+           - scipy
+           - matplotlib
 
 --------------
 
@@ -483,6 +819,43 @@ that container runtime (Docker/Singularity) is available - Ensure
 file permissions - Ensure paths are accessible from compute nodes (for
 cluster systems)
 
+**Problem:** Conda environment not found
+
+**Solution:**
+
+- For environments with ``environment`` spec: Run ``pype profiles pull <profile> --create``
+- For environments without spec: Create manually with ``conda create -n <env_name>``
+- If using ``path`` field: Ensure parent directory exists and is writable
+- If conda via env_module: Ensure dependency is specified correctly
+
+**Problem:** Conda environment creation fails
+
+**Solution:**
+
+- Check conda channels are accessible
+- Verify package names and versions are valid
+- Check disk space for environment creation
+- For path-based envs: Verify write permissions on custom path
+- Review conda error messages in command output
+
+**Problem:** "conda command not found"
+
+**Solution:**
+
+- Set ``PYPE_CONDA`` environment variable: ``export PYPE_CONDA=/path/to/conda``
+- Or specify with ``--conda`` flag: ``pype profiles pull <profile> --conda /path/to/conda``
+- If using env_module: Ensure conda module is listed in dependencies
+- Verify conda is in PATH or accessible via specified path
+
+**Problem:** Path-based conda environment not found
+
+**Solution:**
+
+- Verify ``path`` field points to correct directory
+- Check environment exists at ``<path>/<env_name>``
+- Ensure ``conda-meta/`` subdirectory exists in environment
+- For creation: Ensure parent directory is writable
+
 --------------
 
 Reference
@@ -502,11 +875,15 @@ Profile Structure Summary
 
    programs:
      <program_name>:
-       namespace: <namespace>  # required
-       version: <string>       # required
-       modulepath: <path>      # env_module only
-       dependencies: [<list>]  # env_module only
-       extra_args: <string>    # docker only
+       namespace: <namespace>   # required (path, env_module@<module>, docker@<image>, conda@<env>)
+       version: <string>        # required for path/env_module/docker; not used for conda
+       path: <path>             # conda only - custom environment location
+       modulepath: <path>       # env_module only
+       dependencies: [<list>]   # env_module and conda
+       extra_args: <string>     # docker only
+       environment:             # conda only - embedded environment specification
+         channels: [<list>]     # conda channels
+         dependencies: [<list>] # conda packages
 
 Namespace Formats
 ~~~~~~~~~~~~~~~~~
@@ -527,6 +904,9 @@ Namespace Formats
    * - Container
      - ``docker@<image>``
      - ``docker@broadinstitute/gatk``
+   * - Conda Environment
+     - ``conda@<env_name>``
+     - ``conda@analysis_env``
 
 Using Profile Values in Snippets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -575,18 +955,123 @@ each program namespace (valid/invalid).
 pype profiles pull
 ~~~~~~~~~~~~~~~~~~
 
-Pull container images for all docker-namespace programs in a profile::
+Pull container images and check/create conda environments for all programs
+in a profile::
 
-    # Pull all container images
+    # Check container images and conda environments
     pype profiles pull my_profile
 
-    # Force re-pull even if images exist
+    # Create missing conda environments from embedded specifications
+    pype profiles pull my_profile --create
+
+    # Force re-pull container images even if they exist
     pype profiles pull my_profile --force
 
-    # Use custom cache directory
+    # Use custom cache directory for Singularity
     pype profiles pull my_profile --cache /path/to/singularity/cache
 
-**Requires:** ``PYPE_SINGULARITY_CACHE`` configured or ``--cache`` specified.
+    # Use custom conda executable
+    pype profiles pull my_profile --conda /path/to/conda
+
+    # Combine options: create conda envs with custom conda
+    pype profiles pull my_profile --create --conda /opt/conda/bin/conda
+
+**Options:**
+
+- ``--force``: Re-pull container images even if they already exist
+- ``--cache <path>``: Custom Singularity cache directory (default: ``PYPE_SINGULARITY_CACHE``)
+- ``--conda <path>``: Path to conda executable (default: ``PYPE_CONDA`` or ``conda``)
+- ``--create``: Create missing conda environments from profile specifications
+
+**Behavior:**
+
+- **Docker/Singularity programs**: Pulls container images to cache
+- **Conda programs with environment spec**:
+
+  - Without ``--create``: Reports whether environment exists
+  - With ``--create``: Creates missing environments from embedded specifications
+
+- **Conda programs without environment spec**: Reports whether environment exists (cannot create)
+- **Environment modules and path programs**: Skipped
+
+**Output example**::
+
+    Profile: my_profile
+    Cache: /singularity/cache
+    ================================================================================
+    INFO: Pulling image for gatk4...
+    INFO: Successfully pulled image docker.io/broadinstitute/gatk:4.2.0.0
+    INFO: Checking conda environment: qc_tools
+    INFO: Creating conda environment at: /home/user/.conda/envs/qc_tools
+    INFO: Running: conda env create -f /tmp/tmp_env.yaml
+
+    Pull Results:
+    --------------------------------------------------------------------------------
+    ✓ gatk4: Pull successful
+    ✓ qc_tools: Environment created successfully
+    ✗ analysis: Environment 'analysis' not found (can be created from spec)
+    ✓ bwa: Skipped (env_module namespace)
+
+**Requirements:**
+
+- For Singularity: ``PYPE_SINGULARITY_CACHE`` configured or ``--cache`` specified
+- For Conda: ``PYPE_CONDA`` configured or ``--conda`` specified, or ``conda`` in PATH
+
+--------------
+
+Conda Quick Reference
+~~~~~~~~~~~~~~~~~~~~~
+
+**Namespace formats:**
+
+- Name-based: ``conda@environment_name``
+- Path-based: ``conda@environment_name`` with ``path: /custom/location``
+
+**Execution commands generated:**
+
+- Name-based: ``conda run -n environment_name -- <command>``
+- Path-based: ``conda run -p /custom/location/environment_name -- <command>``
+
+**Environment specification structure:**
+
+.. code:: yaml
+
+   environment:
+     channels:
+       - conda-forge
+       - bioconda
+       - defaults
+     dependencies:
+       - package1>=version
+       - package2
+       - package3=exact_version
+
+**Common use cases:**
+
+.. list-table::
+   :widths: 40 60
+   :header-rows: 1
+
+   * - Use Case
+     - Configuration
+   * - Standard conda environment
+     - ``namespace: conda@env_name`` (no path field)
+   * - Custom location environment
+     - ``namespace: conda@env_name`` + ``path: /custom/dir``
+   * - Conda via env_module
+     - Add ``dependencies: [conda]`` where conda is ``env_module@conda``
+   * - Embedded environment spec
+     - Add ``environment:`` section with channels and dependencies
+   * - Pre-existing environment
+     - Omit ``environment`` section
+
+**Environment management workflow:**
+
+1. Define environments in profile with ``environment`` specifications
+2. Check status: ``pype profiles pull <profile>``
+3. Create missing: ``pype profiles pull <profile> --create``
+4. Validate: ``pype profiles check <profile>``
+5. Use in snippets: ``namespace=program_name`` in chunk header
 
 --------------
 
@@ -596,5 +1081,7 @@ Additional Resources
 -  **Bio_pype Snippets Documentation**: See how to use profile variables
    in snippets
 -  **Environment Modules**: http://modules.sourceforge.net
+-  **Conda Documentation**: https://docs.conda.io
+-  **Conda Environment Files**: https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#create-env-file-manually
 -  **Python String Formatting**:
    https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting
