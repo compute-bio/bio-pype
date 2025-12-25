@@ -8,7 +8,7 @@ from glob import glob
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from pype.__config__ import PYPE_DOCKER, PYPE_SINGULARITY_CACHE, PYPE_TMP
+from pype.__config__ import PYPE_CONDA, PYPE_DOCKER, PYPE_SINGULARITY_CACHE, PYPE_TMP
 from pype.exceptions import CommandNamespaceError, EnvModulesError
 from pype.misc import generate_uid
 from pype.utils.containers import get_singularity_image_path, parse_container_reference
@@ -299,6 +299,8 @@ class Command:
                 self.docker_run(local_script)
             elif hasattr(self, "namespace") and self.namespace.type == "env_module":
                 self.module_run(capture_stderr=capture_stderr)
+            elif hasattr(self, "namespace") and self.namespace.type == "conda":
+                self.conda_run(capture_stderr=capture_stderr)
             else:
                 self.local_run(capture_stderr=capture_stderr)
         except Exception as e:
@@ -414,18 +416,61 @@ class Command:
         )
         self.stdout = self.proc.stdout
 
+    def module_load(self) -> None:
+        """
+        load env_modules dependencies
+        """
+        if len(self.namespace.list) > 0:
+            module = get_module_cmd()
+            self.log.info(
+                f"Purge the module env before loading {self.namespace.namespace}"
+            )
+            module("purge")
+            for nm in self.namespace.list:
+                self.log.info(f"Add env_module {nm}")
+                module("add", nm)
+
     def module_run(self, capture_stderr: bool = False) -> None:
         """Execute command with environment modules.
 
         Args:
             capture_stderr: If True, capture stderr output
         """
-        module = get_module_cmd()
-        self.log.info(f"Purge the module env before loading {self.namespace.namespace}")
-        module("purge")
-        for nm in self.namespace.list:
-            self.log.info(f"Add env_module {nm}")
-            module("add", nm)
+        self.module_load()
+        self.local_run(capture_stderr=capture_stderr)
+
+    def conda_run(self, capture_stderr: bool = False) -> None:
+        """Execute command in conda environment.
+
+        Supports both name-based and path-based conda environments:
+        - If program.path is set: uses -p <path>/<name>
+        - Otherwise: uses -n <name>
+
+        Args:
+            capture_stderr: If True, capture stderr output
+        """
+        # Determine if path-based or name-based environment
+        # Access the program object to check for path field
+        if hasattr(self, "namespace") and hasattr(self.namespace, "program"):
+            program = self.namespace.program
+            env_path = getattr(program, "path", None)
+        else:
+            env_path = None
+
+        env_name = self.namespace.str
+
+        if env_path:
+            # Path-based: conda run -p <path>/<name>
+            full_path = os.path.join(env_path, env_name)
+            conda_cmd = f"{PYPE_CONDA} run -p {full_path}"
+            self.log.info(f"Running command in conda environment at path: {full_path}")
+        else:
+            # Name-based: conda run -n <name>
+            conda_cmd = f"{PYPE_CONDA} run -n {env_name}"
+            self.log.info(f"Running command in conda environment: {env_name}")
+
+        self.cmd = shlex.split(conda_cmd) + self.cmd
+        self.module_load()
         self.local_run(capture_stderr=capture_stderr)
 
     def pipe_in(self, command: "Command", local_script: bool = False) -> None:
@@ -587,6 +632,11 @@ class Namespace:
             namespace_str = program_dict["namespace"]
             version_str = program_dict["version"]
             deps_list = program_dict.get("dependencies", [])
+
+        # Store reference to program object for accessing additional fields
+        # (like 'path' for conda environments, 'environment' for conda specs)
+        self.program = program_dict
+
         self.namespace = namespace_str
         self.version = version_str
 
@@ -603,20 +653,20 @@ class Namespace:
             self.log.error("Wrong Namespace format")
             raise CommandNamespaceError("Wrong Namespace format")
         self.str = namespace_item
-        supported_namespaces = ("path", "env_module", "docker")
+        supported_namespaces = ("path", "env_module", "docker", "conda")
         if self.type not in supported_namespaces:
             self.log.error(f"Not supported namespace names {self.type}")
             raise CommandNamespaceError(f"Not supported namespace {self.type}")
+        for dep in deps_list:
+            dep_dict = profile.programs[dep]
+            dep_nm = Namespace(dep_dict, self.log, profile)
+            if dep_nm.type != "env_module":
+                self.log.error("All dependencies must be type env_module")
+                raise CommandNamespaceError(
+                    "All dependencies must be type path or env_module"
+                )
+            self.list += dep_nm.list
         if self.type == "env_module":
-            for dep in deps_list:
-                dep_dict = profile.programs[dep]
-                dep_nm = Namespace(dep_dict, self.log, profile)
-                if dep_nm.type != "env_module":
-                    self.log.error("All dependencies must be type env_module")
-                    raise CommandNamespaceError(
-                        "All dependencies must be type env_module"
-                    )
-                self.list += dep_nm.list
             self.list.append(
                 program_string({"namespace": namespace_item, "version": version_str})
             )

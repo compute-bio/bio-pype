@@ -14,7 +14,7 @@ Example:
     pype profiles check my_profile --files
 """
 
-from pype.__config__ import PYPE_LOGDIR, PYPE_SINGULARITY_CACHE, PYPE_DOCKER
+from pype.__config__ import PYPE_DOCKER, PYPE_LOGDIR, PYPE_SINGULARITY_CACHE
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.modules import create_module_parser
@@ -140,11 +140,13 @@ def info_profiles(parser, profiles_list, argv):
 
 
 def pull_profiles(parser, profiles_list, argv):
-    """Pull Singularity images for a profile.
+    """Pull container images and check/create conda environments for a profile.
 
     Fetches all docker-namespace container images in a profile to the
-    Singularity cache directory. Images are stored using a consistent
-    directory structure that matches the Namespace class path construction.
+    Singularity cache or Docker. Checks conda-namespace environments and
+    optionally creates them from embedded specifications. Images and
+    environments are stored using paths that match the Namespace class
+    construction.
 
     Args:
         parser: Argument subparsers object
@@ -170,6 +172,19 @@ def pull_profiles(parser, profiles_list, argv):
         action="store",
         default=PYPE_SINGULARITY_CACHE,
         help=f"Singularity cache directory (default: {PYPE_SINGULARITY_CACHE})",
+    )
+    subparser.add_argument(
+        "--conda",
+        dest="conda",
+        action="store",
+        default=None,
+        help="Path to conda executable (default: PYPE_CONDA environment variable)",
+    )
+    subparser.add_argument(
+        "--create",
+        dest="create",
+        action="store_true",
+        help="Create missing conda environments from profile specifications",
     )
     args = subparser.parse_args(argv)
 
@@ -200,8 +215,16 @@ def pull_profiles(parser, profiles_list, argv):
     print(f"Cache: {args.cache}")
     print("=" * 80)
 
-    # Pull images
-    results = pull_profile_images(profile, args.cache, PYPE_DOCKER, log, force=args.force)
+    # Pull images and check/create conda environments
+    results = pull_profile_images(
+        profile,
+        args.cache,
+        PYPE_DOCKER,
+        log,
+        force=args.force,
+        conda_exec=args.conda,
+        create_conda_envs=args.create,
+    )
 
     # Display results
     print()

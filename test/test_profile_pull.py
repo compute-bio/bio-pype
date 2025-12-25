@@ -294,10 +294,13 @@ class TestPullProfileImages(unittest.TestCase):
             mock_pull.assert_called_once()
 
             # Non-docker programs should be marked as skipped
-            self.assertIn("env_module@gcc", results["gcc"]["message"])
-            self.assertIn(
-                "path@/usr/local/bin/custom", results["custom_tool"]["message"]
-            )
+            self.assertTrue(results["gcc"]["success"])
+            self.assertIn("Skipped", results["gcc"]["message"])
+            self.assertIn("env_module", results["gcc"]["message"])
+
+            self.assertTrue(results["custom_tool"]["success"])
+            self.assertIn("Skipped", results["custom_tool"]["message"])
+            self.assertIn("path", results["custom_tool"]["message"])
 
     def test_pull_profile_with_failures(self):
         """Test pulling profile where some images fail."""

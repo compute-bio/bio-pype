@@ -52,13 +52,23 @@ class ProfileProgram:
         namespace: Namespace format string 'type@item' where type is one of:
             - 'docker': Docker/Singularity image (format: docker@image_name)
             - 'env_module': HPC environment module (format: env_module@module_name)
+            - 'conda': Conda environment (format: conda@env_name)
             - 'path': Direct filesystem path (format: path@/absolute/path)
         version: Program version tag or identifier
-        path: Alternative path to executable (rarely used with namespace)
+        path: Alternative path to executable or conda environment location
+            - For conda: custom environment location (uses conda run -p)
+            - For others: rarely used with namespace
         modulepath: Custom module search path for env_module type
         dependencies: List of dependent program names that must be loaded first
         extra_args: Extra command-line arguments for container runtimes
             (e.g., '--nv' for Singularity GPU support, '--gpus all' for Docker)
+        environment: Conda environment specification dict (conda namespaces only)
+            Format matches conda environment.yaml structure:
+            {
+                'channels': ['conda-forge', 'bioconda', ...],
+                'dependencies': ['python>=3.8', 'samtools', ...]
+            }
+            Note: 'name' field is automatically added from namespace.str
     """
 
     namespace: str
@@ -67,6 +77,7 @@ class ProfileProgram:
     modulepath: Optional[str] = None
     dependencies: Optional[list] = None
     extra_args: Optional[str] = None
+    environment: Optional[dict] = None
 
 
 def check_profile_files(profile: "Profile") -> Dict[str, Dict[str, Any]]:
@@ -555,32 +566,315 @@ def pull_docker_image(
         }
 
 
+def check_conda_environment(
+    namespace: Namespace, program: ProfileProgram, conda_exec: str, log: Any = None
+) -> Dict[str, Any]:
+    """Check if conda environment exists.
+
+    Args:
+        namespace: Namespace object (must be conda type)
+        program: ProfileProgram object (for accessing environment spec and path)
+        conda_exec: Path to conda executable
+        log: Logger instance
+
+    Returns:
+        Dict with keys:
+            - success: bool - True if environment exists
+            - env_name: str - Name of conda environment
+            - env_path: str - Full path if path-based, None if name-based
+            - message: str - Status message
+            - has_spec: bool - Whether environment spec is provided in profile
+    """
+    import subprocess
+
+    # Skip non-conda namespaces
+    if namespace.type != "conda":
+        return {
+            "success": True,
+            "env_name": None,
+            "env_path": None,
+            "message": "Skipped (not conda namespace)",
+            "has_spec": False,
+        }
+
+    # Get environment name and optional custom path
+    conda_env = namespace.str
+    env_path = getattr(program, "path", None)
+    has_spec = program.environment is not None
+
+    # Build full path if path-based
+    if env_path:
+        full_env_path = os.path.join(env_path, conda_env)
+    else:
+        full_env_path = None
+
+    if log:
+        if full_env_path:
+            log.log.info(f"Checking conda environment at path: {full_env_path}")
+        else:
+            log.log.info(f"Checking conda environment: {conda_env}")
+
+    try:
+        # For path-based envs, check if directory exists
+        if full_env_path:
+            # Path-based environment - check directory exists
+            if os.path.isdir(full_env_path):
+                # Verify it's a valid conda env by checking for conda-meta
+                conda_meta = os.path.join(full_env_path, "conda-meta")
+                if os.path.isdir(conda_meta):
+                    return {
+                        "success": True,
+                        "env_name": conda_env,
+                        "env_path": full_env_path,
+                        "message": f"Environment exists at {full_env_path}",
+                        "has_spec": has_spec,
+                    }
+                else:
+                    return {
+                        "success": False,
+                        "env_name": conda_env,
+                        "env_path": full_env_path,
+                        "message": f"Directory exists but is not a valid conda environment",
+                        "has_spec": has_spec,
+                    }
+            else:
+                # Path doesn't exist
+                if has_spec:
+                    message = f"Environment not found at {full_env_path} (can be created from spec)"
+                else:
+                    message = (
+                        f"Environment not found at {full_env_path} (no spec provided)"
+                    )
+
+                return {
+                    "success": False,
+                    "env_name": conda_env,
+                    "env_path": full_env_path,
+                    "message": message,
+                    "has_spec": has_spec,
+                }
+
+        else:
+            # Name-based environment - use conda env list
+            cmd = [conda_exec, "env", "list"]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+            if result.returncode != 0:
+                return {
+                    "success": False,
+                    "env_name": conda_env,
+                    "env_path": None,
+                    "message": f"Failed to list conda environments: {result.stderr.strip()}",
+                    "has_spec": has_spec,
+                }
+
+            # Parse output to find environment
+            # Lines look like:
+            # base                     /path/to/conda
+            # myenv                 *  /path/to/conda/envs/myenv
+            for line in result.stdout.splitlines():
+                # Skip comments and empty lines
+                if not line or line.startswith("#"):
+                    continue
+
+                parts = line.split()
+                if not parts:
+                    continue
+
+                # First part is environment name
+                env_name_in_line = parts[0]
+                if env_name_in_line == conda_env:
+                    return {
+                        "success": True,
+                        "env_name": conda_env,
+                        "env_path": None,
+                        "message": "Environment exists",
+                        "has_spec": has_spec,
+                    }
+
+            # Environment not found
+            if has_spec:
+                message = (
+                    f"Environment '{conda_env}' not found (can be created from spec)"
+                )
+            else:
+                message = f"Environment '{conda_env}' not found (no spec provided)"
+
+            return {
+                "success": False,
+                "env_name": conda_env,
+                "env_path": None,
+                "message": message,
+                "has_spec": has_spec,
+            }
+
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "env_name": conda_env,
+            "env_path": full_env_path,
+            "message": "Timeout checking conda environments",
+            "has_spec": has_spec,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "env_name": conda_env,
+            "env_path": full_env_path,
+            "message": f"Error: {str(e)}",
+            "has_spec": has_spec,
+        }
+
+
+def create_conda_environment(
+    namespace: Namespace, program: ProfileProgram, conda_exec: str, log: Any = None
+) -> Dict[str, Any]:
+    """Create conda environment from embedded specification.
+
+    Args:
+        namespace: Namespace object with environment name
+        program: ProfileProgram with environment spec and optional path
+        conda_exec: Path to conda executable
+        log: Logger instance
+
+    Returns:
+        Dict with keys:
+            - success: bool
+            - env_name: str
+            - env_path: str or None
+            - message: str
+    """
+    import subprocess
+    import tempfile
+
+    conda_env = namespace.str
+    env_path = getattr(program, "path", None)
+
+    if not program.environment:
+        return {
+            "success": False,
+            "env_name": conda_env,
+            "env_path": env_path,
+            "message": "No environment specification provided",
+        }
+
+    # Build full path if path-based
+    if env_path:
+        full_env_path = os.path.join(env_path, conda_env)
+        # Ensure parent directory exists
+        os.makedirs(env_path, exist_ok=True)
+    else:
+        full_env_path = None
+
+    if log:
+        if full_env_path:
+            log.log.info(f"Creating conda environment at: {full_env_path}")
+        else:
+            log.log.info(f"Creating conda environment: {conda_env}")
+
+    # Build complete environment spec with name
+    env_spec = dict(program.environment)
+    env_spec["name"] = conda_env  # Inject name from namespace
+
+    # Write spec to temporary YAML file
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".yaml", delete=False
+        ) as tmp_file:
+            yaml.dump(env_spec, tmp_file, default_flow_style=False)
+            tmp_path = tmp_file.name
+
+        # Build conda env create command
+        if full_env_path:
+            # Path-based: conda env create -p <path> -f environment.yaml
+            cmd = [conda_exec, "env", "create", "-p", full_env_path, "-f", tmp_path]
+        else:
+            # Name-based: conda env create -f environment.yaml
+            # (name comes from the YAML file)
+            cmd = [conda_exec, "env", "create", "-f", tmp_path]
+
+        if log:
+            log.log.info(f"Running: {' '.join(cmd)}")
+
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=600,  # 10 min timeout for package installation
+        )
+
+        # Clean up temp file
+        os.unlink(tmp_path)
+
+        if result.returncode != 0:
+            return {
+                "success": False,
+                "env_name": conda_env,
+                "env_path": full_env_path,
+                "message": f"Failed to create environment: {result.stderr.strip()}",
+            }
+
+        if full_env_path:
+            message = f"Environment created successfully at {full_env_path}"
+        else:
+            message = "Environment created successfully"
+
+        return {
+            "success": True,
+            "env_name": conda_env,
+            "env_path": full_env_path,
+            "message": message,
+        }
+
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "env_name": conda_env,
+            "env_path": full_env_path,
+            "message": "Timeout creating environment (>10 minutes)",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "env_name": conda_env,
+            "env_path": full_env_path,
+            "message": f"Error creating environment: {str(e)}",
+        }
+
+
 def pull_profile_images(
     profile: Profile,
     cache_dir: str,
     docker_exec: str,
     log: Any = None,
     force: bool = False,
+    conda_exec: str = None,
+    create_conda_envs: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """Pull all Singularity images for docker-namespace programs in a profile.
+    """Pull container images and check/create conda environments for a profile.
 
-    Iterates through all programs in the profile and pulls docker-namespace
-    images to the Singularity cache. Non-docker programs are skipped with
-    success=True status. Uses Namespace class for consistent namespace parsing
-    and DockerConfig for consistent container runtime configuration.
+    Iterates through all programs in the profile and:
+    - Pulls docker-namespace images to Singularity cache or Docker
+    - Checks conda-namespace environments and optionally creates them
+    - Skips path and env_module namespaces
+
+    Uses Namespace class for consistent namespace parsing and DockerConfig
+    for container runtime configuration.
 
     Args:
         profile: Profile object containing programs dict with ProfileProgram objects
         cache_dir: PYPE_SINGULARITY_CACHE path for storing .sif files
-        docker_exec: Path to container runtime executable (usually 'singularity')
+        docker_exec: Path to container runtime executable (docker/singularity)
         log: Optional logger instance for info/error messages
         force: Re-pull images even if they already exist (currently ignored)
+        conda_exec: Path to conda executable (default: PYPE_CONDA from config)
+        create_conda_envs: If True, create missing conda environments from specs
 
     Returns:
         Dict mapping program names to result dicts, each containing:
-            - success: bool indicating pull succeeded or was skipped
-            - sif_path: str path to pulled SIF file, or None if skipped
+            - success: bool indicating operation succeeded or was skipped
             - message: str status message or error details
+            - Additional keys depend on namespace type (sif_path, env_name, etc.)
 
     Examples:
         >>> from pype.utils.profiles import Profile
@@ -589,12 +883,19 @@ def pull_profile_images(
         ...     profile,
         ...     "/singularity/cache",
         ...     "singularity",
-        ...     log=logger
+        ...     log=logger,
+        ...     conda_exec="conda",
+        ...     create_conda_envs=True
         ... )
         >>> for program, result in results.items():
         ...     status = "OK" if result['success'] else "ERROR"
         ...     print(f"{program}: {status} - {result['message']}")
     """
+    from pype.__config__ import PYPE_CONDA
+
+    if conda_exec is None:
+        conda_exec = PYPE_CONDA
+
     results = {}
 
     docker = DockerConfig(
@@ -605,25 +906,48 @@ def pull_profile_images(
         ),
     )
 
-    for program_name, program_dict in profile.programs.items():
-        namespace = Namespace(program_dict, log.log, profile)
+    for program_name, program_obj in profile.programs.items():
+        # program_obj is now a ProfileProgram object
+        namespace = Namespace(program_obj, log.log, profile)
 
-        # Only pull docker-namespace programs
-        if namespace.type != "docker":
-            results[program_name] = {
-                "success": True,
-                "sif_path": None,
-                "message": f"Not a docker namespace ({namespace.namespace}), skipped",
-            }
-            continue
+        # Route based on namespace type
+        if namespace.type == "docker":
+            if log:
+                log.log.info(f"Pulling image for {program_name}...")
+            if docker.is_singularity:
+                result = pull_singularity_image(namespace, docker, log)
+            else:
+                result = pull_docker_image(namespace, docker, log)
 
-        if log:
-            log.log.info(f"Pulling image for {program_name}...")
-        if docker.is_singularity:
-            result = pull_singularity_image(namespace, docker, log)
+        elif namespace.type == "conda":
+            # Check if environment exists
+            check_result = check_conda_environment(
+                namespace, program_obj, conda_exec, log
+            )
+
+            if (
+                not check_result["success"]
+                and create_conda_envs
+                and check_result["has_spec"]
+            ):
+                # Environment missing but we have spec and --create flag
+                if log:
+                    log.log.info(f"Creating conda environment for {program_name}...")
+                create_result = create_conda_environment(
+                    namespace, program_obj, conda_exec, log
+                )
+                result = create_result
+            else:
+                # Just report check result
+                result = check_result
 
         else:
-            result = pull_docker_image(namespace, docker, log)
+            # path or env_module - skip
+            result = {
+                "success": True,
+                "message": f"Skipped ({namespace.type} namespace)",
+            }
+
         results[program_name] = result
 
     return results

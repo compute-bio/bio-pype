@@ -66,6 +66,7 @@ env_vars = [
     "PYPE_MEM",
     "PYPE_TMP",
     "PYPE_LOGDIR",
+    "PYPE_CONDA",
     "PYPE_DOCKER",
     "PYPE_SINGULARITY_CACHE",
     "COMPUTE_BIO_API_URL",
@@ -177,6 +178,11 @@ else:
     PYPE_REPOS = env_dict["PYPE_REPOS"]
     if not os.path.isfile(PYPE_REPOS):
         raise ProfileError(f"Repository file {PYPE_REPOS} does not exist")
+
+if env_dict["PYPE_CONDA"] is None:
+    PYPE_CONDA = "conda"
+else:
+    PYPE_CONDA = env_dict["PYPE_CONDA"]
 
 if env_dict["PYPE_DOCKER"] is None:
     PYPE_DOCKER = "docker"
