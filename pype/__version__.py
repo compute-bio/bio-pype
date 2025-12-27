@@ -1,4 +1,4 @@
-VERSION = "2.0.99b"
+VERSION = "2.0.99c"
 PIPELINES_API = ["2.0.0", "2.1.0"]
 DATE = "22 December 2025"
 AUTHOR = "Francesco Favero"

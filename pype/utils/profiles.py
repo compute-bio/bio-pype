@@ -787,11 +787,20 @@ def create_conda_environment(
         # Build conda env create command
         if full_env_path:
             # Path-based: conda env create -p <path> -f environment.yaml
-            cmd = [conda_exec, "env", "create", "-p", full_env_path, "-f", tmp_path]
+            cmd = [
+                conda_exec,
+                "env",
+                "create",
+                "-y",
+                "-p",
+                full_env_path,
+                "-f",
+                tmp_path,
+            ]
         else:
             # Name-based: conda env create -f environment.yaml
             # (name comes from the YAML file)
-            cmd = [conda_exec, "env", "create", "-f", tmp_path]
+            cmd = [conda_exec, "env", "create", "-y", "-f", tmp_path]
 
         if log:
             log.log.info(f"Running: {' '.join(cmd)}")

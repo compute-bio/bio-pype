@@ -237,11 +237,11 @@ def pull_profiles(parser, profiles_list, argv):
 
     for program_name, result in results.items():
         status = (
-            "✓"
+            "OK"
             if result["success"]
-            else "✗"
+            else "ERROR"
             if result["message"].startswith("Not a docker")
-            else "✗"
+            else "ERROR"
         )
 
         if result["success"]:
