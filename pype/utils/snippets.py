@@ -380,7 +380,7 @@ class SnippetMd:
                 dest = action.dest
                 for key in args:
                     if key in options:
-                        matching_args[dest] = args[key]
+                        matching_args[dest] = action.type(args[key])
             args = matching_args
         return args
 
@@ -719,7 +719,13 @@ class ChunksCommands:
             requirements_dict["requirements_mem"] = mem_req_mb
         except KeyError:
             pass
-        profile_genome_build = {"profile_genome_build": self.profile.genome_build}
+        try:
+            profile_genome_build = {"profile_genome_build": self.profile.genome_build}
+        except AttributeError:
+            self.log.log.warning(
+                f"Profile {self.profile.name} Desn't have a genome_build attribute"
+            )
+            profile_genome_build = {"genome_build": None}
         tmp_dict = {"pype_tmp": PYPE_TMP}
         extra_args = {
             **args,
