@@ -371,6 +371,12 @@ class SnippetValidator:
                     "invalid-results-header",
                 )
         try:
+            # FIXME:
+            # Snippet and pipeline validators create dummy arguments
+            # using `.upper()` pattern, which always creates **string
+            # values**. This causes validation failures when snippets
+            # have **numeric or typed arguments**.
+
             # Extract argument names from snippet's arguments using ArgumentList
             dummy_args = {}
             # Create dummy values using UPPERCASE argument names
@@ -416,7 +422,7 @@ class SnippetValidator:
                 section.start_line,
                 0,
                 10,
-                "Results chunk could not execute.\nOr has an empty output",
+                f"Results chunk could not execute.\nOr has an empty output: {e}",
                 "results-chunk-error",
             )
 
