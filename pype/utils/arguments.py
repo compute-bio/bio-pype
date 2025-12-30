@@ -282,6 +282,10 @@ class Argument:
         if args_dict is None:
             return [self.key, self.value]
 
+        # If value is not a string (e.g., list for batch zipping), return directly
+        if not isinstance(self.value, str):
+            return [self.key, self.value]
+
         # Check if value is a variable reference like %(variable)s
         arg_key = get_arg_from_string(self.value)
 
@@ -333,11 +337,40 @@ class CompositeArgument(Argument):
             res_args = self.arguments.to_dict(args_dict)
             if isinstance(res_args, dict):
                 res_args = [res_args]
-            value = []
+            # Expand any list values within each res_arg (zip them together)
+            expanded_args = []
             for res_arg in res_args:
+                expanded_args.extend(self._expand_list_values(res_arg))
+            value = []
+            for res_arg in expanded_args:
                 snippet_module = copy(PYPE_SNIPPETS_MODULES[snippet])
                 value.append(snippet_module.results(res_arg)[res_key])
         return [self.key, value]
+
+    def _expand_list_values(self, arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Expand dict with list values into multiple dicts (zip lists together)."""
+        list_args = {}
+        scalar_args = {}
+        for k, v in arg_dict.items():
+            if isinstance(v, list):
+                # Flatten [[item1, item2]] to [item1, item2]
+                list_args[k] = v[0] if len(v) == 1 and isinstance(v[0], list) else v
+            else:
+                scalar_args[k] = v
+
+        if not list_args:
+            return [arg_dict]
+
+        # Validate all lists have same length
+        lengths = {k: len(v) for k, v in list_args.items()}
+        if len(set(lengths.values())) > 1:
+            raise ArgumentError(
+                f"CompositeArgument: list arguments have mismatched lengths: {lengths}"
+            )
+
+        # Zip lists together
+        num_items = list(lengths.values())[0]
+        return [{**{k: v[i] for k, v in list_args.items()}, **scalar_args} for i in range(num_items)]
 
 
 class BatchFileArgument(Argument):
@@ -378,9 +411,13 @@ class BatchFileArgument(Argument):
 
 class BatchListArgument(Argument):
     """
-    BatchArgument read the arguments from a file and return the list of
-    arguments.
-    It is required for the execution of a batch snippet or batch pipeline.
+    BatchListArgument processes batch arguments from inline lists or composite arguments.
+
+    Supports two formats:
+    1. Inline list (legacy): pipeline_arg is a list of dicts
+    2. Dict of arguments (new): pipeline_arg is dict where values can be composite_arg
+
+    For dict format, if any argument returns a list, all lists are zipped together.
     """
 
     def __init__(self, argument: Dict[str, Any]):
@@ -388,14 +425,60 @@ class BatchListArgument(Argument):
         self.type = "batch_arg"
         self.value = "batch_list"
 
+        pipeline_arg = self.argument["pipeline_arg"]
+
+        if isinstance(pipeline_arg, list):
+            # Legacy inline list format
+            self.mode = "inline_list"
+            self.inline_list = pipeline_arg
+            self.arguments = None
+        elif isinstance(pipeline_arg, dict):
+            # Dict-of-arguments format: {prefix: {type: composite_arg, ...}, ...}
+            self.mode = "dict_args"
+            self.arguments = PipelineItemArguments()
+            for prefix, arg_spec in pipeline_arg.items():
+                if isinstance(arg_spec, dict) and ("type" in arg_spec or "value" in arg_spec):
+                    arg_type = arg_spec.get("type", "argv_arg")
+                    arg_value = arg_spec.get("value", arg_spec.get("pipeline_arg"))
+                    self.arguments.add_argument({"prefix": prefix, "pipeline_arg": arg_value}, arg_type)
+                else:
+                    self.arguments.add_argument({"prefix": prefix, "pipeline_arg": arg_spec}, "argv_arg")
+        else:
+            raise ArgumentError(f"BatchListArgument pipeline_arg must be list or dict, got {type(pipeline_arg).__name__}")
+
     def to_argv(
         self, args_dict: Optional[Dict[str, Any]] = None
     ) -> Optional[List[Dict[str, str]]]:
         if args_dict is None:
-            batch_values = None
-        else:
-            batch_values = self.argument["pipeline_arg"]
-        return batch_values
+            return None
+
+        if self.mode == "inline_list":
+            return self.inline_list
+
+        # Process dict-of-arguments through PipelineItemArguments
+        processed = self.arguments.to_dict(args_dict)
+
+        # Separate list-valued from scalar-valued, flatten nested lists from CompositeArgument
+        list_args = {}
+        scalar_args = {}
+        for k, v in processed.items():
+            if isinstance(v, list):
+                # Flatten [[item1, item2]] to [item1, item2]
+                list_args[k] = v[0] if len(v) == 1 and isinstance(v[0], list) else v
+            else:
+                scalar_args[k] = v
+
+        if not list_args:
+            return [scalar_args] if scalar_args else []
+
+        # Validate all lists have same length
+        lengths = {k: len(v) for k, v in list_args.items()}
+        if len(set(lengths.values())) > 1:
+            raise ArgumentError(f"BatchListArgument: list arguments have mismatched lengths: {lengths}")
+
+        # Zip lists together
+        num_items = list(lengths.values())[0]
+        return [{**{k: v[i] for k, v in list_args.items()}, **scalar_args} for i in range(num_items)]
 
 
 class ConstantArgument(Argument):

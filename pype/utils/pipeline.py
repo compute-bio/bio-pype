@@ -105,6 +105,22 @@ def compare_version(version1: str, version2: str) -> int:
     return cmp(normalize(version1), normalize(version2))
 
 
+def normalize_arg_spec(arg_spec: Any) -> Any:
+    """Normalize a single argument spec (handles composite_arg recursively)."""
+    if (
+        isinstance(arg_spec, dict)
+        and arg_spec.get("type") == "composite_arg"
+        and "value" in arg_spec
+    ):
+        composite_value = arg_spec["value"].copy()
+        if "result_arguments" in composite_value:
+            composite_value["result_arguments"] = normalize_arguments(
+                composite_value["result_arguments"]
+            )
+        return {"type": arg_spec["type"], "value": composite_value}
+    return arg_spec
+
+
 def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     Convert compact arguments format into 2.0.0 API compatible
@@ -131,12 +147,8 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
                     if v.get("type") == "composite_arg" and isinstance(
                         v.get("value"), dict
                     ):
-                        composite = v["value"].copy()
-                        if "result_arguments" in composite:
-                            composite["result_arguments"] = normalize_arguments(
-                                composite["result_arguments"]
-                            )
-                        entry["pipeline_arg"] = composite
+                        normalized = normalize_arg_spec(v)
+                        entry["pipeline_arg"] = normalized["value"]
                     elif "value" in v:
                         entry["pipeline_arg"] = v["value"]
                     else:
@@ -159,12 +171,20 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
             if value.get("type") == "composite_arg" and isinstance(
                 value.get("value"), dict
             ):
-                composite = value["value"].copy()
-                if "result_arguments" in composite:
-                    composite["result_arguments"] = normalize_arguments(
-                        composite["result_arguments"]
-                    )
-                entry["pipeline_arg"] = composite
+                normalized = normalize_arg_spec(value)
+                entry["pipeline_arg"] = normalized["value"]
+            # batch_list arguments with dict format (new dict-of-arguments)
+            elif value.get("type") == "batch_list_arg" and isinstance(
+                value.get("value"), dict
+            ):
+                batch_list_value = value["value"].copy()
+                if isinstance(batch_list_value, dict):
+                    entry["pipeline_arg"] = {
+                        k: normalize_arg_spec(v) for k, v in batch_list_value.items()
+                    }
+                else:
+                    # Legacy list format - keep as-is
+                    entry["pipeline_arg"] = batch_list_value
             elif "value" in value:
                 entry["pipeline_arg"] = value["value"]
             else:
@@ -176,7 +196,6 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
 
         else:
             raise ValueError(f"Unsupported argument format for {prefix}: {value}")
-
     return result
 
 
@@ -306,9 +325,10 @@ def dump_arguments(
     try:
         arguments = []
         for argument in item_arguments.arguments:
-            # Skip composite arguments - their internal arguments shouldn't be
-            # extracted to pipeline level (they may contain literals or embedded defs)
-            if hasattr(argument, "type") and argument.type == "composite_arg":
+            # Skip composite and batch_list arguments - their internal arguments
+            # shouldn't be extracted to pipeline level (they may contain literals
+            # or embedded defs, or be None for inline lists)
+            if hasattr(argument, "type") and argument.type in ("composite_arg", "batch_arg"):
                 arguments.append(argument)
                 continue
 
@@ -772,7 +792,7 @@ def exec_snippet_unit(
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     log.log.info("Snippet %s relevant item.arguments: %s" % (item.name, arg_dict))
-    snippet = item.snippet
+    snippet = copy(item.snippet)
     friendly_name = snippet.friendly_name(arg_dict)
 
     # Generate unique job ID for this snippet execution
