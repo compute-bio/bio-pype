@@ -27,6 +27,7 @@ scripts and analyses.
    :caption: Detailed Guides
 
    composite_arguments_guide
+   batch_list_arguments_guide
 
 .. toctree::
    :maxdepth: 2

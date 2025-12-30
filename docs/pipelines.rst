@@ -559,7 +559,10 @@ Argument Types
 
 - Simple: ``--arg: '%(variable)s'`` or ``--arg: fixed_value``
 - List: ``--arg: ['%(val1)s', '%(val2)s']``
-- Batch: ``value: '%(var)s'`` with ``type: batch_file_arg``
+- Batch file: ``value: '%(var)s'`` with ``type: batch_file_arg``
+- Batch list: ``value: {dict-of-lists or list-of-dicts}`` with ``type: batch_list_arg``
 - Composite: ``value: {snippet_name, result_key, result_arguments}`` with ``type: composite_arg``
 
 See :ref:`composite_arguments` for details on composite arguments.
+
+See :ref:`batch_list_arguments` for details on batch list arguments and dynamic batch expansion.
