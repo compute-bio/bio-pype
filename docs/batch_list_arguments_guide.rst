@@ -204,8 +204,16 @@ This example demonstrates a complete pipeline that:
 3. ``step_merge_file`` collects all processed outputs:
 
    - Uses ``composite_arg`` referencing ``process_file.results()``
-   - The ``result_arguments`` include the same ``batch_list_arg`` structure
-   - This tells the system to collect results from ALL batch executions
+   - The ``result_arguments`` must match exactly how ``process_file`` was called
+   - The inner ``composite_arg`` returns a list, which triggers automatic expansion
+   - ``process_file.results()`` is called for each expanded item, collecting all outputs
+
+.. note::
+
+   In ``result_arguments``, the ``type: batch_list_arg`` serves as documentation to indicate
+   the arguments form a batch pattern. The actual expansion happens because the inner
+   ``composite_arg`` returns a list value, which ``CompositeArgument`` automatically expands
+   using the same zip logic as ``BatchListArgument``.
 
 **Running the Pipeline:**
 

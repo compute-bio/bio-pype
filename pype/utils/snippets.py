@@ -723,7 +723,7 @@ class ChunksCommands:
             profile_genome_build = {"profile_genome_build": self.profile.genome_build}
         except AttributeError:
             self.log.log.warning(
-                f"Profile {self.profile.name} Desn't have a genome_build attribute"
+                f"Profile {self.profile.name} doesn't have a genome_build attribute"
             )
             profile_genome_build = {"genome_build": None}
         tmp_dict = {"pype_tmp": PYPE_TMP}

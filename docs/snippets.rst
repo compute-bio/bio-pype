@@ -213,7 +213,7 @@ creates ``--input`` and ``-i``)
    * - ``help``
      - Description text for the argument
    * - ``type``
-     - Data type: ``str``, ``int``, ``float``, or ``bool``
+     - Data type: ``str``, ``int``, or ``float`` (use ``action`` for booleans)
    * - ``required``
      - ``true`` or ``false`` - whether argument is mandatory
    * - ``default``
@@ -786,17 +786,17 @@ Argument Options
 
 ``help``, ``type``, ``required``, ``default``, ``nargs``, ``action``, ``choices``
 
-**Valid types:** ``str``, ``int``, ``float``, ``bool``
+**Valid types:** ``str``, ``int``, ``float``
 
 **Valid actions:** ``store_true``, ``store_false``
 
 Variable Prefixes
 ~~~~~~~~~~~~~~~~~
 
--  Arguments: ``%(arg_name)s`` (long name only)
--  Profile files: ``%(profile_key)s``
--  Results: ``%(results_key)s``
--  Requirements: ``%(requirements_key)s``
+-  Arguments: ``%(arg_name)s`` (long name only, e.g., ``%(input)s``)
+-  Profile files: ``%(profile_<key>)s`` (e.g., ``%(profile_genome_fa)s``)
+-  Results: ``%(results_<key>)s`` (e.g., ``%(results_output_bam)s``)
+-  Requirements: ``%(requirements_<key>)s`` (e.g., ``%(requirements_ncpu)s``)
 
 Results Chunk Header
 ~~~~~~~~~~~~~~~~~~~~
