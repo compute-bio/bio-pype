@@ -11,7 +11,10 @@ from pype.exceptions import PypeError
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(
-        module_name, help=("Manage pype modules"), add_help=False
+        module_name,
+        help="Manage pype module repositories",
+        description="Install, list, and manage pype module repositories",
+        add_help=False,
     )
 
 

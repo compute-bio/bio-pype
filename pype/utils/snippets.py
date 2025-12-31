@@ -380,7 +380,11 @@ class SnippetMd:
                 dest = action.dest
                 for key in args:
                     if key in options:
-                        matching_args[dest] = action.type(args[key])
+                        # Handle store_true/store_false actions (type is None)
+                        if action.type is None:
+                            matching_args[dest] = args[key]
+                        else:
+                            matching_args[dest] = action.type(args[key])
             args = matching_args
         return args
 
@@ -614,20 +618,24 @@ class ArgumentList:
                 index_list = int(self.index_re.findall(line)[0])
                 arg = self.arg_re.findall(line)[0]
                 self.arguments.append({})
-                self.arguments[index_list - 1]["argument"] = arg
-                self.arguments[index_list - 1]["options"] = {}
+                # Use length-1 as index instead of parsed number to handle non-sequential numbering
+                actual_index = len(self.arguments) - 1
+                self.arguments[actual_index]["argument"] = arg
+                self.arguments[actual_index]["options"] = {}
 
-            elif index_list > 0:
+            elif index_list > 0 and self.arguments:
                 text = line.strip()
+                # Use last element instead of index_list - 1 to handle non-sequential numbering
+                current_arg = self.arguments[-1]
                 if self.opt_re.match(text):
                     last_option = self.opt_re.findall(text)[0]
                     text_option = text.split(":", 1)[1].strip()
-                    self.arguments[index_list - 1]["options"][last_option] = text_option
+                    current_arg["options"][last_option] = text_option
                 else:
                     if len(text) == 0:
                         pass
                     else:
-                        self.arguments[index_list - 1]["options"][last_option] += (
+                        current_arg["options"][last_option] += (
                             " %s" % text
                         )
 

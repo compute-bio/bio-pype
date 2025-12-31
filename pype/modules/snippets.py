@@ -21,7 +21,6 @@ from pype.__config__ import PYPE_LOGDIR
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import CommandError, SnippetExecutionError
 from pype.logger import PypeLogger
-from pype.modules import create_module_parser
 from pype.modules.profiles import get_profiles
 from pype.utils.snippets import snippets_modules_list
 
@@ -29,16 +28,13 @@ PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
-    """Add snippet command parser.
-
-    Args:
-        parser: Parent parser's subparsers
-        module_name: Name of this module
-
-    Returns:
-        Parser for snippet commands
-    """
-    return create_module_parser(parser, module_name)
+    """Add snippet command parser."""
+    return parser.add_parser(
+        module_name,
+        help="Execute individual snippet tasks",
+        description="Run individual bioinformatics tasks as snippets",
+        add_help=False,
+    )
 
 
 def snippets_args(parser, argv, profile):

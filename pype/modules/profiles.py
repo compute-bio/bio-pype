@@ -17,7 +17,6 @@ Example:
 from pype.__config__ import PYPE_DOCKER, PYPE_LOGDIR, PYPE_SINGULARITY_CACHE
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
-from pype.modules import create_module_parser
 from pype.utils.profiles import (
     check_profile_files,
     get_profiles,
@@ -28,16 +27,13 @@ from pype.utils.profiles import (
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
-    """Add profile command parser.
-
-    Args:
-        subparsers: Parent parser's subparsers
-        module_name: Name of this module
-
-    Returns:
-        Parser for profile commands
-    """
-    return create_module_parser(subparsers, module_name)
+    """Add profile command parser."""
+    return subparsers.add_parser(
+        module_name,
+        help="Manage execution profiles",
+        description="Configure and validate execution environments",
+        add_help=False,
+    )
 
 
 def profiles_args(parser, argv):

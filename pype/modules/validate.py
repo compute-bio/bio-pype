@@ -16,7 +16,6 @@ from typing import List
 
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
-from pype.modules import create_module_parser
 from pype.validation import (
     ValidationContext,
     SnippetValidator,
@@ -28,16 +27,13 @@ from pype.validation import (
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
-    """Add validate command parser.
-
-    Args:
-        subparsers: Parent parser's subparsers
-        module_name: Name of this module
-
-    Returns:
-        Parser for validate commands
-    """
-    return create_module_parser(subparsers, module_name)
+    """Add validate command parser."""
+    return subparsers.add_parser(
+        module_name,
+        help="Validate snippets, profiles, and pipelines",
+        description="Validate bio_pype modules for correctness and compatibility",
+        add_help=False,
+    )
 
 
 def validate_args(parser: ArgumentParser, argv: List[str]) -> None:

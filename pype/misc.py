@@ -176,27 +176,18 @@ def get_module_method(
         # This respects the extended __path__ from import_and_default()
         if mod is None:
             # Search through parent's __path__ (includes both custom and default paths)
-            print(
-                f"DEBUG get_module_method: Looking for {module} in parent.__path__: {parent.__path__}"
-            )
             for path_dir in parent.__path__:
                 module_file = Path(path_dir) / f"{module}.py"
-                print(f"DEBUG: Checking {module_file}, exists={module_file.exists()}")
                 if module_file.exists():
-                    print(f"DEBUG: Found {module_file}, attempting to load...")
                     # Load module directly from file
                     full_module_name = f"{parent.__name__}.{module}"
                     spec = spec_from_file_location(full_module_name, str(module_file))
-                    print(
-                        f"DEBUG: spec={spec}, spec.loader={spec.loader if spec else None}"
-                    )
                     if spec and spec.loader:
                         mod = module_from_spec(spec)
                         sys.modules[full_module_name] = mod
                         spec.loader.exec_module(mod)
                         # Cache in parent for future access
                         setattr(parent, module, mod)
-                        print(f"DEBUG: Successfully loaded {module}")
                         break
 
             # If still not found, return None
@@ -321,21 +312,81 @@ class Tee:
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
-    """Custom formatter that suppresses subparser action help text headers."""
+    """Custom formatter that groups subcommands by category."""
+
+    # Command categories for organized help output
+    CATEGORIES = {
+        "Run": ["pipelines", "snippets", "resume"],
+        "Manage": ["profiles", "repos"],
+        "Diagnostics": ["validate"],
+        "API Integration": ["compute_bio"],
+    }
 
     def _format_action(self, action: argparse.Action) -> str:
-        """Format action, skipping the first line for PARSER type actions.
-
-        Args:
-            action: ArgumentParser action to format
-
-        Returns:
-            Formatted action help text
-        """
-        parts = super()._format_action(action)
+        """Format action, grouping subcommands by category for PARSER actions."""
         if action.nargs == argparse.PARSER:
-            parts = "\n".join(parts.split("\n")[1:])
-        return parts
+            return self._format_grouped_subcommands(action)
+        return super()._format_action(action)
+
+    def _format_grouped_subcommands(self, action: argparse.Action) -> str:
+        """Format subcommands grouped by category with text wrapping."""
+        import textwrap
+
+        # Build reverse mapping: command -> category
+        cmd_to_category = {}
+        for category, commands in self.CATEGORIES.items():
+            for cmd in commands:
+                cmd_to_category[cmd] = category
+
+        # Group choices by category
+        categorized = {cat: [] for cat in self.CATEGORIES}
+        uncategorized = []
+
+        for name, parser in action.choices.items():
+            category = cmd_to_category.get(name)
+            help_text = parser.description or ""
+            entry = (name, help_text)
+            if category:
+                categorized[category].append(entry)
+            else:
+                uncategorized.append(entry)
+
+        # Format output with wrapping
+        lines = []
+        indent = "  "
+        name_width = 14
+        # Calculate available width for description (account for indent + name + spacing)
+        desc_indent = indent + " " * name_width + " "
+        desc_width = max(40, self._width - len(desc_indent)) if self._width else 60
+
+        for category, commands in self.CATEGORIES.items():
+            cat_entries = categorized.get(category, [])
+            if cat_entries:
+                lines.append(f"\n{category}:")
+                for name, help_text in sorted(cat_entries):
+                    if help_text:
+                        # Wrap long descriptions
+                        wrapped = textwrap.wrap(help_text, width=desc_width)
+                        first_line = wrapped[0] if wrapped else ""
+                        lines.append(f"{indent}{name:<{name_width}} {first_line}")
+                        for continuation in wrapped[1:]:
+                            lines.append(f"{desc_indent}{continuation}")
+                    else:
+                        lines.append(f"{indent}{name:<{name_width}}")
+
+        if uncategorized:
+            lines.append("\nOther:")
+            for name, help_text in sorted(uncategorized):
+                if help_text:
+                    wrapped = textwrap.wrap(help_text, width=desc_width)
+                    first_line = wrapped[0] if wrapped else ""
+                    lines.append(f"{indent}{name:<{name_width}} {first_line}")
+                    for continuation in wrapped[1:]:
+                        lines.append(f"{desc_indent}{continuation}")
+                else:
+                    lines.append(f"{indent}{name:<{name_width}}")
+
+        return "\n".join(lines) + "\n"
 
 
 class DefaultHelpParser(argparse.ArgumentParser):

@@ -25,7 +25,6 @@ from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import generate_uid, get_module_method, get_modules_names
-from pype.modules import create_module_parser
 from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 
@@ -154,16 +153,13 @@ def _write_pipeline_metadata(
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
-    """Add pipeline command parser.
-
-    Args:
-        subparsers: Parent parser's subparsers
-        module_name: Name of this module
-
-    Returns:
-        Parser for pipeline commands
-    """
-    return create_module_parser(subparsers, module_name)
+    """Add pipeline command parser."""
+    return subparsers.add_parser(
+        module_name,
+        help="Execute pipeline workflows",
+        description="Run bioinformatics pipelines with queue system integration",
+        add_help=False,
+    )
 
 
 def pipelines_args(

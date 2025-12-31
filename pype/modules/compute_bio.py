@@ -31,23 +31,19 @@ from pype.__config__ import (
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, responsive_sleep
-from pype.modules import create_module_parser
 from pype.utils.compute_bio_api import create_api_client
 from pype.utils.queue_commands import execute_command
 from pype.utils.queues import _restore_environment_from_yaml, load_queue_handler
 
 
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
-    """Add compute-bio command parser.
-
-    Args:
-        parser: Parent parser's subparsers
-        module_name: Name of this module
-
-    Returns:
-        Parser for compute-bio commands
-    """
-    return create_module_parser(parser, module_name)
+    """Add compute-bio command parser."""
+    return parser.add_parser(
+        module_name,
+        help="Test and monitor compute.bio API",
+        description="Test compute.bio credentials and run persistent listener daemon",
+        add_help=False,
+    )
 
 
 def compute_bio_args(parser, argv, profile):

@@ -88,6 +88,7 @@ class SnippetValidator:
         self.results_dict: Dict = {}
         self.requirements_dict: Dict = {}
         self.arguments_dict: Dict = {}
+        self.arguments_types: Dict = {}  # Store argument types for dummy value creation
         self.arguments_long_names: Set[str] = (
             set()
         )  # Only long names for snippet template validation
@@ -146,6 +147,7 @@ class SnippetValidator:
         self.results_dict = {}
         self.requirements_dict = {}
         self.arguments_dict = {}
+        self.arguments_types = {}
         self.arguments_long_names = set()
         self.friendly_name = ""
         self.profile_files_dict = {}
@@ -371,20 +373,19 @@ class SnippetValidator:
                     "invalid-results-header",
                 )
         try:
-            # FIXME:
-            # Snippet and pipeline validators create dummy arguments
-            # using `.upper()` pattern, which always creates **string
-            # values**. This causes validation failures when snippets
-            # have **numeric or typed arguments**.
-
             # Extract argument names from snippet's arguments using ArgumentList
             dummy_args = {}
-            # Create dummy values using UPPERCASE argument names
-            # This ensures results chunk runs with meaningful values
+            # Create dummy values with correct types based on argument definitions
             for arg_name in self.arguments_dict.keys():
                 arg_name = arg_name.strip()
                 if arg_name:
-                    dummy_args[arg_name] = arg_name.upper()
+                    arg_type = self.arguments_types.get(arg_name, "str")
+                    if arg_type == "int":
+                        dummy_args[arg_name] = 1
+                    elif arg_type == "float":
+                        dummy_args[arg_name] = 1.0
+                    else:
+                        dummy_args[arg_name] = arg_name.upper()
             # Call results() method to get the dictionary
             self.results_dict = self.snippet.results(dummy_args)
             if not isinstance(self.results_dict, dict):
@@ -493,13 +494,18 @@ class SnippetValidator:
         try:
             # Extract argument names from snippet's arguments using ArgumentList
             dummy_args = {}
-            # Create dummy values using UPPERCASE argument names
-            # This ensures results chunk runs with meaningful values
+            # Create dummy values with correct types based on argument definitions
             for arg_name in self.arguments_dict.keys():
                 arg_name = arg_name.strip()
                 if arg_name:
-                    dummy_args[arg_name] = arg_name.upper()
-            # Call results() method to get the dictionary
+                    arg_type = self.arguments_types.get(arg_name, "str")
+                    if arg_type == "int":
+                        dummy_args[arg_name] = 1
+                    elif arg_type == "float":
+                        dummy_args[arg_name] = 1.0
+                    else:
+                        dummy_args[arg_name] = arg_name.upper()
+            # Call friendly_name() method to get the name
             self.friendly_name = self.snippet.friendly_name(dummy_args)
             if not isinstance(self.friendly_name, str):
                 self._add_diagnostic(
@@ -568,7 +574,9 @@ class SnippetValidator:
                     "options": arg_dict.get("options", {}),
                 }
                 self._validate_argument(arg_num_data)
-                help_text = arg_dict.get("options", {}).get("help", "")
+                options = arg_dict.get("options", {})
+                help_text = options.get("help", "")
+                arg_type = options.get("type", "str")  # Default to str
                 # Extract all argument name variants (e.g., "bam/b" -> ["bam", "b"])
                 # Both long and short versions go into arguments_dict for pipeline use
                 arg_names = arg_dict.get("argument", "").split("/")
@@ -576,6 +584,7 @@ class SnippetValidator:
                     name = name.strip()
                     if name:
                         self.arguments_dict[name] = help_text
+                        self.arguments_types[name] = arg_type
                 # But only long version (first) is valid for snippet template replacement
                 # e.g., "bam/b" -> only "bam" is valid in %(bam)s, not %(b)s
                 if arg_names:

@@ -328,7 +328,10 @@ def dump_arguments(
             # Skip composite and batch_list arguments - their internal arguments
             # shouldn't be extracted to pipeline level (they may contain literals
             # or embedded defs, or be None for inline lists)
-            if hasattr(argument, "type") and argument.type in ("composite_arg", "batch_arg"):
+            if hasattr(argument, "type") and argument.type in (
+                "composite_arg",
+                "batch_arg",
+            ):
                 arguments.append(argument)
                 continue
 

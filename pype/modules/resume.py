@@ -25,7 +25,6 @@ from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, get_module_method
-from pype.modules import create_module_parser
 from pype.utils.queues import (
     _restore_environment_from_yaml,
     get_job_entries,
@@ -301,19 +300,15 @@ def _apply_force_mode(
 
 
 def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
-    """Add resume command parser.
-
-    Args:
-        subparsers: Parent parser's subparsers
-        module_name: Name of this module
-
-    Returns:
-        Parser for resume commands
-    """
+    """Add resume command parser."""
     # Create empty parser - arguments are added in resume_args()
     # This prevents parent parse_known_args() from consuming our arguments
-    parser = create_module_parser(subparsers, module_name)
-    return parser
+    return subparsers.add_parser(
+        module_name,
+        help="Resume a previous pipeline run",
+        description="Resume pipeline execution from runtime YAML with environment restoration",
+        add_help=False,
+    )
 
 
 def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[Any]:

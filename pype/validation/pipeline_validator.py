@@ -517,6 +517,7 @@ class PipelineValidator:
 
         item_name = getattr(item, "name", "unknown")
         step_id = getattr(item, "step_id", None)
+        item_type = getattr(item, "type", "snippet")
 
         # Check if snippet exists in loaded modules
         if item_name not in self.pype_snippets_modules:
@@ -531,11 +532,38 @@ class PipelineValidator:
                 snippet_module, item_name
             )
 
+            # Special batch-related argument keys that are NOT snippet arguments
+            # These are pipeline-level arguments for batch processing
+            BATCH_SPECIAL_ARGS = {
+                "--batch_input", "batch_input", "input_batch", "--input_batch"
+            }
+
             # Get the argument keys defined in pipeline item
             pipeline_arg_keys = set()
+            batch_arg_keys = set()  # Arguments found inside batch_list_arg
+
             for argument in item.arguments.arguments:
                 if hasattr(argument, "key"):
-                    pipeline_arg_keys.add(argument.key)
+                    arg_key = argument.key
+
+                    # For batch_snippet, extract arguments from inside batch_list_arg
+                    if (item_type == "batch_snippet" and
+                        hasattr(argument, "type") and
+                        argument.type == "batch_arg"):
+                        # This is a batch_list_arg or batch_file_arg
+                        # Extract the actual snippet arguments from inside it
+                        batch_arg_keys.update(
+                            self._extract_batch_argument_keys(argument)
+                        )
+                    elif arg_key in BATCH_SPECIAL_ARGS:
+                        # Skip special batch arguments - they're pipeline-level, not snippet args
+                        continue
+                    else:
+                        pipeline_arg_keys.add(arg_key)
+
+            # For batch_snippet, the actual snippet arguments may be inside batch_list_arg
+            if item_type == "batch_snippet":
+                pipeline_arg_keys.update(batch_arg_keys)
 
             # Build set of required arguments
             required_args = set()
@@ -588,6 +616,34 @@ class PipelineValidator:
                 f"Failed to validate arguments for snippet '{item_name}': {e}",
                 "snippet-argument-validation-error",
             )
+
+    def _extract_batch_argument_keys(self, batch_argument: Any) -> set:
+        """Extract snippet argument keys from inside a batch_list_arg or batch_file_arg.
+
+        For batch_list_arg with dict-of-arguments format, this extracts the actual
+        snippet arguments that are nested inside the batch structure.
+
+        Args:
+            batch_argument: A BatchListArgument or BatchFileArgument instance
+
+        Returns:
+            Set of argument keys found inside the batch structure
+        """
+        keys = set()
+
+        # Handle BatchListArgument with arguments attribute (dict-of-arguments mode)
+        if hasattr(batch_argument, "arguments") and batch_argument.arguments:
+            for inner_arg in batch_argument.arguments.arguments:
+                if hasattr(inner_arg, "key"):
+                    keys.add(inner_arg.key)
+
+        # Handle inline_list mode (list of dicts)
+        if hasattr(batch_argument, "inline_list") and batch_argument.inline_list:
+            for item_dict in batch_argument.inline_list:
+                if isinstance(item_dict, dict):
+                    keys.update(item_dict.keys())
+
+        return keys
 
     def _validate_composite_argument(self, argument: Any, item: Any) -> None:
         """Validate a composite argument's internal structure.
@@ -645,11 +701,35 @@ class PipelineValidator:
             try:
                 # Build minimal mock arguments from result_arguments
                 mock_args = {}
+                has_nested_composite = False
                 if hasattr(argument, "arguments"):
                     for arg_i in argument.arguments.arguments:
+                        arg_type_attr = getattr(arg_i, "type", None)
+
+                        # Check for nested composite_args or batch_args - can't validate these properly
+                        # Batch args contain nested arguments that may include the actual snippet args
+                        if arg_type_attr in ("composite_arg", "batch_arg", "batch_list_arg"):
+                            has_nested_composite = True
+                            continue
+                        if not isinstance(arg_i.value, str):
+                            has_nested_composite = True
+                            continue
+
                         arg_info = get_arg_from_string(arg_i.value)
                         if arg_info["arg"]:
-                            mock_args[arg_i.key] = arg_info["arg"].upper()
+                            # Use correct type for mock value based on format specifier
+                            arg_type = arg_info.get("arg_type", "str")
+                            if arg_type == "int":
+                                mock_args[arg_i.key] = 1  # Mock integer
+                            elif arg_type == "float":
+                                mock_args[arg_i.key] = 1.0  # Mock float
+                            else:
+                                mock_args[arg_i.key] = arg_info["arg"].upper()  # Mock string
+
+                # Skip results() validation for nested composite/batch args
+                # We can't build proper mock data without running the actual pipeline
+                if has_nested_composite:
+                    return
 
                 # Try to get results - this will fail if result_key doesn't exist
                 if mock_args:
