@@ -74,12 +74,33 @@ env_vars = [
 ]
 env_dict = {}
 
+ignore_single_module = False
+ignore_root_modules = False
+
 for env_var in env_vars:
     env_dict[env_var] = os.environ.get(env_var)
-    if env_dict[env_var] is None and env_var in conf_dict.keys():
+
+for env_var, env_val in env_dict.items():
+    if env_val and env_var == "PYPE_MODULES":
+        ignore_single_module = True
+    elif env_val and env_var in [
+        "PYPE_SNIPPETS",
+        "PYPE_PROFILES",
+        "PYPE_PIPELINES",
+        "PYPE_QUEUES",
+    ]:
+        ignore_root_modules = True
+    elif not env_val and env_var in conf_dict.keys():
+        if ignore_single_module and env_var in [
+            "PYPE_SNIPPETS",
+            "PYPE_PROFILES",
+            "PYPE_PIPELINES",
+            "PYPE_QUEUES",
+        ]:
+            continue
         env_dict[env_var] = conf_dict[env_var]
 
-
+print(ignore_single_module, ignore_root_modules)
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
 PYPE_PIPELINES = None
@@ -147,16 +168,19 @@ if env_dict["PYPE_MODULES"]:
         "queues",
         DEFAULT_PYPE_MODULES_PATH,
     )
-else:
+if not PYPE_SNIPPETS or (env_dict["PYPE_SNIPPETS"] and ignore_root_modules):
     PYPE_SNIPPETS = import_and_default(
         env_dict["PYPE_SNIPPETS"], "snippets", DEFAULT_PYPE_MODULES_PATH
     )
+if not PYPE_PROFILES or (env_dict["PYPE_PROFILES"] and ignore_root_modules):
     PYPE_PROFILES = import_and_default(
         env_dict["PYPE_PROFILES"], "profiles", DEFAULT_PYPE_MODULES_PATH
     )
+if not PYPE_PIPELINES or (env_dict["PYPE_PIPELINES"] and ignore_root_modules):
     PYPE_PIPELINES = import_and_default(
         env_dict["PYPE_PIPELINES"], "pipelines", DEFAULT_PYPE_MODULES_PATH
     )
+if not PYPE_QUEUES or (env_dict["PYPE_QUEUES"] and ignore_root_modules):
     PYPE_QUEUES = import_and_default(
         env_dict["PYPE_QUEUES"], "queues", DEFAULT_PYPE_MODULES_PATH
     )
