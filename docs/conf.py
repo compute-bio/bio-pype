@@ -73,7 +73,16 @@ except ImportError:
 
 # Theme options
 html_theme_options = {
-    'navigation_depth': 4,
+    "icon_links": [
+        {
+            "name": "Codeberg",
+            "url": "https://codeberg.org/bio-pype/bio-pype",
+            "icon": "fa-solid fa-code-branch",
+        },
+    ],
+    "use_edit_page_button": True, 
+
+   'navigation_depth': 4,
     'titles_only': False,
     'display_version': True,
     'prev_next_buttons_location': 'bottom',
@@ -87,13 +96,24 @@ html_css_files = [
 ]
 
 # Theme-specific options
+#html_context = {
+#    "display_bitbucket": True,
+#    "bitbucket_user": "ffavero",
+#    "bitbucket_repo": "bio_pype",
+#    "bitbucket_version": "pype2",
+#    "conf_py_path": "/docs/", 
+#}
+
 html_context = {
-    "display_bitbucket": True,
-    "bitbucket_user": "ffavero",
-    "bitbucket_repo": "bio_pype",
-    "bitbucket_version": "pype2",
-    "conf_py_path": "/docs/", 
+    "codeberg_user": "bio-pype",
+    "codeberg_repo": "bio-pype",
+    "codeberg_version": "pype2",
+    # XXX: may have issues with files in folders? not sure, we don't have any
+    "edit_page_url_template": "https://codeberg.org/{{ codeberg_user }}/{{ codeberg_repo }}/_edit/{{ codeberg_version }}/{{ doc_path }}{{ file_name }}{{ some_other_arg }}",
+    "edit_page_provider_name": "Codeberg",
+    "doc_path": "docs/",
 }
+
 
 # Extension settings
 autodoc_member_order = 'bysource'
