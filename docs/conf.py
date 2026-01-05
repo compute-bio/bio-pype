@@ -114,7 +114,7 @@ html_theme_options = {
 }
 html_title = "bio-pype"
 html_static_path = ["_static"]
-html_css_files = ["custom.css"]
+html_css_files = ["theme_overrides.css"]
 
 
 # -- Extension configuration -------------------------------------------------
