@@ -54,7 +54,6 @@ extensions = [
     'sphinxcontrib.programoutput',
     'sphinx_tabs.tabs',
     'sphinx.ext.napoleon',
-    'sphinx_click',
     'myst_parser'  # Add Markdown support
 ]
 
