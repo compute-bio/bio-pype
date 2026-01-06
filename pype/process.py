@@ -384,7 +384,7 @@ class Command:
             volumes_files.append(volume.to_str())
 
         try:
-            docker_image = self.namespace.first()
+            docker_image = self.namespace.last()
         except AttributeError:
             self.log.error("A namespace is required before executing a Docker command")
             raise Exception("A namespace is required before executing a Docker command")
@@ -711,3 +711,6 @@ class Namespace:
 
     def first(self) -> str:
         return self.list[0]
+
+    def last(self) -> str:
+        return self.list[-1]

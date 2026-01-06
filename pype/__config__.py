@@ -100,7 +100,6 @@ for env_var, env_val in env_dict.items():
             continue
         env_dict[env_var] = conf_dict[env_var]
 
-print(ignore_single_module, ignore_root_modules)
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
 PYPE_PIPELINES = None
