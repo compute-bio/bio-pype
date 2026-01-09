@@ -189,6 +189,8 @@ if env_dict["PYPE_TMP"] is None:
 else:
     PYPE_TMP = env_dict["PYPE_TMP"]
 
+os.environ["TMPDIR"] = str(PYPE_TMP)
+
 if env_dict["PYPE_LOGDIR"] is None:
     PYPE_LOGDIR = os.path.join(PYPE_HOME, "logs")
 else:
