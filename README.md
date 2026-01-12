@@ -1,9 +1,5 @@
 # BIO pype
 
-[![Codacy Badge](https://app.codacy.com/project/badge/Grade/512653995b054d759860a4fadbb4f4a0)](https://www.codacy.com/bb/ffavero/bio_pype/dashboard?utm_source=ffavero@bitbucket.org&utm_medium=referral&utm_content=ffavero/bio_pype&utm_campaign=Badge_Grade)
-[![Codacy Badge](https://app.codacy.com/project/badge/Coverage/512653995b054d759860a4fadbb4f4a0)](https://www.codacy.com/bb/ffavero/bio_pype/dashboard?utm_source=ffavero@bitbucket.org&utm_medium=referral&utm_content=ffavero/bio_pype&utm_campaign=Badge_Coverage)
-[![DeepSource](https://deepsource.io/bb/ffavero/bio_pype.svg/?label=active+issues&show_trend=true)](https://deepsource.io/bb/ffavero/bio_pype/?ref=repository-badge)
-[![DeepSource](https://deepsource.io/bb/ffavero/bio_pype.svg/?label=resolved+issues&show_trend=true)](https://deepsource.io/bb/ffavero/bio_pype/?ref=repository-badge)
 
 ## About
 

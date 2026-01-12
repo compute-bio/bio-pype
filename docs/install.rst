@@ -37,7 +37,7 @@ From Source
 ^^^^^^^^^
 For latest features or development::
 
-    git clone https://bitbucket.org/ffavero/bio_pype
+    git clone https://codeberg.org/bio-pype/bio-pype
     cd bio_pype
     python -m unittest discover
     pip install .

@@ -30,7 +30,7 @@ Installation
 
 ::
 
-    git clone https://bitbucket.org/ffavero/bio_pype
+    git clone https://codeberg.org/bio-pype/bio-pype
     cd bio_pype
     python setup.py test
     python setup.py install
