@@ -362,6 +362,10 @@ class Command:
         for out_file in self.outputs:
             self.add_volume(out_file, output=True)
 
+        # Always add PYPE_TMP as it's equivalent to TMPDIR
+        # a common pattern in various tools
+        self.add_volume(str(self.tmp), output=True)
+
         volumes_files = []
         if local_script:
             exec_file = self.cmd[0]
