@@ -267,16 +267,20 @@ class Command:
     def normalize_volumes(self) -> None:
         """Normalize volumes to avoid duplicates."""
         _unique_volumes_list_ = []
-        _to_bind_ = []
-        _bind_volumes_ = []
+        _seen_ = []
+
         for volume in self.volumes:
-            if (
-                volume.bind_volume not in _bind_volumes_
-                and volume.to_bind not in _to_bind_
-            ):
+            # For outputs (rw): track by (to_bind, path) to allow multiple files in same dir
+            # For inputs (ro): track by (to_bind, bind_volume) to avoid duplicate mounts
+            if volume.mode == "rw":
+                key = (volume.to_bind, volume.path)
+            else:
+                key = (volume.to_bind, volume.bind_volume)
+
+            if key not in _seen_:
                 _unique_volumes_list_.append(volume)
-                _to_bind_.append(volume.to_bind)
-                _bind_volumes_.append(volume.bind_volume)
+                _seen_.append(key)
+
         self.volumes = _unique_volumes_list_
 
     def add_namespace(self, namespace: Union[Dict[str, Any], Any]) -> None:
