@@ -8,5 +8,6 @@ The fundamental building blocks of Bio_pype pipelines.
 
    snippets
    pipelines
+   run
    profiles
    queues
