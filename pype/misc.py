@@ -316,6 +316,7 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
 
     # Command categories for organized help output
     CATEGORIES = {
+        "Simplified": ["run"],
         "Run": ["pipelines", "snippets", "resume"],
         "Manage": ["profiles", "repos"],
         "Diagnostics": ["validate"],
