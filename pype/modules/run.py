@@ -35,16 +35,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
+from pype.__config__ import PYPE_LOGDIR
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.exceptions import PypeError
 from pype.logger import PypeLogger
-from pype.misc import generate_uid, get_module_method, get_modules_names
+from pype.misc import generate_uid
 from pype.modules.pipelines import (
-    _write_pipeline_environment,
-    _write_pipeline_metadata,
+    _add_common_pipeline_args,
+    _execute_post_pipeline,
+    _get_profile_object,
+    _get_queue_system,
 )
-from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import (
     dump_arguments,
     get_pipelines,
@@ -341,44 +341,11 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
     Raises:
         PypeError: If no queue systems available or pipeline execution fails
     """
-    # Get available queue systems
-    queues = get_modules_names(PYPE_QUEUES)
-    if len(queues) < 1:
-        raise PypeError(
-            f"There are no queues in {PYPE_QUEUES.__path__[0]} to run a pipeline!!"
-        )
-    try:
-        default_q = PYPE_QUEUES.default
-    except AttributeError:
-        default_q = queues[0]
+    from pype.exceptions import PypeError
 
-    # Add common arguments to parser
-    parser.add_argument(
-        "--queue",
-        dest="queue",
-        action="store",
-        choices=queues,
-        default=default_q,
-        help=("Select the queuing system to run the pipeline. Default %s" % default_q),
-    )
-    parser.add_argument(
-        "--log",
-        dest="log",
-        type=str,
-        default=PYPE_LOGDIR,
-        help=("Path used to write the pipeline logs. Default %s" % PYPE_LOGDIR),
-    )
-    parser.add_argument(
-        "--run-name",
-        dest="run_name",
-        type=str,
-        default=None,
-        help=(
-            "Display name for this pipeline run (for tracking/reporting in compute.bio). "
-            "If not specified, the pipeline name from the definition will be used. "
-            "Example: --run-name 'Alignment Sample GBM00409N'"
-        ),
-    )
+    # Get available queue systems and add common arguments
+    queues, default_q = _get_queue_system()
+    _add_common_pipeline_args(parser, queues, default_q)
 
     # Load ALL pipelines first
     all_pipelines: Dict[str, Any] = get_pipelines(None, {})
@@ -422,11 +389,7 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                 return pipeline_parser.print_help()
 
             pipeline = templated_pipelines[used_pipeline]
-            profile_dict: Dict[str, Any] = get_profiles({})
-            try:
-                profile_obj = profile_dict[profile]
-            except KeyError:
-                profile_obj = profile_dict[list(profile_dict.keys())[0]]
+            profile_obj = _get_profile_object(profile)
 
             # Extract user args and build vars dictionary for templates
             user_args, vars_dict = extract_user_args(
@@ -494,11 +457,9 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                 pipeline.submit(
                     lastparsers, full_argv, args.queue, profile_obj.__name__, log
                 )
-                log.log.info("Pipeline %s terminated" % log.__name__)
 
-                # Write pipeline metadata
-
-                _write_pipeline_metadata(
+                # Execute post-pipeline tasks (metadata, environment, post_run)
+                _execute_post_pipeline(
                     log,
                     used_pipeline,
                     args.run_name,
@@ -507,15 +468,6 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                     profile_obj.__name__,
                     pipeline_obj=pipeline,
                 )
-                _write_pipeline_environment(log)
-
-                # Execute post-run processes
-                log.log.info(
-                    "Execute post run processes of queue %s, if any" % args.queue
-                )
-                post_run = get_module_method(PYPE_QUEUES, args.queue, "post_run")
-                if post_run is not None:
-                    post_run(log)
             except KeyboardInterrupt:
                 log.log.info("Shutdown requested (Ctrl+C)")
                 sys.exit(0)

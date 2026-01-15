@@ -29,6 +29,123 @@ from pype.modules.profiles import get_profiles
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 
 
+def _get_queue_system() -> tuple[List[str], str]:
+    """Get available queue systems and default queue.
+
+    Returns:
+        Tuple of (list of queue names, default queue name)
+
+    Raises:
+        PypeError: If no queue systems are available
+    """
+    queues = get_modules_names(PYPE_QUEUES)
+    if len(queues) < 1:
+        raise PypeError(
+            f"There are no queues in {PYPE_QUEUES.__path__[0]} to run a pipeline!!"
+        )
+    try:
+        default_q = PYPE_QUEUES.default
+    except AttributeError:
+        default_q = queues[0]
+    return queues, default_q
+
+
+def _add_common_pipeline_args(
+    parser: ArgumentParser, queues: List[str], default_q: str
+) -> None:
+    """Add common pipeline arguments to parser.
+
+    Adds --queue, --log, and --run-name arguments used by both
+    'pype pipelines' and 'pype run' commands.
+
+    Args:
+        parser: ArgumentParser to add arguments to
+        queues: List of available queue system names
+        default_q: Default queue system name
+    """
+    parser.add_argument(
+        "--queue",
+        dest="queue",
+        action="store",
+        choices=queues,
+        default=default_q,
+        help=("Select the queuing system to run the pipeline. Default %s" % default_q),
+    )
+    parser.add_argument(
+        "--log",
+        dest="log",
+        type=str,
+        default=PYPE_LOGDIR,
+        help=("Path used to write the pipeline logs. Default %s" % PYPE_LOGDIR),
+    )
+    parser.add_argument(
+        "--run-name",
+        dest="run_name",
+        type=str,
+        default=None,
+        help=(
+            "Display name for this pipeline run (for tracking/reporting in compute.bio). "
+            "If not specified, the pipeline name from the definition will be used. "
+            "Example: --run-name 'Alignment Sample GBM00409N'"
+        ),
+    )
+
+
+def _get_profile_object(profile: str) -> Any:
+    """Get profile object from profile name.
+
+    Args:
+        profile: Profile name string
+
+    Returns:
+        Profile object
+    """
+    profile_dict: Dict[str, Any] = get_profiles({})
+    try:
+        return profile_dict[profile]
+    except KeyError:
+        return profile_dict[list(profile_dict.keys())[0]]
+
+
+def _execute_post_pipeline(
+    log: Any,
+    used_pipeline: str,
+    run_name: Optional[str],
+    args: Any,
+    queue: str,
+    profile_name: str,
+    pipeline_obj: Optional[Any] = None,
+) -> None:
+    """Execute post-pipeline tasks: metadata, environment, post_run.
+
+    Args:
+        log: PypeLogger instance
+        used_pipeline: Pipeline name
+        run_name: User-provided run name
+        args: Parsed arguments (as dict)
+        queue: Queue system name
+        profile_name: Profile name
+        pipeline_obj: Optional Pipeline object
+    """
+    log.log.info("Pipeline %s terminated" % log.__name__)
+
+    _write_pipeline_metadata(
+        log,
+        used_pipeline,
+        run_name,
+        args,
+        queue,
+        profile_name,
+        pipeline_obj=pipeline_obj,
+    )
+    _write_pipeline_environment(log)
+
+    log.log.info("Execute post run processes of queue %s, if any" % queue)
+    post_run = get_module_method(PYPE_QUEUES, queue, "post_run")
+    if post_run is not None:
+        post_run(log)
+
+
 def _write_pipeline_environment(log: Any) -> None:
     """Write pipeline environment variables to runtime YAML.
 
@@ -178,93 +295,40 @@ def pipelines_args(
     Raises:
         Exception: If no queue systems are available
     """
-    queues = get_modules_names(PYPE_QUEUES)
-    if len(queues) < 1:
-        raise PypeError(
-            f"There are no queues in {PYPE_QUEUES.__path__[0]} to run a pipeline!!"
-        )
-    try:
-        default_q = PYPE_QUEUES.default
-    except AttributeError:
-        default_q = queues[0]
+    queues, default_q = _get_queue_system()
     metavar_str = "{%s}" % ",".join(get_visible_pipelines())
     lastparsers = parser.add_subparsers(dest="pipeline", metavar=metavar_str)
 
-    parser.add_argument(
-        "--queue",
-        dest="queue",
-        action="store",
-        choices=queues,
-        default=default_q,
-        help=("Select the queuing system to run the pipeline. Default %s" % default_q),
-    )
-    parser.add_argument(
-        "--log",
-        dest="log",
-        type=str,
-        default=PYPE_LOGDIR,
-        help=("Path used to write the pipeline logs. Default %s" % PYPE_LOGDIR),
-    )
-    parser.add_argument(
-        "--run-name",
-        dest="run_name",
-        type=str,
-        default=None,
-        help=(
-            "Display name for this pipeline run (for tracking/reporting in compute.bio). "
-            "If not specified, the pipeline name from the definition will be used. "
-            "Example: --run-name 'Alignment Sample GBM00409N'"
-        ),
-    )
+    _add_common_pipeline_args(parser, queues, default_q)
+
     pipelines_list: Dict[str, Any] = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
         used_pipeline = args.pipeline
         if used_pipeline in pipelines_list.keys():
-            profile_dict: Dict[str, Any] = get_profiles({})
-            try:
-                profile = profile_dict[profile]
-            except KeyError:
-                profile = profile_dict[profile_dict.keys()[0]]
+            profile_obj = _get_profile_object(profile)
 
             log = PypeLogger(
-                "%s_%s" % (generate_uid(), used_pipeline), args.log, profile
+                "%s_%s" % (generate_uid(), used_pipeline), args.log, profile_obj
             )
             try:
-                # The pipeline/queue system uses YAML-based progress tracking
-                # Progress is tracked in pipeline_runtime.yaml in the log directory
-                # Resume from previous runs is supported via --resume flag (see above)
-
                 log.log.info(
                     f"Starting new pipeline run with progress tracking in: {log.__path__}"
                 )
 
                 pipelines_list[used_pipeline].submit(
-                    lastparsers, extra, args.queue, profile.__name__, log
+                    lastparsers, extra, args.queue, profile_obj.__name__, log
                 )
-                log.log.info("Pipeline %s terminated" % log.__name__)
 
-                # Write pipeline metadata to runtime YAML before post_run
-                # Note: run_id and run_hash will be added by post_run() after API registration
-                _write_pipeline_metadata(
+                _execute_post_pipeline(
                     log,
                     used_pipeline,
-                    args.run_name,  # This becomes run_name
+                    args.run_name,
                     vars(args),
                     args.queue,
-                    profile.__name__,
+                    profile_obj.__name__,
                     pipeline_obj=pipelines_list[used_pipeline],
                 )
-
-                # Write pipeline environment variables to runtime YAML
-                _write_pipeline_environment(log)
-
-                log.log.info(
-                    "Execute post run processes of queue %s, if any" % args.queue
-                )
-                post_run = get_module_method(PYPE_QUEUES, args.queue, "post_run")
-                if post_run is not None:
-                    post_run(log)
             except KeyboardInterrupt:
                 log.log.info("Shutdown requested (Ctrl+C)")
                 sys.exit(0)
