@@ -413,7 +413,7 @@ def pull_singularity_image(
 
         # Run singularity pull
         cmd = [docker.exec_path, "pull", str(sif_path), docker_uri]
-        if not os.environ["SINGULARITY_TMPDIR"]:
+        if not os.environ.get("SINGULARITY_TMPDIR"):
             os.environ["SINGULARITY_TMPDIR"] = tmp
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
@@ -808,7 +808,7 @@ def create_conda_environment(
         if log:
             log.log.info(f"Running: {' '.join(cmd)}")
 
-        if not os.environ["TMPDIR"]:
+        if not os.environ.get("TMPDIR"):
             os.environ["TMPDIR"] = tmp
 
         result = subprocess.run(

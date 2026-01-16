@@ -28,7 +28,9 @@ class TestPullSingularityImage(unittest.TestCase):
         """Create temporary cache directory for tests."""
         self.test_dir = tempfile.mkdtemp()
         self.cache_dir = os.path.join(self.test_dir, "singularity")
+        self.tmp_dir = os.path.join(self.test_dir, "tmp")
         os.makedirs(self.cache_dir, exist_ok=True)
+        os.makedirs(self.tmp_dir, exist_ok=True)
 
         # Create mock logger
         self.log = MagicMock()
@@ -37,6 +39,7 @@ class TestPullSingularityImage(unittest.TestCase):
         # Create mock profile with programs dict
         self.profile = MagicMock()
         self.profile.programs = {}
+        self.profile.singularity_tmpdir = self.tmp_dir
 
         # Create DockerConfig for testing
         self.docker = DockerConfig(
@@ -59,7 +62,7 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, self.log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, self.log)
+        result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("Not a docker namespace", result["message"])
@@ -73,7 +76,7 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, self.log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, self.log)
+        result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("version", result["message"].lower())
@@ -91,7 +94,7 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, self.log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, self.log)
+        result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertTrue(result["success"])
         self.assertIn("already exists", result["message"].lower())
@@ -109,7 +112,7 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, self.log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, self.log)
+        result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertTrue(result["success"])
         self.assertIn("successful", result["message"].lower())
@@ -133,7 +136,7 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, self.log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, self.log)
+        result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("failed", result["message"].lower())
@@ -153,7 +156,7 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, self.log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, self.log)
+        result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
         self.assertIn("timed out", result["message"].lower())
@@ -169,7 +172,9 @@ class TestPullSingularityImage(unittest.TestCase):
             mock_run.side_effect = FileNotFoundError("singularity not found")
 
             namespace = Namespace(program_dict, self.log.log, self.profile)
-            result = pull_singularity_image(namespace, self.docker, self.log)
+            result = pull_singularity_image(
+                namespace, self.docker, self.tmp_dir, self.log
+            )
 
             self.assertFalse(result["success"])
             self.assertIn("not found", result["message"].lower())
@@ -187,7 +192,9 @@ class TestPullSingularityImage(unittest.TestCase):
         }
 
         namespace = Namespace(program_dict, mock_log.log, self.profile)
-        result = pull_singularity_image(namespace, self.docker, log=mock_log)
+        result = pull_singularity_image(
+            namespace, self.docker, self.tmp_dir, log=mock_log
+        )
 
         # Logger should have been called
         self.assertTrue(mock_log.log.info.called)
@@ -201,10 +208,13 @@ class TestPullProfileImages(unittest.TestCase):
         """Create temporary cache directory and mock profile."""
         self.test_dir = tempfile.mkdtemp()
         self.cache_dir = os.path.join(self.test_dir, "singularity")
+        self.tmp_dir = os.path.join(self.test_dir, "tmp")
         os.makedirs(self.cache_dir, exist_ok=True)
+        os.makedirs(self.tmp_dir, exist_ok=True)
 
         # Create a mock profile
         self.mock_profile = Mock()
+        self.mock_profile.singularity_tmpdir = self.tmp_dir
 
         # Create mock logger
         self.log = MagicMock()
@@ -224,7 +234,7 @@ class TestPullProfileImages(unittest.TestCase):
         self.mock_profile.programs = {}
 
         results = pull_profile_images(
-            self.mock_profile, self.cache_dir, self.docker_exec, self.log
+            self.mock_profile, self.cache_dir, self.docker_exec, self.tmp_dir, self.log
         )
 
         self.assertEqual(results, {})
@@ -250,7 +260,11 @@ class TestPullProfileImages(unittest.TestCase):
             }
 
             results = pull_profile_images(
-                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+                self.mock_profile,
+                self.cache_dir,
+                self.docker_exec,
+                self.tmp_dir,
+                self.log,
             )
 
             # Should have called pull for both images
@@ -284,7 +298,11 @@ class TestPullProfileImages(unittest.TestCase):
             }
 
             results = pull_profile_images(
-                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+                self.mock_profile,
+                self.cache_dir,
+                self.docker_exec,
+                self.tmp_dir,
+                self.log,
             )
 
             # Should have results for all programs
@@ -315,7 +333,7 @@ class TestPullProfileImages(unittest.TestCase):
             },
         }
 
-        def pull_side_effect(namespace, docker, log=None):
+        def pull_side_effect(namespace, docker, tmp, log=None):
             if "samtools" in namespace.str:
                 return {
                     "success": True,
@@ -329,7 +347,11 @@ class TestPullProfileImages(unittest.TestCase):
             mock_pull.side_effect = pull_side_effect
 
             results = pull_profile_images(
-                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+                self.mock_profile,
+                self.cache_dir,
+                self.docker_exec,
+                self.tmp_dir,
+                self.log,
             )
 
             self.assertTrue(results["samtools"]["success"])
@@ -355,7 +377,11 @@ class TestPullProfileImages(unittest.TestCase):
             }
 
             results = pull_profile_images(
-                self.mock_profile, self.cache_dir, self.docker_exec, log=mock_log
+                self.mock_profile,
+                self.cache_dir,
+                self.docker_exec,
+                self.tmp_dir,
+                log=mock_log,
             )
 
             # Logger should have been called
@@ -378,7 +404,11 @@ class TestPullProfileImages(unittest.TestCase):
             }
 
             results = pull_profile_images(
-                self.mock_profile, self.cache_dir, self.docker_exec, self.log
+                self.mock_profile,
+                self.cache_dir,
+                self.docker_exec,
+                self.tmp_dir,
+                self.log,
             )
 
             # Check result structure
