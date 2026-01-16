@@ -16,12 +16,11 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from sys import version
 from typing import Any, Dict, Optional, Tuple, Union
 
 import yaml
 
-from pype.__config__ import PYPE_PROFILES
+from pype.__config__ import PYPE_CONDA, PYPE_PROFILES
 from pype.exceptions import ProfileError
 from pype.misc import package_files
 from pype.process import Command, DockerConfig, Namespace
@@ -327,7 +326,7 @@ class Profile:
 
 
 def pull_singularity_image(
-    namespace: Namespace, docker: DockerConfig, log: Any = None
+    namespace: Namespace, docker: DockerConfig, tmp: str = "/tmp", log: Any = None
 ) -> Dict[str, Any]:
     """Pull a Singularity image for a docker-namespace program.
 
@@ -414,6 +413,8 @@ def pull_singularity_image(
 
         # Run singularity pull
         cmd = [docker.exec_path, "pull", str(sif_path), docker_uri]
+        if not os.environ["SINGULARITY_TMPDIR"]:
+            os.environ["SINGULARITY_TMPDIR"] = tmp
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
 
@@ -585,7 +586,6 @@ def check_conda_environment(
             - message: str - Status message
             - has_spec: bool - Whether environment spec is provided in profile
     """
-    import subprocess
 
     # Skip non-conda namespaces
     if namespace.type != "conda":
@@ -634,7 +634,7 @@ def check_conda_environment(
                         "success": False,
                         "env_name": conda_env,
                         "env_path": full_env_path,
-                        "message": f"Directory exists but is not a valid conda environment",
+                        "message": "Directory exists but is not a valid conda environment",
                         "has_spec": has_spec,
                     }
             else:
@@ -727,7 +727,11 @@ def check_conda_environment(
 
 
 def create_conda_environment(
-    namespace: Namespace, program: ProfileProgram, conda_exec: str, log: Any = None
+    namespace: Namespace,
+    program: ProfileProgram,
+    conda_exec: str,
+    tmp: str = "/tmp",
+    log: Any = None,
 ) -> Dict[str, Any]:
     """Create conda environment from embedded specification.
 
@@ -735,6 +739,7 @@ def create_conda_environment(
         namespace: Namespace object with environment name
         program: ProfileProgram with environment spec and optional path
         conda_exec: Path to conda executable
+        tmp: Temporary folder
         log: Logger instance
 
     Returns:
@@ -744,8 +749,6 @@ def create_conda_environment(
             - env_path: str or None
             - message: str
     """
-    import subprocess
-    import tempfile
 
     conda_env = namespace.str
     env_path = getattr(program, "path", None)
@@ -805,6 +808,9 @@ def create_conda_environment(
         if log:
             log.log.info(f"Running: {' '.join(cmd)}")
 
+        if not os.environ["TMPDIR"]:
+            os.environ["TMPDIR"] = tmp
+
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -855,6 +861,7 @@ def pull_profile_images(
     profile: Profile,
     cache_dir: str,
     docker_exec: str,
+    tmp: str,
     log: Any = None,
     force: bool = False,
     conda_exec: str = None,
@@ -874,6 +881,7 @@ def pull_profile_images(
         profile: Profile object containing programs dict with ProfileProgram objects
         cache_dir: PYPE_SINGULARITY_CACHE path for storing .sif files
         docker_exec: Path to container runtime executable (docker/singularity)
+        tmp: Temporary folder used by singularity and conda
         log: Optional logger instance for info/error messages
         force: Re-pull images even if they already exist (currently ignored)
         conda_exec: Path to conda executable (default: PYPE_CONDA from config)
@@ -900,7 +908,6 @@ def pull_profile_images(
         ...     status = "OK" if result['success'] else "ERROR"
         ...     print(f"{program}: {status} - {result['message']}")
     """
-    from pype.__config__ import PYPE_CONDA
 
     if conda_exec is None:
         conda_exec = PYPE_CONDA
@@ -924,7 +931,7 @@ def pull_profile_images(
             if log:
                 log.log.info(f"Pulling image for {program_name}...")
             if docker.is_singularity:
-                result = pull_singularity_image(namespace, docker, log)
+                result = pull_singularity_image(namespace, docker, tmp, log)
             else:
                 result = pull_docker_image(namespace, docker, log)
 
@@ -943,7 +950,7 @@ def pull_profile_images(
                 if log:
                     log.log.info(f"Creating conda environment for {program_name}...")
                 create_result = create_conda_environment(
-                    namespace, program_obj, conda_exec, log
+                    namespace, program_obj, conda_exec, tmp, log
                 )
                 result = create_result
             else:

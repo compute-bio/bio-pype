@@ -14,7 +14,7 @@ Example:
     pype profiles check my_profile --files
 """
 
-from pype.__config__ import PYPE_DOCKER, PYPE_LOGDIR, PYPE_SINGULARITY_CACHE
+from pype.__config__ import PYPE_DOCKER, PYPE_LOGDIR, PYPE_SINGULARITY_CACHE, PYPE_TMP
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.utils.profiles import (
@@ -169,6 +169,15 @@ def pull_profiles(parser, profiles_list, argv):
         default=PYPE_SINGULARITY_CACHE,
         help=f"Singularity cache directory (default: {PYPE_SINGULARITY_CACHE})",
     )
+
+    subparser.add_argument(
+        "--tmp",
+        dest="tmp",
+        action="store",
+        default=PYPE_TMP,
+        help=f"Temporary directory used by conda or singularity (default: {PYPE_TMP})",
+    )
+
     subparser.add_argument(
         "--conda",
         dest="conda",
@@ -217,6 +226,7 @@ def pull_profiles(parser, profiles_list, argv):
         args.cache,
         PYPE_DOCKER,
         log,
+        tmp=args.tmp,
         force=args.force,
         conda_exec=args.conda,
         create_conda_envs=args.create,

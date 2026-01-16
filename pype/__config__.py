@@ -189,7 +189,14 @@ if env_dict["PYPE_TMP"] is None:
 else:
     PYPE_TMP = env_dict["PYPE_TMP"]
 
-os.environ["TMPDIR"] = str(PYPE_TMP)
+
+# NOTE: This is NOT the correct way to fix TMP issues.
+# While it may seem reasonable for some tools, this approach
+# breaks setups where TMPDIR is dynamically assigned by the cluster
+# (e.g., to a fast tmpfs). Forcing a fixed TMP location from the parent
+# process prevents the system from using this optimized mechanism.
+#
+# os.environ["TMPDIR"] = str(PYPE_TMP)
 
 if env_dict["PYPE_LOGDIR"] is None:
     PYPE_LOGDIR = os.path.join(PYPE_HOME, "logs")
