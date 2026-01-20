@@ -513,9 +513,9 @@ class CodeChunk:
                         wildcard = "(..)"
                     value = args[item]
                     if isinstance(value, list):
-                        self.input += value
+                        self.input += [f"{v}{wildcard}" for v in value]
                     else:
-                        self.input.append("%s%s" % (value, wildcard))
+                        self.input.append(f"{value}{wildcard}")
                 elif io_switch == "_output_":
                     self.output.append(args[item])
 
@@ -635,9 +635,7 @@ class ArgumentList:
                     if len(text) == 0:
                         pass
                     else:
-                        current_arg["options"][last_option] += (
-                            " %s" % text
-                        )
+                        current_arg["options"][last_option] += " %s" % text
 
     def add_to_parser(self, parser: ArgumentParser) -> ArgumentParser:
         """Add arguments to the parser."""
