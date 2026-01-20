@@ -741,12 +741,15 @@ def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
         >>> arg_dict_to_str(arg_dict, [])
         ['-o', 'output.txt', '-v']
     """
-    for key in arg_dict:
-        if isinstance(arg_dict[key], list):
-            # Only join if all items are strings/numbers (not dicts/composite args)
-            if all(isinstance(item, (str, int, float)) for item in arg_dict[key]):
-                arg_dict[key] = " ".join(str(item) for item in arg_dict[key])
-            # Otherwise keep as list (for composite arguments or other complex types)
+    # FIXME: This eems to breaks volume bindings by creating a quoted string with multiple
+    # arguments, they are not recognized as different object to bind separately.
+    # however commenting this out doesn't seems to fix it without undesired side effect.
+    # for key in arg_dict:
+    #     if isinstance(arg_dict[key], list):
+    #         # Only join if all items are strings/numbers (not dicts/composite args)
+    #         if all(isinstance(item, (str, int, float)) for item in arg_dict[key]):
+    #             arg_dict[key] = " ".join(str(item) for item in arg_dict[key])
+    #         # Otherwise keep as list (for composite arguments or other complex types)
     for key in arg_dict:
         if arg_dict[key] is not False:
             arg_str.append(key)
