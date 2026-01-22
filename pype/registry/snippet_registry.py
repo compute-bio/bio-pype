@@ -1,0 +1,471 @@
+"""Main registry for extracting and managing snippet metadata.
+
+This module provides the primary SnippetRegistry class which coordinates the
+extraction of metadata from all workflow components (snippets, profiles, pipelines)
+and generates complete workflow manifests.
+
+The registry integrates with existing bio-pype classes:
+- Uses Profile class from pype.utils.profiles for profile parsing
+- Uses Pipeline class from pype.utils.pipeline for pipeline parsing
+- Uses SnippetMetadataExtractor for snippet metadata extraction
+
+Classes:
+    SnippetRegistry: Main registry class for metadata extraction
+"""
+
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from pype.registry.extractors import SnippetMetadataExtractor
+from pype.registry.git_utils import get_git_info
+from pype.registry.metadata import (
+    PipelineMetadata,
+    ProfileMetadata,
+    SnippetMetadata,
+    WorkflowManifest,
+)
+from pype.utils.pipeline import Pipeline
+from pype.utils.profiles import Profile
+
+
+class SnippetRegistry:
+    """Main registry for extracting and managing snippet metadata.
+
+    Coordinates the extraction of metadata from all workflow components
+    and generates complete manifests suitable for publishing and indexing.
+    """
+
+    def __init__(self, workflow_root: str):
+        """Initialize registry for a workflow directory.
+
+        Args:
+            workflow_root: Root directory of the workflow module
+        """
+        self.root = Path(workflow_root)
+        self.git_info = get_git_info(self.root)
+        self.extractor = SnippetMetadataExtractor(git_info=self.git_info)
+        self._profiles: Dict[str, ProfileMetadata] = {}
+
+    def generate_manifest(
+        self, name: str = None, version: str = "0.0.0"
+    ) -> WorkflowManifest:
+        """Generate complete workflow manifest.
+
+        Args:
+            name: Workflow name (defaults to directory name)
+            version: Version string (defaults to git commit hash)
+
+        Returns:
+            WorkflowManifest with all extracted metadata
+        """
+        if name is None:
+            name = self.root.name
+
+        # Use git commit as version if available
+        if version == "0.0.0" and self.git_info and self.git_info.commit:
+            version = self.git_info.commit[:8]
+
+        manifest = WorkflowManifest(name=name, version=version)
+        manifest.profiles = self._parse_profiles()
+        self._profiles = {p.name: p for p in manifest.profiles}
+        manifest.snippets = self._parse_snippets()
+        self._resolve_references(manifest.snippets)
+        manifest.pipelines = self._parse_pipelines()
+        self._resolve_pipeline_total_steps(manifest.pipelines)
+
+        # Aggregate workflow description from pipeline descriptions
+        if manifest.pipelines:
+            descriptions = [p.description for p in manifest.pipelines if p.description]
+            if descriptions:
+                manifest.description = "; ".join(descriptions[:3])  # Use first 3
+
+        return manifest
+
+    def _parse_snippets(self) -> List[SnippetMetadata]:
+        """Parse all snippets (both .md and .py).
+
+        Returns:
+            List of SnippetMetadata objects
+        """
+        snippets = []
+
+        # Markdown snippets
+        for pattern in ["**/snippets/**/*.md", "**/snippet/**/*.md"]:
+            for path in self.root.glob(pattern):
+                if path.name.startswith("_") or "__pycache__" in str(path):
+                    continue
+                try:
+                    snippet = self.extractor.extract(path)
+                    snippet.path = str(path.relative_to(self.root))
+                    if self.git_info:
+                        # Use full path to get correct repo-relative path
+                        repo_rel_path = self.git_info.get_path_from_repo_root(path)
+                        snippet.canonical_url = self.git_info.canonical_url(
+                            repo_rel_path
+                        )
+                        snippet.raw_url = self.git_info.raw_url(repo_rel_path)
+                    snippets.append(snippet)
+                except Exception as e:
+                    print(f"Warning: Failed to parse {path}: {e}")
+
+        # Python snippets
+        for pattern in ["**/snippets/**/*.py", "**/snippet/**/*.py"]:
+            for path in self.root.glob(pattern):
+                if path.name.startswith("_") or "__pycache__" in str(path):
+                    continue
+                try:
+                    snippet = self.extractor.extract(path)
+                    snippet.path = str(path.relative_to(self.root))
+                    if self.git_info:
+                        # Use full path to get correct repo-relative path
+                        repo_rel_path = self.git_info.get_path_from_repo_root(path)
+                        snippet.canonical_url = self.git_info.canonical_url(
+                            repo_rel_path
+                        )
+                        snippet.raw_url = self.git_info.raw_url(repo_rel_path)
+                    snippets.append(snippet)
+                except Exception as e:
+                    print(f"Warning: Failed to parse {path}: {e}")
+
+        return snippets
+
+    def _parse_profiles(self) -> List[ProfileMetadata]:
+        """Parse all profile YAML files using existing Profile class.
+
+        Returns:
+            List of ProfileMetadata objects
+        """
+        profiles = []
+        for pattern in ["**/profiles/**/*.yaml", "**/profile/**/*.yaml"]:
+            for path in self.root.glob(pattern):
+                if path.name.startswith("_") or "__pycache__" in str(path):
+                    continue
+                try:
+                    profiles.append(self._parse_profile(path))
+                except Exception as e:
+                    print(f"Warning: Failed to parse profile {path}: {e}")
+        return profiles
+
+    def _parse_profile(self, path: Path) -> ProfileMetadata:
+        """Parse a single profile YAML file using existing Profile class.
+
+        Args:
+            path: Path to profile YAML file
+
+        Returns:
+            ProfileMetadata object
+        """
+        # Use existing Profile class for parsing
+        profile = Profile(str(path), path.stem)
+
+        # Extract metadata from parsed Profile object
+        description = (
+            profile.info.get("description", "") if hasattr(profile.info, "get") else ""
+        )
+        if isinstance(profile.info, dict):
+            programs_load = profile.info.get("programs_load", "")
+        else:
+            programs_load = getattr(profile.info, "programs_load", "")
+
+        # Extract genome_build if available
+        genome_build = getattr(profile, "genome_build", "")
+
+        # Extract profile variables (keys starting with profile_ or in files section)
+        provides_vars = []
+        if hasattr(profile, "files") and profile.files:
+            provides_vars.extend(f"profile_{k}" for k in profile.files.keys())
+
+        # Extract genome/database references
+        references = []
+        content = path.read_text()
+        content_lower = content.lower()
+        for ref in [
+            "hg38",
+            "hg19",
+            "grch38",
+            "grch37",
+            "mm10",
+            "mm39",
+            "t2t",
+            "chm13",
+            "cosmic",
+            "dbsnp",
+            "gnomad",
+            "clinvar",
+        ]:
+            if ref in content_lower:
+                references.append(ref)
+
+        # Extract programs with their dependencies
+        programs = {}
+        tools = []
+        namespace_types = set()  # Track execution environment types
+        if hasattr(profile, "programs") and profile.programs:
+            for prog_name, prog_info in profile.programs.items():
+                # prog_info is a ProfileProgram object
+                ns = getattr(prog_info, "namespace", "")
+                ns_type = ""
+                ns_tool = prog_name  # Default to program name
+                if "@" in ns:
+                    ns_type, ns_tool = ns.split("@", 1)
+                    namespace_types.add(ns_type)
+                programs[prog_name] = {
+                    "type": ns_type,  # docker, env_module, conda, etc.
+                    "tool": ns_tool,  # aidenlab/juicer, gatk, etc.
+                    "dependencies": getattr(prog_info, "dependencies", []) or [],
+                }
+                tools.append(prog_name)
+
+        # Build distinctive tags for search
+        tags = self._extract_profile_tags(
+            path.stem, genome_build, programs_load, namespace_types
+        )
+
+        # Build URLs
+        rel_path = str(path.relative_to(self.root))
+        canonical_url = ""
+        raw_url = ""
+        if self.git_info:
+            # Use full path to get correct repo-relative path
+            repo_rel_path = self.git_info.get_path_from_repo_root(path)
+            canonical_url = self.git_info.canonical_url(repo_rel_path)
+            raw_url = self.git_info.raw_url(repo_rel_path)
+
+        return ProfileMetadata(
+            path=rel_path,
+            name=path.stem,
+            description=description,
+            genome_build=genome_build,
+            provides_vars=provides_vars,
+            references=references,
+            namespaces=programs,  # Now contains full program info
+            tools=tools,
+            tags=tags,
+            canonical_url=canonical_url,
+            raw_url=raw_url,
+        )
+
+    def _extract_profile_tags(
+        self, name: str, genome_build: str, programs_load: str, namespace_types: set
+    ) -> List[str]:
+        """Extract distinctive tags from profile for search/filtering.
+
+        Tags include:
+        - genome_build (hg19, hg38, t2t, chm13, etc.)
+        - execution environment (docker, singularity, env_module, conda, etc.)
+        - mode indicators from name (tumorOnly, tumorNormal, hpc, etc.)
+        """
+        tags = set()
+
+        # Add genome build
+        if genome_build:
+            tags.add(genome_build.lower())
+
+        # Add namespace types (execution environments)
+        for ns_type in namespace_types:
+            if ns_type:
+                # Normalize common variants
+                ns_type_lower = ns_type.lower()
+                if ns_type_lower in ("env_module", "env_modules"):
+                    tags.add("env_module")
+                else:
+                    tags.add(ns_type_lower)
+
+        # Add programs_load types (may have multiple: "env_module, singularity")
+        if programs_load:
+            for pl in programs_load.replace(",", " ").split():
+                pl = pl.strip().lower()
+                if pl:
+                    tags.add(pl)
+
+        # Extract mode/variant tags from profile name
+        name_lower = name.lower()
+        mode_keywords = [
+            "tumoronly",
+            "tumornormal",
+            "germline",
+            "somatic",
+            "hpc",
+            "gpu",
+            "cpu",
+        ]
+        for kw in mode_keywords:
+            if kw in name_lower:
+                tags.add(kw)
+
+        # Also check for docker/singularity in name
+        if "docker" in name_lower:
+            tags.add("docker")
+        if "singularity" in name_lower:
+            tags.add("singularity")
+
+        return sorted(tags)
+
+    def _resolve_references(self, snippets: List[SnippetMetadata]):
+        """Resolve profile references for each snippet.
+
+        For each snippet:
+        - Look up its namespaces (e.g., ['gatk4']) in profiles
+        - Extract the tool type and name (e.g., docker@aidenlab/juicer -> ['docker', 'aidenlab/juicer'])
+        - Add references from profiles that provide the snippet's profile_vars
+        """
+        for snippet in snippets:
+            references = set()
+            tools = []
+
+            # Look up tools from namespaces used in the snippet
+            for ns in snippet.interface.namespaces:
+                for profile in self._profiles.values():
+                    if ns in profile.namespaces:
+                        prog_info = profile.namespaces[ns]
+                        if isinstance(prog_info, dict):
+                            # Add type and tool (e.g., ['docker', 'aidenlab/juicer'])
+                            ns_type = prog_info.get("type", "")
+                            ns_tool = prog_info.get("tool", ns)
+                            if ns_type:
+                                tools.append(ns_type)
+                            tools.append(ns_tool)
+                            # Add dependencies (just program names, not resolved)
+                            tools.extend(prog_info.get("dependencies", []))
+                        break  # Found in one profile, no need to check others
+
+            # Look up references from profile vars (for genome/database references)
+            for profile_var in snippet.interface.profile_vars:
+                for profile in self._profiles.values():
+                    if profile_var in profile.provides_vars:
+                        references.update(profile.references)
+
+            snippet.references = sorted(references)
+            # Remove duplicates while preserving order
+            seen = set()
+            unique_tools = []
+            for t in tools:
+                if t not in seen:
+                    seen.add(t)
+                    unique_tools.append(t)
+            snippet.tools = unique_tools if unique_tools else snippet.tools
+
+    def _parse_pipelines(self) -> List[PipelineMetadata]:
+        """Parse all pipeline YAML files using existing Pipeline class.
+
+        Returns:
+            List of PipelineMetadata objects
+        """
+        pipelines = []
+        for pattern in ["**/pipelines/**/*.yaml", "**/pipeline/**/*.yaml"]:
+            for path in self.root.glob(pattern):
+                if path.name.startswith("_") or "__pycache__" in str(path):
+                    continue
+                try:
+                    pipeline = self._parse_pipeline(path)
+                    pipelines.append(pipeline)
+                except Exception as e:
+                    print(f"Warning: Failed to parse pipeline {path}: {e}")
+        return pipelines
+
+    def _parse_pipeline(self, path: Path) -> PipelineMetadata:
+        """Parse a single pipeline YAML file using existing Pipeline class.
+
+        Supports both old format (items, api 2.0.0) and new format (steps, api 2.1.0).
+
+        Args:
+            path: Path to pipeline YAML file
+
+        Returns:
+            PipelineMetadata object
+        """
+        # Use existing Pipeline class for parsing
+        pipeline = Pipeline(str(path), path.stem)
+
+        # Extract metadata from parsed Pipeline object
+        description = (
+            pipeline.info.get("description", "")
+            if hasattr(pipeline.info, "get")
+            else ""
+        )
+        arguments = (
+            pipeline.info.get("arguments", {}) if hasattr(pipeline.info, "get") else {}
+        )
+        batches = (
+            list(pipeline.info.get("batches", {}).keys())
+            if hasattr(pipeline.info, "get")
+            else []
+        )
+
+        # Count steps and extract snippet/pipeline references
+        step_count = len(pipeline.pipelineitems)
+        nested_pipelines = []
+        snippets_used = []
+
+        for item in pipeline.pipelineitems:
+            item_type = getattr(item, "type", "snippet")
+            item_name = getattr(item, "name", "")
+
+            if item_type in ("pipeline", "batch_pipeline"):
+                nested_pipelines.append(item_name)
+            elif item_type in ("snippet", "batch_snippet"):
+                snippets_used.append(item_name)
+
+        # Remove duplicates
+        nested_pipelines = list(set(nested_pipelines))
+        snippets_used = list(set(snippets_used))
+
+        # Build URLs
+        rel_path = str(path.relative_to(self.root))
+        canonical_url = ""
+        raw_url = ""
+        if self.git_info:
+            # Use full path to get correct repo-relative path
+            repo_rel_path = self.git_info.get_path_from_repo_root(path)
+            canonical_url = self.git_info.canonical_url(repo_rel_path)
+            raw_url = self.git_info.raw_url(repo_rel_path)
+
+        return PipelineMetadata(
+            path=rel_path,
+            name=path.stem,
+            description=description,
+            step_count=step_count,
+            total_steps=None,  # Resolved later
+            nested_pipelines=nested_pipelines,
+            snippets_used=snippets_used,
+            arguments=arguments,
+            batches=batches,
+            canonical_url=canonical_url,
+            raw_url=raw_url,
+        )
+
+    def _resolve_pipeline_total_steps(self, pipelines: List[PipelineMetadata]):
+        """Resolve total_steps for pipelines with nested pipeline references.
+
+        For each pipeline:
+        - If no nested_pipelines, total_steps = step_count
+        - If nested_pipelines exist, sum their total_steps recursively
+        - If a nested pipeline can't be resolved, total_steps remains None
+        """
+        # Build lookup by name
+        by_name = {p.name: p for p in pipelines}
+
+        def resolve(pipeline: PipelineMetadata, visited: set) -> Optional[int]:
+            if pipeline.name in visited:
+                # Circular reference - can't resolve
+                return None
+            visited.add(pipeline.name)
+
+            if not pipeline.nested_pipelines:
+                return pipeline.step_count
+
+            total = pipeline.step_count
+            for nested_name in pipeline.nested_pipelines:
+                if nested_name not in by_name:
+                    # Can't resolve - nested pipeline not found
+                    return None
+                nested = by_name[nested_name]
+                nested_total = resolve(nested, visited.copy())
+                if nested_total is None:
+                    return None
+                total += nested_total
+
+            return total
+
+        for pipeline in pipelines:
+            pipeline.total_steps = resolve(pipeline, set())

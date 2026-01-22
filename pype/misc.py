@@ -318,7 +318,7 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
     CATEGORIES = {
         "Simplified": ["run"],
         "Run": ["pipelines", "snippets", "resume"],
-        "Manage": ["profiles", "repos"],
+        "Manage": ["profiles", "registry"],
         "Diagnostics": ["validate"],
         "API Integration": ["compute_bio"],
     }
