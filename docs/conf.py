@@ -12,7 +12,6 @@
 #
 import sys
 import os
-import subprocess
 from sphinx.util import logging
 from pathlib import Path
 
@@ -102,7 +101,10 @@ html_theme_options = {
         },
     ],
     "use_edit_page_button": True,
-
+    "logo": {
+       "image_light": "bio_pype_black.png",
+       "image_dark": "bio_pype_white.png",
+    }
     # this is a weird hack that makes site headers not overflow (and be
     # problematic), avoid changing without checking if the site header
     # became bigger!
@@ -172,4 +174,3 @@ extensions.extend([
 programoutput_use_ansi = False
 programoutput_prompt_template = "$ {command}\n{output}"
 programoutput_error_handler = on_programoutput_error
-
