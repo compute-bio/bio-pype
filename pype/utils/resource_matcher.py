@@ -1,0 +1,520 @@
+"""Queue-agnostic partition/resource selection and matching.
+
+This module provides a generic resource matching system that can be used
+by any queue system (SLURM, PBS, LSF, etc.) to select the best partition
+or queue based on job resource requirements.
+
+Key features:
+- Pre-parsed partition configurations for fast matching
+- Caching of parsed values to avoid repeated string parsing
+- Queue-agnostic interface that works with any partition/queue naming
+- Support for YAML and TSV configuration formats
+
+Classes:
+    PartitionConfig: Load and manage partition configurations with pre-parsing
+    ResourceMatcher: Match job requirements to available partitions
+
+Example usage:
+    # Load partition config once at startup
+    config = PartitionConfig.from_file("/path/to/partitions.yaml")
+    
+    # Create matcher
+    matcher = ResourceMatcher(config)
+    
+    # Match job requirements to best partition
+    requirements = {"ncpu": 8, "mem": "16G", "time": "2:00:00", "gpu": 0}
+    partition, adjusted = matcher.select_partition(requirements)
+"""
+
+import os
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+import yaml
+
+
+@dataclass
+class PartitionLimits:
+    """Pre-parsed partition resource limits.
+    
+    All values are stored in canonical units to avoid repeated parsing:
+    - CPUs: integer count
+    - Memory: float in GB
+    - Time: float in seconds
+    - GPUs: integer count
+    """
+    name: str
+    max_cpus: int
+    max_mem_gb: float
+    max_time_seconds: float
+    max_gpus: int
+    raw_max_time: str  # Original time string for display/sbatch
+    extra: Dict[str, Any] = field(default_factory=dict)  # Queue-specific extras
+
+
+class PartitionConfig:
+    """Load and manage partition configurations with pre-parsing.
+    
+    Pre-parses all time and memory values at load time to avoid
+    repeated parsing during job submission.
+    
+    Supports YAML and TSV configuration formats.
+    """
+    
+    def __init__(self, partitions: Optional[Dict[str, PartitionLimits]] = None):
+        """Initialize partition config.
+        
+        Args:
+            partitions: Dict mapping partition name to PartitionLimits
+        """
+        self.partitions: Dict[str, PartitionLimits] = partitions or {}
+    
+    @classmethod
+    def from_file(cls, config_path: Optional[str]) -> "PartitionConfig":
+        """Load partition configuration from a YAML or TSV file.
+        
+        Args:
+            config_path: Path to config file, or None to return empty config
+            
+        Returns:
+            PartitionConfig instance (empty if path is None or file not found)
+            
+        YAML format example:
+            normal_prio:
+                max_cpus_per_node: 256
+                max_gpus_per_node: 0
+                max_mem_gb_per_node: 2200
+                max_time: "1-00:00:00"
+            gpu:
+                max_cpus_per_node: 256
+                max_gpus_per_node: 2
+                max_mem_gb_per_node: 1000
+                max_time: "1-00:00:00"
+                
+        TSV format example (header required):
+            partition	max_cpus_per_node	max_gpus_per_node	max_mem_gb_per_node	max_time
+            normal_prio	256	0	2200	1-00:00:00
+            gpu	256	2	1000	1-00:00:00
+        """
+        if not config_path:
+            return cls()
+        
+        if not os.path.exists(config_path):
+            print(f"WARNING: Partition config file not found: {config_path}")
+            return cls()
+        
+        try:
+            if config_path.endswith((".yaml", ".yml")):
+                return cls._load_yaml(config_path)
+            elif config_path.endswith(".tsv"):
+                return cls._load_tsv(config_path)
+            else:
+                print(f"WARNING: Unsupported partition config format: {config_path}")
+                print("         Supported formats: .yaml, .yml, .tsv")
+                return cls()
+        except Exception as e:
+            print(f"WARNING: Failed to load partition config: {e}")
+            return cls()
+    
+    @classmethod
+    def _load_yaml(cls, config_path: str) -> "PartitionConfig":
+        """Load partition config from YAML file."""
+        with open(config_path, "r") as f:
+            raw_config = yaml.safe_load(f) or {}
+        
+        return cls._parse_raw_config(raw_config)
+    
+    @classmethod
+    def _load_tsv(cls, config_path: str) -> "PartitionConfig":
+        """Load partition config from TSV file."""
+        with open(config_path, "r") as f:
+            lines = [
+                line.strip()
+                for line in f
+                if line.strip() and not line.startswith("#")
+            ]
+        
+        if not lines:
+            return cls()
+        
+        header = lines[0].split("	")
+        raw_config = {}
+        
+        for line in lines[1:]:
+            values = line.split("	")
+            if len(values) < len(header):
+                continue
+            
+            row = dict(zip(header, values))
+            partition_name = row.pop("partition", None)
+            if not partition_name:
+                continue
+            
+            # Convert numeric fields
+            for key in ["max_cpus_per_node", "max_gpus_per_node", "max_mem_gb_per_node"]:
+                if key in row:
+                    try:
+                        row[key] = int(row[key])
+                    except ValueError:
+                        pass
+            
+            raw_config[partition_name] = row
+        
+        return cls._parse_raw_config(raw_config)
+    
+    @classmethod
+    def _parse_raw_config(cls, raw_config: Dict[str, Dict]) -> "PartitionConfig":
+        """Parse raw config dict into PartitionLimits objects.
+        
+        Pre-parses all time values to seconds for fast comparison.
+        """
+        partitions = {}
+        
+        for name, info in raw_config.items():
+            raw_time = info.get("max_time", "1-00:00:00")
+            
+            partitions[name] = PartitionLimits(
+                name=name,
+                max_cpus=int(info.get("max_cpus_per_node", 1)),
+                max_mem_gb=float(info.get("max_mem_gb_per_node", 1)),
+                max_time_seconds=parse_time_to_seconds(raw_time),
+                max_gpus=int(info.get("max_gpus_per_node", 0)),
+                raw_max_time=raw_time,
+                extra={k: v for k, v in info.items() 
+                       if k not in ("max_cpus_per_node", "max_gpus_per_node", 
+                                   "max_mem_gb_per_node", "max_time")},
+            )
+        
+        return cls(partitions)
+    
+    def is_empty(self) -> bool:
+        """Check if config has no partitions."""
+        return len(self.partitions) == 0
+    
+    def get(self, name: str) -> Optional[PartitionLimits]:
+        """Get partition limits by name."""
+        return self.partitions.get(name)
+    
+    def __iter__(self):
+        """Iterate over partition names."""
+        return iter(self.partitions)
+    
+    def items(self):
+        """Iterate over (name, limits) pairs."""
+        return self.partitions.items()
+
+
+class ResourceMatcher:
+    """Queue-agnostic partition/resource selection.
+    
+    Matches job resource requirements to available partitions based on:
+    - CPU requirements
+    - Memory requirements  
+    - Time requirements
+    - GPU requirements (separates GPU vs non-GPU partitions)
+    
+    Selection strategy:
+    1. Filter partitions by GPU requirement (GPU jobs only go to GPU partitions)
+    2. Score partitions by fit (prefer smallest partition that fits)
+    3. If nothing fits perfectly, select highest-capacity partition and cap requirements
+    """
+    
+    def __init__(
+        self, 
+        config: PartitionConfig,
+        default_partition: Optional[str] = None,
+    ):
+        """Initialize resource matcher.
+        
+        Args:
+            config: Pre-loaded partition configuration
+            default_partition: Fallback partition if selection fails
+        """
+        self.config = config
+        self.default_partition = default_partition
+        
+        # Pre-compute GPU vs non-GPU partition lists for fast filtering
+        self._gpu_partitions: List[str] = []
+        self._cpu_partitions: List[str] = []
+        
+        for name, limits in config.items():
+            if limits.max_gpus > 0:
+                self._gpu_partitions.append(name)
+            else:
+                self._cpu_partitions.append(name)
+    
+    def select_partition(
+        self,
+        requirements: Dict[str, Any],
+    ) -> Tuple[Optional[str], Dict[str, Any]]:
+        """Select best partition and adjust requirements if needed.
+        
+        Strategy:
+        1. If no partition config, return default partition with unchanged requirements
+        2. Filter by GPU requirement (GPU jobs -> GPU partitions only)
+        3. Score partitions: prefer smallest that fits all requirements
+        4. If nothing fits, select highest-capacity and cap requirements
+        
+        Args:
+            requirements: Job requirements dict with keys:
+                - ncpu: int (CPU count)
+                - mem: str (memory like "16G", "1024M")
+                - time: str (time like "1-00:00:00", "24:00:00")
+                - gpu: int (GPU count, 0 for CPU-only)
+                
+        Returns:
+            Tuple of (partition_name, adjusted_requirements)
+            partition_name may be None if no config is loaded
+        """
+        # No config - return default
+        if self.config.is_empty():
+            return (self.default_partition, requirements)
+        
+        # Parse requirements once
+        req = ParsedRequirements.from_dict(requirements)
+        
+        # Filter partitions by GPU requirement
+        candidate_names = self._gpu_partitions if req.gpus > 0 else self._cpu_partitions
+        
+        if not candidate_names:
+            # No matching partition type - use fallback
+            return self._fallback_selection(req, requirements)
+        
+        # Score and rank candidates
+        scored = []
+        for name in candidate_names:
+            limits = self.config.get(name)
+            if limits is None:
+                continue
+            
+            fits = self._check_fit(req, limits)
+            # Score: capacity (higher = more headroom, used as tiebreaker)
+            capacity_score = (
+                limits.max_cpus + 
+                limits.max_mem_gb + 
+                limits.max_time_seconds / 3600  # Normalize time to hours
+            )
+            scored.append((name, limits, fits, capacity_score))
+        
+        if not scored:
+            return self._fallback_selection(req, requirements)
+        
+        # Sort: fits first, then by capacity (ascending for fits, descending for non-fits)
+        # For jobs that fit, prefer smaller partitions (better utilization)
+        # For jobs that dont fit, prefer larger partitions (less capping)
+        scored.sort(key=lambda x: (-x[2], x[3] if x[2] else -x[3]))
+        
+        best_name, best_limits, fits, _ = scored[0]
+        
+        # Adjust requirements if they exceed limits
+        adjusted = self._adjust_requirements(req, best_limits, requirements)
+        
+        # Log selection
+        if fits:
+            print(f"Selected partition '{best_name}' - job requirements fit within limits")
+        else:
+            print(f"WARNING: No partition fully accommodates requirements, using '{best_name}'")
+            print(f"  Required: cpus={req.cpus}, mem={req.mem_gb:.1f}GB, "
+                  f"time={requirements.get('time', 'N/A')}, gpu={req.gpus}")
+        
+        return (best_name, adjusted)
+    
+    def validate_for_partition(
+        self,
+        partition: str,
+        requirements: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Validate and adjust requirements for a specific partition.
+        
+        Use this when the partition is already chosen (e.g., via env var)
+        and you just need to ensure requirements dont exceed limits.
+        
+        Args:
+            partition: Partition name
+            requirements: Job requirements dict
+            
+        Returns:
+            Adjusted requirements dict
+        """
+        limits = self.config.get(partition)
+        if limits is None:
+            return requirements
+        
+        req = ParsedRequirements.from_dict(requirements)
+        return self._adjust_requirements(req, limits, requirements)
+    
+    def _check_fit(self, req: "ParsedRequirements", limits: PartitionLimits) -> bool:
+        """Check if requirements fit within partition limits."""
+        return (
+            req.cpus <= limits.max_cpus and
+            req.mem_gb <= limits.max_mem_gb and
+            req.time_seconds <= limits.max_time_seconds and
+            req.gpus <= limits.max_gpus
+        )
+    
+    def _adjust_requirements(
+        self,
+        req: "ParsedRequirements",
+        limits: PartitionLimits,
+        original: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Adjust requirements to fit within partition limits.
+        
+        Returns a copy of the original requirements with capped values.
+        """
+        adjusted = dict(original)
+        warnings = []
+        
+        if req.cpus > limits.max_cpus:
+            adjusted["ncpu"] = limits.max_cpus
+            warnings.append(f"CPU: {req.cpus} -> {limits.max_cpus}")
+        
+        if req.mem_gb > limits.max_mem_gb:
+            adjusted["mem"] = f"{limits.max_mem_gb:.0f}G"
+            warnings.append(f"Memory: {req.mem_gb:.1f}GB -> {limits.max_mem_gb:.0f}GB")
+        
+        if req.gpus > limits.max_gpus:
+            adjusted["gpu"] = limits.max_gpus
+            warnings.append(f"GPU: {req.gpus} -> {limits.max_gpus}")
+        
+        if req.time_seconds > limits.max_time_seconds:
+            adjusted["time"] = limits.raw_max_time
+            warnings.append(f"Time: {original.get('time', 'N/A')} -> {limits.raw_max_time}")
+        
+        if warnings:
+            print(f"Adjusted requirements for partition '{limits.name}':")
+            for w in warnings:
+                print(f"  - {w}")
+        
+        return adjusted
+    
+    def _fallback_selection(
+        self,
+        req: "ParsedRequirements",
+        original: Dict[str, Any],
+    ) -> Tuple[Optional[str], Dict[str, Any]]:
+        """Handle fallback when no compatible partitions found."""
+        fallback = self.default_partition
+        
+        if fallback and self.config.get(fallback):
+            print(f"WARNING: No compatible partitions, using fallback: {fallback}")
+            limits = self.config.get(fallback)
+            adjusted = self._adjust_requirements(req, limits, original)
+            return (fallback, adjusted)
+        
+        # No fallback available - return as-is
+        print("WARNING: No partition config available, requirements unchanged")
+        return (self.default_partition, original)
+
+
+@dataclass
+class ParsedRequirements:
+    """Pre-parsed job requirements for fast comparison.
+    
+    Caches parsed values to avoid repeated parsing during matching.
+    """
+    cpus: int
+    mem_gb: float
+    time_seconds: float
+    gpus: int
+    
+    @classmethod
+    def from_dict(cls, requirements: Dict[str, Any]) -> "ParsedRequirements":
+        """Parse requirements dict into canonical values."""
+        return cls(
+            cpus=int(requirements.get("ncpu", 1)),
+            mem_gb=parse_mem_to_gb(requirements.get("mem", "1G")),
+            time_seconds=parse_time_to_seconds(requirements.get("time", "00:30:00")),
+            gpus=int(requirements.get("gpu", 0)),
+        )
+
+
+# =============================================================================
+# Parsing utilities (optimized, standalone functions)
+# =============================================================================
+
+def parse_mem_to_gb(mem_str: str) -> float:
+    """Parse memory string to GB.
+    
+    Args:
+        mem_str: Memory string (e.g., '16G', '16GB', '1024M', '1024MB', '1024K', '16', '0')
+                May include 'c' or 'n' suffix for per-CPU or per-node allocation
+                
+    Returns:
+        Memory in GB
+    """
+    if not mem_str or mem_str == "0":
+        return 0.0
+    
+    mem_str = str(mem_str).upper().strip()
+    
+    # Remove per-CPU ('c') or per-node ('n') suffix if present
+    if mem_str.endswith(("C", "N")):
+        mem_str = mem_str[:-1]
+    
+    # Remove trailing 'B' if present (e.g., 'GB' -> 'G', 'MB' -> 'M')
+    if mem_str.endswith("B") and len(mem_str) > 1:
+        mem_str = mem_str[:-1]
+    
+    try:
+        if mem_str.endswith("K"):
+            return float(mem_str[:-1]) / (1024 * 1024)
+        elif mem_str.endswith("M"):
+            return float(mem_str[:-1]) / 1024
+        elif mem_str.endswith("T"):
+            return float(mem_str[:-1]) * 1024
+        elif mem_str.endswith("G"):
+            return float(mem_str[:-1])
+        else:
+            # No unit: assume KB (common for sacct output)
+            return float(mem_str) / (1024 * 1024)
+    except ValueError:
+        return 0.0
+
+
+def parse_time_to_seconds(time_str: str) -> float:
+    """Parse time string to seconds.
+    
+    Args:
+        time_str: Time string in various formats:
+            - SLURM: 'D-HH:MM:SS', 'HH:MM:SS', 'MM:SS'
+            - Extended: 'D:HH:MM:SS' (4-colon format)
+            - With fractions: '47:43.670'
+            
+    Returns:
+        Time in seconds (float to handle fractional seconds)
+    """
+    if not time_str:
+        return 1800.0  # 30 minutes default
+    
+    time_str = str(time_str).strip()
+    
+    # Handle SLURM format: D-HH:MM:SS
+    if "-" in time_str:
+        days_part, time_part = time_str.split("-", 1)
+        days = int(days_part)
+        time_str = time_part
+    else:
+        days = 0
+    
+    # Handle 4-colon format: D:HH:MM:SS
+    parts = time_str.split(":")
+    if len(parts) == 4:
+        days = int(parts[0])
+        parts = parts[1:]
+    
+    # Parse HH:MM:SS (with possible fractional seconds)
+    try:
+        if len(parts) == 3:
+            hours, mins, secs = float(parts[0]), float(parts[1]), float(parts[2])
+        elif len(parts) == 2:
+            hours = 0
+            mins, secs = float(parts[0]), float(parts[1])
+        else:
+            hours = 0
+            mins = float(parts[0])
+            secs = 0
+    except ValueError:
+        return 1800.0  # Default on parse error
+    
+    return days * 86400 + hours * 3600 + mins * 60 + secs
