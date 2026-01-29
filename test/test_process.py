@@ -231,17 +231,19 @@ class TestCommand(unittest.TestCase):
         self.assertEqual(cmd.volumes[0].path, "/data/input.txt")
 
     def test_normalize_volumes(self):
-        """Test volume normalization removes duplicates."""
+        """Test volume normalization removes duplicates for bind mounts."""
         cmd = Command("test", self.mock_log, self.mock_profile)
 
         cmd.add_volume("/data/file1.txt")
         cmd.add_volume("/data/file2.txt")
         cmd.add_volume("/data/file1.txt")  # Duplicate
 
-        cmd.normalize_volumes()
+        unique_volumes = cmd.normalize_volumes()
 
-        # Should have at most 2 unique volumes
-        self.assertLessEqual(len(cmd.volumes), 2)
+        # Should keep all volumes for path substitution
+        self.assertEqual(len(cmd.volumes), 3)
+        # But return at most 2 unique volumes for bind mounts
+        self.assertLessEqual(len(unique_volumes), 2)
 
     def test_add_namespace(self):
         """Test adding namespace."""

@@ -274,8 +274,13 @@ class Command:
                 volume.replace_bind_dirname(self.volumes[i].bind_volume)
         self.volumes.append(volume)
 
-    def normalize_volumes(self) -> None:
-        """Normalize volumes to avoid duplicates."""
+    def normalize_volumes(self) -> list:
+        """Normalize volumes to avoid duplicates for bind mounts.
+
+        Returns:
+            List of unique volumes for bind mounts (deduplicated).
+            Note: self.volumes is kept intact for path substitution.
+        """
         _unique_volumes_list_ = []
         _to_bind_ = []
         _bind_volumes_ = []
@@ -288,7 +293,7 @@ class Command:
                 _to_bind_.append(volume.to_bind)
                 _bind_volumes_.append(volume.bind_volume)
 
-        self.volumes = _unique_volumes_list_
+        return _unique_volumes_list_
 
     def add_namespace(self, namespace: Union[Dict[str, Any], Any]) -> None:
         """Add namespace to command.
@@ -383,14 +388,17 @@ class Command:
             self.add_volume(exec_file)
             self.replace_values_in_code(exec_file)
 
-        self.normalize_volumes()
-
+        # First, do path substitution using ALL volumes (before deduplication)
         for volume in self.volumes:
             # Update command arguments if they match volume paths
             for i in range(len(cmd)):
                 if volume.path == self.cmd[i]:
                     cmd[i] = volume.bind_file
 
+        # Then get deduplicated volumes for bind mounts
+        unique_volumes = self.normalize_volumes()
+        
+        for volume in unique_volumes:
             # Adjust volume string based on container runtime
             if self.docker.is_udocker:
                 volume.remove_mode()
