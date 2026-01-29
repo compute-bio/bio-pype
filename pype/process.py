@@ -98,6 +98,14 @@ class Volume:
         self.mode = "rw" if self.output else "ro"
         self.to_bind = os.path.dirname(self.path) if self.output else self.path
 
+        # Prevent binding root filesystem
+        if self.to_bind in ["/", ""]:
+            raise ValueError(
+                f"Cannot bind root filesystem. "
+                f"Output path '{self.path}' resolves to root directory. "
+                f"Please use a subdirectory for output files."
+            )
+
         # Generate random subfolder for binding
         random_str = generate_uid(12, False)
         bind_base = Path(self.bind_prefix) / random_str / Path(self.to_bind).name
@@ -267,19 +275,16 @@ class Command:
     def normalize_volumes(self) -> None:
         """Normalize volumes to avoid duplicates."""
         _unique_volumes_list_ = []
-        _seen_ = []
+        _to_bind_ = []
+        _bind_volumes_ = []
 
         for volume in self.volumes:
-            # For outputs (rw): track by (to_bind, path) to allow multiple files in same dir
-            # For inputs (ro): track by (to_bind, bind_volume) to avoid duplicate mounts
-            if volume.mode == "rw":
-                key = (volume.to_bind, volume.path)
-            else:
-                key = (volume.to_bind, volume.bind_volume)
-
-            if key not in _seen_:
+            # Keep volume only if BOTH source path AND container path are unique
+            if volume.bind_volume not in _bind_volumes_ \
+                and volume.to_bind not in _to_bind_:
                 _unique_volumes_list_.append(volume)
-                _seen_.append(key)
+                _to_bind_.append(volume.to_bind)
+                _bind_volumes_.append(volume.bind_volume)
 
         self.volumes = _unique_volumes_list_
 
