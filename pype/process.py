@@ -96,15 +96,17 @@ class Volume:
 
         self.volume_str = "--volume=%(host_file)s:%(docker_file)s:%(mode)s"
         self.mode = "rw" if self.output else "ro"
-        self.to_bind = os.path.dirname(self.path) if self.output else self.path
 
-        # Prevent binding root filesystem
-        if self.to_bind in ["/", ""]:
-            raise ValueError(
-                f"Cannot bind root filesystem. "
-                f"Output path '{self.path}' resolves to root directory. "
-                f"Please use a subdirectory for output files."
-            )
+        # For outputs, bind the parent directory, but handle top-level directories specially
+        if self.output:
+            parent = os.path.dirname(self.path)
+            # If parent is root (/), bind the directory itself instead
+            if parent in ["/", ""]:
+                self.to_bind = self.path
+            else:
+                self.to_bind = parent
+        else:
+            self.to_bind = self.path
 
         # Generate random subfolder for binding
         random_str = generate_uid(12, False)
