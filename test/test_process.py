@@ -245,6 +245,101 @@ class TestCommand(unittest.TestCase):
         # But return at most 2 unique volumes for bind mounts
         self.assertLessEqual(len(unique_volumes), 2)
 
+    def test_multiple_outputs_same_directory(self):
+        """Test multiple output files in same directory are handled correctly."""
+        cmd = Command("test", self.mock_log, self.mock_profile)
+
+        # Add multiple outputs in same directory (like snippet scenario)
+        cmd.add_volume("/path/to/bam/file.bam", output=True)
+        cmd.add_volume("/path/to/bam/file.bam.bai", output=True)
+        cmd.add_volume("/path/to/bam/file.bam.md5", output=True)
+        cmd.add_volume("/path/to/tables/recal.txt", output=True)
+        cmd.add_volume("/path/to/tables/dup_metrics.txt", output=True)
+
+        # All 5 volumes should exist for path substitution
+        self.assertEqual(len(cmd.volumes), 5)
+
+        # Verify all volumes have correct to_bind (parent directory)
+        self.assertEqual(cmd.volumes[0].to_bind, "/path/to/bam")
+        self.assertEqual(cmd.volumes[1].to_bind, "/path/to/bam")
+        self.assertEqual(cmd.volumes[2].to_bind, "/path/to/bam")
+        self.assertEqual(cmd.volumes[3].to_bind, "/path/to/tables")
+        self.assertEqual(cmd.volumes[4].to_bind, "/path/to/tables")
+
+        # Verify coordination: files in same dir share bind_volume
+        self.assertEqual(cmd.volumes[0].bind_volume, cmd.volumes[1].bind_volume)
+        self.assertEqual(cmd.volumes[1].bind_volume, cmd.volumes[2].bind_volume)
+        self.assertEqual(cmd.volumes[3].bind_volume, cmd.volumes[4].bind_volume)
+
+        # Test path substitution with all volumes
+        test_paths = [
+            "/path/to/bam/file.bam",
+            "/path/to/bam/file.bam.bai",
+            "/path/to/bam/file.bam.md5",
+            "/path/to/tables/recal.txt",
+            "/path/to/tables/dup_metrics.txt",
+        ]
+
+        substituted_paths = test_paths.copy()
+        for volume in cmd.volumes:
+            for i in range(len(substituted_paths)):
+                if volume.path == substituted_paths[i]:
+                    substituted_paths[i] = volume.bind_file
+
+        # All paths should be substituted
+        for orig, subst in zip(test_paths, substituted_paths):
+            self.assertNotEqual(orig, subst, f"Path {orig} was not substituted")
+
+        # Get unique volumes for bind mounts
+        unique_volumes = cmd.normalize_volumes()
+
+        # Should only have 2 unique bind mounts (one per directory)
+        self.assertEqual(len(unique_volumes), 2)
+
+    def test_multiple_outputs_same_directory(self):
+        """Test multiple output files in same directory are handled correctly."""
+        cmd = Command("test", self.mock_log, self.mock_profile)
+
+        # Add multiple outputs in same directory (like snippet scenario)
+        cmd.add_volume("/path/to/bam/file.bam", output=True)
+        cmd.add_volume("/path/to/bam/file.bam.bai", output=True)
+        cmd.add_volume("/path/to/bam/file.bam.md5", output=True)
+        cmd.add_volume("/path/to/tables/recal.txt", output=True)
+        cmd.add_volume("/path/to/tables/dup_metrics.txt", output=True)
+
+        # All 5 volumes should exist for path substitution
+        self.assertEqual(len(cmd.volumes), 5)
+
+        # Verify coordination: files in same dir share bind_volume
+        self.assertEqual(cmd.volumes[0].bind_volume, cmd.volumes[1].bind_volume)
+        self.assertEqual(cmd.volumes[1].bind_volume, cmd.volumes[2].bind_volume)
+        self.assertEqual(cmd.volumes[3].bind_volume, cmd.volumes[4].bind_volume)
+
+        # Test path substitution with all volumes
+        test_paths = [
+            "/path/to/bam/file.bam",
+            "/path/to/bam/file.bam.bai",
+            "/path/to/bam/file.bam.md5",
+            "/path/to/tables/recal.txt",
+            "/path/to/tables/dup_metrics.txt",
+        ]
+        
+        substituted_paths = test_paths.copy()
+        for volume in cmd.volumes:
+            for i in range(len(substituted_paths)):
+                if volume.path == substituted_paths[i]:
+                    substituted_paths[i] = volume.bind_file
+
+        # All paths should be substituted
+        for orig, subst in zip(test_paths, substituted_paths):
+            self.assertNotEqual(orig, subst, f"Path {orig} was not substituted")
+
+        # Get unique volumes for bind mounts
+        unique_volumes = cmd.normalize_volumes()
+
+        # Should only have 2 unique bind mounts (one per directory)
+        self.assertEqual(len(unique_volumes), 2)
+
     def test_add_namespace(self):
         """Test adding namespace."""
         cmd = Command("test", self.mock_log, self.mock_profile)
