@@ -1,6 +1,5 @@
 import os
 
-from pype.exceptions import ProfileError
 from pype.misc import try_import
 
 
@@ -47,7 +46,7 @@ def load_config(config_file):
 
 
 home_dir = os.path.expanduser("~")
-PYPE_HOME = os.path.join(home_dir, ".bio_pype")
+PYPE_HOME = os.environ.get("PYPE_HOME") or os.path.join(home_dir, ".bio_pype")
 pype_config = os.path.join(PYPE_HOME, "config")
 
 try:
@@ -55,30 +54,37 @@ try:
 except Exception:
     conf_dict = {}
 
-env_vars = [
-    "PYPE_MODULES",
-    "PYPE_SNIPPETS",
-    "PYPE_PROFILES",
-    "PYPE_PIPELINES",
-    "PYPE_QUEUES",
-    "PYPE_REPOS",
-    "PYPE_NCPU",
-    "PYPE_MEM",
-    "PYPE_TMP",
-    "PYPE_LOGDIR",
-    "PYPE_CONDA",
-    "PYPE_DOCKER",
-    "PYPE_SINGULARITY_CACHE",
-    "COMPUTE_BIO_API_URL",
-    "COMPUTE_BIO_TOKEN",
-]
+env_vars = {
+    "PYPE_MODULES": {"default": None, "type": str},
+    "PYPE_SNIPPETS": {"default": None, "type": str},
+    "PYPE_PROFILES": {"default": None, "type": str},
+    "PYPE_PIPELINES": {"default": None, "type": str},
+    "PYPE_QUEUES": {"default": None, "type": str},
+    "PYPE_REGISTRY": {"default": "https://codeberg.org/bio-pype/pype_registry.git", "type": str},
+    "PYPE_NCPU": {"default": None, "type": str},
+    "PYPE_MAX_JOBS_IN_QUEUE": {"default": None, "type": str},
+    "PYPE_MEM": {"default": None, "type": str},
+    "PYPE_TMP": {"default": "/tmp", "type": str},
+    "PYPE_LOGDIR": {"default": None, "type": str},
+    "PYPE_CONDA": {"default": "conda", "type": str},
+    "PYPE_DOCKER": {"default": "docker", "type": str},
+    "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
+    "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
+    "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
+    "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio", "type": str},
+    "COMPUTE_BIO_TOKEN": {"default": None, "type": str},
+}
 env_dict = {}
 
 ignore_single_module = False
 ignore_root_modules = False
 
-for env_var in env_vars:
-    env_dict[env_var] = os.environ.get(env_var)
+for env_var in env_vars.keys():
+    val = os.environ.get(env_var)
+    if val is not None:
+        env_dict[env_var] = env_vars[env_var]["type"](val)
+    else:
+        env_dict[env_var] = env_vars[env_var]["default"]
 
 for env_var, env_val in env_dict.items():
     if env_val and env_var == "PYPE_MODULES":
@@ -104,7 +110,6 @@ PYPE_SNIPPETS = None
 PYPE_PROFILES = None
 PYPE_PIPELINES = None
 PYPE_QUEUES = None
-PYPE_REPOS = None
 
 
 def get_default_base():
@@ -184,50 +189,25 @@ if not PYPE_QUEUES or (env_dict["PYPE_QUEUES"] and ignore_root_modules):
         env_dict["PYPE_QUEUES"], "queues", DEFAULT_PYPE_MODULES_PATH
     )
 
-if env_dict["PYPE_TMP"] is None:
-    PYPE_TMP = "/tmp"
-else:
-    PYPE_TMP = env_dict["PYPE_TMP"]
-
-
 # NOTE: This is NOT the correct way to fix TMP issues.
 # While it may seem reasonable for some tools, this approach
 # breaks setups where TMPDIR is dynamically assigned by the cluster
 # (e.g., to a fast tmpfs). Forcing a fixed TMP location from the parent
 # process prevents the system from using this optimized mechanism.
 #
-# os.environ["TMPDIR"] = str(PYPE_TMP)
+# os.environ["TMPDIR"] = str(env_dict["PYPE_TMP"])
 
-if env_dict["PYPE_LOGDIR"] is None:
-    PYPE_LOGDIR = os.path.join(PYPE_HOME, "logs")
-else:
-    PYPE_LOGDIR = env_dict["PYPE_LOGDIR"]
-
-
-if env_dict["PYPE_REPOS"] is None:
-    PYPE_REPOS = os.path.join(DEFAULT_PYPE_MODULES_PATH, "repos.yaml")
-else:
-    PYPE_REPOS = env_dict["PYPE_REPOS"]
-    if not os.path.isfile(PYPE_REPOS):
-        raise ProfileError(f"Repository file {PYPE_REPOS} does not exist")
-
-if env_dict["PYPE_CONDA"] is None:
-    PYPE_CONDA = "conda"
-else:
-    PYPE_CONDA = env_dict["PYPE_CONDA"]
-
-if env_dict["PYPE_DOCKER"] is None:
-    PYPE_DOCKER = "docker"
-else:
-    PYPE_DOCKER = env_dict["PYPE_DOCKER"]
-
-if env_dict["PYPE_SINGULARITY_CACHE"] is None:
-    PYPE_SINGULARITY_CACHE = os.getcwd()
-else:
-    PYPE_SINGULARITY_CACHE = env_dict["PYPE_SINGULARITY_CACHE"]
-
+PYPE_TMP = env_dict["PYPE_TMP"]
+PYPE_LOGDIR = env_dict["PYPE_LOGDIR"] or os.path.join(PYPE_HOME, "logs")
+PYPE_REGISTRY = env_dict["PYPE_REGISTRY"]
+PYPE_CONDA = env_dict["PYPE_CONDA"]
+PYPE_DOCKER = env_dict["PYPE_DOCKER"]
+PYPE_SINGULARITY_CACHE = env_dict["PYPE_SINGULARITY_CACHE"]
 PYPE_MEM = env_dict["PYPE_MEM"]
 PYPE_NCPU = env_dict["PYPE_NCPU"]
+PYPE_MAX_JOBS_IN_QUEUE = env_dict["PYPE_MAX_JOBS_IN_QUEUE"]
+PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
+PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
 
 # compute.bio API integration (optional)
 # Set these environment variables or add to ~/.bio_pype/config to enable API monitoring
