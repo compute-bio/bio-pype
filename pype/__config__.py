@@ -71,7 +71,7 @@ env_vars = {
     "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
     "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
     "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
-    "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio", "type": str},
+    "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
     "COMPUTE_BIO_TOKEN": {"default": None, "type": str},
 }
 env_dict = {}
