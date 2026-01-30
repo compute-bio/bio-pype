@@ -27,6 +27,34 @@ from pype.utils.snippets import snippets_modules_list
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 
+def parse_args_to_dict(args_list):
+    """Convert argument list to dictionary format expected by snippet results().
+
+    Args:
+        args_list: List of arguments like ['--out', '/path', '--f1', '/file', ...]
+
+    Returns:
+        Dictionary mapping argument names to values, e.g. {'--out': '/path', '--f1': '/file', ...}
+    """
+    arg_dict = {}
+    i = 0
+    while i < len(args_list):
+        if args_list[i].startswith("--") or args_list[i].startswith("-"):
+            key = args_list[i]
+            # Check if there's a value following this argument
+            if i + 1 < len(args_list) and not args_list[i + 1].startswith("-"):
+                arg_dict[key] = args_list[i + 1]
+                i += 2
+            else:
+                # Flag with no value
+                arg_dict[key] = True
+                i += 1
+        else:
+            # Skip positional arguments (shouldn't happen in current usage)
+            i += 1
+    return arg_dict
+
+
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
     """Add snippet command parser."""
     return parser.add_parser(
@@ -76,31 +104,12 @@ def snippets_args(parser, argv, profile):
                             f"Result file validation disabled for snippet {used_snippet}"
                         )
                     else:
-                        # Try to parse arguments - use return_args if available for SnippetMd
+                        # Convert arguments to dict format for results() method
+                        arg_dict = parse_args_to_dict(extra)
+
+                        # Apply return_args transformation if snippet provides it (for SnippetMd)
                         if hasattr(snippet_obj, "return_args"):
-                            # SnippetMd has return_args() which handles arg conversion
-                            arg_dict = {}
-                            for arg in extra:
-                                if arg.startswith("--"):
-                                    key = arg.lstrip("-")
-                                    idx = extra.index(arg)
-                                    if idx + 1 < len(extra) and not extra[
-                                        idx + 1
-                                    ].startswith("--"):
-                                        arg_dict[key] = extra[idx + 1]
                             arg_dict = snippet_obj.return_args(arg_dict)
-                        else:
-                            # For regular Python snippets, try parsing with snippet's parser
-                            snippet_subparser = snippet_obj.add_parser(lastparsers)
-                            try:
-                                parsed_args = snippet_subparser.parse_args(extra)
-                                arg_dict = vars(parsed_args)
-                            except SystemExit:
-                                # Snippet has different args, can't validate - skip
-                                log.log.debug(
-                                    f"Could not parse args for results validation"
-                                )
-                                arg_dict = None
 
                         if arg_dict is not None:
                             results = snippet_obj.results(arg_dict)
