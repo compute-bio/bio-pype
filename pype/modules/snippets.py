@@ -14,6 +14,7 @@ Example:
     pype snippets --help
 """
 
+import json
 import os
 import sys
 
@@ -53,6 +54,101 @@ def parse_args_to_dict(args_list):
             # Skip positional arguments (shouldn't happen in current usage)
             i += 1
     return arg_dict
+
+
+def calculate_input_size(args_list):
+    """Calculate total size of input files from argument list.
+
+    Args:
+        args_list: List of arguments like ['--out', '/path', '--f1', '/file', ...]
+
+    Returns:
+        Total size in bytes of all input files found in arguments
+    """
+    total_size = 0
+    i = 0
+    while i < len(args_list):
+        # Check if this is an argument flag (--* or -*)
+        if args_list[i].startswith("--") or args_list[i].startswith("-"):
+            # Check if there's a value following this flag
+            if i + 1 < len(args_list) and not args_list[i + 1].startswith("-"):
+                # Check if the value is a file
+                potential_file = args_list[i + 1]
+                if os.path.isfile(potential_file):
+                    try:
+                        total_size += os.path.getsize(potential_file)
+                    except OSError:
+                        pass  # Skip files we can't access
+                i += 2  # Skip flag and its value
+            else:
+                i += 1  # Just skip the flag (boolean flag with no value)
+        else:
+            # Positional argument - check if it's a file
+            if os.path.isfile(args_list[i]):
+                try:
+                    total_size += os.path.getsize(args_list[i])
+                except OSError:
+                    pass  # Skip files we can't access
+            i += 1
+    return total_size
+
+
+def calculate_output_size(file_list):
+    """Calculate total size of output files.
+
+    Args:
+        file_list: List of output file paths
+
+    Returns:
+        Total size in bytes of all output files
+    """
+    total_size = 0
+    for filepath in file_list:
+        if os.path.isfile(filepath):
+            try:
+                total_size += os.path.getsize(filepath)
+            except OSError:
+                pass  # Skip files we can't access
+    return total_size
+
+
+def format_bytes(size_bytes):
+    """Format bytes to human-readable string.
+
+    Args:
+        size_bytes: Size in bytes
+
+    Returns:
+        Human-readable string like "1.5 GB"
+    """
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if size_bytes < 1024.0 or unit == "TB":
+            return f"{size_bytes:.2f} {unit}"
+        size_bytes /= 1024.0
+
+
+def write_data_sizes(log_path, input_size, output_size):
+    """Write input/output data sizes to JSON file in log directory.
+
+    Args:
+        log_path: Path to log directory
+        input_size: Total input size in bytes
+        output_size: Total output size in bytes
+    """
+    data_sizes_file = os.path.join(log_path, "data_sizes.json")
+    data = {
+        "input_size_bytes": input_size,
+        "output_size_bytes": output_size,
+        "input_size_human": format_bytes(input_size) if input_size > 0 else "0 B",
+        "output_size_human": format_bytes(output_size) if output_size > 0 else "0 B",
+        "ratio": round(output_size / input_size, 4) if input_size > 0 else None,
+    }
+    try:
+        with open(data_sizes_file, "w") as f:
+            json.dump(data, f, indent=2)
+    except (IOError, OSError) as e:
+        # Don't fail the snippet if we can't write the file
+        pass
 
 
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -95,6 +191,11 @@ def snippets_args(parser, argv, profile):
                 # Validate expected result files if enabled (following pipeline.py pattern)
                 # Parse arguments using snippet's own argparse to get arg_dict
                 try:
+                    # Calculate input data size
+                    input_size = calculate_input_size(extra)
+                    if input_size > 0:
+                        log.log.info(f"Input data size: {format_bytes(input_size)}")
+
                     # Check if result validation is enabled
                     if (
                         hasattr(snippet_obj, "check_results_enabled")
@@ -146,6 +247,21 @@ def snippets_args(parser, argv, profile):
                                 log.log.info(
                                     "All expected result files created successfully"
                                 )
+
+                                # Calculate and log output data size
+                                output_size = calculate_output_size(result_files)
+                                if output_size > 0:
+                                    log.log.info(
+                                        f"Output data size: {format_bytes(output_size)}"
+                                    )
+                                    if input_size > 0:
+                                        ratio = output_size / input_size
+                                        log.log.info(
+                                            f"Output/Input ratio: {ratio:.2f}x"
+                                        )
+
+                                # Write data sizes to JSON file for pipeline runtime
+                                write_data_sizes(log.__path__, input_size, output_size)
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
                     log.log.debug(f"Snippet {used_snippet} has no results() method")

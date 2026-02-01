@@ -16,6 +16,7 @@ Functions:
 """
 
 import fcntl
+import json
 import os
 import shlex
 import shutil
@@ -901,9 +902,28 @@ class SnippetRuntime:
         self.runtime[self.run_id]["submitted_at"] = datetime.now().isoformat()
 
     def mark_completed(self) -> None:
-        """Mark job as completed with timestamp."""
+        """Mark job as completed with timestamp and data sizes if available."""
         self.runtime[self.run_id]["status"] = JobStatus.COMPLETED.value
         self.runtime[self.run_id]["completed_at"] = datetime.now().isoformat()
+
+        # Try to read data sizes from log directory
+        try:
+            # Parse log path from command
+            command = self.runtime[self.run_id].get("command", "")
+            if "--log" in command:
+                command_parts = command.split()
+                log_index = command_parts.index("--log")
+                if log_index + 1 < len(command_parts):
+                    log_dir = command_parts[log_index + 1]
+                    data_sizes_file = os.path.join(log_dir, "data_sizes.json")
+
+                    if os.path.isfile(data_sizes_file):
+                        with open(data_sizes_file, "r") as f:
+                            data_sizes = json.load(f)
+                        self.runtime[self.run_id]["data_sizes"] = data_sizes
+        except (ValueError, IndexError, IOError, json.JSONDecodeError):
+            # If we can't read the data sizes, just skip it
+            pass
 
     def mark_failed(self, error_msg: str) -> None:
         """Mark job as failed with error message and timestamp.
