@@ -914,14 +914,27 @@ class SnippetRuntime:
                 command_parts = command.split()
                 log_index = command_parts.index("--log")
                 if log_index + 1 < len(command_parts):
-                    log_dir = command_parts[log_index + 1]
-                    data_sizes_file = os.path.join(log_dir, "data_sizes.json")
+                    log_base_dir = command_parts[log_index + 1]
 
-                    if os.path.isfile(data_sizes_file):
+                    # The data_sizes.json is written to log.__path__ which is log_base_dir/snippet_name
+                    # Try to find it by looking in subdirectories
+                    data_sizes_file = None
+
+                    # Check if there's a subdirectory with data_sizes.json
+                    if os.path.isdir(log_base_dir):
+                        for item in os.listdir(log_base_dir):
+                            potential_file = os.path.join(
+                                log_base_dir, item, "data_sizes.json"
+                            )
+                            if os.path.isfile(potential_file):
+                                data_sizes_file = potential_file
+                                break
+
+                    if data_sizes_file and os.path.isfile(data_sizes_file):
                         with open(data_sizes_file, "r") as f:
                             data_sizes = json.load(f)
                         self.runtime[self.run_id]["data_sizes"] = data_sizes
-        except (ValueError, IndexError, IOError, json.JSONDecodeError):
+        except (ValueError, IndexError, IOError, json.JSONDecodeError, OSError):
             # If we can't read the data sizes, just skip it
             pass
 
