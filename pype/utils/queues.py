@@ -441,6 +441,42 @@ def update_job_status(
                     if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                         runtime[run_id]["completed_at"] = datetime.now().isoformat()
 
+                        # Read data_sizes.json for completed jobs
+                        if status == JobStatus.COMPLETED.value:
+                            try:
+                                # Get command to extract log path
+                                command = runtime[run_id].get("command", "")
+                                if "--log" in command:
+                                    command_parts = command.split()
+                                    log_index = command_parts.index("--log")
+                                    if log_index + 1 < len(command_parts):
+                                        log_base_dir = command_parts[log_index + 1]
+
+                                        # Look for data_sizes.json in subdirectories
+                                        if os.path.isdir(log_base_dir):
+                                            for item in os.listdir(log_base_dir):
+                                                potential_file = os.path.join(
+                                                    log_base_dir,
+                                                    item,
+                                                    "data_sizes.json",
+                                                )
+                                                if os.path.isfile(potential_file):
+                                                    with open(potential_file, "r") as f:
+                                                        data_sizes = json.load(f)
+                                                    runtime[run_id]["data_sizes"] = (
+                                                        data_sizes
+                                                    )
+                                                    break
+                            except (
+                                ValueError,
+                                IndexError,
+                                IOError,
+                                json.JSONDecodeError,
+                                OSError,
+                            ):
+                                # If we can't read data_sizes, just skip it
+                                pass
+
                 # Update additional fields
                 for key, value in kwargs.items():
                     runtime[run_id][key] = value
