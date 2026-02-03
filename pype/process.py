@@ -287,8 +287,10 @@ class Command:
 
         for volume in self.volumes:
             # Keep volume only if BOTH source path AND container path are unique
-            if volume.bind_volume not in _bind_volumes_ \
-                and volume.to_bind not in _to_bind_:
+            if (
+                volume.bind_volume not in _bind_volumes_
+                and volume.to_bind not in _to_bind_
+            ):
                 _unique_volumes_list_.append(volume)
                 _to_bind_.append(volume.to_bind)
                 _bind_volumes_.append(volume.bind_volume)
@@ -392,12 +394,12 @@ class Command:
         for volume in self.volumes:
             # Update command arguments if they match volume paths
             for i in range(len(cmd)):
-                if volume.path == self.cmd[i]:
+                if self.cmd[i] == volume.path or self.cmd[i] == volume.to_bind:
                     cmd[i] = volume.bind_file
 
         # Then get deduplicated volumes for bind mounts
         unique_volumes = self.normalize_volumes()
-        
+
         for volume in unique_volumes:
             # Adjust volume string based on container runtime
             if self.docker.is_udocker:
