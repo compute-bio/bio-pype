@@ -41,4 +41,5 @@ For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedoc
 
 ## Community and Discussions
 
-[![demo](https://img.shields.io/discord/1454235689699770514?logo=discord)](https://discord.gg/dakaAyQhVP)
+[![discord members](https://discord-live-members-count-badge.vercel.app/api/discord-members?guildId=1454235689699770514)](https://discord.gg/dakaAyQhVP)
+
