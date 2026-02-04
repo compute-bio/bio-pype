@@ -83,6 +83,10 @@ source_suffix = {
 # -- Options for HTML output -------------------------------------------------
 html_theme = "pydata_sphinx_theme"
 
+html_logo = "bio_pype_logo.svg"
+html_favicon = "bio_pype_logo.svg"
+
+
 html_context = {
     "codeberg_user": "bio-pype",
     "codeberg_repo": "bio-pype",
@@ -102,8 +106,9 @@ html_theme_options = {
     ],
     "use_edit_page_button": True,
     "logo": {
-        "image_light": "bio_pype_black.png",
-        "image_dark": "bio_pype_white.png",
+        "text": "Bio-Pype",
+        "image_light": "bio_pype_logo.svg",
+        "image_dark": "bio_pype_logo.svg",
     },
     # this is a weird hack that makes site headers not overflow (and be
     # problematic), avoid changing without checking if the site header
