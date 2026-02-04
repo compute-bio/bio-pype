@@ -1,5 +1,5 @@
 
-<h1><img src="./docs/_static/bio_pype_logo.svg"> BIO pype </h1>
+<h1><img src="./docs/_static/bio_pype_logo.svg" width="50"> BIO pype </h1>
 
 
 ## About
