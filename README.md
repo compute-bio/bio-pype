@@ -1,4 +1,4 @@
-![BIO pype](./docs/_static/bio_pype_logo.svg)
+![BIO pype](./docs/_static/bio_pype_logo.svg =50x50)
 
 # BIO pype
 
