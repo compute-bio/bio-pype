@@ -1,3 +1,5 @@
+![BIO pype](./docs/_static/bio_pype_logo.svg)
+
 # BIO pype
 
 
