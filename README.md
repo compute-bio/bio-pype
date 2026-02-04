@@ -37,3 +37,8 @@ Profiles manage execution environments and dependencies, allowing you to:
 The profile system ensures that pipelines remain portable while accessing the correct versions of tools and data.
 
 For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedocs.io) site.
+
+
+## Community and Discussions
+
+[![demo](https://img.shields.io/discord/1454235689699770514?logo=discord)](https://discord.gg/dakaAyQhVP)
