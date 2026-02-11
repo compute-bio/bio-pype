@@ -714,6 +714,13 @@ class ChunksCommands:
         profile_dict = {
             "profile_%s" % key: val for key, val in self.profile.files.items()
         }
+        if hasattr(self.profile, "variables") and self.profile.variables:
+            profile_dict.update(
+                {
+                    "profile_variable_%s" % key: val
+                    for key, val in self.profile.variables.items()
+                }
+            )
         results_dict = {"results_%s" % key: val for key, val in results.items()}
         requirements_dict = {
             "requirements_%s" % key: val for key, val in requirements.items()
