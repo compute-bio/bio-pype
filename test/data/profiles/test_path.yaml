@@ -1,25 +1,27 @@
 info:
-   description: Test Profile
-   date:        23/11/2020
+  description: Test Profile
+  date: 23/11/2020
 genome_build: hg38
 files:
-   genome_fa:    /abs/path/to/fasta.fa
-   genome_fa_gz: /abs/path/to/fasta.fa.gz
-   dummy_file:   /just/a/dummy/file/for/testing.txt
-
+  genome_fa: /abs/path/to/fasta.fa
+  genome_fa_gz: /abs/path/to/fasta.fa.gz
+  dummy_file: /just/a/dummy/file/for/testing.txt
+variables:
+  var_a: variable_a
+  var_b: variable_b
 programs:
-   samtools_0:
-      namespace: path@samtools
-      version: 0.1.19
-   samtools_1:
-      namespace: path@samtools
-      version: 1.2
-   bwa:
-      namespace: path@bwa
-      version: 0.7.10
-   star:
-      namespace: path@star
-      version: 2.5.1b
-   alpine_3:
-      namespace: path@alpine
-      version: latest
+  samtools_0:
+    namespace: path@samtools
+    version: 0.1.19
+  samtools_1:
+    namespace: path@samtools
+    version: 1.2
+  bwa:
+    namespace: path@bwa
+    version: 0.7.10
+  star:
+    namespace: path@star
+    version: 2.5.1b
+  alpine_3:
+    namespace: path@alpine
+    version: latest
