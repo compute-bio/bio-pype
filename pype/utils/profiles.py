@@ -288,6 +288,7 @@ class Profile:
         self.__path__ = path
         self.__name__ = name
         self.files: Dict[str, str] = {}
+        self.variables: Dict[str, str] = {}
         self.programs: Dict[str, ProfileProgram] = {}
         self.info: ProfileInfo
 
@@ -313,9 +314,13 @@ class Profile:
         print("Description: %s" % self.info["description"])
         print("Date       : %s" % self.info["date"])
         print("Files      :")
-        for file in self.files:
-            print("\tID: %s" % file)
-            print("\t\tpath: %s" % self.files[file])
+        for profile_file in self.files:
+            print("\tID: %s" % profile_file)
+            print("\t\tpath: %s" % self.files[profile_file])
+        print("Variables  :")
+        for profile_variable in self.variables:
+            print("\tID: %s" % profile_variable)
+            print("\t\tvalue: %s" % self.variables[profile_variable])
         print("Programs   :")
         for program in self.programs:
             prog_obj = self.programs[program]
