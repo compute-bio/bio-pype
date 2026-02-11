@@ -2,7 +2,7 @@
 
 .. _run:
 
-Run
+Pipelines Run
 ===
 
 The ``pype run`` command provides a simplified interface for executing pipelines by automatically generating argument values from high-level template variables. Instead of manually specifying all file paths, users provide just the essential inputs and the system uses templates to construct the full paths.
