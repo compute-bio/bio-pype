@@ -60,7 +60,10 @@ env_vars = {
     "PYPE_PROFILES": {"default": None, "type": str},
     "PYPE_PIPELINES": {"default": None, "type": str},
     "PYPE_QUEUES": {"default": None, "type": str},
-    "PYPE_REGISTRY": {"default": "https://codeberg.org/bio-pype/pype_registry.git", "type": str},
+    "PYPE_REGISTRY": {
+        "default": "https://codeberg.org/bio-pype/pype_registry.git",
+        "type": str,
+    },
     "PYPE_NCPU": {"default": None, "type": str},
     "PYPE_MAX_JOBS_IN_QUEUE": {"default": None, "type": str},
     "PYPE_MEM": {"default": None, "type": str},
@@ -71,6 +74,7 @@ env_vars = {
     "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
     "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
     "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
+    "PYPE_EDITOR": {"default": os.environ.get("EDITOR", "vi"), "type": str},
     "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
     "COMPUTE_BIO_TOKEN": {"default": None, "type": str},
 }
@@ -208,6 +212,7 @@ PYPE_NCPU = env_dict["PYPE_NCPU"]
 PYPE_MAX_JOBS_IN_QUEUE = env_dict["PYPE_MAX_JOBS_IN_QUEUE"]
 PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
 PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
+PYPE_EDITOR = env_dict["PYPE_EDITOR"]
 
 # compute.bio API integration (optional)
 # Set these environment variables or add to ~/.bio_pype/config to enable API monitoring
