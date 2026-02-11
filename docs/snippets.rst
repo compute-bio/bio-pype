@@ -363,7 +363,7 @@ be included alongside the specified path.
    * - ``..``
      - Related file extensions
      - Bind all files with same basename but different extensions (e.g., if the value of the
-	   variable is ``genome.fa`` the bind will be applied to ``genome.fa.*``)
+	   variable is ``genome.fa`` the bind will be applied to ``genome.*``)
    * - none
      - Exact match only
      - Bind only the specified file
@@ -485,7 +485,7 @@ Returns dictionary of output files. Receives parsed arguments.
            output_file = argv['--output']
        except KeyError:
            output_file = argv['-o']
-       
+
        return {
            'output_fasta': output_file,
            'output_log': output_file + '.log'
@@ -526,7 +526,7 @@ Main execution function. Function name must match the filename (without
        parser.add_argument('-o', '--output', required=True,
                           help='Output fasta file')
        args = parser.parse_args(argv)
-       
+
        # Your implementation here
        with open(args.input, 'rt') as infile, \
             open(args.output, 'wt') as outfile:
@@ -551,11 +551,11 @@ Override default snippet name for logs and job IDs.
            input_file = argv['--input']
        except KeyError:
            input_file = argv['-i']
-       
+
        # Clean up filename
        base_name = os.path.basename(input_file)
        base_name = base_name.replace('.gz', '').replace('.txt', '')
-       
+
        return f'reverse_fa_{base_name}'
 
 Complete Python Example
@@ -590,7 +590,7 @@ Complete Python Example
            input_file = argv['--input']
        except KeyError:
            input_file = argv['-i']
-       
+
        input_file = input_file.replace('.gz', '').replace('.txt', '')
        return f'reverse_fa_{os.path.basename(input_file)}'
 
@@ -613,15 +613,15 @@ Complete Python Example
        parser.add_argument('-o', '--output', dest='output',
                           help='Output fasta file', required=True)
        args = parser.parse_args(argv)
-       
+
        # Process FASTA file
        with open(args.input, 'rt') as input_file, \
             open(args.output, 'wt') as output:
-           
+
            fasta_parser = parse_fasta(input_file)
            for header, sequence in fasta_parser:
                output.write(f'>{header} reverse\n')
-               
+
                # Write reversed sequence in 60-char lines
                rev_seq = sequence[::-1]
                for i in range(0, len(rev_seq), 60):
