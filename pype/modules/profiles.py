@@ -14,7 +14,15 @@ Example:
     pype profiles check my_profile --files
 """
 
-from pype.__config__ import PYPE_DOCKER, PYPE_LOGDIR, PYPE_SINGULARITY_CACHE, PYPE_TMP
+import subprocess
+
+from pype.__config__ import (
+    PYPE_DOCKER,
+    PYPE_EDITOR,
+    PYPE_LOGDIR,
+    PYPE_SINGULARITY_CACHE,
+    PYPE_TMP,
+)
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.utils.profiles import (
@@ -43,6 +51,9 @@ def profiles_args(parser, argv):
     )
     lastparsers.add_parser("check", add_help=False, help="Check if a profile is valid")
     lastparsers.add_parser(
+        "edit", add_help=False, help="Edit a profile to adjust files paths"
+    )
+    lastparsers.add_parser(
         "pull", add_help=False, help="Pull Singularity images for a profile"
     )
     args, extra = parser.parse_known_args(argv)
@@ -51,6 +62,8 @@ def profiles_args(parser, argv):
         info_profiles(lastparsers, profiles_list, extra)
     elif args.profile == "check":
         check_profiles(lastparsers, profiles_list, extra)
+    elif args.profile == "edit":
+        edit_profiles(lastparsers, profiles_list, extra)
     elif args.profile == "pull":
         pull_profiles(lastparsers, profiles_list, extra)
     else:
@@ -59,6 +72,19 @@ def profiles_args(parser, argv):
 
 def profiles(subparsers, module_name, argv, profile):
     profiles_args(add_parser(subparsers, module_name), argv)
+
+
+def edit_profiles(parser, profiles_list, argv):
+    subparser = parser.add_parser("edit", add_help=False)
+    subparser.add_argument(
+        "name",
+        action="store",
+        choices=profiles_list.keys(),
+        help="Name of profile to edit",
+    )
+    args = subparser.parse_args(argv)
+    profile = profiles_list[args.name]
+    subprocess.run([PYPE_EDITOR, profile.__path__])
 
 
 def check_profiles(parser, profiles_list, argv):
