@@ -278,15 +278,7 @@ class BaseQueue(ABC):
         if self.handler:
             command = job_data.get("command")
             requirements = job_data.get("requirements", {})
-            # Check if handler accepts run_id parameter (newer handlers)
-            import inspect
-
-            sig = inspect.signature(self.handler.submit_job)
-            if "run_id" in sig.parameters:
-                return self.handler.submit_job(command, requirements, run_id=run_id)
-            else:
-                # Fallback for old handlers without run_id parameter
-                return self.handler.submit_job(command, requirements)
+            return self.handler.submit_job(command, requirements, run_id=run_id)
         # Subclasses must override if no handler provided
         raise NotImplementedError(
             "_submit_job must be implemented or handler must be provided"

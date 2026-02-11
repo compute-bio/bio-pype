@@ -161,7 +161,11 @@ class ParallelCommandHandler(QueueCommandHandler):
         self.running_jobs = {}  # job_id -> command mapping
 
     def submit_job(
-        self, command: str, requirements: Dict[str, Any], run_id: str
+        self,
+        command: str,
+        requirements: Dict[str, Any],
+        run_id: Optional[str] = None,
+        queue_deps: Optional[list] = None,
     ) -> Optional[str]:
         """Queue a job for local execution.
 
@@ -169,6 +173,7 @@ class ParallelCommandHandler(QueueCommandHandler):
             command: Command to execute
             requirements: Resource requirements (ncpu, mem)
             run_id: Pipeline run ID (used as job identifier for tracking)
+            queue_deps: Unused for local execution (no native dependency system)
 
         Returns:
             Job ID (run_id) for tracking
@@ -377,16 +382,24 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
             elif exit_code == -signal.SIGTERM or exit_code == -signal.SIGKILL:
                 # Process was killed by signal - mark as cancelled
                 update_job_status(
-                    runtime_file, task_id, "cancelled", pid=None,
-                    error_msg=f"Killed by signal {-exit_code}"
+                    runtime_file,
+                    task_id,
+                    "cancelled",
+                    pid=None,
+                    error_msg=f"Killed by signal {-exit_code}",
                 )
             else:
                 update_job_status(
-                    runtime_file, task_id, "failed", pid=None,
-                    error_msg=f"Exit code: {exit_code}"
+                    runtime_file,
+                    task_id,
+                    "failed",
+                    pid=None,
+                    error_msg=f"Exit code: {exit_code}",
                 )
         except Exception as e:
-            update_job_status(runtime_file, task_id, "failed", pid=None, error_msg=str(e))
+            update_job_status(
+                runtime_file, task_id, "failed", pid=None, error_msg=str(e)
+            )
 
 
 class ParallelQueue(BaseQueue):

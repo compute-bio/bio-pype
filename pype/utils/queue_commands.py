@@ -116,7 +116,11 @@ class QueueCommandHandler(ABC):
 
     @abstractmethod
     def submit_job(
-        self, command: str, requirements: Dict[str, Any], run_id: str
+        self,
+        command: str,
+        requirements: Dict[str, Any],
+        run_id: Optional[str] = None,
+        queue_deps: Optional[list] = None,
     ) -> Optional[str]:
         """Submit a job to the queue system.
 
@@ -128,6 +132,8 @@ class QueueCommandHandler(ABC):
                 - time: Time limit (str, e.g., "02:00:00" or "1-12:00:00")
                 - Other queue-specific keys (partition, account, etc.)
             run_id: Pipeline run ID (used as job identifier for tracking)
+            queue_deps: Optional list of native queue job IDs to depend on
+                (e.g., SLURM afterok dependencies, PBS -W depend= targets)
 
         Returns:
             Queue-specific job ID (e.g., SLURM job number, process ID)
@@ -418,11 +424,13 @@ class QueueCommandHandler(ABC):
                     # Cancel running or submitted jobs
                     if status in ("running", "submitted") and job_queue_id:
                         queue_ids_to_cancel.append(job_queue_id)
-                        cancelled_jobs.append({
-                            "run_id": run_id,
-                            "queue_id": job_queue_id,
-                            "name": job_data.get("name", run_id[:12]),
-                        })
+                        cancelled_jobs.append(
+                            {
+                                "run_id": run_id,
+                                "queue_id": job_queue_id,
+                                "name": job_data.get("name", run_id[:12]),
+                            }
+                        )
 
                 if not queue_ids_to_cancel:
                     return {
@@ -442,6 +450,9 @@ class QueueCommandHandler(ABC):
                 }
 
             except Exception as e:
-                return {"success": False, "error": f"Failed to cancel pipeline: {str(e)}"}
+                return {
+                    "success": False,
+                    "error": f"Failed to cancel pipeline: {str(e)}",
+                }
 
         return {"success": False, "error": "Missing queue_id or runtime_file"}
