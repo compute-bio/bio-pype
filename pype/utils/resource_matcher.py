@@ -101,6 +101,10 @@ class ComputeTargetConfig:
             gpu	256	2	1000	1-00:00:00
         """
         if not config_path:
+            print(
+                "INFO: No partition config path provided "
+                "(PYPE_QUEUE_PARTITIONS_CONFIG not set)"
+            )
             return cls()
 
         if not os.path.exists(config_path):
@@ -109,9 +113,9 @@ class ComputeTargetConfig:
 
         try:
             if config_path.endswith((".yaml", ".yml")):
-                return cls._load_yaml(config_path)
+                config = cls._load_yaml(config_path)
             elif config_path.endswith(".tsv"):
-                return cls._load_tsv(config_path)
+                config = cls._load_tsv(config_path)
             else:
                 print(f"WARNING: Unsupported partition config format: {config_path}")
                 print("         Supported formats: .yaml, .yml, .tsv")
@@ -119,6 +123,15 @@ class ComputeTargetConfig:
         except Exception as e:
             print(f"WARNING: Failed to load partition config: {e}")
             return cls()
+
+        gpu_names = [n for n, p in config.items() if p.max_gpus > 0]
+        cpu_names = [n for n, p in config.items() if p.max_gpus == 0]
+        print(
+            f"Loaded partition config: {len(config.partitions)} partitions "
+            f"({len(gpu_names)} GPU: {gpu_names}, "
+            f"{len(cpu_names)} CPU: {cpu_names})"
+        )
+        return config
 
     @classmethod
     def _load_yaml(cls, config_path: str) -> "ComputeTargetConfig":
@@ -282,6 +295,13 @@ class ResourceMatcher:
         """
         # No config - return default
         if self.config.is_empty():
+            req = ParsedRequirements.from_dict(requirements)
+            if req.gpus > 0:
+                print(
+                    f"WARNING: No partition config loaded but job requests {req.gpus} GPU(s). "
+                    f"Using default partition '{self.default_partition}' which may not have GPUs. "
+                    f"Set PYPE_QUEUE_PARTITIONS_CONFIG to enable GPU-aware partition selection."
+                )
             return (self.default_partition, requirements)
 
         # Parse requirements once
@@ -394,7 +414,12 @@ class ResourceMatcher:
 
         if req.gpus > limits.max_gpus:
             adjusted["gpu"] = limits.max_gpus
-            warnings.append(f"GPU: {req.gpus} -> {limits.max_gpus}")
+            if limits.max_gpus == 0:
+                warnings.append(
+                    f"GPU: {req.gpus} -> 0 (partition '{limits.name}' has no GPUs!)"
+                )
+            else:
+                warnings.append(f"GPU: {req.gpus} -> {limits.max_gpus}")
 
         if req.time_seconds > limits.max_time_seconds:
             adjusted["time"] = limits.raw_max_time
