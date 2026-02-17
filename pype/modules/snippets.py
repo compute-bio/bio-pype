@@ -23,6 +23,7 @@ from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import CommandError, SnippetExecutionError
 from pype.logger import PypeLogger
 from pype.modules.profiles import get_profiles
+from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
@@ -127,15 +128,15 @@ def format_bytes(size_bytes):
         size_bytes /= 1024.0
 
 
-def write_data_sizes(log_path, input_size, output_size):
+def write_data_sizes(log, input_size, output_size):
     """Write input/output data sizes to JSON file in log directory.
 
     Args:
-        log_path: Path to log directory
+        log: PypeLogger instance with __path__ attribute
         input_size: Total input size in bytes
         output_size: Total output size in bytes
     """
-    data_sizes_file = os.path.join(log_path, "data_sizes.json")
+    data_sizes_file = os.path.join(log.__path__, "data_sizes.json")
     data = {
         "input_size_bytes": input_size,
         "output_size_bytes": output_size,
@@ -148,7 +149,41 @@ def write_data_sizes(log_path, input_size, output_size):
             json.dump(data, f, indent=2)
     except (IOError, OSError) as e:
         # Don't fail the snippet if we can't write the file
-        pass
+        log.log.warning(f"Failed to write data sizes: {e}")
+
+
+def write_resource_stats(log, resource_stats):
+    """Write resource consumption summary to JSON file in log directory.
+
+    Args:
+        log: PypeLogger instance with __path__ attribute
+        resource_stats: Dict with summary statistics (avg, max, etc.)
+    """
+    resource_file = os.path.join(log.__path__, "resource_consumption.json")
+    try:
+        with open(resource_file, "w") as f:
+            json.dump(resource_stats, f, indent=2)
+        log.log.debug(f"Wrote resource consumption to {resource_file}")
+    except (IOError, OSError) as e:
+        # Don't fail the snippet if we can't write the file
+        log.log.warning(f"Failed to write resource consumption: {e}")
+
+
+def write_resource_samples(log, samples):
+    """Write full time-series resource samples to JSON file.
+
+    Args:
+        log: PypeLogger instance with __path__ attribute
+        samples: List of sample dicts with timestamp and metrics
+    """
+    samples_file = os.path.join(log.__path__, "resource_samples.json")
+    try:
+        with open(samples_file, "w") as f:
+            json.dump(samples, f, indent=2)
+        log.log.debug(f"Wrote {len(samples)} resource samples to {samples_file}")
+    except (IOError, OSError) as e:
+        # Don't fail the snippet if we can't write the file
+        log.log.warning(f"Failed to write resource samples: {e}")
 
 
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -183,10 +218,34 @@ def snippets_args(parser, argv, profile):
 
             snippet_obj = PYPE_SNIPPETS_MODULES[used_snippet]
 
+            # Check if GPU monitoring should be enabled
+            requirements = {}
+            if hasattr(snippet_obj, "requirements"):
+                requirements = (
+                    snippet_obj.requirements
+                    if isinstance(snippet_obj.requirements, dict)
+                    else {}
+                )
+            gpu_required = requirements.get("gpu", 0) > 0
+
+            # Start resource monitoring
+            monitor = ResourceMonitor(enable_gpu=gpu_required)
+            monitor.start(os.getpid(), interval=1.0)
+            resource_stats = {}
+            resource_samples = []
+
             try:
                 # Execute the snippet
                 snippet_obj.snippet(lastparsers, extra, profile, log)
                 log.log.info("Snippet %s executed successfully" % used_snippet)
+
+                # Stop monitoring and get statistics
+                resource_stats, resource_samples = monitor.stop()
+                if resource_stats:
+                    log.log.info(
+                        f"Resource usage: CPU {resource_stats.get('cpu_percent_max', 0):.1f}% max, "
+                        f"Memory {resource_stats.get('memory_rss_mb_max', 0):.1f} MB max"
+                    )
 
                 # Validate expected result files if enabled (following pipeline.py pattern)
                 # Parse arguments using snippet's own argparse to get arg_dict
@@ -261,12 +320,22 @@ def snippets_args(parser, argv, profile):
                                         )
 
                                 # Write data sizes to JSON file for pipeline runtime
-                                write_data_sizes(log.__path__, input_size, output_size)
+                                write_data_sizes(log, input_size, output_size)
+
+                                # Write resource monitoring data
+                                write_resource_stats(log, resource_stats)
+                                write_resource_samples(log, resource_samples)
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
                     log.log.debug(f"Snippet {used_snippet} has no results() method")
 
             except (CommandError, SnippetExecutionError) as e:
+                # Ensure monitoring is stopped on error
+                if monitor.is_running():
+                    resource_stats, resource_samples = monitor.stop()
+                    # Still write resource data on failure for debugging
+                    write_resource_stats(log, resource_stats)
+                    write_resource_samples(log, resource_samples)
                 log.log.error(f"Snippet execution failed: {e}")
                 sys.exit(1)
             except KeyboardInterrupt:

@@ -441,7 +441,7 @@ def update_job_status(
                     if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                         runtime[run_id]["completed_at"] = datetime.now().isoformat()
 
-                        # Read data_sizes.json for completed jobs
+                        # Read data_sizes.json and resource_consumption.json for completed jobs
                         if status == JobStatus.COMPLETED.value:
                             try:
                                 # Get command to extract log path
@@ -452,29 +452,26 @@ def update_job_status(
                                     if log_index + 1 < len(command_parts):
                                         log_base_dir = command_parts[log_index + 1]
 
-                                        # Look for data_sizes.json in subdirectories
-                                        if os.path.isdir(log_base_dir):
-                                            for item in os.listdir(log_base_dir):
-                                                potential_file = os.path.join(
-                                                    log_base_dir,
-                                                    item,
-                                                    "data_sizes.json",
-                                                )
-                                                if os.path.isfile(potential_file):
-                                                    with open(potential_file, "r") as f:
-                                                        data_sizes = json.load(f)
-                                                    runtime[run_id]["data_sizes"] = (
-                                                        data_sizes
-                                                    )
-                                                    break
-                            except (
-                                ValueError,
-                                IndexError,
-                                IOError,
-                                json.JSONDecodeError,
-                                OSError,
-                            ):
-                                # If we can't read data_sizes, just skip it
+                                        # Read data_sizes.json
+                                        data_sizes = read_json_from_log_subdirs(
+                                            log_base_dir, "data_sizes.json"
+                                        )
+                                        if data_sizes:
+                                            runtime[run_id]["data_sizes"] = data_sizes
+
+                                        # Read resource_consumption.json
+                                        resource_consumption = (
+                                            read_json_from_log_subdirs(
+                                                log_base_dir,
+                                                "resource_consumption.json",
+                                            )
+                                        )
+                                        if resource_consumption:
+                                            runtime[run_id]["resource_consumption"] = (
+                                                resource_consumption
+                                            )
+                            except (ValueError, IndexError):
+                                # If we can't parse the command, just skip it
                                 pass
 
                 # Update additional fields
@@ -547,6 +544,36 @@ def add_resource_consumption(
     update_job_status(
         runtime_file, run_id, status=None, resource_consumption=resource_data
     )
+
+
+def read_json_from_log_subdirs(
+    log_base_dir: str, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Read a JSON file from subdirectories of a log directory.
+
+    This is a helper function to locate and read JSON files that are written
+    to snippet-specific subdirectories within a log directory.
+
+    Args:
+        log_base_dir: Base log directory path (from --log argument)
+        filename: Name of JSON file to find (e.g., "data_sizes.json")
+
+    Returns:
+        Parsed JSON dict, or None if file not found or unreadable
+    """
+    if not os.path.isdir(log_base_dir):
+        return None
+
+    try:
+        for item in os.listdir(log_base_dir):
+            potential_file = os.path.join(log_base_dir, item, filename)
+            if os.path.isfile(potential_file):
+                with open(potential_file, "r") as f:
+                    return json.load(f)
+    except (IOError, json.JSONDecodeError, OSError):
+        pass
+
+    return None
 
 
 def get_ready_jobs(runtime_file: str) -> List[str]:
@@ -942,7 +969,7 @@ class SnippetRuntime:
         self.runtime[self.run_id]["status"] = JobStatus.COMPLETED.value
         self.runtime[self.run_id]["completed_at"] = datetime.now().isoformat()
 
-        # Try to read data sizes from log directory
+        # Try to read data sizes and resource consumption from log directory
         try:
             # Parse log path from command
             command = self.runtime[self.run_id].get("command", "")
@@ -952,26 +979,23 @@ class SnippetRuntime:
                 if log_index + 1 < len(command_parts):
                     log_base_dir = command_parts[log_index + 1]
 
-                    # The data_sizes.json is written to log.__path__ which is log_base_dir/snippet_name
-                    # Try to find it by looking in subdirectories
-                    data_sizes_file = None
-
-                    # Check if there's a subdirectory with data_sizes.json
-                    if os.path.isdir(log_base_dir):
-                        for item in os.listdir(log_base_dir):
-                            potential_file = os.path.join(
-                                log_base_dir, item, "data_sizes.json"
-                            )
-                            if os.path.isfile(potential_file):
-                                data_sizes_file = potential_file
-                                break
-
-                    if data_sizes_file and os.path.isfile(data_sizes_file):
-                        with open(data_sizes_file, "r") as f:
-                            data_sizes = json.load(f)
+                    # Read data_sizes.json
+                    data_sizes = read_json_from_log_subdirs(
+                        log_base_dir, "data_sizes.json"
+                    )
+                    if data_sizes:
                         self.runtime[self.run_id]["data_sizes"] = data_sizes
-        except (ValueError, IndexError, IOError, json.JSONDecodeError, OSError):
-            # If we can't read the data sizes, just skip it
+
+                    # Read resource_consumption.json
+                    resource_consumption = read_json_from_log_subdirs(
+                        log_base_dir, "resource_consumption.json"
+                    )
+                    if resource_consumption:
+                        self.runtime[self.run_id]["resource_consumption"] = (
+                            resource_consumption
+                        )
+        except (ValueError, IndexError):
+            # If we can't parse the command, just skip it
             pass
 
     def mark_failed(self, error_msg: str) -> None:
