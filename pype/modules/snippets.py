@@ -219,13 +219,11 @@ def snippets_args(parser, argv, profile):
             snippet_obj = PYPE_SNIPPETS_MODULES[used_snippet]
 
             # Check if GPU monitoring should be enabled
-            requirements = {}
-            if hasattr(snippet_obj, "requirements"):
-                requirements = (
-                    snippet_obj.requirements
-                    if isinstance(snippet_obj.requirements, dict)
-                    else {}
-                )
+            requirements = (
+                snippet_obj.requirements()
+                if hasattr(snippet_obj, "requirements")
+                else {}
+            )
             gpu_required = requirements.get("gpu", 0) > 0
 
             # Start resource monitoring
