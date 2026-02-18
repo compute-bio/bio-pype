@@ -16,23 +16,15 @@ Example:
     stats, samples = monitor.stop()
 """
 
-import json
 import os
 import subprocess
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-# Optional GPU support - use official nvidia-ml-py package
 # Package name: nvidia-ml-py (replaces deprecated pynvml)
-# Install with: pip install nvidia-ml-py
 # Import name is still 'pynvml' for backward compatibility
-try:
-    import pynvml
-
-    PYNVML_AVAILABLE = True
-except ImportError:
-    PYNVML_AVAILABLE = False
+import pynvml
 
 
 class ProcessTreeTracker:
@@ -43,16 +35,22 @@ class ProcessTreeTracker:
     footprint of snippet wrappers that spawn child processes.
     """
 
-    def __init__(self):
-        """Initialize process tree tracker."""
-        # Track CPU time baseline for percentage calculation
+    def __init__(self, log=None):
+        """Initialize process tree tracker.
+
+        Args:
+            log: Optional Python logger for debug output
+        """
+        self.log = log
         self._last_cpu_time = {}
         self._last_sample_time = {}
-        # System CPU count for normalization
         try:
             self._cpu_count = os.cpu_count() or 1
-        except (AttributeError, OSError):
-            # os.cpu_count() may not be available or may fail on some systems
+        except (AttributeError, OSError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: could not determine CPU count: {e}, defaulting to 1"
+                )
             self._cpu_count = 1
 
     def get_process_tree(self, root_pid: int) -> List[int]:
@@ -65,119 +63,93 @@ class ProcessTreeTracker:
             List of all PIDs in the tree (includes root)
         """
         pids = [root_pid]
-
         try:
             children = self._read_children(root_pid)
             for child_pid in children:
-                # Recursive traversal
                 pids.extend(self.get_process_tree(child_pid))
-        except (FileNotFoundError, PermissionError, ProcessLookupError):
-            # Process may have exited during traversal
-            pass
-
+        except (FileNotFoundError, PermissionError, ProcessLookupError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: could not traverse children of pid {root_pid}: {type(e).__name__}: {e}"
+                )
         return pids
 
     def _read_children(self, pid: int) -> List[int]:
-        """Read child PIDs from /proc/<pid>/task/*/children.
-
-        Args:
-            pid: Process ID
-
-        Returns:
-            List of child PIDs
-        """
+        """Read child PIDs from /proc/<pid>/task/*/children."""
         children = []
-
         try:
             task_dir = f"/proc/{pid}/task"
             if not os.path.isdir(task_dir):
                 return children
-
-            # Read children file for each thread
             for tid in os.listdir(task_dir):
                 children_file = os.path.join(task_dir, tid, "children")
                 if os.path.isfile(children_file):
                     with open(children_file, "r") as f:
                         content = f.read().strip()
                         if content:
-                            # Children file contains space-separated PIDs
                             child_pids = [int(p) for p in content.split()]
                             children.extend(child_pids)
-
-            # Remove duplicates
             children = list(set(children))
-
-        except (FileNotFoundError, PermissionError, ValueError, OSError):
-            pass
-
+        except (FileNotFoundError, PermissionError, ValueError, OSError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: error reading children of pid {pid}: {type(e).__name__}: {e}"
+                )
         return children
 
     def get_cpu_stats(self, pid: int) -> Optional[Dict[str, float]]:
-        """Get CPU time statistics for a single process.
-
-        Args:
-            pid: Process ID
-
-        Returns:
-            Dict with user_time, system_time, total_time (in seconds), or None
-        """
+        """Get CPU time statistics for a single process."""
         try:
             with open(f"/proc/{pid}/stat", "r") as f:
                 stat = f.read().split()
-
-            # Fields: utime=13, stime=14, cutime=15, cstime=16 (0-indexed)
             utime = int(stat[13]) / os.sysconf(os.sysconf_names["SC_CLK_TCK"])
             stime = int(stat[14]) / os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-
             return {
                 "user_time": utime,
                 "system_time": stime,
                 "total_time": utime + stime,
             }
-
-        except (FileNotFoundError, PermissionError, IndexError, ValueError, OSError):
+        except (FileNotFoundError, PermissionError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: cannot read /proc/{pid}/stat: {type(e).__name__}: {e}"
+                )
+            return None
+        except (IndexError, ValueError, OSError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: error parsing cpu stats for pid {pid}: {type(e).__name__}: {e}"
+                )
             return None
 
     def get_memory_stats(self, pid: int) -> Optional[Dict[str, int]]:
-        """Get memory statistics for a single process.
-
-        Args:
-            pid: Process ID
-
-        Returns:
-            Dict with rss_bytes, vms_bytes, or None
-        """
+        """Get memory statistics for a single process."""
         try:
             with open(f"/proc/{pid}/status", "r") as f:
                 status = f.read()
-
             rss_kb = 0
             vms_kb = 0
-
             for line in status.splitlines():
                 if line.startswith("VmRSS:"):
                     rss_kb = int(line.split()[1])
                 elif line.startswith("VmSize:"):
                     vms_kb = int(line.split()[1])
-
             return {"rss_bytes": rss_kb * 1024, "vms_bytes": vms_kb * 1024}
-
-        except (FileNotFoundError, PermissionError, ValueError, OSError):
+        except (FileNotFoundError, PermissionError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: cannot read /proc/{pid}/status: {type(e).__name__}: {e}"
+                )
+            return None
+        except (ValueError, OSError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: error parsing memory stats for pid {pid}: {type(e).__name__}: {e}"
+                )
             return None
 
     def aggregate_tree_stats(self, pids: List[int]) -> Dict[str, Any]:
-        """Aggregate CPU and memory stats across process tree.
-
-        Args:
-            pids: List of PIDs to aggregate
-
-        Returns:
-            Dict with aggregated metrics:
-                - cpu_percent: Current CPU usage percentage (0-100*cpu_count)
-                - memory_rss_mb: Resident set size in MB
-                - memory_vms_mb: Virtual memory size in MB
-                - process_count: Number of processes in tree
-        """
+        """Aggregate CPU and memory stats across process tree."""
         current_time = time.time()
         total_cpu_time = 0
         total_rss = 0
@@ -185,30 +157,22 @@ class ProcessTreeTracker:
         active_pids = 0
 
         for pid in pids:
-            # Get CPU stats
             cpu_stats = self.get_cpu_stats(pid)
             if cpu_stats:
                 total_cpu_time += cpu_stats["total_time"]
                 active_pids += 1
-
-            # Get memory stats
             mem_stats = self.get_memory_stats(pid)
             if mem_stats:
                 total_rss += mem_stats["rss_bytes"]
                 total_vms += mem_stats["vms_bytes"]
 
-        # Calculate CPU percentage
         cpu_percent = 0.0
         if pids and pids[0] in self._last_cpu_time:
-            # Delta time
             time_delta = current_time - self._last_sample_time[pids[0]]
             cpu_delta = total_cpu_time - self._last_cpu_time[pids[0]]
-
             if time_delta > 0:
-                # CPU percentage (can exceed 100% on multi-core systems)
                 cpu_percent = (cpu_delta / time_delta) * 100.0
 
-        # Store for next calculation
         if pids:
             self._last_cpu_time[pids[0]] = total_cpu_time
             self._last_sample_time[pids[0]] = current_time
@@ -225,69 +189,96 @@ class GPUMonitor:
     """Monitor GPU utilization, memory, and power.
 
     Supports NVIDIA GPUs via pynvml and AMD GPUs via rocm-smi.
-    Gracefully handles missing GPU drivers or libraries.
     """
 
-    def __init__(self):
-        """Initialize GPU monitor and detect GPU vendor."""
+    def __init__(self, log=None):
+        """Initialize GPU monitor and detect GPU vendor.
+
+        Args:
+            log: Optional Python logger for debug output
+        """
+        self.log = log
         self.vendor = None
         self.backend = None
         self._initialized = False
 
-        # Detect GPU vendor
         self.vendor = self._detect_gpu_vendor()
 
         if self.vendor == "nvidia":
             self._init_nvidia()
         elif self.vendor == "amd":
             self._init_amd()
+        elif self.log:
+            self.log.debug(
+                "GPUMonitor: no GPU vendor detected (nvidia-smi/rocm-smi not found or no devices)"
+            )
 
     def _detect_gpu_vendor(self) -> Optional[str]:
-        """Detect GPU vendor (NVIDIA or AMD).
+        """Detect GPU vendor (NVIDIA or AMD)."""
+        # nvmlInit() here is the one persistent init; _init_nvidia() reuses it
+        try:
+            pynvml.nvmlInit()
+            device_count = pynvml.nvmlDeviceGetCount()
+            if device_count > 0:
+                if self.log:
+                    self.log.debug(
+                        f"GPUMonitor: detected {device_count} NVIDIA device(s)"
+                    )
+                return "nvidia"
+            # No devices — shut down cleanly
+            pynvml.nvmlShutdown()
+            if self.log:
+                self.log.debug(
+                    "GPUMonitor: pynvml initialized but no NVIDIA devices found"
+                )
+        except pynvml.NVMLError as e:
+            if self.log:
+                self.log.debug(f"GPUMonitor: pynvml init failed: {e}")
+        except (OSError, AttributeError) as e:
+            if self.log:
+                self.log.debug(
+                    f"GPUMonitor: pynvml unavailable: {type(e).__name__}: {e}"
+                )
 
-        Returns:
-            "nvidia", "amd", or None
-        """
-        # Check for NVIDIA
-        if PYNVML_AVAILABLE:
-            try:
-                pynvml.nvmlInit()
-                device_count = pynvml.nvmlDeviceGetCount()
-                if device_count > 0:
-                    return "nvidia"
-            except (pynvml.NVMLError, OSError, AttributeError):
-                # pynvml may fail if driver not present or misconfigured
-                pass
-
-        # Check for AMD
         try:
             result = subprocess.run(
                 ["rocm-smi", "--showid"], capture_output=True, timeout=2
             )
             if result.returncode == 0 and result.stdout:
+                if self.log:
+                    self.log.debug("GPUMonitor: detected AMD GPU via rocm-smi")
                 return "amd"
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            pass
+        except FileNotFoundError:
+            if self.log:
+                self.log.debug("GPUMonitor: rocm-smi not found")
+        except subprocess.TimeoutExpired:
+            if self.log:
+                self.log.debug("GPUMonitor: rocm-smi timed out")
 
         return None
 
     def _init_nvidia(self):
-        """Initialize NVIDIA GPU monitoring via pynvml."""
-        if not PYNVML_AVAILABLE:
-            return
+        """Mark NVIDIA backend as ready.
 
+        nvmlInit() was already called in _detect_gpu_vendor; just verify
+        the session is live before marking initialized.
+        """
         try:
-            pynvml.nvmlInit()
+            pynvml.nvmlDeviceGetCount()  # confirms session is live
             self.backend = "pynvml"
             self._initialized = True
-        except (pynvml.NVMLError, OSError, AttributeError):
-            # Initialization may fail if driver not present or misconfigured
+            if self.log:
+                self.log.debug("GPUMonitor: NVIDIA backend ready")
+        except (pynvml.NVMLError, OSError, AttributeError) as e:
             self.backend = None
             self._initialized = False
+            if self.log:
+                self.log.debug(
+                    f"GPUMonitor: NVIDIA backend init failed: {type(e).__name__}: {e}"
+                )
 
     def _init_amd(self):
         """Initialize AMD GPU monitoring via rocm-smi."""
-        # Verify rocm-smi is available
         try:
             result = subprocess.run(
                 ["rocm-smi", "--showid"], capture_output=True, timeout=2
@@ -295,63 +286,64 @@ class GPUMonitor:
             if result.returncode == 0:
                 self.backend = "rocm-smi"
                 self._initialized = True
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+                if self.log:
+                    self.log.debug("GPUMonitor: AMD backend ready")
+            else:
+                if self.log:
+                    self.log.debug(
+                        f"GPUMonitor: rocm-smi returned non-zero: {result.returncode}"
+                    )
+                self.backend = None
+                self._initialized = False
+        except FileNotFoundError:
+            if self.log:
+                self.log.debug("GPUMonitor: rocm-smi not found during AMD init")
+            self.backend = None
+            self._initialized = False
+        except subprocess.TimeoutExpired:
+            if self.log:
+                self.log.debug("GPUMonitor: rocm-smi timed out during AMD init")
             self.backend = None
             self._initialized = False
 
     def get_gpu_stats(self) -> List[Dict[str, Any]]:
-        """Get GPU statistics for all devices.
-
-        Returns:
-            List of dicts, one per GPU device:
-                - device: Device index
-                - utilization_pct: GPU utilization (0-100)
-                - memory_used_mb: GPU memory used in MB
-                - memory_total_mb: Total GPU memory in MB
-                - power_w: Power draw in watts (if available)
-                - temperature_c: Temperature in Celsius (if available)
-        """
+        """Get GPU statistics for all devices."""
         if not self._initialized:
             return []
-
         if self.backend == "pynvml":
             return self._get_nvidia_stats()
         elif self.backend == "rocm-smi":
             return self._get_amd_stats()
-
         return []
 
     def _get_nvidia_stats(self) -> List[Dict[str, Any]]:
         """Get NVIDIA GPU stats via pynvml."""
         gpu_stats = []
-
         try:
             device_count = pynvml.nvmlDeviceGetCount()
-
             for i in range(device_count):
                 handle = pynvml.nvmlDeviceGetHandleByIndex(i)
-
-                # Utilization
                 util = pynvml.nvmlDeviceGetUtilizationRates(handle)
-
-                # Memory
                 mem_info = pynvml.nvmlDeviceGetMemoryInfo(handle)
 
-                # Power (optional)
                 try:
-                    power_mw = pynvml.nvmlDeviceGetPowerUsage(handle)
-                    power_w = power_mw / 1000.0
-                except (pynvml.NVMLError, AttributeError):
-                    # Power monitoring may not be supported on this GPU
+                    power_w = pynvml.nvmlDeviceGetPowerUsage(handle) / 1000.0
+                except (pynvml.NVMLError, AttributeError) as e:
+                    if self.log:
+                        self.log.debug(
+                            f"GPUMonitor: power query failed for device {i}: {e}"
+                        )
                     power_w = None
 
-                # Temperature (optional)
                 try:
                     temp = pynvml.nvmlDeviceGetTemperature(
                         handle, pynvml.NVML_TEMPERATURE_GPU
                     )
-                except (pynvml.NVMLError, AttributeError):
-                    # Temperature monitoring may not be supported on this GPU
+                except (pynvml.NVMLError, AttributeError) as e:
+                    if self.log:
+                        self.log.debug(
+                            f"GPUMonitor: temperature query failed for device {i}: {e}"
+                        )
                     temp = None
 
                 stats = {
@@ -360,7 +352,6 @@ class GPUMonitor:
                     "memory_used_mb": mem_info.used / (1024**2),
                     "memory_total_mb": mem_info.total / (1024**2),
                 }
-
                 if power_w is not None:
                     stats["power_w"] = power_w
                 if temp is not None:
@@ -368,46 +359,45 @@ class GPUMonitor:
 
                 gpu_stats.append(stats)
 
-        except (pynvml.NVMLError, AttributeError, ValueError, IndexError):
-            # GPU query may fail if device not accessible or API call unsupported
-            pass
+        except (pynvml.NVMLError, AttributeError, ValueError, IndexError) as e:
+            if self.log:
+                self.log.debug(
+                    f"GPUMonitor: NVIDIA stats query failed: {type(e).__name__}: {e}"
+                )
 
         return gpu_stats
 
     def _get_amd_stats(self) -> List[Dict[str, Any]]:
         """Get AMD GPU stats via rocm-smi."""
         gpu_stats = []
-
         try:
-            # Query rocm-smi for utilization and memory
             result = subprocess.run(
                 ["rocm-smi", "--showuse", "--showmeminfo", "vram"],
                 capture_output=True,
                 text=True,
                 timeout=2,
             )
-
-            if result.returncode == 0:
-                # Parse rocm-smi output (format varies by version)
-                # This is a simplified parser - may need adjustment
-                lines = result.stdout.splitlines()
-                # TODO: Implement AMD parsing if needed
-                # For now, return empty as AMD support is optional
-                pass
-
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            pass
-
+            if result.returncode != 0 and self.log:
+                self.log.debug(
+                    f"GPUMonitor: rocm-smi stats returned non-zero: {result.returncode}"
+                )
+            # TODO: Implement AMD parsing if needed
+        except FileNotFoundError:
+            if self.log:
+                self.log.debug("GPUMonitor: rocm-smi not found during stats query")
+        except subprocess.TimeoutExpired:
+            if self.log:
+                self.log.debug("GPUMonitor: rocm-smi timed out during stats query")
         return gpu_stats
 
     def cleanup(self):
         """Cleanup GPU monitoring resources."""
-        if self.backend == "pynvml" and PYNVML_AVAILABLE:
+        if self.backend == "pynvml":
             try:
                 pynvml.nvmlShutdown()
-            except (pynvml.NVMLError, AttributeError):
-                # Shutdown may fail if already shutdown or not initialized
-                pass
+            except (pynvml.NVMLError, AttributeError) as e:
+                if self.log:
+                    self.log.debug(f"GPUMonitor: nvmlShutdown failed: {e}")
 
 
 class ResourceMonitor:
@@ -417,20 +407,34 @@ class ResourceMonitor:
     and provides summary statistics.
     """
 
-    def __init__(self, enable_gpu: bool = False):
+    def __init__(self, enable_gpu: bool = False, log=None):
         """Initialize resource monitor.
 
         Args:
             enable_gpu: Enable GPU monitoring if True
+            log: Optional Python logger (e.g. PypeLogger.log) for debug output
         """
         self.enable_gpu = enable_gpu
+        self.log = log
         self.interval = float(os.environ.get("PYPE_MONITOR_INTERVAL", "1.0"))
 
-        # Components
-        self.process_tracker = ProcessTreeTracker()
-        self.gpu_monitor = GPUMonitor() if enable_gpu else None
+        self.process_tracker = ProcessTreeTracker(log=log)
+        self.gpu_monitor = None
+        if enable_gpu:
+            self.gpu_monitor = GPUMonitor(log=log)
+            if self.log:
+                if self.gpu_monitor._initialized:
+                    self.log.debug(
+                        f"ResourceMonitor: GPU ready (vendor={self.gpu_monitor.vendor}, "
+                        f"backend={self.gpu_monitor.backend})"
+                    )
+                else:
+                    self.log.debug(
+                        "ResourceMonitor: GPU monitoring requested but no GPU initialized"
+                    )
+        else:
+            self.log.debug("ResourceMonitor: GPU monitoring disabled")
 
-        # Monitoring state
         self._monitoring = False
         self._thread = None
         self._stop_event = threading.Event()
@@ -457,7 +461,12 @@ class ResourceMonitor:
         self._stop_event.clear()
         self._monitoring = True
 
-        # Start monitoring thread
+        if self.log:
+            self.log.debug(
+                f"ResourceMonitor starting: pid={pid}, interval={self.interval}s, "
+                f"gpu={'enabled' if self.gpu_monitor and self.gpu_monitor._initialized else 'disabled'}"
+            )
+
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._thread.start()
 
@@ -470,19 +479,28 @@ class ResourceMonitor:
         if not self._monitoring:
             return {}, []
 
-        # Signal thread to stop
         self._stop_event.set()
         self._monitoring = False
 
-        # Wait for thread to finish
         if self._thread:
             self._thread.join(timeout=2.0)
 
-        # Calculate statistics
         stats = self._calculate_stats()
         samples = self._samples.copy()
 
-        # Cleanup
+        if self.log:
+            self.log.debug(
+                f"ResourceMonitor stopped: {len(samples)} samples over "
+                f"{stats.get('duration_seconds', 0):.1f}s, "
+                f"cpu_max={stats.get('cpu_percent_max', 0):.1f}%, "
+                f"mem_max={stats.get('memory_rss_mb_max', 0):.1f}MB"
+                + (
+                    f", gpu_util_max={stats.get('gpu_utilization_max', 0):.1f}%"
+                    if "gpu_utilization_max" in stats
+                    else ""
+                )
+            )
+
         if self.gpu_monitor:
             self.gpu_monitor.cleanup()
 
@@ -499,34 +517,29 @@ class ResourceMonitor:
                 sample = self._collect_sample()
                 if sample:
                     self._samples.append(sample)
-            except (OSError, ValueError, KeyError, IOError):
-                # Sampling may fail due to process exits, permission errors, or file issues
-                # Continue monitoring but skip this sample
-                pass
-
-            # Wait for next interval
+            except (OSError, ValueError, KeyError, IOError) as e:
+                if self.log:
+                    self.log.debug(
+                        f"ResourceMonitor sample error (skipping): {type(e).__name__}: {e}"
+                    )
             self._stop_event.wait(self.interval)
 
     def _collect_sample(self) -> Optional[Dict[str, Any]]:
-        """Collect a single resource sample.
-
-        Returns:
-            Dict with timestamp and resource metrics, or None on error
-        """
+        """Collect a single resource sample."""
         if self._root_pid is None:
             return None
 
         current_time = time.time()
         elapsed = current_time - self._start_time
 
-        # Get process tree
         pids = self.process_tracker.get_process_tree(self._root_pid)
-
         if not pids:
-            # Root process may have exited
+            if self.log:
+                self.log.debug(
+                    "ResourceMonitor: root process has exited, stopping sample collection"
+                )
             return None
 
-        # Aggregate CPU/memory
         process_stats = self.process_tracker.aggregate_tree_stats(pids)
 
         sample = {
@@ -538,7 +551,6 @@ class ResourceMonitor:
             "process_count": process_stats["process_count"],
         }
 
-        # Add GPU stats if enabled
         if self.gpu_monitor:
             gpu_stats = self.gpu_monitor.get_gpu_stats()
             if gpu_stats:
@@ -547,15 +559,12 @@ class ResourceMonitor:
         return sample
 
     def _calculate_stats(self) -> Dict[str, Any]:
-        """Calculate summary statistics from samples.
-
-        Returns:
-            Dict with aggregated metrics (avg, max, etc.)
-        """
+        """Calculate summary statistics from samples."""
         if not self._samples:
+            if self.log:
+                self.log.debug("ResourceMonitor: no samples collected")
             return {"duration_seconds": 0.0, "sample_count": 0}
 
-        # Extract metrics
         cpu_values = [s["cpu_percent"] for s in self._samples]
         rss_values = [s["memory_rss_mb"] for s in self._samples]
         vms_values = [s["memory_vms_mb"] for s in self._samples]
@@ -571,18 +580,12 @@ class ResourceMonitor:
             "memory_vms_mb_max": max(vms_values),
         }
 
-        # Add GPU stats if available
         if self.gpu_monitor and any("gpu_devices" in s for s in self._samples):
             gpu_samples = [
                 s["gpu_devices"] for s in self._samples if "gpu_devices" in s
             ]
-
             if gpu_samples:
-                # Aggregate across all devices and samples
-                all_utils = []
-                all_mems = []
-                all_powers = []
-
+                all_utils, all_mems, all_powers = [], [], []
                 for sample_devices in gpu_samples:
                     for device in sample_devices:
                         all_utils.append(device.get("utilization_pct", 0))
@@ -593,11 +596,9 @@ class ResourceMonitor:
                 if all_utils:
                     stats["gpu_utilization_avg"] = sum(all_utils) / len(all_utils)
                     stats["gpu_utilization_max"] = max(all_utils)
-
                 if all_mems:
                     stats["gpu_memory_mb_avg"] = sum(all_mems) / len(all_mems)
                     stats["gpu_memory_mb_max"] = max(all_mems)
-
                 if all_powers:
                     stats["gpu_power_w_avg"] = sum(all_powers) / len(all_powers)
                     stats["gpu_power_w_max"] = max(all_powers)
