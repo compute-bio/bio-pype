@@ -209,7 +209,7 @@ class GPUMonitor:
         elif self.vendor == "amd":
             self._init_amd()
         elif self.log:
-            self.log.debug(
+            self.log.info(
                 "GPUMonitor: no GPU vendor detected (nvidia-smi/rocm-smi not found or no devices)"
             )
 
@@ -221,22 +221,22 @@ class GPUMonitor:
             device_count = pynvml.nvmlDeviceGetCount()
             if device_count > 0:
                 if self.log:
-                    self.log.debug(
+                    self.log.info(
                         f"GPUMonitor: detected {device_count} NVIDIA device(s)"
                     )
                 return "nvidia"
             # No devices — shut down cleanly
             pynvml.nvmlShutdown()
             if self.log:
-                self.log.debug(
+                self.log.info(
                     "GPUMonitor: pynvml initialized but no NVIDIA devices found"
                 )
         except pynvml.NVMLError as e:
             if self.log:
-                self.log.debug(f"GPUMonitor: pynvml init failed: {e}")
+                self.log.info(f"GPUMonitor: pynvml init failed: {e}")
         except (OSError, AttributeError) as e:
             if self.log:
-                self.log.debug(
+                self.log.info(
                     f"GPUMonitor: pynvml unavailable: {type(e).__name__}: {e}"
                 )
 
@@ -246,7 +246,7 @@ class GPUMonitor:
             )
             if result.returncode == 0 and result.stdout:
                 if self.log:
-                    self.log.debug("GPUMonitor: detected AMD GPU via rocm-smi")
+                    self.log.info("GPUMonitor: detected AMD GPU via rocm-smi")
                 return "amd"
         except FileNotFoundError:
             if self.log:
@@ -268,12 +268,12 @@ class GPUMonitor:
             self.backend = "pynvml"
             self._initialized = True
             if self.log:
-                self.log.debug("GPUMonitor: NVIDIA backend ready")
+                self.log.info("GPUMonitor: NVIDIA backend ready")
         except (pynvml.NVMLError, OSError, AttributeError) as e:
             self.backend = None
             self._initialized = False
             if self.log:
-                self.log.debug(
+                self.log.info(
                     f"GPUMonitor: NVIDIA backend init failed: {type(e).__name__}: {e}"
                 )
 
@@ -287,10 +287,10 @@ class GPUMonitor:
                 self.backend = "rocm-smi"
                 self._initialized = True
                 if self.log:
-                    self.log.debug("GPUMonitor: AMD backend ready")
+                    self.log.info("GPUMonitor: AMD backend ready")
             else:
                 if self.log:
-                    self.log.debug(
+                    self.log.info(
                         f"GPUMonitor: rocm-smi returned non-zero: {result.returncode}"
                     )
                 self.backend = None
@@ -424,12 +424,12 @@ class ResourceMonitor:
             self.gpu_monitor = GPUMonitor(log=log)
             if self.log:
                 if self.gpu_monitor._initialized:
-                    self.log.debug(
+                    self.log.info(
                         f"ResourceMonitor: GPU ready (vendor={self.gpu_monitor.vendor}, "
                         f"backend={self.gpu_monitor.backend})"
                     )
                 else:
-                    self.log.debug(
+                    self.log.info(
                         "ResourceMonitor: GPU monitoring requested but no GPU initialized"
                     )
         elif self.log:
@@ -462,7 +462,7 @@ class ResourceMonitor:
         self._monitoring = True
 
         if self.log:
-            self.log.debug(
+            self.log.info(
                 f"ResourceMonitor starting: pid={pid}, interval={self.interval}s, "
                 f"gpu={'enabled' if self.gpu_monitor and self.gpu_monitor._initialized else 'disabled'}"
             )
@@ -489,7 +489,7 @@ class ResourceMonitor:
         samples = self._samples.copy()
 
         if self.log:
-            self.log.debug(
+            self.log.info(
                 f"ResourceMonitor stopped: {len(samples)} samples over "
                 f"{stats.get('duration_seconds', 0):.1f}s, "
                 f"cpu_max={stats.get('cpu_percent_max', 0):.1f}%, "
@@ -562,7 +562,7 @@ class ResourceMonitor:
         """Calculate summary statistics from samples."""
         if not self._samples:
             if self.log:
-                self.log.debug("ResourceMonitor: no samples collected")
+                self.log.info("ResourceMonitor: no samples collected")
             return {"duration_seconds": 0.0, "sample_count": 0}
 
         cpu_values = [s["cpu_percent"] for s in self._samples]
