@@ -521,31 +521,6 @@ def update_job_status(
             pass
 
 
-def add_resource_consumption(
-    runtime_file: str, run_id: str, resource_data: Dict[str, Any]
-) -> None:
-    """Add resource consumption data to a job entry without changing status.
-
-    This is a convenience wrapper around update_job_status that adds resource
-    consumption data (from sjeff or similar) to a completed job. The job's
-    status is not modified.
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-        run_id: Job run ID to update
-        resource_data: Dict containing resource consumption data, typically:
-            - mem_used_gb: Memory used in GB
-            - cpu_used: CPU cores used
-            - time_elapsed: Wall time elapsed (HH:MM:SS format)
-            - mem_efficiency: Memory efficiency percentage
-            - cpu_efficiency: CPU efficiency percentage
-            - notes: Any additional notes from the resource query
-    """
-    update_job_status(
-        runtime_file, run_id, status=None, resource_consumption=resource_data
-    )
-
-
 def read_json_from_log_subdirs(
     log_base_dir: str, filename: str
 ) -> Optional[Dict[str, Any]]:

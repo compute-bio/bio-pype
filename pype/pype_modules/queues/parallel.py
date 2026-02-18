@@ -285,22 +285,6 @@ class ParallelCommandHandler(QueueCommandHandler):
         """
         return len(self.resource_manager.allocated)
 
-    def query_job_resources(self, queue_id: str) -> Optional[Dict[str, Any]]:
-        """Query resource usage for a job.
-
-        Local execution doesn't track detailed resource usage.
-        Could be enhanced with process monitoring (psutil).
-
-        Args:
-            queue_id: Job ID
-
-        Returns:
-            None (feature not available for local execution)
-        """
-        # Could enhance this with psutil to monitor process resources
-        # For now, return None to indicate feature unavailable
-        return None
-
     # ===== Private Helper Methods =====
 
     def _get_task_requirements(self, requirements: Dict[str, Any]) -> Tuple[int, int]:

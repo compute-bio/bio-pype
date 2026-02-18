@@ -17,7 +17,6 @@ from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import (
     JobStatus,
-    add_resource_consumption,
     update_job_status,
     yaml_dump,
 )
@@ -33,8 +32,6 @@ from pype.__config__ import (
 from pype.utils.resource_matcher import (
     PartitionConfig,
     ResourceMatcher,
-    parse_mem_to_gb,
-    parse_time_to_seconds,
 )
 
 # Configuration
@@ -260,129 +257,6 @@ class SlurmCommandHandler(QueueCommandHandler):
             Count of jobs for this user
         """
         return self.quota_mgr.get_current_queue_count()
-
-    def query_job_resources(self, queue_id: str) -> Optional[Dict[str, Any]]:
-        """Query actual resource usage via sacct (native SLURM command).
-
-        Args:
-            queue_id: SLURM job ID
-
-        Returns:
-            Dict with resource usage stats or None if unavailable
-        """
-        try:
-            # Use sacct to get job information
-            result = subprocess.run(
-                [
-                    "sacct",
-                    "-j",
-                    queue_id,
-                    "-n",
-                    "-p",
-                    "-o",
-                    "User,State,ReqMem,AllocCPUS,MaxRSS,TotalCPU,Elapsed",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-
-            if result.returncode != 0:
-                print(
-                    f"DEBUG: sacct failed for job {queue_id}, returncode={result.returncode}, stderr={result.stderr}"
-                )
-                return None
-
-            if not result.stdout.strip():
-                print(f"DEBUG: sacct returned empty output for job {queue_id}")
-                return None
-
-            # Parse sacct output (first line is main job, second might be batch step)
-            lines = [line for line in result.stdout.strip().split("\n") if line]
-            if not lines:
-                print(f"DEBUG: No lines in sacct output for job {queue_id}")
-                return None
-
-            print(f"DEBUG: sacct output for job {queue_id}: {len(lines)} lines")
-            for i, line in enumerate(lines):
-                print(f"  Line {i}: {line}")
-
-            # Parse main job line
-            fields = lines[0].split("|")
-            if len(fields) < 7:
-                print(
-                    f"DEBUG: Not enough fields in first line for job {queue_id}: {len(fields)} fields, expected >= 7"
-                )
-                return None
-
-            user = fields[0]
-            state = fields[1]
-            reqmem = fields[2]
-            alloc_cpus = int(fields[3]) if fields[3] else 0
-
-            # Use batch step data if available (more accurate for memory/CPU)
-            if len(lines) > 1:
-                batch_fields = lines[1].split("|")
-                maxrss = batch_fields[4] if len(batch_fields) > 4 else fields[4]
-                totalcpu = batch_fields[5] if len(batch_fields) > 5 else fields[5]
-                elapsed = batch_fields[6] if len(batch_fields) > 6 else fields[6]
-            else:
-                maxrss = fields[4]
-                totalcpu = fields[5]
-                elapsed = fields[6]
-
-            # Calculate memory values (convert to GB)
-            used_mem_gb = parse_mem_to_gb(maxrss)
-            req_mem_gb = parse_mem_to_gb(reqmem)
-
-            # Calculate CPU values
-            cpu_secs = parse_time_to_seconds(totalcpu)
-            elapsed_secs = parse_time_to_seconds(elapsed)
-
-            # Calculate efficiencies
-            if elapsed_secs > 0 and alloc_cpus > 0:
-                cpu_eff = (cpu_secs / (elapsed_secs * alloc_cpus)) * 100
-                used_cpus = alloc_cpus * cpu_eff / 100
-            else:
-                cpu_eff = 0
-                used_cpus = 0
-
-            mem_eff = (used_mem_gb / req_mem_gb * 100) if req_mem_gb > 0 else 0
-
-            # Generate notes
-            notes = []
-            if elapsed_secs < 30:
-                notes.append(f"Short job ({elapsed_secs:.1f}s)")
-            if state in ["OUT_OF_MEMORY", "FAILED", "TIMEOUT", "CANCELLED"]:
-                notes.append(f"Job ended in {state} state")
-
-            resource_data = {
-                "status": state[:10],
-                "mem_used_gb": used_mem_gb,
-                "cpu_used": used_cpus,
-                "time_elapsed": elapsed,
-                "mem_efficiency": mem_eff,
-                "cpu_efficiency": cpu_eff,
-                "notes": " ".join(notes),
-            }
-
-            print(f"DEBUG: Successfully parsed resource data for job {queue_id}:")
-            print(f"  mem_used_gb={used_mem_gb:.2f}, mem_efficiency={mem_eff:.1f}%")
-            print(f"  cpu_used={used_cpus:.1f}, cpu_efficiency={cpu_eff:.1f}%")
-            print(f"  elapsed={elapsed}")
-
-            return resource_data
-
-        except (
-            subprocess.TimeoutExpired,
-            FileNotFoundError,
-            ValueError,
-            IndexError,
-        ) as e:
-            print(
-                f"DEBUG: Exception in query_job_resources for job {queue_id}: {type(e).__name__}: {e}"
-            )
-            return None
 
     # ===== Private Helper Methods =====
 
@@ -819,78 +693,21 @@ class SlurmQueue(BaseQueue):
         """Monitor submitted jobs for completion and release quota when done.
 
         Extends BaseQueue's implementation to also release quota from the
-        quota manager when jobs complete or fail, and collect resource consumption data.
+        quota manager when jobs complete or fail.
         """
         # Call parent implementation to update job status
+        # (resource_consumption.json is read automatically by update_job_status)
         super()._monitor_job_completion()
 
         # Release quota for all completed/failed/cancelled jobs
-        # Check all jobs in runtime, not just submitted ones
         for run_id, job_data in self.scheduler.runtime.items():
-            # Skip metadata entries
             if run_id.startswith("__"):
                 continue
 
             status = job_data.get("status")
             if status in ("completed", "failed", "cancelled"):
-                # Only release if still tracked in quota manager (avoid double-release)
                 if run_id in self.handler.quota_mgr.submitted_jobs:
                     self.handler.quota_mgr.release(run_id)
-
-        # Collect resource consumption data for completed jobs
-        self._update_resource_consumption()
-
-    def _update_resource_consumption(self) -> None:
-        """Query and record resource consumption for completed jobs.
-
-        Loops through completed jobs that don't have resource_consumption data yet,
-        queries sjeff for actual resource usage, and writes the data to the runtime YAML.
-
-        This is decoupled from job completion marking - if sjeff data isn't available
-        yet (e.g., SLURM accounting hasn't updated), we'll retry on the next iteration.
-        """
-        # Reload runtime to get latest state
-        self.scheduler.reload()
-
-        for run_id, job_data in self.scheduler.runtime.items():
-            # Skip metadata entries
-            if run_id.startswith("__"):
-                continue
-
-            # Only process completed jobs that don't have resource_consumption yet
-            status = job_data.get("status")
-            if status != "completed":
-                continue
-
-            if "resource_consumption" in job_data:
-                continue
-
-            # Get the SLURM job ID
-            queue_id = job_data.get("queue_id")
-            if not queue_id:
-                self.log.log.debug(
-                    f"Job {run_id} has no queue_id, skipping resource query"
-                )
-                continue
-
-            # Query sjeff for resource consumption data
-            resource_data = self.handler.query_job_resources(queue_id)
-
-            if resource_data:
-                # Write resource consumption to runtime YAML
-                add_resource_consumption(self.runtime_file, run_id, resource_data)
-                job_name = job_data.get("name", run_id[:12])
-                self.log.log.info(
-                    f"Recorded resource consumption for {job_name}: "
-                    f"mem_eff={resource_data.get('mem_efficiency', 'N/A')}%, "
-                    f"cpu_eff={resource_data.get('cpu_efficiency', 'N/A')}%"
-                )
-            else:
-                # sjeff data not available yet - will retry next iteration
-                self.log.log.debug(
-                    f"Resource data not yet available for job {run_id} "
-                    f"(SLURM ID: {queue_id}), will retry"
-                )
 
     def _submit_job(self, run_id: str, job_data: Dict[str, Any]) -> Optional[str]:
         """Submit a SLURM job with dependency handling.

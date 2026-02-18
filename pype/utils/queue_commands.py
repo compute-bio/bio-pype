@@ -193,32 +193,6 @@ class QueueCommandHandler(ABC):
             - Should include only jobs for this user/account
         """
 
-    @abstractmethod
-    def query_job_resources(self, queue_id: str) -> Optional[Dict[str, Any]]:
-        """Query actual resource usage for a completed job.
-
-        Args:
-            queue_id: Queue-specific job identifier
-
-        Returns:
-            Dict with resource usage info:
-            {
-                'mem_used_gb': float,           # Actual memory used in GB
-                'cpu_used': float,               # CPU time used
-                'mem_efficiency': float,         # Percentage (0-100)
-                'cpu_efficiency': float,         # Percentage (0-100)
-                'time_elapsed': str,             # HH:MM:SS format
-                'status': str,                   # Job state (COMPLETED, FAILED, etc.)
-                'notes': str,                    # Any additional info
-            }
-            or None if query fails
-
-        Notes:
-            - Only works for completed jobs
-            - Used for resource optimization and reporting
-            - Can return None if feature not available for this queue type
-        """
-
     def cancel_jobs(self, queue_ids: list) -> bool:
         """Cancel multiple jobs (default: calls _cancel_job_impl for each).
 
