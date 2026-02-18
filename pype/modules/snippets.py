@@ -229,7 +229,8 @@ def snippets_args(parser, argv, profile):
             gpu_required = requirements.get("gpu", 0) > 0
 
             # Start resource monitoring
-            monitor = ResourceMonitor(enable_gpu=gpu_required)
+            monitor = ResourceMonitor(enable_gpu=gpu_required, log=log.log)
+
             monitor.start(os.getpid(), interval=1.0)
             resource_stats = {}
             resource_samples = []

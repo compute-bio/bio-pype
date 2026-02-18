@@ -432,7 +432,7 @@ class ResourceMonitor:
                     self.log.debug(
                         "ResourceMonitor: GPU monitoring requested but no GPU initialized"
                     )
-        else:
+        elif self.log:
             self.log.debug("ResourceMonitor: GPU monitoring disabled")
 
         self._monitoring = False
