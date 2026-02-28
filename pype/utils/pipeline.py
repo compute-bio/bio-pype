@@ -637,7 +637,10 @@ def pipeline_argparse_ui(
 
     for arg_obj in arguments:
         arg = arg_obj.value
-        nargs = arg_obj.nargs
+        # DEPRECATED: arg_obj.nargs from step-level definitions
+        # This is kept for backward compatibility but will be phased out.
+        # Use pipeline.info["nargs"][arg] instead (see below).
+        nargs_deprecated = arg_obj.nargs
         arg_str_dict = get_arg_from_string(arg)
         arg = arg_str_dict["arg"]
         arg_type = arg_str_dict["arg_type"]
@@ -659,6 +662,24 @@ def pipeline_argparse_ui(
                 description = compose_batch_description(batch_description, description)
             except KeyError:
                 batch_description = False
+
+            # Get nargs from normalized info section (preferred) or fall back to deprecated step-level
+            try:
+                nargs = pipeline.info["nargs"][arg]
+            except KeyError:
+                # Fall back to deprecated step-level nargs for backward compatibility
+                nargs = nargs_deprecated
+
+            # Get choices from normalized info section
+            try:
+                choices = pipeline.info["choices"][arg]
+                description = "%s. Choices: %s" % (
+                    description,
+                    ", ".join(map(str, choices)),
+                )
+            except KeyError:
+                choices = None
+
             if arg_obj.action in ["store_true", "store_false"]:
                 parser_req.add_argument(
                     "--%s" % arg, dest=arg, help=description, action=arg_obj.action
@@ -671,6 +692,7 @@ def pipeline_argparse_ui(
                         help=description,
                         type=locate(arg_type),
                         nargs=nargs,
+                        choices=choices,
                         action=arg_obj.action,
                         required=True,
                     )
@@ -689,6 +711,7 @@ def pipeline_argparse_ui(
                     help=description,
                     type=locate(arg_type),
                     nargs=nargs,
+                    choices=choices,
                     action=arg_obj.action,
                     default=default_val,
                 )
