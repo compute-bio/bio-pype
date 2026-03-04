@@ -45,6 +45,7 @@ from pype.modules.pipelines import (
     _get_profile_object,
     _get_queue_system,
 )
+from pype.utils.arguments import compose_batch_description
 from pype.utils.pipeline import (
     dump_arguments,
     get_pipelines,
@@ -240,7 +241,21 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         description="Variables used to generate paths from templates",
     )
 
+    parser_batch = None
     parser_opt = None
+
+    # Check if we need batch arguments group
+    try:
+        if hasattr(pipeline, "info") and "batches" in pipeline.info:
+            batch_args = len(pipeline.info["batches"].keys())
+            if batch_args >= 1:
+                parser_batch = parser.add_argument_group(
+                    title="Batches", description="Arguments requiring a batch file"
+                )
+    except (KeyError, AttributeError):
+        pass
+
+    # Check if we need optional arguments group
     try:
         if hasattr(pipeline, "info") and "defaults" in pipeline.info:
             default_args = len(pipeline.info["defaults"].keys())
@@ -274,7 +289,51 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         except (KeyError, AttributeError):
             pass
 
-        if default_val is not None:
+        # Check for batch description
+        batch_description = None
+        try:
+            if hasattr(pipeline, "info") and "batches" in pipeline.info:
+                batch_description = pipeline.info["batches"].get(arg_name)
+                if batch_description:
+                    description = compose_batch_description(
+                        batch_description, description
+                    )
+        except (KeyError, AttributeError):
+            pass
+
+        # Get nargs from normalized info section
+        nargs = None
+        try:
+            if hasattr(pipeline, "info") and "nargs" in pipeline.info:
+                nargs = pipeline.info["nargs"].get(arg_name)
+        except (KeyError, AttributeError):
+            pass
+
+        # Get choices from normalized info section
+        choices = None
+        try:
+            if hasattr(pipeline, "info") and "choices" in pipeline.info:
+                choices = pipeline.info["choices"].get(arg_name)
+                if choices:
+                    description = "%s. Choices: %s" % (
+                        description,
+                        ", ".join(map(str, choices)),
+                    )
+        except (KeyError, AttributeError):
+            pass
+
+        # Add argument to appropriate group
+        if batch_description:
+            # Batch arguments go to batch group
+            parser_batch.add_argument(
+                f"--{arg_name}",
+                dest=arg_name,
+                help=description,
+                type=str,
+                required=True,
+            )
+        elif default_val is not None:
+            # Arguments with defaults go to optional group
             if parser_opt is None:
                 parser_opt = parser.add_argument_group(
                     title="Optional", description="Optional arguments"
@@ -282,16 +341,21 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             parser_opt.add_argument(
                 f"--{arg_name}",
                 dest=arg_name,
-                help=f"{description}. Default: {default_val}",
+                help=description,
                 type=str,
+                nargs=nargs,
+                choices=choices,
                 default=default_val,
             )
         else:
+            # Required arguments go to required group
             parser_req.add_argument(
                 f"--{arg_name}",
                 dest=arg_name,
                 help=description,
                 type=str,
+                nargs=nargs,
+                choices=choices,
                 required=True,
             )
 
