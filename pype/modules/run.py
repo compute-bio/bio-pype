@@ -33,6 +33,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from pydoc import locate
 from typing import Any, Dict, List, Optional
 
 from pype.__config__ import PYPE_LOGDIR
@@ -45,7 +46,7 @@ from pype.modules.pipelines import (
     _get_profile_object,
     _get_queue_system,
 )
-from pype.utils.arguments import compose_batch_description
+from pype.utils.arguments import compose_batch_description, get_arg_from_string
 from pype.utils.pipeline import (
     dump_arguments,
     get_pipelines,
@@ -196,6 +197,9 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     - Template variables (user inputs used in path templates)
     - Other required/optional arguments
 
+    Similar to pipeline_argparse_ui(), loops through all pipeline items
+    to extract argument metadata (action, nargs, etc.) from step definitions.
+
     Args:
         pipeline: Pipeline object with template_paths
         parser: Parent ArgumentParser to add arguments to
@@ -203,18 +207,29 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     Returns:
         Modified parser with added arguments
     """
-    # Get all arguments required by pipeline steps
-    all_step_args = set()
-    for item in pipeline.pipelineitems:
-        arguments_items = dump_arguments(item.arguments)
-        for arg in arguments_items:
-            if hasattr(arg, "value") and arg.value:
-                arg_str = arg.value
-                if arg_str.startswith("%(") and arg_str.endswith(")s"):
-                    clean_arg = arg_str[2:-2]
-                    all_step_args.add(clean_arg)
+    # Loop through all pipeline items to gather arguments (like pipeline_argparse_ui does)
+    arguments = []
+    arguments_items = []
+    arguments_values = []
 
-    # Get template argument names
+    for item in pipeline.pipelineitems:
+        arguments_items += dump_arguments(item.arguments)
+        try:
+            for dep in item.deps:
+                arguments_items += dump_arguments(dep.arguments, dep)
+        except AttributeError:
+            pass
+
+    # Build unique list of argument objects
+    for arg in arguments_items:
+        # Skip composite arguments (they have value=None and shouldn't be counted as pipeline args)
+        if hasattr(arg, "type") and arg.type == "composite_arg":
+            continue
+        if arg.value not in arguments_values:
+            arguments_values.append(arg.value)
+            arguments.append(arg)
+
+    # Get template argument names (these will be auto-generated, not user inputs)
     template_arg_names = set()
     if hasattr(pipeline, "info") and "template_paths" in pipeline.info:
         template_arg_names = set(pipeline.info["template_paths"].keys())
@@ -228,12 +243,19 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             matches = re.findall(r"%\((\w+)\)s", template_str)
             template_variables.update(matches)
 
-    # User input args are those NOT in templates, plus template variables
-    # But exclude auto-injected variables like profile_name
+    # Filter arguments to only user inputs (not template-generated paths)
+    # User input args are those NOT in template_arg_names
     auto_injected = {"profile_name"}
-    user_input_args = sorted(
-        ((all_step_args - template_arg_names) | template_variables) - auto_injected
-    )
+    user_input_arg_objs = []
+    for arg_obj in arguments:
+        arg_str_dict = get_arg_from_string(arg_obj.value)
+        arg_name = arg_str_dict["arg"]
+        if (
+            arg_name
+            and arg_name not in template_arg_names
+            and arg_name not in auto_injected
+        ):
+            user_input_arg_objs.append(arg_obj)
 
     # Create argument groups
     parser_req = parser.add_argument_group(
@@ -266,26 +288,31 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     except (KeyError, AttributeError):
         pass
 
-    # Add arguments to parser
-    for arg_name in user_input_args:
-        # Get description from template_arguments first (for template variables),
-        # then fall back to arguments section (for pipeline arguments)
-        description = arg_name
+    # Add arguments to parser (using argument objects like pipeline_argparse_ui)
+    for arg_obj in user_input_arg_objs:
+        arg_str_dict = get_arg_from_string(arg_obj.value)
+        arg_name = arg_str_dict["arg"]
+        arg_type = arg_str_dict["arg_type"]
+
+        if arg_name is None:
+            continue
+
+        # Get description from info.arguments or use arg_name as fallback
         try:
-            if hasattr(pipeline, "info") and "template_arguments" in pipeline.info:
-                description = pipeline.info["template_arguments"].get(
-                    arg_name, description
-                )
-            if description == arg_name:  # Still using default
-                description = pipeline.info["arguments"].get(arg_name, arg_name)
+            description = "%s, type: %s" % (
+                pipeline.info["arguments"][arg_name],
+                arg_type,
+            )
         except (KeyError, AttributeError):
-            pass
+            description = "%s, type: %s" % (arg_name, arg_type)
 
         # Check if it has a default value
         default_val = None
         try:
             if hasattr(pipeline, "info") and "defaults" in pipeline.info:
                 default_val = pipeline.info["defaults"].get(arg_name)
+                if default_val:
+                    description = "%s. Default: %s" % (description, default_val)
         except (KeyError, AttributeError):
             pass
 
@@ -301,13 +328,16 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         except (KeyError, AttributeError):
             pass
 
-        # Get nargs from normalized info section
+        # Get nargs from normalized info section (preferred) or fall back to arg_obj
         nargs = None
         try:
             if hasattr(pipeline, "info") and "nargs" in pipeline.info:
                 nargs = pipeline.info["nargs"].get(arg_name)
         except (KeyError, AttributeError):
             pass
+        # Fall back to step-level nargs if not in info section
+        if nargs is None and hasattr(arg_obj, "nargs"):
+            nargs = arg_obj.nargs
 
         # Get choices from normalized info section
         choices = None
@@ -322,8 +352,15 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         except (KeyError, AttributeError):
             pass
 
-        # Add argument to appropriate group
-        if batch_description:
+        # Handle store_true/store_false actions (like pipeline_argparse_ui does)
+        if arg_obj.action in ["store_true", "store_false"]:
+            parser_req.add_argument(
+                f"--{arg_name}",
+                dest=arg_name,
+                help=description,
+                action=arg_obj.action,
+            )
+        elif batch_description:
             # Batch arguments go to batch group
             parser_batch.add_argument(
                 f"--{arg_name}",
@@ -353,9 +390,10 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                 f"--{arg_name}",
                 dest=arg_name,
                 help=description,
-                type=str,
+                type=locate(arg_type),
                 nargs=nargs,
                 choices=choices,
+                action=arg_obj.action,
                 required=True,
             )
 
