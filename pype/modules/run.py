@@ -243,10 +243,13 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             matches = re.findall(r"%\((\w+)\)s", template_str)
             template_variables.update(matches)
 
-    # Filter arguments to only user inputs (not template-generated paths)
-    # User input args are those NOT in template_arg_names
+    # Filter arguments to user inputs:
+    # Include: template variables (user provides these to generate paths) + non-template arguments
+    # Exclude: template_arg_names (auto-generated paths) + auto_injected (like profile_name)
     auto_injected = {"profile_name"}
     user_input_arg_objs = []
+    user_input_arg_names = set()
+
     for arg_obj in arguments:
         arg_str_dict = get_arg_from_string(arg_obj.value)
         arg_name = arg_str_dict["arg"]
@@ -256,6 +259,24 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             and arg_name not in auto_injected
         ):
             user_input_arg_objs.append(arg_obj)
+            user_input_arg_names.add(arg_name)
+
+    # Also add template variables that aren't in the argument objects yet
+    # (these are variables used in templates but might not appear in steps)
+    for template_var in template_variables:
+        if (
+            template_var not in user_input_arg_names
+            and template_var not in auto_injected
+        ):
+            # Create a dummy argument object for template variables
+            class DummyArg:
+                def __init__(self, name):
+                    self.value = f"%({name})s"
+                    self.action = None
+                    self.nargs = None
+
+            user_input_arg_objs.append(DummyArg(template_var))
+            user_input_arg_names.add(template_var)
 
     # Create argument groups
     parser_req = parser.add_argument_group(
@@ -297,14 +318,27 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         if arg_name is None:
             continue
 
-        # Get description from info.arguments or use arg_name as fallback
+        # Get description with priority: template_arguments > arguments > arg_name
+        # In run mode, template_arguments takes priority since it describes user inputs
+        description = None
         try:
-            description = "%s, type: %s" % (
-                pipeline.info["arguments"][arg_name],
-                arg_type,
-            )
+            if hasattr(pipeline, "info") and "template_arguments" in pipeline.info:
+                description = pipeline.info["template_arguments"].get(arg_name)
         except (KeyError, AttributeError):
-            description = "%s, type: %s" % (arg_name, arg_type)
+            pass
+
+        if description is None:
+            try:
+                description = pipeline.info["arguments"].get(arg_name)
+            except (KeyError, AttributeError):
+                pass
+
+        if description is None:
+            description = arg_name
+
+        # Add type info to description (but not for boolean flags)
+        if arg_type and arg_obj.action not in ["store_true", "store_false"]:
+            description = "%s, type: %s" % (description, arg_type)
 
         # Check if it has a default value
         default_val = None
