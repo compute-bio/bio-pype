@@ -516,21 +516,19 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
     try:
         used_pipeline = args.pipeline
         if used_pipeline in templated_pipelines.keys():
-            # If no extra arguments provided, show help for this pipeline
+            pipeline = templated_pipelines[used_pipeline]
+            pipeline_parser = lastparsers.choices[used_pipeline]
+            build_run_argparse(pipeline, pipeline_parser)
+
             if not extra:
-                # Build and show help for this pipeline
-                pipeline = templated_pipelines[used_pipeline]
-                pipeline_parser = lastparsers.choices[used_pipeline]
-                build_run_argparse(pipeline, pipeline_parser)
                 return pipeline_parser.print_help()
 
-            pipeline = templated_pipelines[used_pipeline]
             profile_obj = _get_profile_object(profile)
 
-            # Extract user args and build vars dictionary for templates
-            user_args, vars_dict = extract_user_args(
-                pipeline, extra, profile_obj.__name__
-            )
+            # Parse and validate args — argparse handles missing required args
+            parsed = pipeline_parser.parse_args(extra)
+            user_args = {k: v for k, v in vars(parsed).items() if v is not None}
+            vars_dict = {**user_args, "profile_name": profile_obj.__name__}
 
             # Resolve templates
             resolved_args = resolve_templates(pipeline, vars_dict)
@@ -581,6 +579,8 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                         if isinstance(arg_value, bool):
                             if arg_value:
                                 full_argv.append(f"--{arg_name}")
+                        elif isinstance(arg_value, list):
+                            full_argv.extend([f"--{arg_name}"] + [str(v) for v in arg_value])
                         else:
                             full_argv.extend([f"--{arg_name}", str(arg_value)])
 
