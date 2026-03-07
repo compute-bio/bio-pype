@@ -333,6 +333,8 @@ def dump_arguments(
                 "batch_arg",
             ):
                 arguments.append(argument)
+                if argument.type == "composite_arg" and hasattr(argument, "arguments"):
+                    arguments += dump_arguments(argument.arguments)
                 continue
 
             try:
