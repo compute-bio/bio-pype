@@ -383,6 +383,8 @@ class SnippetMd:
                         # Handle store_true/store_false actions (type is None)
                         if action.type is None:
                             matching_args[dest] = args[key]
+                        elif isinstance(args[key], list):
+                            matching_args[dest] = [action.type(v) for v in args[key]]
                         else:
                             matching_args[dest] = action.type(args[key])
             args = matching_args
