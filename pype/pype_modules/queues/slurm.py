@@ -47,14 +47,18 @@ USER = os.environ.get("USER", "unknown")
 PYPE_SLURM_ACCOUNT = os.environ.get("PYPE_SLURM_ACCOUNT")
 PYPE_SLURM_PARTITION = os.environ.get("PYPE_SLURM_PARTITION")
 
-# Load partition config using the optimized PartitionConfig class
-# Pre-parses all time/memory values at load time for fast matching
-PARTITION_CONFIG = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
+# Lazily initialized to avoid triggering partition config loading on import
+_RESOURCE_MATCHER = None
 
-# Create resource matcher for partition selection
-RESOURCE_MATCHER = ResourceMatcher(
-    PARTITION_CONFIG, default_partition=PYPE_SLURM_PARTITION
-)
+
+def _get_resource_matcher() -> ResourceMatcher:
+    global _RESOURCE_MATCHER
+    if _RESOURCE_MATCHER is None:
+        config = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
+        _RESOURCE_MATCHER = ResourceMatcher(
+            config, default_partition=PYPE_SLURM_PARTITION
+        )
+    return _RESOURCE_MATCHER
 
 
 class SlurmQuotaManager:
@@ -278,21 +282,22 @@ class SlurmCommandHandler(QueueCommandHandler):
         """
         # SELECT PARTITION DYNAMICALLY AND ADJUST REQUIREMENTS
         # Uses the optimized ResourceMatcher with pre-parsed partition limits
-        selected_partition, adjusted_requirements = RESOURCE_MATCHER.select_partition(
+        resource_matcher = _get_resource_matcher()
+        selected_partition, adjusted_requirements = resource_matcher.select_partition(
             requirements
         )
 
         # Final validation: ensure requirements don't exceed partition limits
         # Safety net for edge cases where select_partition might have missed something
         if selected_partition:
-            adjusted_requirements = RESOURCE_MATCHER.validate_for_partition(
+            adjusted_requirements = resource_matcher.validate_for_partition(
                 selected_partition, adjusted_requirements
             )
 
         # Guard: fail fast if GPU job is routed to a non-GPU partition
         gpu_requested = int(adjusted_requirements.get("gpu", 0))
         if gpu_requested > 0 and selected_partition:
-            partition_limits = PARTITION_CONFIG.get(selected_partition)
+            partition_limits = resource_matcher.config.get(selected_partition)
             if partition_limits and partition_limits.max_gpus == 0:
                 raise RuntimeError(
                     f"GPU job requires {gpu_requested} GPU(s) but selected partition "

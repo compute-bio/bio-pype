@@ -101,10 +101,6 @@ class ComputeTargetConfig:
             gpu	256	2	1000	1-00:00:00
         """
         if not config_path:
-            print(
-                "INFO: No partition config path provided "
-                "(PYPE_QUEUE_PARTITIONS_CONFIG not set)"
-            )
             return cls()
 
         if not os.path.exists(config_path):
@@ -295,6 +291,10 @@ class ResourceMatcher:
         """
         # No config - return default
         if self.config.is_empty():
+            print(
+                "INFO: No partition config loaded (PYPE_QUEUE_PARTITIONS_CONFIG not set); "
+                "skipping partition selection"
+            )
             req = ParsedRequirements.from_dict(requirements)
             if req.gpus > 0:
                 print(
