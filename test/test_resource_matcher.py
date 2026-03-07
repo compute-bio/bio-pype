@@ -205,10 +205,10 @@ class TestFallbackGPUDegradation(unittest.TestCase):
 
 
 class TestFromFileLogging(unittest.TestCase):
-    """Test that from_file() logs config loading status."""
+    """Test that config loading and usage logs appropriate messages."""
 
-    def test_none_path_logs_info(self):
-        """from_file(None) should print info about missing config."""
+    def test_none_path_returns_empty_silently(self):
+        """from_file(None) returns empty config without printing (message deferred to use)."""
         captured = io.StringIO()
         sys.stdout = captured
         try:
@@ -217,9 +217,23 @@ class TestFromFileLogging(unittest.TestCase):
             sys.stdout = sys.__stdout__
 
         output = captured.getvalue()
-        self.assertIn("No partition config path provided", output)
-        self.assertIn("PYPE_QUEUE_PARTITIONS_CONFIG", output)
+        self.assertEqual(output, "")
         self.assertTrue(config.is_empty())
+
+    def test_none_path_logs_info_on_select_partition(self):
+        """select_partition() logs info about missing config when it is actually invoked."""
+        config = ComputeTargetConfig.from_file(None)
+        matcher = ResourceMatcher(config)
+        captured = io.StringIO()
+        sys.stdout = captured
+        try:
+            matcher.select_partition({"ncpu": 1, "mem": "1G", "time": "01:00:00"})
+        finally:
+            sys.stdout = sys.__stdout__
+
+        output = captured.getvalue()
+        self.assertIn("No partition config loaded", output)
+        self.assertIn("PYPE_QUEUE_PARTITIONS_CONFIG", output)
 
     def test_nonexistent_path_logs_warning(self):
         """from_file with bad path should warn about missing file."""
