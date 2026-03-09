@@ -12,8 +12,8 @@ Key Features
 ------------
 
 - Modular pipeline construction
-- Environment management integration (Environment Modules_, Docker_, etc.)
-- Multiple queue system support (MOAB_Torque_, SLURM, etc.)
+- Environment management integration (Environment Modules_, Docker_, Conda_, etc.)
+- Multiple queue system support (MOAB_Torque_, SLURM_, etc.)
 - Version-controlled configurations
 - Reproducible execution environments
 
@@ -24,14 +24,14 @@ Installation
 
 ::
 
-    pip install bio_pype
+    pip install bio-pype
 
 **Development Version**
 
 ::
 
     git clone https://codeberg.org/bio-pype/bio-pype
-    cd bio_pype
+    cd bio-pype
     python setup.py test
     python setup.py install
 
@@ -40,30 +40,43 @@ Basic Usage
 
 Available Commands::
 
-    $ pype
-
+    $ pype --help
     usage: pype [-p PROFILE]
-                {compute_bio,pipelines,profiles,repos,resume,snippets,validate}
+                {compute_bio,pipelines,profiles,registry,resume,run,snippets,validate}
                 ...
 
     A python pipeliens manager oriented for bioinformatics
 
     positional arguments:
-        compute_bio     Test and monitor compute.bio API integration
-        pipelines       Execute pipeline workflows
-        profiles        Manage execution profiles
-        repos           Manage pype modules
-        resume          Resume a previous pipeline run
-        snippets        Execute individual snippet tasks
-        validate        Validate bio_pype modules (snippets, profiles,
-                        pipelines)
+
+    Simplified:
+    run            Run pipelines using simplified template-
+                    based interface
+
+    Run:
+    pipelines      Run pipelines with queue system integration
+    resume         Resume pipeline execution from runtime YAML with
+                    environment restoration
+    snippets       Run individual tasks as snippets
+
+    Manage:
+    profiles       Configure and validate execution environments
+    registry       Workflow manager for bio-pype
+
+    Diagnostics:
+    validate       Validate bio_pype modules for correctness and
+                    compatibility
+
+    API Integration:
+    compute_bio    Test compute.bio credentials and run persistent listener
+                    daemon
 
     options:
     -p PROFILE, --profile PROFILE
                         Choose the pype profile from the available options (see
                         pype profiles). Default: None
 
-    This is version 2.0.99b - Francesco Favero - 22 December 2025
+    This is version 2.0.99rc2 - Francesco Favero - 29 Janury 2026
 
 
 Advanced Configuration
@@ -84,5 +97,7 @@ For complete documentation, visit our `Read the Docs`_ site.
 .. _argparse: https://docs.python.org/3/library/argparse.html
 .. _Modules: http://modules.sourceforge.net
 .. _Docker: https://www.docker.com
+.. _Conda: https://anaconda.org
 .. _MOAB_Torque: http://www.adaptivecomputing.com
+.. _SLURM: https://slurm.schedmd.com
 .. _Read the Docs: http://bio-pype.readthedocs.io

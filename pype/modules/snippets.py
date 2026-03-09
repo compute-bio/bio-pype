@@ -191,7 +191,7 @@ def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
     return parser.add_parser(
         module_name,
         help="Execute individual snippet tasks",
-        description="Run individual bioinformatics tasks as snippets",
+        description="Run individual tasks as snippets",
         add_help=False,
     )
 

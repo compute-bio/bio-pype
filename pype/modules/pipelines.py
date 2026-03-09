@@ -274,7 +274,7 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
     return subparsers.add_parser(
         module_name,
         help="Execute pipeline workflows",
-        description="Run bioinformatics pipelines with queue system integration",
+        description="Run pipelines with queue system integration",
         add_help=False,
     )
 

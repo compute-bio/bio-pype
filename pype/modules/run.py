@@ -447,7 +447,7 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
     return subparsers.add_parser(
         module_name,
         help="Execute pipelines with template-based path resolution",
-        description="Run bioinformatics pipelines using simplified template-based interface",
+        description="Run pipelines using simplified template-based interface",
         add_help=False,
     )
 
@@ -580,7 +580,9 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                             if arg_value:
                                 full_argv.append(f"--{arg_name}")
                         elif isinstance(arg_value, list):
-                            full_argv.extend([f"--{arg_name}"] + [str(v) for v in arg_value])
+                            full_argv.extend(
+                                [f"--{arg_name}"] + [str(v) for v in arg_value]
+                            )
                         else:
                             full_argv.extend([f"--{arg_name}", str(arg_value)])
 
