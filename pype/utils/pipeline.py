@@ -275,9 +275,13 @@ def build_dag_structure(steps: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def build_nested_structure(steps):
     """
-    DEPRECATED: Convert flattened steps into the API 2.0.0 nested structure.
-    Kept for backwards compatibility, but build_dag_structure is preferred.
+    Convert flattened steps into the API 2.0.0 nested structure.
     Each step lists the steps it *depends on* as nested dependencies.
+
+    TODO: API 2.0.0 (nested) and API 2.1.0 (flat DAG) currently use two separate
+    execution paths in Pipeline.submit(). The nested path has a latent bug: steps
+    shared by multiple dependents (diamond DAGs) are executed more than once.
+    Consolidate both APIs onto the flat DAG execution path and remove build_nested_structure.
     """
     step_map = {k: v for k, v in steps.items()}
 
@@ -553,6 +557,8 @@ class Pipeline:
 
         # DAG-based execution: execute items in order with proper dependency tracking
         step_results = {}  # Map of step_id -> job_ids
+        # Pre-compute which step_ids are depended on by others; only leaf steps emit results
+        depended_step_ids = {dep for item in self.pipelineitems for dep in getattr(item, "depends_on", [])}
         for item in self.pipelineitems:
             # Collect job IDs from dependencies
             dep_jobs = []
@@ -581,7 +587,9 @@ class Pipeline:
             if hasattr(item, "step_id") and item.step_id:
                 step_results[item.step_id] = results if results else []
 
-            self.__results__ += results if results else []
+            # Only accumulate results for leaf steps (not depended on by any other step)
+            if not item.step_id or item.step_id not in depended_step_ids:
+                self.__results__ += results if results else []
 
 
 def pipeline_argparse_ui(
