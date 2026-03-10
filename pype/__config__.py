@@ -61,7 +61,7 @@ env_vars = {
     "PYPE_PIPELINES": {"default": None, "type": str},
     "PYPE_QUEUES": {"default": None, "type": str},
     "PYPE_REGISTRY": {
-        "default": "https://codeberg.org/bio-pype/pype_registry.git",
+        "default": "https://codeberg.org/bio-pype/workflows-registry.git",
         "type": str,
     },
     "PYPE_NCPU": {"default": None, "type": str},
