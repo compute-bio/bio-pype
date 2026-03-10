@@ -11,14 +11,19 @@ Classes:
     WorkflowManifest: Complete manifest aggregating all workflow components
 """
 
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Dict, List, Optional
 import hashlib
 import json
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 import yaml
 
 from pype.registry.git_utils import GitInfo
+
+if TYPE_CHECKING:
+    from pype.utils.introspect import ArgumentInfo
 
 
 @dataclass
@@ -29,18 +34,18 @@ class Interface:
     and what it produces (result files, outputs).
     """
 
-    arguments: list[dict] = field(default_factory=list)
-    results: list[str] = field(default_factory=list)
-    profile_vars: list[str] = field(default_factory=list)
-    namespaces: list[str] = field(default_factory=list)
-    inputs: list[str] = field(default_factory=list)
-    outputs: list[str] = field(default_factory=list)
+    arguments: List[ArgumentInfo] = field(default_factory=list)
+    results: List[str] = field(default_factory=list)
+    profile_vars: List[str] = field(default_factory=list)
+    namespaces: List[str] = field(default_factory=list)
+    inputs: List[str] = field(default_factory=list)
+    outputs: List[str] = field(default_factory=list)
 
     def to_canonical(self) -> str:
         """Convert to canonical JSON representation for hashing."""
         return json.dumps(
             {
-                "arguments": sorted([a["name"] for a in self.arguments]),
+                "arguments": sorted([a.name for a in self.arguments]),
                 "results": sorted(self.results),
                 "profile_vars": sorted(self.profile_vars),
                 "namespaces": sorted(self.namespaces),
@@ -57,9 +62,6 @@ class Interface:
     def is_compatible_with(self, other: "Interface") -> dict:
         """Check compatibility with another interface.
 
-        Args:
-            other: Interface to compare against
-
         Returns:
             Dict with compatibility analysis including:
             - args_match: Whether arguments match exactly
@@ -68,8 +70,8 @@ class Interface:
             - missing_args: Arguments missing in other
             - extra_args: Extra arguments in other
         """
-        self_args = set(a["name"] for a in self.arguments)
-        other_args = set(a["name"] for a in other.arguments)
+        self_args = set(a.name for a in self.arguments)
+        other_args = set(a.name for a in other.arguments)
         self_results = set(self.results)
         other_results = set(other.results)
 
@@ -112,9 +114,6 @@ class SnippetMetadata:
         Args:
             lean: If True, output minimal metadata for indexing.
                   If False, include full interface details.
-
-        Returns:
-            Dictionary representation of metadata
         """
         result = {
             "path": self.path,
@@ -122,7 +121,6 @@ class SnippetMetadata:
             "description": self.description,
         }
 
-        # Only include non-empty/non-default values
         if self.requirements:
             result["requirements"] = self.requirements
         if self.tools:
@@ -136,7 +134,6 @@ class SnippetMetadata:
         if self.raw_url:
             result["raw_url"] = self.raw_url
 
-        # Hashes for similarity detection
         result["hashes"] = {
             "content": self.content_hash,
             "semantic": self.semantic_hash,
@@ -144,21 +141,16 @@ class SnippetMetadata:
         }
 
         if lean:
-            # Lean format: just counts and key names
             result["interface"] = {
-                "args": [a.get("name") or a for a in self.interface.arguments]
-                if self.interface.arguments
-                else [],
+                "args": [a.name for a in self.interface.arguments],
                 "results": self.interface.results,
                 "namespaces": self.interface.namespaces,
             }
-            # Only include if non-empty
             if self.interface.profile_vars:
                 result["interface"]["profile_vars"] = self.interface.profile_vars
         else:
-            # Full format with all argument details
             result["interface"] = {
-                "arguments": self.interface.arguments,
+                "arguments": [asdict(a) for a in self.interface.arguments],
                 "results": self.interface.results,
                 "profile_vars": self.interface.profile_vars,
                 "namespaces": self.interface.namespaces,
@@ -190,19 +182,12 @@ class ProfileMetadata:
     references: list[str] = field(default_factory=list)
     namespaces: dict[str, str] = field(default_factory=dict)
     tools: list[str] = field(default_factory=list)
-    tags: list[str] = field(default_factory=list)  # Distinctive tags for search
-    canonical_url: str = ""  # Browser view URL
-    raw_url: str = ""  # Raw download URL
+    tags: list[str] = field(default_factory=list)
+    canonical_url: str = ""
+    raw_url: str = ""
 
     def to_dict(self, lean: bool = True) -> dict:
-        """Convert to dictionary for manifest.
-
-        Args:
-            lean: If True, use compact format
-
-        Returns:
-            Dictionary representation
-        """
+        """Convert to dictionary for manifest."""
         result = {
             "name": self.name,
             "path": self.path,
@@ -239,26 +224,17 @@ class PipelineMetadata:
     path: str
     name: str
     description: str = ""
-    step_count: int = 0  # Direct steps in this pipeline
-    total_steps: Optional[int] = None  # Resolved count (None if unresolvable)
-    nested_pipelines: List[str] = field(
-        default_factory=list
-    )  # Referenced pipeline names
-    snippets_used: List[str] = field(default_factory=list)  # Snippet names used
-    arguments: Dict[str, str] = field(default_factory=dict)  # Pipeline arguments
-    batches: List[str] = field(default_factory=list)  # Batch definitions
-    canonical_url: str = ""  # Browser view URL
-    raw_url: str = ""  # Raw download URL
+    step_count: int = 0
+    total_steps: Optional[int] = None
+    nested_pipelines: List[str] = field(default_factory=list)
+    snippets_used: List[str] = field(default_factory=list)
+    arguments: List[ArgumentInfo] = field(default_factory=list)  # Full argument interface
+    batches: List[str] = field(default_factory=list)
+    canonical_url: str = ""
+    raw_url: str = ""
 
     def to_dict(self, lean: bool = True) -> dict:
-        """Convert to dictionary for manifest.
-
-        Args:
-            lean: If True, use compact format
-
-        Returns:
-            Dictionary representation
-        """
+        """Convert to dictionary for manifest."""
         result = {
             "path": self.path,
             "name": self.name,
@@ -266,18 +242,21 @@ class PipelineMetadata:
             "step_count": self.step_count,
         }
 
-        # Include total_steps if resolved
         if self.total_steps is not None:
             result["total_steps"] = self.total_steps
 
         if self.nested_pipelines:
             result["nested_pipelines"] = self.nested_pipelines
 
-        if not lean:
+        if lean:
+            # Lean: argument names only for discoverability
+            if self.arguments:
+                result["arguments"] = [a.name for a in self.arguments]
+        else:
             if self.snippets_used:
                 result["snippets"] = self.snippets_used
             if self.arguments:
-                result["arguments"] = list(self.arguments.keys())
+                result["arguments"] = [asdict(a) for a in self.arguments]
             if self.batches:
                 result["batches"] = self.batches
 
@@ -299,19 +278,14 @@ class WorkflowManifest:
 
     name: str
     version: str
-    description: str = ""  # Aggregated from pipeline descriptions
+    description: str = ""
     snippets: List[SnippetMetadata] = field(default_factory=list)
     profiles: List[ProfileMetadata] = field(default_factory=list)
     pipelines: List[PipelineMetadata] = field(default_factory=list)
     dependencies: List[dict] = field(default_factory=list)
 
     def save(self, path: str, lean: bool = True):
-        """Save manifest to YAML file.
-
-        Args:
-            path: Output file path
-            lean: If True, use compact format suitable for indexing
-        """
+        """Save manifest to YAML file."""
         workflow_info = {"name": self.name, "version": self.version}
         if self.description:
             workflow_info["description"] = self.description
@@ -322,7 +296,6 @@ class WorkflowManifest:
             "pipelines": [p.to_dict(lean=lean) for p in self.pipelines],
         }
 
-        # Only include profiles if they have useful info
         if self.profiles:
             data["profiles"] = [p.to_dict(lean=lean) for p in self.profiles]
 

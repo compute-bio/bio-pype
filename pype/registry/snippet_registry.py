@@ -24,6 +24,7 @@ from pype.registry.metadata import (
     SnippetMetadata,
     WorkflowManifest,
 )
+from pype.utils.introspect import get_pipeline_interface
 from pype.utils.pipeline import Pipeline
 from pype.utils.profiles import Profile
 
@@ -173,7 +174,7 @@ class SnippetRegistry:
         # Extract profile variables (keys starting with profile_ or in files section)
         provides_vars = []
         if hasattr(profile, "files") and profile.files:
-            provides_vars.extend(f"profile_{k}" for k in profile.files.keys())
+            provides_vars.extend(profile.files.keys())
 
         # Extract genome/database references
         references = []
@@ -377,15 +378,12 @@ class SnippetRegistry:
         # Use existing Pipeline class for parsing
         pipeline = Pipeline(str(path), path.stem)
 
-        # Extract metadata from parsed Pipeline object
-        description = (
-            pipeline.info.get("description", "")
-            if hasattr(pipeline.info, "get")
-            else ""
-        )
-        arguments = (
-            pipeline.info.get("arguments", {}) if hasattr(pipeline.info, "get") else {}
-        )
+        # Delegate interface extraction to introspect
+        pi = get_pipeline_interface(pipeline)
+        description = pi.description
+        arguments = pi.arguments  # List[ArgumentInfo]
+
+        # Batches are not part of the CLI interface; read from pipeline.info directly
         batches = (
             list(pipeline.info.get("batches", {}).keys())
             if hasattr(pipeline.info, "get")
