@@ -19,26 +19,6 @@ def add_parser(subparsers, module_name):
         module_name,
         help="Manage bio-pype workflows",
         description="Workflow manager for bio-pype",
-        epilog="Examples (User):\n"
-        "  pype registry search\n"
-        "  pype registry install qc\n"
-        "  pype registry install qc==2025.12.31-1\n"
-        "  pype registry list\n"
-        "  pype registry update qc\n"
-        "  pype registry activate qc               # Activate latest version\n"
-        "  pype registry activate qc==2025.12.31-1 # Activate specific version\n"
-        "  pype registry activate                  # Activate all workflows\n"
-        "  pype registry remove qc==2025.12.31-1\n"
-        "\n"
-        "Examples (Developer - version management):\n"
-        "  pype registry create-version ~/src/pype_modules/variants\n"
-        "  pype registry create-version ~/src/pype_modules/qc --output /tmp\n"
-        '  pype registry create-version ~/src/pype_modules/qc --maintainer "John Doe" --tags qc quality-control\n'
-        "\n"
-        "Examples (Developer - like ebuild digest):\n"
-        "  pype registry manifest                                     # Digest current dir\n"
-        "  pype registry manifest ~/.bio_pype/cache/.registry_sync    # Digest entire registry\n"
-        "  pype registry manifest ~/.bio_pype/cache/.registry_sync/sci-bioinformatics/qc/qc\n",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         add_help=False,
     )
@@ -60,7 +40,13 @@ def registry_args(parser, argv):
     subparsers = parser.add_subparsers(dest="command", help="Command")
 
     # sync command
-    sync_parser = subparsers.add_parser("sync", help="Update registry")
+    sync_parser = subparsers.add_parser("sync", help="Sync registry or registries")
+    sync_parser.add_argument(
+        "url",
+        nargs="?",
+        default=None,
+        help="Registry URL to sync (if omitted, syncs all registered registries)",
+    )
 
     # install command
     install_parser = subparsers.add_parser("install", help="Install workflow")
@@ -88,6 +74,20 @@ def registry_args(parser, argv):
     remove_parser = subparsers.add_parser("remove", help="Remove workflow")
     remove_parser.add_argument("package", help="Workflow name")
 
+    # init command
+    init_parser = subparsers.add_parser(
+        "init", help="Initialize a new registry (creates repo.yaml)"
+    )
+    init_parser.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Path to registry directory (default: current directory)",
+    )
+    init_parser.add_argument("--name", default=None, help="Registry name (default: directory name)")
+    init_parser.add_argument("--description", default="", help="Registry description")
+    init_parser.add_argument("--maintainer", default="", help="Maintainer name/email")
+
     # manifest command
     manifest_parser = subparsers.add_parser(
         "manifest", help="Rebuild manifest from version files (like ebuild digest)"
@@ -110,27 +110,17 @@ def registry_args(parser, argv):
         help="Workflow name or name==version (activates all if omitted)",
     )
 
-    # create-version command
-    create_version_parser = subparsers.add_parser(
-        "create-version", help="Generate version YAML file from workflow module"
+    # publish command
+    publish_parser = subparsers.add_parser(
+        "publish", help="Publish a new version of a workflow module to the registry"
     )
-    create_version_parser.add_argument(
-        "module_path",
-        help="Path to workflow module (e.g., ~/src/pype_modules/variants)",
+    publish_parser.add_argument(
+        "module",
+        help="Path to workflow module directory",
     )
-    create_version_parser.add_argument(
-        "--output",
-        default=".",
-        help="Output directory for YAML file (default: current directory)",
-    )
-    create_version_parser.add_argument(
-        "--maintainer", default="", help="Package maintainer name"
-    )
-    create_version_parser.add_argument(
-        "--tags",
-        nargs="*",
-        default=[],
-        help="Package tags for searchability (space-separated)",
+    publish_parser.add_argument(
+        "package_dir",
+        help="Destination package directory in the registry (e.g. ~/registry/sci-genomics/somatic/)",
     )
 
     args, extra = parser.parse_known_args(argv)
@@ -142,10 +132,11 @@ def registry_args(parser, argv):
     # Import command handlers
     from pype.registry.commands import (
         cmd_activate,
-        cmd_create_version,
+        cmd_init,
         cmd_install,
         cmd_list,
         cmd_manifest,
+        cmd_publish,
         cmd_remove,
         cmd_search,
         cmd_sync,
@@ -154,6 +145,8 @@ def registry_args(parser, argv):
 
     # Route to appropriate command handler
     command_map = {
+        "init": cmd_init,
+        "publish": cmd_publish,
         "sync": cmd_sync,
         "install": cmd_install,
         "list": cmd_list,
@@ -162,7 +155,6 @@ def registry_args(parser, argv):
         "remove": cmd_remove,
         "activate": cmd_activate,
         "manifest": cmd_manifest,
-        "create-version": cmd_create_version,
     }
 
     handler = command_map.get(args.command)

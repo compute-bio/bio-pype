@@ -36,16 +36,20 @@ class SnippetRegistry:
     and generates complete manifests suitable for publishing and indexing.
     """
 
-    def __init__(self, workflow_root: str):
+    def __init__(self, workflow_root: str, local_snippets: dict = None):
         """Initialize registry for a workflow directory.
 
         Args:
             workflow_root: Root directory of the workflow module
+            local_snippets: Snippet dict to pass to Pipeline for resolving snippet
+                            references. Build by setting PYPE_MODULES and reloading
+                            __config__, then calling snippets_modules_list.
         """
         self.root = Path(workflow_root)
         self.git_info = get_git_info(self.root)
         self.extractor = SnippetMetadataExtractor(git_info=self.git_info)
         self._profiles: Dict[str, ProfileMetadata] = {}
+        self._local_snippets = local_snippets or {}
 
     def generate_manifest(
         self, name: str = None, version: str = "0.0.0"
@@ -375,8 +379,8 @@ class SnippetRegistry:
         Returns:
             PipelineMetadata object
         """
-        # Use existing Pipeline class for parsing
-        pipeline = Pipeline(str(path), path.stem)
+        # Use existing Pipeline class for parsing, using local snippets dict
+        pipeline = Pipeline(str(path), path.stem, self._local_snippets)
 
         # Delegate interface extraction to introspect
         pi = get_pipeline_interface(pipeline)

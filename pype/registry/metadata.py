@@ -59,30 +59,6 @@ class Interface:
         """Generate a hash of the interface for compatibility checking."""
         return hashlib.sha256(self.to_canonical().encode()).hexdigest()[:16]
 
-    def is_compatible_with(self, other: "Interface") -> dict:
-        """Check compatibility with another interface.
-
-        Returns:
-            Dict with compatibility analysis including:
-            - args_match: Whether arguments match exactly
-            - results_match: Whether results match exactly
-            - drop_in: Whether this is a drop-in replacement
-            - missing_args: Arguments missing in other
-            - extra_args: Extra arguments in other
-        """
-        self_args = set(a.name for a in self.arguments)
-        other_args = set(a.name for a in other.arguments)
-        self_results = set(self.results)
-        other_results = set(other.results)
-
-        return {
-            "args_match": self_args == other_args,
-            "results_match": self_results == other_results,
-            "drop_in": self_args == other_args and self_results == other_results,
-            "missing_args": list(self_args - other_args),
-            "extra_args": list(other_args - self_args),
-        }
-
 
 @dataclass
 class SnippetMetadata:

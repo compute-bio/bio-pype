@@ -6,7 +6,6 @@ installing them to the local cache directory with proper versioning.
 
 import json
 import os
-import shutil
 import urllib.request
 from pathlib import Path
 from typing import Dict
@@ -220,48 +219,3 @@ class PackageInstaller:
         with open(meta_file, "w") as f:
             json.dump(meta, f, indent=2)
 
-    def uninstall(self, package_name: str, purge: bool = False) -> bool:
-        """Remove an installed package.
-
-        Args:
-            package_name: Package to remove
-            purge: Permanently delete instead of backing up
-
-        Returns:
-            True if successful
-        """
-        pkg = self.db.get_package(package_name)
-        if not pkg:
-            print(f"Package not installed: {package_name}")
-            return False
-
-        # Find version directory
-        category = pkg["category"]
-        version = pkg["version"]
-        version_dir = self.installed_dir / category / package_name / version
-
-        if not version_dir.exists():
-            print(f"Package directory not found: {version_dir}")
-            return False
-
-        try:
-            if purge:
-                # Permanently delete
-
-                shutil.rmtree(version_dir)
-                print(f"✓ Removed {package_name}")
-            else:
-                # Move to trash
-                trash_dir = self.cache_dir / ".trash" / f"{package_name}-{version}"
-                ensure_dir(trash_dir.parent)
-                version_dir.rename(trash_dir)
-                print(f"✓ Removed {package_name}")
-                print(f"  Backup: {trash_dir}")
-
-            # Update database
-            self.db.remove_package(package_name)
-            return True
-
-        except Exception as e:
-            print(f"✗ Removal failed: {e}")
-            return False

@@ -19,23 +19,73 @@ from pype.registry.manager import RegistryManager
 
 
 def cmd_sync(args, cache_dir: Path = None):
-    """Sync registry.
+    """Sync one or all registries.
 
-    Args:
-        args: Argparse namespace with registry and cache attributes
-        cache_dir: Cache directory (defaults to PYPE_HOME/cache/.registry_cache)
+    With a URL: clone/pull that registry into the cache.
+    Without a URL: read sync_url from each registries/*/repo.yaml and sync all.
 
     Returns:
-        Exit code (0 for success)
+        Exit code (0 for success, 1 if nothing to sync)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+    import yaml
 
-    registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
-    registry = RegistryManager(registry_url, cache_dir)
-    print("Syncing registry...")
-    registry.sync()
-    print("✓ Registry updated")
+    if cache_dir is None:
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+
+    url = getattr(args, "url", None)
+
+    if url:
+        urls = [url]
+    else:
+        # Discover all registered registries from their repo.yaml
+        registries_dir = cache_dir / "registries"
+        urls = []
+        if registries_dir.exists():
+            for repo_yaml in sorted(registries_dir.glob("*/repo.yaml")):
+                try:
+                    with open(repo_yaml) as f:
+                        data = yaml.safe_load(f) or {}
+                    sync_url = data.get("sync_url", "")
+                    if sync_url:
+                        urls.append(sync_url)
+                    else:
+                        print(f"Warning: {repo_yaml.parent.name} has no sync_url, skipping")
+                except Exception as e:
+                    print(f"Warning: Could not read {repo_yaml}: {e}")
+
+        if not urls:
+            default_url = __config__.PYPE_REGISTRY
+            if default_url:
+                urls = [default_url]
+            else:
+                print("No registries to sync. Use: pype registry sync <url>")
+                return 1
+
+    for registry_url in urls:
+        registry = RegistryManager(registry_url, cache_dir)
+
+        # Check for name collision with a different URL
+        if registry.sync_dir.exists():
+            repo_yaml = registry.sync_dir / "repo.yaml"
+            if repo_yaml.exists():
+                try:
+                    with open(repo_yaml) as f:
+                        existing = yaml.safe_load(f) or {}
+                    existing_url = existing.get("sync_url", "")
+                    if existing_url and existing_url != registry_url:
+                        print(
+                            f"Error: registry '{registry.sync_dir.name}' is already registered "
+                            f"with a different URL:\n"
+                            f"  existing: {existing_url}\n"
+                            f"  provided: {registry_url}\n"
+                            f"Remove {registry.sync_dir} first if you want to replace it."
+                        )
+                        continue
+                except Exception:
+                    pass
+
+        registry.sync()
+
     return 0
 
 
@@ -50,7 +100,7 @@ def cmd_install(args, cache_dir: Path = None):
         Exit code (0 for success, 1 for failure)
     """
     if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
 
     # Parse package==version syntax
     if "==" in args.package:
@@ -132,7 +182,7 @@ def cmd_list(args, cache_dir: Path = None):
         Exit code (0 for success)
     """
     if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
     packages = db.get_installed_packages()
@@ -179,7 +229,7 @@ def cmd_search(args, cache_dir: Path = None):
         Exit code (0 for success)
     """
     if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
 
     registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
     registry = RegistryManager(registry_url, cache_dir)
@@ -225,7 +275,7 @@ def cmd_update(args, cache_dir: Path = None):
         Exit code (0 for success, 1 for failure)
     """
     if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
 
     registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
     registry = RegistryManager(registry_url, cache_dir)
@@ -317,7 +367,7 @@ def cmd_remove(args, cache_dir: Path = None):
         Exit code (0 for success, 1 for failure)
     """
     if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
@@ -384,6 +434,107 @@ def cmd_remove(args, cache_dir: Path = None):
     return 0
 
 
+def cmd_publish(args, cache_dir: Path = None):
+    """Publish a new version of a workflow module to the registry.
+
+    Reads metadata.yaml from the module root, creates a versioned YAML in
+    package_dir, and rebuilds manifest.yaml automatically.
+
+    Returns:
+        Exit code (0 for success, 1 for failure)
+    """
+    try:
+        from pype.registry.builder import RegistryBuilder
+    except ImportError:
+        print("Error: RegistryBuilder module not found")
+        return 1
+
+    module_path = Path(args.module).expanduser().resolve()
+    package_dir = Path(args.package_dir).expanduser().resolve()
+
+    if not module_path.exists():
+        print(f"Error: Module path does not exist: {args.module}")
+        return 1
+
+    # Pre-check: no uncommitted changes in the module
+    try:
+        _verify_clean_working_tree(module_path)
+    except Exception as e:
+        print(f"Error: {e}")
+        return 1
+
+    # Find registry root for RegistryBuilder
+    registry_root = _find_registry_root(package_dir)
+    if not registry_root:
+        print(f"Error: Could not find registry root (no repo.yaml above {package_dir})")
+        return 1
+
+    # Set PYPE_MODULES to the module path so __config__ loads the right snippets
+    import importlib
+    import os
+    os.environ["PYPE_MODULES"] = str(module_path)
+    import pype.__config__ as pype_config
+    importlib.reload(pype_config)
+    from pype.utils.snippets import snippets_modules_list
+    local_snippets = snippets_modules_list({}, pype_config.PYPE_SNIPPETS)
+
+    try:
+        builder = RegistryBuilder(str(registry_root))
+        builder.publish(module_path, package_dir, local_snippets=local_snippets)
+        return 0
+    except Exception as e:
+        print(f"Error: {e}")
+        return 1
+
+
+def cmd_init(args, cache_dir: Path = None):
+    """Initialize a new registry by creating repo.yaml.
+
+    Args:
+        args: Argparse namespace with path, name, description, maintainer attributes
+        cache_dir: Not used
+
+    Returns:
+        Exit code (0 for success, 1 for failure)
+    """
+    try:
+        from pype.registry.builder import RegistryBuilder
+    except ImportError:
+        print("Error: RegistryBuilder module not found")
+        return 1
+
+    path_arg = getattr(args, "path", None)
+    target_path = Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
+    target_path.mkdir(parents=True, exist_ok=True)
+
+    name = getattr(args, "name", None) or target_path.name
+    description = getattr(args, "description", "") or ""
+    maintainer = getattr(args, "maintainer", "") or ""
+
+    if (target_path / "repo.yaml").exists():
+        print(f"Registry already initialized: {target_path}/repo.yaml")
+        return 0
+
+    builder = RegistryBuilder(str(target_path))
+    repo_file = builder.generate_repo_yaml(name=name, description=description, maintainer=maintainer)
+    print(f"✓ Initialized registry: {repo_file}")
+    return 0
+
+
+def _find_registry_root(start: Path) -> Path:
+    """Walk up directory tree to find the registry root (directory with repo.yaml).
+
+    Returns:
+        Path to registry root, or None if not found.
+    """
+    p = start
+    while p != p.parent:
+        if (p / "repo.yaml").exists():
+            return p
+        p = p.parent
+    return None
+
+
 def cmd_manifest(args, cache_dir: Path = None):
     """Rebuild manifest files from version YAML files.
 
@@ -397,119 +548,63 @@ def cmd_manifest(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    # Import RegistryBuilder for manifest rebuilding
     try:
         from pype.registry.builder import RegistryBuilder
     except ImportError:
         print("Error: RegistryBuilder module not found")
-        print("Make sure pype.registry.builder exists")
         return 1
 
-    # Determine target path
-    path_arg = getattr(args, "path", None)
-    if path_arg:
-        target_path = Path(path_arg).expanduser().resolve()
-    else:
-        # Use current directory
-        target_path = Path.cwd()
+    import yaml
 
-    # Verify path exists
+    path_arg = getattr(args, "path", None)
+    target_path = Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
+
     if not target_path.exists():
         print(f"Error: Path does not exist: {path_arg}")
         return 1
 
-    print(f"Digesting manifest in: {target_path}")
+    # If a file was passed, use its parent directory
+    if target_path.is_file():
+        target_path = target_path.parent
 
-    # Check if this is a registry root (contains sci-bioinformatics/)
-    if (target_path / "sci-bioinformatics").exists():
-        # This is a registry root - rebuild all manifests
+    # Case 1: target is a registry root
+    if (target_path / "repo.yaml").exists():
+        print(f"Digesting all manifests in: {target_path}")
         builder = RegistryBuilder(str(target_path))
-        packages = builder.list_packages()
-
-        if not packages:
-            print("No packages found")
-            return 0
-
-        print(f"Found {len(packages)} packages\n")
-        updated = 0
-        for pkg_name in sorted(packages):
-            try:
-                manifest_path = builder.rebuild_manifest(pkg_name)
-                import yaml
-
-                with open(manifest_path) as f:
-                    manifest = yaml.safe_load(f)
-                versions = manifest.get("versions", [])
-                latest = manifest.get("latest")
-                marker = " " if versions else "✗"
-                print(
-                    f"  {marker} {pkg_name:30} {len(versions)} versions (latest: {latest})"
-                )
-                updated += 1
-            except ValueError as e:
-                print(f"  ✗ {pkg_name:30} Error: {e}")
-
-        print(f"\n✓ Updated {updated} manifest(s)")
+        count = builder.rebuild_all_manifests()
+        print(f"\n✓ Updated {count} manifest(s)")
         return 0
 
-    # Check if this is a package folder (contains *-YYYY.MM.DD-N.yaml files)
-    elif target_path.parent.is_dir():
-        # This might be a package folder - try to digest it
-        yaml_files = list(target_path.glob("*-*.yaml"))
-        if yaml_files:
-            # This looks like a package folder
-            pkg_name = target_path.name
-            print(f"Digesting package folder: {pkg_name}\n")
-
-            try:
-                # Find the registry root
-                registry_root = target_path
-                while registry_root.parent != registry_root:
-                    if (registry_root / "sci-bioinformatics").exists() or (
-                        registry_root.parent / "sci-bioinformatics"
-                    ).exists():
-                        if (registry_root.parent / "sci-bioinformatics").exists():
-                            registry_root = registry_root.parent
-                        break
-                    registry_root = registry_root.parent
-
-                builder = RegistryBuilder(str(registry_root))
-
-                # Extract package name from path (last component)
-                manifest_path = builder.rebuild_manifest(pkg_name)
-
-                import yaml
-
-                with open(manifest_path) as f:
-                    manifest = yaml.safe_load(f)
-
-                versions = manifest.get("versions", [])
-                latest = manifest.get("latest")
-
-                print(f"✓ Rebuilt: {manifest_path}")
-                print(f"  Versions: {len(versions)}")
-                print(f"  Latest: {latest}")
-                for v in versions:
-                    marker = "●" if v == latest else " "
-                    print(f"    {marker} {v}")
-
-                return 0
-            except Exception as e:
-                print(f"Error: {e}")
-                return 1
-        else:
-            print(f"Error: {target_path} does not contain version YAML files")
-            print("Usage: pype registry manifest /path/to/registry")
-            print("   or: pype registry manifest /path/to/package/folder")
-            print("   or: pype registry manifest (for current directory)")
+    # Case 2: target is a package directory
+    if list(target_path.glob("*-*.yaml")):
+        registry_root = _find_registry_root(target_path.parent)
+        if not registry_root:
+            print(f"Error: Could not find registry root (no repo.yaml above {target_path})")
             return 1
 
-    else:
-        print(f"Error: {target_path} is not a recognized registry structure")
-        print(
-            "Expected: a folder containing 'sci-bioinformatics/', or a package folder with *-YYYY.MM.DD-N.yaml files"
-        )
-        return 1
+        pkg_name = target_path.name
+        print(f"Digesting package: {pkg_name}")
+        try:
+            builder = RegistryBuilder(str(registry_root))
+            manifest_path = builder.rebuild_manifest(pkg_name, package_dir=target_path)
+            with open(manifest_path) as f:
+                manifest = yaml.safe_load(f)
+            versions = manifest.get("versions", [])
+            latest = manifest.get("latest")
+            print(f"  Versions: {len(versions)}, latest: {latest}")
+            for v in versions:
+                marker = "●" if v == latest else " "
+                print(f"    {marker} {v}")
+            return 0
+        except Exception as e:
+            print(f"Error: {e}")
+            return 1
+
+    print(f"Error: {target_path} is not a registry root (no repo.yaml) or package directory (no *-*.yaml files)")
+    print("Usage: pype registry manifest /path/to/registry")
+    print("   or: pype registry manifest /path/to/package/folder")
+    print("   or: pype registry manifest (in current directory)")
+    return 1
 
 
 def cmd_activate(args, cache_dir: Path = None):
@@ -525,7 +620,7 @@ def cmd_activate(args, cache_dir: Path = None):
         Exit code (0 for success, 1 for failure)
     """
     if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+        cache_dir = Path(__config__.PYPE_HOME) / "cache"
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
     registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
@@ -562,125 +657,13 @@ def cmd_activate(args, cache_dir: Path = None):
         return 0
 
 
-def cmd_create_version(args, cache_dir: Path = None):
-    """Generate version YAML file from workflow module.
-
-    Args:
-        args: Argparse namespace with module_path, output, maintainer, and tags attributes
-        cache_dir: Cache directory (not used in this command)
-
-    Returns:
-        Exit code (0 for success, 1 for failure)
-    """
-    try:
-        from pype.registry.snippet_registry import SnippetRegistry
-    except ImportError:
-        print("Error: snippet_registry module not found", file=sys.stderr)
-        return 1
-
-    module_path = Path(args.module_path).resolve()
-    output_dir = Path(args.output).resolve()
-
-    if not module_path.exists():
-        print(f"Error: Module path does not exist: {module_path}", file=sys.stderr)
-        return 1
-
-    if not module_path.is_dir():
-        print(f"Error: Module path must be a directory: {module_path}", file=sys.stderr)
-        return 1
-
-    if not output_dir.exists():
-        print(f"Error: Output directory does not exist: {output_dir}", file=sys.stderr)
-        return 1
-
-    print(f"Generating version YAML for {module_path.name}...")
-
-    try:
-        # Verify clean working tree (only for this module)
-        _verify_clean_working_tree(module_path)
-
-        # Generate YAML from module
-        registry = SnippetRegistry(str(module_path))
-        git_info = registry.git_info
-
-        if not git_info:
-            raise ValueError(f"Module is not in a git repository: {module_path}")
-
-        version = git_info.version_string()
-        if not version:
-            raise ValueError(f"Cannot determine version from git commit date")
-
-        # Generate the manifest (which contains all the metadata)
-        manifest = registry.generate_manifest(name=module_path.name)
-
-        # Build the version data dict similar to manifest.save()
-        workflow_info = {"name": manifest.name, "version": version}
-        if manifest.description:
-            workflow_info["description"] = manifest.description
-
-        version_data = {
-            "version": version,
-            "source": {
-                "repo": git_info._normalize_remote_url().split("/")[-1]
-                if git_info
-                else "",
-                "commit": git_info.commit if git_info else "",
-                "date": git_info.iso_date() if git_info else "",
-                "path": git_info.get_path_from_repo_root(module_path)
-                if git_info
-                else str(module_path),
-            },
-            "workflow": workflow_info,
-            "snippets": [s.to_dict(lean=False) for s in manifest.snippets],
-            "pipelines": [p.to_dict(lean=False) for p in manifest.pipelines],
-        }
-
-        # Add optional metadata fields
-        maintainer = getattr(args, "maintainer", "")
-        tags = getattr(args, "tags", [])
-
-        if maintainer:
-            version_data["maintainer"] = maintainer
-        if tags:
-            version_data["tags"] = tags
-
-        # Only include profiles if present
-        if manifest.profiles:
-            version_data["profiles"] = [
-                p.to_dict(lean=False) for p in manifest.profiles
-            ]
-
-        # Write YAML file
-        import yaml
-
-        yaml_filename = f"{module_path.name}-{version}.yaml"
-        yaml_path = output_dir / yaml_filename
-
-        with open(yaml_path, "w") as f:
-            yaml.dump(version_data, f, default_flow_style=False, sort_keys=False)
-
-        print(f"✓ Created {yaml_filename}")
-        print(f"  Location: {yaml_path}")
-        return 0
-
-    except ValueError as e:
-        print(f"✗ {e}", file=sys.stderr)
-        return 1
-    except Exception as e:
-        print(f"✗ Failed to create version YAML: {e}", file=sys.stderr)
-        import traceback
-
-        traceback.print_exc()
-        return 1
 
 
 def _verify_clean_working_tree(module_path: Path) -> None:
-    """Verify no uncommitted changes in the specific module.
+    """Check git status for the module directory.
 
-    Only checks files within the module directory, ignoring changes in other modules.
-
-    Raises:
-        ValueError: If there are uncommitted or untracked files in this module.
+    Raises ValueError on uncommitted changes to tracked files (version integrity).
+    Prints a warning for untracked files (harmless but worth noting).
     """
     # Get the git repo root
     result = subprocess.run(
@@ -716,18 +699,25 @@ def _verify_clean_working_tree(module_path: Path) -> None:
         raise ValueError(f"git status failed: {result.stderr}")
 
     # Filter status output to only files within this module
-    module_changes = []
+    uncommitted = []
+    untracked = []
     for line in result.stdout.split("\n"):
         if not line.strip():
             continue
-        # Format: "XY filename"
-        # Extract the filename (everything after the first 3 characters)
         filename = line[3:].strip()
-        # Check if file is within this module
         if filename.startswith(str(rel_module_path)):
-            module_changes.append(line)
+            if line.startswith("??"):
+                untracked.append(filename)
+            else:
+                uncommitted.append(line)
 
-    if module_changes:
-        print("Error: Module has uncommitted or untracked changes:", file=sys.stderr)
-        print("\n".join(module_changes), file=sys.stderr)
-        raise ValueError("Please commit all changes before creating version")
+    if uncommitted:
+        print("Error: Module has uncommitted changes — version YAML would not match the commit:", file=sys.stderr)
+        for f in uncommitted:
+            print(f"  {f}", file=sys.stderr)
+        raise ValueError("Please commit all changes before publishing")
+
+    if untracked:
+        print("Warning: Untracked files in module (not included in version):")
+        for f in untracked:
+            print(f"  {f}")

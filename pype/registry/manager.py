@@ -4,6 +4,7 @@ This module handles registry synchronization via git and provides methods
 for querying package metadata, versions, and categories.
 """
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -26,10 +27,23 @@ class RegistryManager:
         """
         self.registry_url = registry_url
         if cache_dir is None:
-            cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
+            cache_dir = Path(__config__.PYPE_HOME) / "cache"
         self.cache_dir = Path(cache_dir)
-        self.sync_dir = self.cache_dir / ".registry_sync"
+        self.sync_dir = self.cache_dir / "registries" / self._registry_name(registry_url)
         self.db = PackageDatabase(self.cache_dir / "db" / "installed.db")
+
+    @staticmethod
+    def _registry_name(url: str) -> str:
+        """Derive a filesystem-safe registry name from a URL or local path.
+
+        Examples:
+            https://codeberg.org/user/bio-pype-registry.git -> bio-pype-registry
+            git@codeberg.org:user/bio-pype-registry.git     -> bio-pype-registry
+            /local/path/to/my-registry                      -> my-registry
+        """
+        name = re.sub(r"\.git$", "", url.rstrip("/"))
+        name = name.split("/")[-1].split(":")[-1]
+        return name or "default"
 
     def sync(self) -> Dict[str, List[str]]:
         """Sync registry using git clone/pull.
@@ -180,18 +194,6 @@ class RegistryManager:
             return content.get("latest")
         except Exception:
             return None
-
-    def get_available_versions(self, package_name: str) -> List[str]:
-        """Get all available versions for a package."""
-        manifest = self._find_manifest(package_name)
-        if not manifest:
-            return []
-
-        try:
-            content = yaml.safe_load(manifest.read_text())
-            return content.get("versions", [])
-        except Exception:
-            return []
 
     def _find_manifest(self, package_name: str) -> Optional[Path]:
         """Find manifest.yaml for a package."""

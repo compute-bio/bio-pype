@@ -5,7 +5,6 @@ their versions, file checksums, and registry information.
 """
 
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -52,17 +51,6 @@ class PackageDatabase:
                 original_hash TEXT,
                 current_hash TEXT,
                 UNIQUE(package_name, package_version, path)
-            )
-        """)
-
-        # Registries table for multiple registry support
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS registries (
-                name TEXT PRIMARY KEY,
-                url TEXT NOT NULL,
-                priority INTEGER DEFAULT 100,
-                last_sync TEXT,
-                enabled INTEGER DEFAULT 1
             )
         """)
 
@@ -177,26 +165,6 @@ class PackageDatabase:
 
         self.conn.commit()
 
-    def add_file_record(
-        self,
-        package_name: str,
-        path: str,
-        file_type: str,
-        original_hash: str,
-        current_hash: str,
-    ) -> None:
-        """Record a file with checksums for conflict detection."""
-        cursor = self.conn.cursor()
-        cursor.execute(
-            """
-            INSERT OR REPLACE INTO files
-            (package_name, path, type, original_hash, current_hash)
-            VALUES (?, ?, ?, ?, ?)
-        """,
-            (package_name, path, file_type, original_hash, current_hash),
-        )
-        self.conn.commit()
-
     def get_package_files(self, package_name: str) -> List[Dict]:
         """Get all files for a package with checksums."""
         cursor = self.conn.cursor()
@@ -204,47 +172,6 @@ class PackageDatabase:
             "SELECT * FROM files WHERE package_name = ? ORDER BY path", (package_name,)
         )
         return [dict(row) for row in cursor.fetchall()]
-
-    def update_file_hash(self, package_name: str, path: str, current_hash: str) -> None:
-        """Update current hash for a file."""
-        cursor = self.conn.cursor()
-        cursor.execute(
-            "UPDATE files SET current_hash = ? WHERE package_name = ? AND path = ?",
-            (current_hash, package_name, path),
-        )
-        self.conn.commit()
-
-    def register_registry(self, name: str, url: str, priority: int = 100) -> None:
-        """Register a new registry."""
-        cursor = self.conn.cursor()
-        cursor.execute(
-            """
-            INSERT OR REPLACE INTO registries (name, url, priority, last_sync)
-            VALUES (?, ?, ?, ?)
-        """,
-            (name, url, priority, datetime.now().isoformat()),
-        )
-        self.conn.commit()
-
-    def get_registries(self, enabled_only: bool = True) -> List[Dict]:
-        """Get registered registries."""
-        cursor = self.conn.cursor()
-        if enabled_only:
-            cursor.execute(
-                "SELECT * FROM registries WHERE enabled = 1 ORDER BY priority DESC"
-            )
-        else:
-            cursor.execute("SELECT * FROM registries ORDER BY priority DESC")
-        return [dict(row) for row in cursor.fetchall()]
-
-    def update_registry_sync(self, registry_name: str) -> None:
-        """Update last sync time for a registry."""
-        cursor = self.conn.cursor()
-        cursor.execute(
-            "UPDATE registries SET last_sync = ? WHERE name = ?",
-            (datetime.now().isoformat(), registry_name),
-        )
-        self.conn.commit()
 
     def close(self):
         """Close database connection."""

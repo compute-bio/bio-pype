@@ -8,7 +8,6 @@ This package provides tools for:
 Metadata Extraction (from snippet_registry):
     SnippetRegistry: Main registry for extracting workflow metadata
     RegistryBuilder: Build Portage-style package registries
-    SnippetIndex: Local search index for snippet discovery
 
 Package Management (from pype_registry_manager):
     RegistryManager: Sync and query remote package registries
@@ -37,7 +36,6 @@ from pype.registry.conflicts import ConflictResolver
 from pype.registry.database import PackageDatabase
 from pype.registry.extractors import SnippetMetadataExtractor
 from pype.registry.git_utils import GitInfo, get_git_info
-from pype.registry.index import SnippetIndex
 from pype.registry.installer import PackageInstaller
 from pype.registry.manager import RegistryManager
 from pype.registry.metadata import (
@@ -53,7 +51,6 @@ __all__ = [
     # Metadata extraction
     "SnippetRegistry",
     "RegistryBuilder",
-    "SnippetIndex",
     "SnippetMetadataExtractor",
     # Package management
     "RegistryManager",

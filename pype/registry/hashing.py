@@ -4,13 +4,8 @@ Consolidated from both snippet_registry and pype_registry_manager utils.
 """
 
 import hashlib
-import re
 from pathlib import Path
 from typing import Optional
-
-# Regex patterns for parsing
-PROFILE_VAR_PATTERN = re.compile(r"%\(profile_(\w+)\)s")
-NAMESPACE_PATTERN = re.compile(r"namespace=(\w+)")
 
 
 def compute_file_hash(file_path: Path, algorithm: str = "sha256") -> str:

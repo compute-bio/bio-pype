@@ -9,7 +9,7 @@ from typing import Optional
 
 from pype import __config__
 from pype.registry.database import PackageDatabase
-from pype.registry.hashing import ensure_dir, safe_symlink
+from pype.registry.hashing import ensure_dir
 from pype.registry.manager import RegistryManager
 
 
