@@ -13,8 +13,11 @@ Classes:
     SnippetRegistry: Main registry class for metadata extraction
 """
 
+import logging
 from pathlib import Path
 from typing import Dict, List, Optional, Set
+
+logger = logging.getLogger(__name__)
 
 from pype.registry.extractors import SnippetMetadataExtractor
 from pype.registry.git_utils import get_git_info, run_git
@@ -107,7 +110,7 @@ class SnippetRegistry:
             Path(self.git_info.repo_root), ["ls-files", str(self.root)], timeout=10
         )
         if result.returncode != 0:
-            print(f"Warning: git ls-files failed: {result.stderr.strip()}")
+            logger.warning("git ls-files failed: %s", result.stderr.strip())
             self._tracked_files = set()
         else:
             repo_root = Path(self.git_info.repo_root)
@@ -134,12 +137,12 @@ class SnippetRegistry:
                 return
             # Skip files not tracked in git — their raw_url would 404
             if tracked and path.resolve() not in tracked:
-                print(f"Warning: Skipping untracked file (not in git): {path.relative_to(self.root)}")
+                logger.warning("Skipping untracked file (not in git): %s", path.relative_to(self.root))
                 return
             name = path.stem
             snippet_obj = self._local_snippets.get(name)
             if snippet_obj is None:
-                print(f"Warning: {name} not loaded in local_snippets, skipping")
+                logger.warning("%s not loaded in local_snippets, skipping", name)
                 return
             try:
                 snippet = self.extractor.extract(snippet_obj, path)
@@ -150,7 +153,7 @@ class SnippetRegistry:
                     snippet.raw_url = self.git_info.raw_url(repo_rel_path)
                 snippets.append(snippet)
             except Exception as e:
-                print(f"Warning: Failed to parse {path}: {e}")
+                logger.warning("Failed to parse %s: %s", path, e)
 
         for pattern in ["**/snippets/**/*.md", "**/snippet/**/*.md",
                         "**/snippets/**/*.py", "**/snippet/**/*.py"]:
@@ -172,12 +175,12 @@ class SnippetRegistry:
                 if path.name.startswith("_") or "__pycache__" in str(path):
                     continue
                 if tracked and path.resolve() not in tracked:
-                    print(f"Warning: Skipping untracked profile (not in git): {path.relative_to(self.root)}")
+                    logger.warning("Skipping untracked profile (not in git): %s", path.relative_to(self.root))
                     continue
                 try:
                     profiles.append(self._parse_profile(path))
                 except Exception as e:
-                    print(f"Warning: Failed to parse profile {path}: {e}")
+                    logger.warning("Failed to parse profile %s: %s", path, e)
         return profiles
 
     def _parse_profile(self, path: Path) -> ProfileMetadata:
@@ -344,13 +347,13 @@ class SnippetRegistry:
                 if path.name.startswith("_") or "__pycache__" in str(path):
                     continue
                 if tracked and path.resolve() not in tracked:
-                    print(f"Warning: Skipping untracked pipeline (not in git): {path.relative_to(self.root)}")
+                    logger.warning("Skipping untracked pipeline (not in git): %s", path.relative_to(self.root))
                     continue
                 try:
                     pipeline = self._parse_pipeline(path)
                     pipelines.append(pipeline)
                 except Exception as e:
-                    print(f"Warning: Failed to parse pipeline {path}: {e}")
+                    logger.warning("Failed to parse pipeline %s: %s", path, e)
         return pipelines
 
     def _parse_pipeline(self, path: Path) -> PipelineMetadata:

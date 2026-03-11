@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 from pype import __config__, argparse
@@ -129,6 +130,8 @@ def registry_args(parser, argv):
     if not args.command:
         parser.print_help()
         return 0
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
     # Import command handlers
     from pype.registry.commands import (

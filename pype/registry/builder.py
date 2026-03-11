@@ -24,10 +24,13 @@ Classes:
     RegistryBuilder: Main builder class for creating and managing registries
 """
 
+import logging
 from pathlib import Path
 from typing import List, Optional
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 from pype.registry.hashing import compute_file_hash
 from pype.registry.snippet_registry import SnippetRegistry
@@ -297,7 +300,7 @@ class RegistryBuilder:
         )
 
         if not versions:
-            print(f"Warning: No version files found for {package_name}")
+            logger.warning("No version files found for %s", package_name)
             return package_dir / "manifest.yaml"
 
         # Read metadata from the latest version YAML
@@ -321,8 +324,7 @@ class RegistryBuilder:
         with open(manifest_file, "w") as f:
             yaml.dump(manifest_data, f, default_flow_style=False, sort_keys=False)
 
-        print(f"✓ Updated manifest for {package_name}")
-        print(f"  Versions: {len(versions)}, latest: {versions[0]}")
+        logger.info("Updated manifest for %s: %d version(s), latest: %s", package_name, len(versions), versions[0])
 
         return manifest_file
 
@@ -348,5 +350,5 @@ class RegistryBuilder:
                 self.rebuild_manifest(pkg_dir.name, package_dir=pkg_dir)
                 count += 1
             except Exception as e:
-                print(f"✗ Failed to rebuild {pkg_dir.name}: {e}")
+                logger.error("Failed to rebuild %s: %s", pkg_dir.name, e)
         return count

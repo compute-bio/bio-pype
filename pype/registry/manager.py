@@ -4,11 +4,14 @@ This module handles registry synchronization via git and provides methods
 for querying package metadata, versions, and categories.
 """
 
+import logging
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 from pype import __config__
 from pype.registry.database import PackageDatabase
@@ -51,16 +54,16 @@ class RegistryManager:
         Returns:
             Dict with 'new' and 'updated' package lists
         """
-        print(f"Syncing registry from {self.registry_url}...")
+        logger.info("Syncing registry from %s...", self.registry_url)
 
         if self.sync_dir.exists():
-            print(f"Pulling updates...")
+            logger.info("Pulling updates...")
             result = run_git(self.sync_dir, ["pull", "--ff-only"])
             if result.returncode != 0:
                 raise RuntimeError(f"Git pull failed: {result.stderr}")
         else:
-            print(f"Cloning registry...")
-            # clone needs to run from parent dir; target is a new directory
+            logger.info("Cloning registry...")
+            self.sync_dir.parent.mkdir(parents=True, exist_ok=True)
             result = run_git(self.sync_dir.parent, ["clone", self.registry_url, str(self.sync_dir)])
             if result.returncode != 0:
                 raise RuntimeError(f"Git clone failed: {result.stderr}")
@@ -155,7 +158,7 @@ class RegistryManager:
             content = version_file.read_text()
             return yaml.safe_load(content)
         except Exception as e:
-            print(f"Error reading {version_file}: {e}")
+            logger.error("Error reading %s: %s", version_file, e)
             return None
 
     def get_latest_version(self, package_name: str) -> Optional[str]:
@@ -168,7 +171,7 @@ class RegistryManager:
             content = yaml.safe_load(manifest.read_text())
             return content.get("latest")
         except Exception as e:
-            print(f"Error reading manifest for {package_name}: {e}")
+            logger.error("Error reading manifest for %s: %s", package_name, e)
             return None
 
     def _find_in_package_dir(self, package_name: str, filename: str) -> Optional[Path]:
@@ -199,7 +202,7 @@ class RegistryManager:
         try:
             return yaml.safe_load(manifest.read_text())
         except Exception as e:
-            print(f"Error reading manifest for {package_name}: {e}")
+            logger.error("Error reading manifest for %s: %s", package_name, e)
             return None
 
     def get_package_category(self, package_name: str) -> Optional[str]:

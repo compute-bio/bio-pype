@@ -4,12 +4,15 @@ This module handles downloading package files from registry metadata and
 installing them to the local cache directory with proper versioning.
 """
 
+import logging
 import shutil
 import urllib.request
 from pathlib import Path
 from typing import Dict
 
 from pype import __config__
+
+logger = logging.getLogger(__name__)
 from pype.registry.database import PackageDatabase
 from pype.registry.git_utils import run_git
 from pype.registry.hashing import ensure_dir
@@ -58,7 +61,7 @@ class PackageInstaller:
             category = metadata.get("category", "unknown")
 
         if not package_name:
-            print("Error: Package name not found in metadata")
+            logger.error("Package name not found in metadata")
             return False
 
         # Check if already installed
@@ -66,7 +69,7 @@ class PackageInstaller:
         if existing and not force:
             # Allow installing different version of same package
             if existing["version"] == version:
-                print(f"Package already installed: {package_name} @ {version}")
+                logger.info("Package already installed: %s @ %s", package_name, version)
                 return False
             # Different version is OK - old version preserved on disk
 
@@ -112,9 +115,7 @@ class PackageInstaller:
                         failed.append(dest.name)
 
             if failed:
-                print(f"✗ {len(failed)} file(s) failed to download:")
-                for f in failed:
-                    print(f"  {f}")
+                logger.error("%d file(s) failed to download: %s", len(failed), ", ".join(failed))
                 raise RuntimeError(f"{len(failed)} download(s) failed")
 
             # Init git repo to track user changes
@@ -129,14 +130,12 @@ class PackageInstaller:
                 description=workflow.get("description", ""),
             )
 
-            print(f"✓ Installed {package_name} @ {version}")
-            print(f"  Location: {version_dir}")
-            print(f"  Files: {file_count}")
+            logger.info("Installed %s @ %s (%d files) -> %s", package_name, version, file_count, version_dir)
 
             return True
 
         except Exception as e:
-            print(f"✗ Installation failed: {e}")
+            logger.error("Installation failed: %s", e)
             # Cleanup on failure
             if version_dir.exists():
                 shutil.rmtree(version_dir)
@@ -168,7 +167,7 @@ class PackageInstaller:
 
         for attempt in range(retries):
             try:
-                print(f"  Downloading {dest.name}...", end=" ")
+                logger.info("Downloading %s...", dest.name)
 
                 # Download to temp location
                 tmp_dest = self.tmp_dir / dest.name
@@ -178,18 +177,18 @@ class PackageInstaller:
 
                 # Move to final location
                 tmp_dest.rename(dest)
-                print("✓")
                 return True
 
             except Exception as e:
                 if attempt < retries - 1:
-                    print(f"Retry {attempt + 1}...")
+                    logger.warning("Retry %d for %s...", attempt + 1, dest.name)
                 else:
-                    print(f"✗ Failed: {e}")
+                    logger.error("Failed to download %s: %s", dest.name, e)
                     return False
 
     def _git_init_version(self, version_dir: Path, package_name: str, version: str) -> None:
         """Initialize a git repo in the version dir to track user changes."""
+        (version_dir / ".gitignore").write_text("__pycache__/\n*.pyc\n")
         for args in [
             ["init"],
             ["config", "user.email", "pype@pype"],

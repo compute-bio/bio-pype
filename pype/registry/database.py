@@ -24,15 +24,12 @@ class PackageDatabase:
     def _create_schema(self):
         """Create tables if they don't exist."""
         cursor = self.conn.cursor()
-
-        # Packages table - supports multiple versions per package
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS packages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 version TEXT NOT NULL,
-                is_current INTEGER DEFAULT 0,
                 installed_at TEXT NOT NULL,
                 registry_url TEXT,
                 description TEXT,
@@ -40,7 +37,6 @@ class PackageDatabase:
                 UNIQUE(name, version)
             )
         """)
-
         self.conn.commit()
 
     def install_package(
@@ -54,22 +50,14 @@ class PackageDatabase:
     ) -> None:
         """Record a newly installed package version."""
         cursor = self.conn.cursor()
-        installed_at = datetime.now().isoformat()
-
-        cursor.execute(
-            "UPDATE packages SET is_current = 0 WHERE name = ?",
-            (name,),
-        )
-
         cursor.execute(
             """
             INSERT OR REPLACE INTO packages
-            (name, category, version, is_current, installed_at, registry_url, description, homepage)
-            VALUES (?, ?, ?, 1, ?, ?, ?, ?)
-        """,
-            (name, category, version, installed_at, registry_url, description, homepage),
+            (name, category, version, installed_at, registry_url, description, homepage)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (name, category, version, datetime.now().isoformat(), registry_url, description, homepage),
         )
-
         self.conn.commit()
 
     def get_installed_packages(self) -> List[Dict]:
@@ -82,7 +70,7 @@ class PackageDatabase:
         """Get the most recently installed version of a package."""
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT * FROM packages WHERE name = ? AND is_current = 1", (name,)
+            "SELECT * FROM packages WHERE name = ? ORDER BY installed_at DESC LIMIT 1", (name,)
         )
         row = cursor.fetchone()
         return dict(row) if row else None
@@ -91,7 +79,7 @@ class PackageDatabase:
         """Get all installed versions of a package."""
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT * FROM packages WHERE name = ? ORDER BY version", (name,)
+            "SELECT * FROM packages WHERE name = ? ORDER BY installed_at DESC", (name,)
         )
         return [dict(row) for row in cursor.fetchall()]
 
@@ -103,14 +91,12 @@ class PackageDatabase:
             version: Specific version to remove. If None, removes all versions.
         """
         cursor = self.conn.cursor()
-
         if version:
             cursor.execute(
                 "DELETE FROM packages WHERE name = ? AND version = ?", (name, version)
             )
         else:
             cursor.execute("DELETE FROM packages WHERE name = ?", (name,))
-
         self.conn.commit()
 
     def close(self):
