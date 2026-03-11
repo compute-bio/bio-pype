@@ -211,14 +211,19 @@ class RegistryManager:
 
         return None
 
-    def get_package_category(self, package_name: str) -> Optional[str]:
-        """Get category for a package."""
+    def get_manifest(self, package_name: str) -> Optional[Dict]:
+        """Get full manifest dict for a package."""
         manifest = self._find_manifest(package_name)
         if not manifest:
             return None
-
         try:
-            content = yaml.safe_load(manifest.read_text())
-            return content.get("category")
+            return yaml.safe_load(manifest.read_text())
         except Exception:
             return None
+
+    def get_package_category(self, package_name: str) -> Optional[str]:
+        """Get category for a package."""
+        manifest = self.get_manifest(package_name)
+        if not manifest:
+            return None
+        return manifest.get("category")

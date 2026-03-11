@@ -203,19 +203,13 @@ def cmd_list(args, cache_dir: Path = None):
             by_package[name] = []
         by_package[name].append(pkg)
 
-    # Show packages with versions
+    # Show packages with all versions on one line, marking current with *
     for pkg_name in sorted(by_package.keys()):
         versions = sorted(
             by_package[pkg_name], key=lambda p: p["version"], reverse=True
         )
-        for i, pkg in enumerate(versions):
-            marker = "●" if pkg["is_current"] else " "
-            if i == 0:
-                # First line shows package name
-                print(f"  {marker} {pkg_name:28} {pkg['version']}")
-            else:
-                # Other versions indented
-                print(f"    {pkg['version']}")
+        version_strs = [p["version"] for p in versions]
+        print(f"  {pkg_name:30} {', '.join(version_strs)}")
 
     return 0
 
@@ -257,10 +251,41 @@ def cmd_search(args, cache_dir: Path = None):
         print(f"No workflows found matching '{query}'")
         return 0
 
+    show_all = getattr(args, "all", False)
+
+    # Build map of installed versions per package
+    db = PackageDatabase(cache_dir / "db" / "installed.db")
+    installed = {}
+    for row in db.get_installed_packages():
+        installed.setdefault(row["name"], []).append(row["version"])
+
     print(f"Available workflows ({len(packages)}):")
     for pkg in sorted(packages):
-        latest = registry.get_latest_version(pkg)
-        print(f"  {pkg:30} {latest}")
+        manifest = registry.get_manifest(pkg)
+        latest = (manifest or {}).get("latest", "")
+        description = (manifest or {}).get("description", "")
+        installed_versions = installed.get(pkg, [])
+        installed_str = f"  [installed: {', '.join(installed_versions)}]" if installed_versions else ""
+
+        if not show_all:
+            print(f"  {pkg:30} {latest:20} {description}{installed_str}")
+        else:
+            versions = (manifest or {}).get("versions", [latest])
+            maintainer = (manifest or {}).get("maintainer", "")
+            tags = (manifest or {}).get("tags", [])
+            homepage = (manifest or {}).get("homepage", "")
+            print(f"  {pkg}")
+            print(f"    description: {description}")
+            print(f"    latest:      {latest}")
+            print(f"    versions:    {', '.join(str(v) for v in versions)}")
+            if installed_versions:
+                print(f"    installed:   {', '.join(installed_versions)}")
+            if maintainer:
+                print(f"    maintainer:  {maintainer}")
+            if tags:
+                print(f"    tags:        {', '.join(tags)}")
+            if homepage:
+                print(f"    homepage:    {homepage}")
 
     return 0
 
@@ -399,8 +424,7 @@ def cmd_remove(args, cache_dir: Path = None):
     else:
         print(f"Remove all versions of {package_name}:")
         for v in versions:
-            marker = "●" if v["is_current"] else " "
-            print(f"  {marker} {v['version']}")
+            print(f"  {v['version']}")
 
     response = input("[y/n] ").strip().lower()
     if response != "y":
@@ -420,15 +444,6 @@ def cmd_remove(args, cache_dir: Path = None):
         db.remove_package(package_name, ver)
 
         print(f"✓ Removed {package_name} {ver}")
-
-    # If we removed the current version, set another version as current
-    remaining = db.get_package_versions(package_name)
-    if remaining and not db.get_package(package_name):
-        # No current version set, set the most recent remaining as current
-        remaining_sorted = sorted(remaining, key=lambda x: x["version"], reverse=True)
-        newest = remaining_sorted[0]
-        db.set_current_version(package_name, newest["version"])
-        print(f"✓ Set {newest['version']} as current")
 
     return 0
 

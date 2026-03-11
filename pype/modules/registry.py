@@ -64,6 +64,12 @@ def registry_args(parser, argv):
         default=None,
         help="Search term (optional, shows all if omitted)",
     )
+    search_parser.add_argument(
+        "-a", "--all",
+        action="store_true",
+        default=False,
+        help="Show all versions, maintainer, tags, and homepage",
+    )
 
     # update command
     update_parser = subparsers.add_parser("update", help="Update workflow")
