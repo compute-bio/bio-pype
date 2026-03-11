@@ -18,6 +18,12 @@ from pype.registry.installer import PackageInstaller
 from pype.registry.manager import RegistryManager
 
 
+def _cache_dir(cache_dir):
+    if cache_dir is None:
+        return Path(__config__.PYPE_HOME) / "cache"
+    return Path(cache_dir)
+
+
 def cmd_sync(args, cache_dir: Path = None):
     """Sync one or all registries.
 
@@ -29,8 +35,7 @@ def cmd_sync(args, cache_dir: Path = None):
     """
     import yaml
 
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     url = getattr(args, "url", None)
 
@@ -99,8 +104,7 @@ def cmd_install(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     # Parse package==version syntax
     if "==" in args.package:
@@ -181,8 +185,7 @@ def cmd_list(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
     packages = db.get_installed_packages()
@@ -228,8 +231,7 @@ def cmd_search(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
     registry = RegistryManager(registry_url, cache_dir)
@@ -274,8 +276,7 @@ def cmd_update(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
     registry = RegistryManager(registry_url, cache_dir)
@@ -366,8 +367,7 @@ def cmd_remove(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
@@ -619,8 +619,7 @@ def cmd_activate(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    if cache_dir is None:
-        cache_dir = Path(__config__.PYPE_HOME) / "cache"
+    cache_dir = _cache_dir(cache_dir)
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
     registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)

@@ -117,36 +117,20 @@ class RegistryManager:
 
         packages = []
 
-        # Scan registry structure: category/subcategory/package/
+        # Scan registry structure: {registry}/{category}/{package}/
         for cat_dir in (self.sync_dir).iterdir():
             if not cat_dir.is_dir() or cat_dir.name.startswith("."):
                 continue
 
-            for subcat_dir in cat_dir.iterdir():
-                if not subcat_dir.is_dir():
+            for pkg_dir in cat_dir.iterdir():
+                if not pkg_dir.is_dir():
                     continue
 
-                # subcat_dir itself might be a package, or contain packages
-                for pkg_dir in subcat_dir.iterdir():
-                    if not pkg_dir.is_dir():
-                        continue
-
-                    # Check if manifest.yaml exists (indicates a package)
-                    manifest = pkg_dir / "manifest.yaml"
-                    if manifest.exists():
-                        full_category = (
-                            f"{cat_dir.name}/{subcat_dir.name}/{pkg_dir.name}"
-                        )
-                        pkg_name = pkg_dir.name
-
-                        if category is None or category in full_category:
-                            packages.append(pkg_name)
-
-                # Also check if subcat_dir itself is a package
-                manifest = subcat_dir / "manifest.yaml"
+                # Check if manifest.yaml exists (indicates a package)
+                manifest = pkg_dir / "manifest.yaml"
                 if manifest.exists():
-                    full_category = f"{cat_dir.name}/{subcat_dir.name}"
-                    pkg_name = subcat_dir.name
+                    full_category = f"{cat_dir.name}/{pkg_dir.name}"
+                    pkg_name = pkg_dir.name
 
                     if category is None or category in full_category:
                         packages.append(pkg_name)
@@ -200,9 +184,13 @@ class RegistryManager:
         if not self.sync_dir.exists():
             return None
 
-        # Search through registry structure
-        for manifest in self.sync_dir.rglob(f"{package_name}/manifest.yaml"):
-            return manifest
+        # Search through registry structure: {category}/{package}/manifest.yaml
+        for cat_dir in self.sync_dir.iterdir():
+            if not cat_dir.is_dir() or cat_dir.name.startswith("."):
+                continue
+            manifest = cat_dir / package_name / "manifest.yaml"
+            if manifest.exists():
+                return manifest
 
         return None
 
@@ -213,12 +201,13 @@ class RegistryManager:
 
         version_filename = f"{package_name}-{version}.yaml"
 
-        # Search through registry structure
-        for pkg_dir in self.sync_dir.rglob(package_name):
-            if pkg_dir.is_dir():
-                version_file = pkg_dir / version_filename
-                if version_file.exists():
-                    return version_file
+        # Search through registry structure: {category}/{package}/{package}-{version}.yaml
+        for cat_dir in self.sync_dir.iterdir():
+            if not cat_dir.is_dir() or cat_dir.name.startswith("."):
+                continue
+            version_file = cat_dir / package_name / version_filename
+            if version_file.exists():
+                return version_file
 
         return None
 

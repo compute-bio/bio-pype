@@ -13,8 +13,9 @@ Classes:
     SnippetRegistry: Main registry class for metadata extraction
 """
 
+import subprocess
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from pype.registry.extractors import SnippetMetadataExtractor
 from pype.registry.git_utils import get_git_info
@@ -24,7 +25,7 @@ from pype.registry.metadata import (
     SnippetMetadata,
     WorkflowManifest,
 )
-from pype.utils.introspect import get_pipeline_interface
+from pype.utils.introspect import get_pipeline_interface, get_profile_interface
 from pype.utils.pipeline import Pipeline
 from pype.utils.profiles import Profile
 
@@ -50,6 +51,7 @@ class SnippetRegistry:
         self.extractor = SnippetMetadataExtractor(git_info=self.git_info)
         self._profiles: Dict[str, ProfileMetadata] = {}
         self._local_snippets = local_snippets or {}
+        self._tracked_files: Optional[Set[Path]] = None  # cached on first call
 
     def generate_manifest(
         self, name: str = None, version: str = "0.0.0"
@@ -86,51 +88,75 @@ class SnippetRegistry:
 
         return manifest
 
+    def _git_tracked_files(self) -> Set[Path]:
+        """Return the set of files tracked by git at HEAD in this module.
+
+        Used to skip untracked files when building raw_url references: a file
+        on disk but not committed would generate a URL that 404s.
+
+        Returns an empty set (no filtering) if git info is unavailable.
+        Result is cached after the first call.
+        """
+        if self._tracked_files is not None:
+            return self._tracked_files
+
+        if not self.git_info or not self.git_info.repo_root:
+            self._tracked_files = set()
+            return self._tracked_files
+
+        try:
+            result = subprocess.run(
+                ["git", "-C", self.git_info.repo_root, "ls-files", str(self.root)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if result.returncode != 0:
+                self._tracked_files = set()
+                return self._tracked_files
+            repo_root = Path(self.git_info.repo_root)
+            self._tracked_files = {
+                (repo_root / line.strip()).resolve()
+                for line in result.stdout.splitlines() if line.strip()
+            }
+        except Exception:
+            self._tracked_files = set()
+
+        return self._tracked_files
+
     def _parse_snippets(self) -> List[SnippetMetadata]:
         """Parse all snippets (both .md and .py).
+
+        Only includes files tracked by git so that raw_url references are valid.
 
         Returns:
             List of SnippetMetadata objects
         """
         snippets = []
+        tracked = self._git_tracked_files()
 
-        # Markdown snippets
-        for pattern in ["**/snippets/**/*.md", "**/snippet/**/*.md"]:
-            for path in self.root.glob(pattern):
-                if path.name.startswith("_") or "__pycache__" in str(path):
-                    continue
-                try:
-                    snippet = self.extractor.extract(path)
-                    snippet.path = str(path.relative_to(self.root))
-                    if self.git_info:
-                        # Use full path to get correct repo-relative path
-                        repo_rel_path = self.git_info.get_path_from_repo_root(path)
-                        snippet.canonical_url = self.git_info.canonical_url(
-                            repo_rel_path
-                        )
-                        snippet.raw_url = self.git_info.raw_url(repo_rel_path)
-                    snippets.append(snippet)
-                except Exception as e:
-                    print(f"Warning: Failed to parse {path}: {e}")
+        def _process(path: Path):
+            if path.name.startswith("_") or "__pycache__" in str(path):
+                return
+            # Skip files not tracked in git — their raw_url would 404
+            if tracked and path.resolve() not in tracked:
+                print(f"Warning: Skipping untracked file (not in git): {path.relative_to(self.root)}")
+                return
+            try:
+                snippet = self.extractor.extract(path)
+                snippet.path = str(path.relative_to(self.root))
+                if self.git_info:
+                    repo_rel_path = self.git_info.get_path_from_repo_root(path)
+                    snippet.canonical_url = self.git_info.canonical_url(repo_rel_path)
+                    snippet.raw_url = self.git_info.raw_url(repo_rel_path)
+                snippets.append(snippet)
+            except Exception as e:
+                print(f"Warning: Failed to parse {path}: {e}")
 
-        # Python snippets
-        for pattern in ["**/snippets/**/*.py", "**/snippet/**/*.py"]:
+        for pattern in ["**/snippets/**/*.md", "**/snippet/**/*.md",
+                        "**/snippets/**/*.py", "**/snippet/**/*.py"]:
             for path in self.root.glob(pattern):
-                if path.name.startswith("_") or "__pycache__" in str(path):
-                    continue
-                try:
-                    snippet = self.extractor.extract(path)
-                    snippet.path = str(path.relative_to(self.root))
-                    if self.git_info:
-                        # Use full path to get correct repo-relative path
-                        repo_rel_path = self.git_info.get_path_from_repo_root(path)
-                        snippet.canonical_url = self.git_info.canonical_url(
-                            repo_rel_path
-                        )
-                        snippet.raw_url = self.git_info.raw_url(repo_rel_path)
-                    snippets.append(snippet)
-                except Exception as e:
-                    print(f"Warning: Failed to parse {path}: {e}")
+                _process(path)
 
         return snippets
 
@@ -141,9 +167,13 @@ class SnippetRegistry:
             List of ProfileMetadata objects
         """
         profiles = []
+        tracked = self._git_tracked_files()
         for pattern in ["**/profiles/**/*.yaml", "**/profile/**/*.yaml"]:
             for path in self.root.glob(pattern):
                 if path.name.startswith("_") or "__pycache__" in str(path):
+                    continue
+                if tracked and path.resolve() not in tracked:
+                    print(f"Warning: Skipping untracked profile (not in git): {path.relative_to(self.root)}")
                     continue
                 try:
                     profiles.append(self._parse_profile(path))
@@ -162,68 +192,20 @@ class SnippetRegistry:
         """
         # Use existing Profile class for parsing
         profile = Profile(str(path), path.stem)
+        pi = get_profile_interface(profile)
 
-        # Extract metadata from parsed Profile object
-        description = (
-            profile.info.get("description", "") if hasattr(profile.info, "get") else ""
-        )
-        if isinstance(profile.info, dict):
-            programs_load = profile.info.get("programs_load", "")
-        else:
-            programs_load = getattr(profile.info, "programs_load", "")
-
-        # Extract genome_build if available
-        genome_build = getattr(profile, "genome_build", "")
-
-        # Extract profile variables (keys starting with profile_ or in files section)
-        provides_vars = []
-        if hasattr(profile, "files") and profile.files:
-            provides_vars.extend(profile.files.keys())
-
-        # Extract genome/database references
+        # Extract genome/database references from file content (registry-specific)
         references = []
-        content = path.read_text()
-        content_lower = content.lower()
-        for ref in [
-            "hg38",
-            "hg19",
-            "grch38",
-            "grch37",
-            "mm10",
-            "mm39",
-            "t2t",
-            "chm13",
-            "cosmic",
-            "dbsnp",
-            "gnomad",
-            "clinvar",
-        ]:
+        content_lower = path.read_text().lower()
+        for ref in ["hg38", "hg19", "grch38", "grch37", "mm10", "mm39",
+                    "t2t", "chm13", "cosmic", "dbsnp", "gnomad", "clinvar"]:
             if ref in content_lower:
                 references.append(ref)
 
-        # Extract programs with their dependencies
-        programs = {}
-        tools = []
-        namespace_types = set()  # Track execution environment types
-        if hasattr(profile, "programs") and profile.programs:
-            for prog_name, prog_info in profile.programs.items():
-                # prog_info is a ProfileProgram object
-                ns = getattr(prog_info, "namespace", "")
-                ns_type = ""
-                ns_tool = prog_name  # Default to program name
-                if "@" in ns:
-                    ns_type, ns_tool = ns.split("@", 1)
-                    namespace_types.add(ns_type)
-                programs[prog_name] = {
-                    "type": ns_type,  # docker, env_module, conda, etc.
-                    "tool": ns_tool,  # aidenlab/juicer, gatk, etc.
-                    "dependencies": getattr(prog_info, "dependencies", []) or [],
-                }
-                tools.append(prog_name)
-
-        # Build distinctive tags for search
+        # Build distinctive tags for search (registry-specific)
+        namespace_types = {p["type"] for p in pi.programs.values() if p["type"]}
         tags = self._extract_profile_tags(
-            path.stem, genome_build, programs_load, namespace_types
+            path.stem, pi.genome_build, pi.programs_load, namespace_types
         )
 
         # Build URLs
@@ -239,12 +221,12 @@ class SnippetRegistry:
         return ProfileMetadata(
             path=rel_path,
             name=path.stem,
-            description=description,
-            genome_build=genome_build,
-            provides_vars=provides_vars,
+            description=pi.description,
+            genome_build=pi.genome_build,
+            provides_vars=pi.provides_vars,
             references=references,
-            namespaces=programs,  # Now contains full program info
-            tools=tools,
+            namespaces=pi.programs,
+            tools=pi.tools,
             tags=tags,
             canonical_url=canonical_url,
             raw_url=raw_url,
@@ -357,9 +339,13 @@ class SnippetRegistry:
             List of PipelineMetadata objects
         """
         pipelines = []
+        tracked = self._git_tracked_files()
         for pattern in ["**/pipelines/**/*.yaml", "**/pipeline/**/*.yaml"]:
             for path in self.root.glob(pattern):
                 if path.name.startswith("_") or "__pycache__" in str(path):
+                    continue
+                if tracked and path.resolve() not in tracked:
+                    print(f"Warning: Skipping untracked pipeline (not in git): {path.relative_to(self.root)}")
                     continue
                 try:
                     pipeline = self._parse_pipeline(path)

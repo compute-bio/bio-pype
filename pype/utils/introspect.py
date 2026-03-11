@@ -11,6 +11,7 @@ variable references, which live in the code body, not the CLI interface.
 Public API:
     get_snippet_interface(snippet_module, name) -> SnippetInterface
     get_pipeline_interface(pipeline, log=None) -> PipelineInterface
+    get_profile_interface(profile) -> ProfileInterface
 
 Shared dummy objects (safe to import and reuse):
     DUMMY_LOG     -- no-op log object accepted by snippets and pipeline_argparse_ui
@@ -78,6 +79,18 @@ class PipelineInterface:
     name: str
     description: str = ""
     arguments: List[ArgumentInfo] = field(default_factory=list)
+
+
+@dataclass
+class ProfileInterface:
+    """Introspected interface of a profile YAML."""
+
+    description: str = ""
+    genome_build: str = ""
+    programs_load: str = ""
+    provides_vars: List[str] = field(default_factory=list)
+    programs: Dict[str, dict] = field(default_factory=dict)  # {name: {type, tool, dependencies}}
+    tools: List[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +413,53 @@ def get_snippet_interface(snippet_module, name: str) -> SnippetInterface:
         requirements=requirements,
         namespaces=_extract_snippet_namespaces(snippet_module),
         profile_vars=_extract_profile_vars(snippet_module),
+    )
+
+
+def get_profile_interface(profile) -> ProfileInterface:
+    """Inspect a loaded Profile object and return a ProfileInterface.
+
+    Centralises the defensive attribute access needed because Profile.info
+    can be either a dict or an object depending on the YAML structure.
+
+    Args:
+        profile: A Profile instance.
+
+    Returns:
+        ProfileInterface with description, genome_build, provides_vars,
+        programs, tools, and programs_load.
+    """
+    info = getattr(profile, "info", {}) or {}
+    if hasattr(info, "get"):
+        description = info.get("description", "")
+        programs_load = info.get("programs_load", "")
+    else:
+        description = getattr(info, "description", "")
+        programs_load = getattr(info, "programs_load", "")
+
+    provides_vars = list((getattr(profile, "files", None) or {}).keys())
+
+    programs: Dict[str, dict] = {}
+    tools: List[str] = []
+    for prog_name, prog_info in (getattr(profile, "programs", None) or {}).items():
+        ns = getattr(prog_info, "namespace", "")
+        ns_type, ns_tool = ("", prog_name)
+        if "@" in ns:
+            ns_type, ns_tool = ns.split("@", 1)
+        programs[prog_name] = {
+            "type": ns_type,
+            "tool": ns_tool,
+            "dependencies": getattr(prog_info, "dependencies", []) or [],
+        }
+        tools.append(prog_name)
+
+    return ProfileInterface(
+        description=description,
+        genome_build=getattr(profile, "genome_build", ""),
+        programs_load=programs_load,
+        provides_vars=provides_vars,
+        programs=programs,
+        tools=tools,
     )
 
 

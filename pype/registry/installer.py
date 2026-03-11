@@ -6,6 +6,7 @@ installing them to the local cache directory with proper versioning.
 
 import json
 import os
+import shutil
 import urllib.request
 from pathlib import Path
 from typing import Dict
@@ -81,35 +82,41 @@ class PackageInstaller:
 
             # Download files
             file_count = 0
+            failed = []
             source = metadata.get("source", {})
-            raw_url_base = source.get("raw_url_base", "")
 
-            snippets = metadata.get("snippets", [])
-            for snippet in snippets:
+            for snippet in metadata.get("snippets", []):
                 raw_url = snippet.get("raw_url", "")
                 if raw_url:
-                    rel_path = snippet.get("path", "")
-                    dest = snippets_dir / Path(rel_path).name
-                    self._download_file(raw_url, dest)
-                    file_count += 1
+                    dest = snippets_dir / Path(snippet.get("path", "")).name
+                    if self._download_file(raw_url, dest):
+                        file_count += 1
+                    else:
+                        failed.append(dest.name)
 
-            pipelines = metadata.get("pipelines", [])
-            for pipeline in pipelines:
+            for pipeline in metadata.get("pipelines", []):
                 raw_url = pipeline.get("raw_url", "")
                 if raw_url:
-                    rel_path = pipeline.get("path", "")
-                    dest = pipelines_dir / Path(rel_path).name
-                    self._download_file(raw_url, dest)
-                    file_count += 1
+                    dest = pipelines_dir / Path(pipeline.get("path", "")).name
+                    if self._download_file(raw_url, dest):
+                        file_count += 1
+                    else:
+                        failed.append(dest.name)
 
-            profiles = metadata.get("profiles", [])
-            for profile in profiles:
+            for profile in metadata.get("profiles", []):
                 raw_url = profile.get("raw_url", "")
                 if raw_url:
-                    rel_path = profile.get("path", "")
-                    dest = profiles_dir / Path(rel_path).name
-                    self._download_file(raw_url, dest)
-                    file_count += 1
+                    dest = profiles_dir / Path(profile.get("path", "")).name
+                    if self._download_file(raw_url, dest):
+                        file_count += 1
+                    else:
+                        failed.append(dest.name)
+
+            if failed:
+                print(f"✗ {len(failed)} file(s) failed to download:")
+                for f in failed:
+                    print(f"  {f}")
+                raise RuntimeError(f"{len(failed)} download(s) failed")
 
             # Save metadata
             self._save_installation_metadata(version_dir, metadata)

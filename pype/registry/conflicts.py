@@ -184,6 +184,9 @@ class ConflictResolver:
             elif status == "conflict":
                 # Both changed - need manual review
                 suggestions[rel_path] = "manual_review"
+            elif status == "user_modified_no_upstream":
+                # User modified, no upstream hash to compare against
+                suggestions[rel_path] = "keep_user"
 
         return suggestions
 
