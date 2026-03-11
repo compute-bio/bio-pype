@@ -1,28 +1,21 @@
-"""Conflict detection and resolution for package updates.
+"""Conflict detection for package updates using git.
 
-This module handles detecting conflicts when updating packages, comparing
-file hashes between original, current (user-modified), and upstream versions.
+Each installed version is a local git repository (initialized at install time).
+User changes are detected via `git status`, and exported as patches via `git diff`.
 """
 
-import json
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Optional
 
 from pype import __config__
 from pype.registry.database import PackageDatabase
-from pype.registry.hashing import compute_file_hash
+from pype.registry.git_utils import run_git
 
 
-class ConflictResolver:
-    """Detects and resolves conflicts when updating packages."""
+class ConflictDetector:
+    """Detects and exports user changes in installed packages using git."""
 
     def __init__(self, cache_dir: Path = None, db: PackageDatabase = None):
-        """Initialize conflict resolver.
-
-        Args:
-            cache_dir: Cache directory (defaults to PYPE_HOME/cache/.registry_cache)
-            db: Package database instance
-        """
         if cache_dir is None:
             cache_dir = Path(__config__.PYPE_HOME) / "cache" / ".registry_cache"
         self.cache_dir = Path(cache_dir)
@@ -32,195 +25,48 @@ class ConflictResolver:
             db = PackageDatabase(self.cache_dir / "db" / "installed.db")
         self.db = db
 
-    def detect_conflicts(
-        self, package_name: str, new_metadata: Dict
-    ) -> Dict[str, Dict]:
-        """Detect conflicts between current and upstream versions.
+    def _version_dir(self, package_name: str, version: str) -> Optional[Path]:
+        """Return the installed path for a specific package version."""
+        versions = [
+            v
+            for v in self.db.get_package_versions(package_name)
+            if v["version"] == version
+        ]
+        if not versions:
+            return None
+        return self.installed_dir / versions[0]["category"] / package_name / version
 
-        Args:
-            package_name: Package name
-            new_metadata: New version metadata
+    def has_changes(self, package_name: str, version: str) -> bool:
+        """Return True if the user has modified any files in the installed version."""
+        path = self._version_dir(package_name, version)
+        if not path or not (path / ".git").exists():
+            return False
+        return bool(run_git(path, ["status", "--porcelain"]).stdout.strip())
 
-        Returns:
-            Dict mapping file paths to conflict info:
-            {
-                'profiles/hg38.yaml': {
-                    'status': 'conflict'|'clean'|'modified_user'|'modified_upstream',
-                    'original_hash': '...',
-                    'current_hash': '...',
-                    'upstream_hash': '...',
-                    'path': Path object
-                },
-                ...
-            }
+    def changed_files(self, package_name: str, version: str) -> list[str]:
+        """Return list of modified/added/deleted files relative to install state."""
+        path = self._version_dir(package_name, version)
+        if not path or not (path / ".git").exists():
+            return []
+        result = run_git(path, ["status", "--porcelain"])
+        return [line[3:].strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def export_patch(self, package_name: str, version: str) -> Optional[str]:
+        """Export user changes as a unified diff patch string.
+
+        Returns None if there are no changes or the version dir is not a git repo.
         """
-        pkg = self.db.get_package(package_name)
-        if not pkg:
-            return {}
+        path = self._version_dir(package_name, version)
+        if not path or not (path / ".git").exists():
+            return None
+        patch = run_git(path, ["diff", "HEAD"]).stdout.strip()
+        return patch if patch else None
 
-        conflicts = {}
-        category = pkg["category"]
-        version = pkg["version"]
-        pkg_path = self.installed_dir / category / package_name / version
+    def apply_patch(self, patch: str, target_dir: Path) -> bool:
+        """Apply a patch to a target directory using git apply --3way.
 
-        # Get file hashes from .metadata.json (the source of truth for installed files)
-        metadata_file = pkg_path / ".metadata.json"
-        db_files = {}
-
-        if metadata_file.exists():
-            try:
-                with open(metadata_file) as f:
-                    metadata = json.load(f)
-                    for rel_path, file_info in metadata.get("files", {}).items():
-                        db_files[rel_path] = file_info
-            except Exception:
-                # Fall back to database if .metadata.json is corrupted
-                db_files = {
-                    f["path"]: f for f in self.db.get_package_files(package_name)
-                }
-
-        # Get upstream hashes from new metadata
-        upstream_hashes = self._extract_hashes_from_metadata(new_metadata)
-
-        # Compare hashes
-        for rel_path, db_file in db_files.items():
-            full_path = pkg_path / rel_path
-
-            original_hash = db_file["original_hash"]
-            upstream_hash = upstream_hashes.get(rel_path, "")
-
-            # Compute actual current hash from the file on disk
-            current_hash = ""
-            if full_path.exists():
-                current_hash = compute_file_hash(full_path)
-
-            # Determine conflict status
-            if original_hash == current_hash == upstream_hash:
-                status = "clean"
-            elif original_hash == current_hash != upstream_hash:
-                # User didn't modify, upstream changed
-                status = "clean_update"
-            elif original_hash != current_hash and current_hash != upstream_hash:
-                # Both user and upstream changed - USER MODIFIED AND UPSTREAM ALSO CHANGED
-                status = "conflict"
-            elif original_hash != current_hash == upstream_hash:
-                # User modified but upstream reverted (file back to original)
-                status = "user_modified"
-            elif original_hash != current_hash and upstream_hash == "":
-                # File was modified by user, but upstream doesn't track it (no hash available)
-                status = "user_modified_no_upstream"
-            else:
-                status = "user_modified"
-
-            conflicts[rel_path] = {
-                "status": status,
-                "original_hash": original_hash,
-                "current_hash": current_hash,
-                "upstream_hash": upstream_hash,
-                "path": full_path if full_path.exists() else None,
-            }
-
-        return conflicts
-
-    def _extract_hashes_from_metadata(self, metadata: Dict) -> Dict[str, str]:
-        """Extract file hashes from metadata.
-
-        Args:
-            metadata: New version metadata
-
-        Returns:
-            Dict mapping file paths to content hashes
+        Returns True if the patch applied cleanly (possibly with auto-merges).
         """
-        hashes = {}
-
-        # Extract from snippets
-        for snippet in metadata.get("snippets", []):
-            path = snippet.get("path", "")
-            snippet_hashes = snippet.get("hashes", {})
-            content_hash = snippet_hashes.get("content", "")
-            if path and content_hash:
-                hashes[path] = content_hash
-
-        # Extract from pipelines
-        for pipeline in metadata.get("pipelines", []):
-            path = pipeline.get("path", "")
-            pipeline_hashes = pipeline.get("hashes", {})
-            content_hash = pipeline_hashes.get("content", "")
-            if path and content_hash:
-                hashes[path] = content_hash
-
-        # Extract from profiles
-        for profile in metadata.get("profiles", []):
-            path = profile.get("path", "")
-            profile_hashes = profile.get("hashes", {})
-            content_hash = profile_hashes.get("content", "")
-            if path and content_hash:
-                hashes[path] = content_hash
-
-        return hashes
-
-    def suggest_resolution(self, conflicts: Dict[str, Dict]) -> Dict[str, str]:
-        """Suggest resolution strategy for each conflict.
-
-        Args:
-            conflicts: Conflicts dict from detect_conflicts()
-
-        Returns:
-            Dict mapping file paths to suggested actions:
-            'keep_user' | 'accept_upstream' | 'manual_review'
-        """
-        suggestions = {}
-
-        for rel_path, conflict in conflicts.items():
-            status = conflict["status"]
-
-            if status == "clean":
-                suggestions[rel_path] = "skip"
-            elif status == "clean_update":
-                suggestions[rel_path] = "accept_upstream"
-            elif status == "user_modified":
-                # User changed, but original and upstream are same
-                suggestions[rel_path] = "keep_user"
-            elif status == "conflict":
-                # Both changed - need manual review
-                suggestions[rel_path] = "manual_review"
-            elif status == "user_modified_no_upstream":
-                # User modified, no upstream hash to compare against
-                suggestions[rel_path] = "keep_user"
-
-        return suggestions
-
-    def show_summary(self, conflicts: Dict[str, Dict]) -> None:
-        """Show human-readable summary of conflicts.
-
-        Args:
-            conflicts: Conflicts dict from detect_conflicts()
-        """
-        clean = sum(1 for c in conflicts.values() if c["status"] == "clean")
-        clean_update = sum(
-            1 for c in conflicts.values() if c["status"] == "clean_update"
-        )
-        user_modified = sum(
-            1 for c in conflicts.values() if c["status"] == "user_modified"
-        )
-        conflicts_count = sum(
-            1 for c in conflicts.values() if c["status"] == "conflict"
-        )
-
-        print("\n=== Update Summary ===")
-        print(f"Total files: {len(conflicts)}")
-        if clean:
-            print(f"  {clean} unchanged")
-        if clean_update:
-            print(f"  {clean_update} can be updated automatically")
-        if user_modified:
-            print(f"  {user_modified} modified by you (unchanged upstream)")
-        if conflicts_count:
-            print(f"  {conflicts_count} CONFLICTS (both modified)")
-
-        if conflicts_count > 0:
-            print("\nConflicted files:")
-            for rel_path, conflict in conflicts.items():
-                if conflict["status"] == "conflict":
-                    print(f"  • {rel_path}")
-
+        if not (target_dir / ".git").exists():
+            return False
+        return run_git(target_dir, ["apply", "--3way"], input=patch).returncode == 0

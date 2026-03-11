@@ -13,12 +13,11 @@ Classes:
     SnippetRegistry: Main registry class for metadata extraction
 """
 
-import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 from pype.registry.extractors import SnippetMetadataExtractor
-from pype.registry.git_utils import get_git_info
+from pype.registry.git_utils import get_git_info, run_git
 from pype.registry.metadata import (
     PipelineMetadata,
     ProfileMetadata,
@@ -104,23 +103,18 @@ class SnippetRegistry:
             self._tracked_files = set()
             return self._tracked_files
 
-        try:
-            result = subprocess.run(
-                ["git", "-C", self.git_info.repo_root, "ls-files", str(self.root)],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            if result.returncode != 0:
-                self._tracked_files = set()
-                return self._tracked_files
+        result = run_git(
+            Path(self.git_info.repo_root), ["ls-files", str(self.root)], timeout=10
+        )
+        if result.returncode != 0:
+            print(f"Warning: git ls-files failed: {result.stderr.strip()}")
+            self._tracked_files = set()
+        else:
             repo_root = Path(self.git_info.repo_root)
             self._tracked_files = {
                 (repo_root / line.strip()).resolve()
                 for line in result.stdout.splitlines() if line.strip()
             }
-        except Exception:
-            self._tracked_files = set()
 
         return self._tracked_files
 
@@ -142,8 +136,13 @@ class SnippetRegistry:
             if tracked and path.resolve() not in tracked:
                 print(f"Warning: Skipping untracked file (not in git): {path.relative_to(self.root)}")
                 return
+            name = path.stem
+            snippet_obj = self._local_snippets.get(name)
+            if snippet_obj is None:
+                print(f"Warning: {name} not loaded in local_snippets, skipping")
+                return
             try:
-                snippet = self.extractor.extract(path)
+                snippet = self.extractor.extract(snippet_obj, path)
                 snippet.path = str(path.relative_to(self.root))
                 if self.git_info:
                     repo_rel_path = self.git_info.get_path_from_repo_root(path)

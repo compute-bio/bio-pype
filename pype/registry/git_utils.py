@@ -146,6 +146,19 @@ class GitInfo:
             return str(file_path)
 
 
+def run_git(
+    work_dir: Path, args: list, input: str = None, timeout: int = 10
+) -> subprocess.CompletedProcess:
+    """Run a git command in work_dir and return the CompletedProcess result."""
+    return subprocess.run(
+        ["git", "-C", str(work_dir)] + args,
+        input=input,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
 def get_git_info(repo_path: Path) -> Optional[GitInfo]:
     """Extract git information from repository.
 
@@ -161,13 +174,7 @@ def get_git_info(repo_path: Path) -> Optional[GitInfo]:
     try:
 
         def git_cmd(work_dir, args: list) -> str:
-            """Run a git command and return output."""
-            result = subprocess.run(
-                ["git", "-C", str(work_dir)] + args,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
+            result = run_git(work_dir, args, timeout=5)
             return result.stdout.strip() if result.returncode == 0 else ""
 
         # Check if it's a git repo

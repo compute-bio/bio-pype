@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from pype import __config__
-from pype.registry.conflicts import ConflictResolver
+from pype.registry.conflicts import ConflictDetector
 from pype.registry.database import PackageDatabase
 from pype.registry.installer import PackageInstaller
 from pype.registry.manager import RegistryManager
@@ -85,8 +85,8 @@ def cmd_sync(args, cache_dir: Path = None):
                             f"Remove {registry.sync_dir} first if you want to replace it."
                         )
                         continue
-                except Exception:
-                    pass
+                except Exception as e:
+                    print(f"Warning: Could not check existing registry config: {e}")
 
         registry.sync()
 
@@ -139,25 +139,17 @@ def cmd_install(args, cache_dir: Path = None):
     if not category:
         category = "unknown"
 
-    # Check if switching from a different version with conflicts
+    # Check if switching from a different version with user changes
     current_pkg = db.get_package(package_name)
     if current_pkg and current_pkg["version"] != version:
-        # Check for conflicts when switching versions
-        resolver = ConflictResolver(cache_dir, db)
-        conflicts = resolver.detect_conflicts(package_name, metadata)
-        modified_by_user = [
-            p
-            for p, c in conflicts.items()
-            if c["status"] in ["conflict", "user_modified", "user_modified_no_upstream"]
-        ]
-
-        if modified_by_user:
+        detector = ConflictDetector(cache_dir, db)
+        changed = detector.changed_files(package_name, current_pkg["version"])
+        if changed:
             print(f"\n⚠ Switching from {current_pkg['version']} → {version}")
-            print("You modified these files in current version:")
-            for file_path in modified_by_user:
-                print(f"  • {file_path}")
+            print("You modified these files in the current version:")
+            for f in changed:
+                print(f"  • {f}")
             print("\nOld version will be preserved on disk.")
-
             response = input("\nProceed? [y/n] ").strip().lower()
             if response != "y":
                 print("Installation cancelled")
@@ -336,24 +328,15 @@ def cmd_update(args, cache_dir: Path = None):
         print(f"Error: Cannot load metadata for {new_version}")
         return 1
 
-    # Detect conflicts
-    resolver = ConflictResolver(cache_dir, db)
-    conflicts = resolver.detect_conflicts(args.package, new_metadata)
+    # Check for user changes in current version
+    detector = ConflictDetector(cache_dir, db)
+    changed = detector.changed_files(args.package, current_version)
+    patch = detector.export_patch(args.package, current_version) if changed else None
 
-    # Show what's changing
-    modified_by_user = [
-        p
-        for p, c in conflicts.items()
-        if c["status"] in ["conflict", "user_modified", "user_modified_no_upstream"]
-    ]
-
-    if modified_by_user:
+    if changed:
         print("\n⚠ You modified these files:")
-        for file_path in modified_by_user:
-            print(f"  • {file_path}")
-        print("\nBackup will be created before update.")
-
-        # Ask for confirmation
+        for f in changed:
+            print(f"  • {f}")
         response = input("\nProceed with update? [y/n] ").strip().lower()
         if response != "y":
             print("Update cancelled")
@@ -370,13 +353,16 @@ def cmd_update(args, cache_dir: Path = None):
 
     print(f"✓ Updated to {new_version}")
 
-    if modified_by_user:
-        old_version_dir = (
-            cache_dir / "installed" / category / args.package / current_version
-        )
-        print(f"\nYour modified version saved at:")
-        print(f"  {old_version_dir}")
-        print(f"\nYou can compare and manually merge changes if needed.")
+    # Try to re-apply user changes to new version
+    if patch:
+        new_version_dir = cache_dir / "installed" / category / args.package / new_version
+        if detector.apply_patch(patch, new_version_dir):
+            print("✓ Your changes were re-applied to the new version")
+        else:
+            old_version_dir = cache_dir / "installed" / category / args.package / current_version
+            print("⚠ Could not auto-apply your changes (conflicts in new version)")
+            print(f"  Old version preserved at: {old_version_dir}")
+            print(f"  Run: git diff to see your changes")
 
     return 0
 
@@ -418,13 +404,21 @@ def cmd_remove(args, cache_dir: Path = None):
             print(f"Error: {package_name} not installed")
             return 1
 
-    # Show what will be removed
+    # Show what will be removed; warn about user changes
+    detector = ConflictDetector(cache_dir, db)
     if version:
         print(f"Remove {package_name} {version}?")
+        changed = detector.changed_files(package_name, version)
+        if changed:
+            print("⚠ You have local changes that will be lost:")
+            for f in changed:
+                print(f"  • {f}")
     else:
         print(f"Remove all versions of {package_name}:")
         for v in versions:
-            print(f"  {v['version']}")
+            changed = detector.changed_files(package_name, v["version"])
+            marker = " ⚠ (local changes)" if changed else ""
+            print(f"  {v['version']}{marker}")
 
     response = input("[y/n] ").strip().lower()
     if response != "y":

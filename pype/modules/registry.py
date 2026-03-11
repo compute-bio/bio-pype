@@ -1,16 +1,6 @@
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 from pype import __config__, argparse
-from pype.exceptions import PypeError
-from pype.registry import (
-    ConflictResolver,
-    PackageDatabase,
-    PackageInstaller,
-    RegistryManager,
-)
 
 
 def add_parser(subparsers, module_name):

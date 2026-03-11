@@ -18,11 +18,9 @@ import re
 from pathlib import Path
 from typing import List, Optional
 
-from pype.misc import import_module
 from pype.registry.git_utils import GitInfo
 from pype.registry.metadata import Interface, SnippetMetadata
 from pype.utils.introspect import get_snippet_interface
-from pype.utils.snippets import SnippetMd
 
 
 class SnippetMetadataExtractor:
@@ -35,11 +33,12 @@ class SnippetMetadataExtractor:
     def __init__(self, git_info: Optional[GitInfo] = None):
         self.git_info = git_info
 
-    def extract(self, path: Path) -> SnippetMetadata:
-        """Extract metadata from a snippet file.
+    def extract(self, snippet, path: Path) -> SnippetMetadata:
+        """Extract registry metadata for a pre-loaded snippet.
 
         Args:
-            path: Path to snippet file (.md or .py)
+            snippet: Loaded snippet object (SnippetMd, Snippet, or Python module)
+            path: Path to snippet file (for hashing, URLs, and format-specific extraction)
 
         Returns:
             SnippetMetadata object
@@ -47,134 +46,77 @@ class SnippetMetadataExtractor:
         Raises:
             ValueError: If file format is unsupported
         """
-        if path.suffix == ".md":
-            return self._extract_markdown(path)
-        elif path.suffix == ".py":
-            return self._extract_python(path)
-        else:
+        if path.suffix not in (".md", ".py"):
             raise ValueError(f"Unsupported snippet format: {path.suffix}")
 
-    def _extract_markdown(self, path: Path) -> SnippetMetadata:
-        """Extract metadata from a markdown snippet."""
         content = path.read_text()
+        is_python = path.suffix == ".py"
         name = path.stem
 
-        class _MinimalParent:
-            pass
+        iface = get_snippet_interface(snippet, name)
+        iface_fields = self._unpack_iface(iface)
 
-        try:
-            snippet = SnippetMd(_MinimalParent(), name, str(path))
-            iface = get_snippet_interface(snippet, name)
-        except Exception:
-            iface = None
+        # Markdown-only: title from H1 heading and IO declarations from snippet section
+        if not is_python:
+            title = self._extract_title(content)
+            snippet_section = self._get_snippet_section(content)
+            inputs, outputs = self._extract_io_declarations(snippet_section)
+        else:
+            title = name
+            inputs, outputs = [], []
 
-        description = iface.description if iface else ""
-        arguments = iface.arguments if iface else []
-        results = iface.results if iface else []
-        requirements = iface.requirements if iface else {}
-        namespaces = iface.namespaces if iface else []
-        profile_vars = iface.profile_vars if iface else []
-
-        title = self._extract_title(content)
-        snippet_section = self._get_snippet_section(content)
-        inputs, outputs = self._extract_io_declarations(snippet_section)
-        tools = self._extract_tools(content, namespaces)
-        keywords = self._extract_keywords(path, title, tools, namespaces, arguments, results)
+        tools = self._extract_tools(content, iface_fields["namespaces"])
+        keywords = self._extract_keywords(
+            path, title, tools, iface_fields["namespaces"],
+            iface_fields["arguments"], iface_fields["results"],
+        )
 
         interface = Interface(
-            arguments=arguments,
-            results=results,
-            profile_vars=profile_vars,
-            namespaces=namespaces,
+            **{k: iface_fields[k] for k in ("arguments", "results", "profile_vars", "namespaces")},
             inputs=inputs,
             outputs=outputs,
         )
 
-        content_hash = hashlib.sha256(content.encode()).hexdigest()[:16]
-        semantic_hash = self._compute_semantic_hash(content, is_python=False)
-
-        canonical_url = ""
-        raw_url = ""
-        if self.git_info:
-            repo_rel_path = self.git_info.get_path_from_repo_root(path)
-            canonical_url = self.git_info.canonical_url(repo_rel_path)
-            raw_url = self.git_info.raw_url(repo_rel_path)
-
         return SnippetMetadata(
             path=str(path),
             title=title[:200],
-            description=description[:500],
-            snippet_type="markdown",
-            requirements=requirements,
-            content_hash=content_hash,
-            semantic_hash=semantic_hash,
+            description=iface_fields["description"][:500],
+            snippet_type="python" if is_python else "markdown",
+            requirements=iface_fields["requirements"],
+            content_hash=hashlib.sha256(content.encode()).hexdigest()[:16],
+            semantic_hash=self._compute_semantic_hash(content, is_python=is_python),
             interface_hash=interface.hash(),
             interface=interface,
             tools=tools,
             keywords_auto=keywords,
             git_info=self.git_info,
-            canonical_url=canonical_url,
-            raw_url=raw_url,
-        )
-
-    def _extract_python(self, path: Path) -> SnippetMetadata:
-        """Extract metadata from a Python snippet."""
-        content = path.read_text()
-        name = path.stem
-
-        try:
-            module = import_module(name, str(path))
-            iface = get_snippet_interface(module, name)
-        except Exception:
-            iface = None
-
-        description = iface.description if iface else ""
-        arguments = iface.arguments if iface else []
-        results = iface.results if iface else []
-        requirements = iface.requirements if iface else {}
-        namespaces = iface.namespaces if iface else []
-        profile_vars = iface.profile_vars if iface else []
-
-        tools = self._extract_tools(content, namespaces)
-        keywords = self._extract_keywords(path, name, tools, namespaces, arguments, results)
-
-        interface = Interface(
-            arguments=arguments,
-            results=results,
-            profile_vars=profile_vars,
-            namespaces=namespaces,
-        )
-
-        content_hash = hashlib.sha256(content.encode()).hexdigest()[:16]
-        semantic_hash = self._compute_semantic_hash(content, is_python=True)
-
-        canonical_url = ""
-        raw_url = ""
-        if self.git_info:
-            repo_rel_path = self.git_info.get_path_from_repo_root(path)
-            canonical_url = self.git_info.canonical_url(repo_rel_path)
-            raw_url = self.git_info.raw_url(repo_rel_path)
-
-        return SnippetMetadata(
-            path=str(path),
-            title=name,
-            description=description[:500],
-            snippet_type="python",
-            requirements=requirements,
-            content_hash=content_hash,
-            semantic_hash=semantic_hash,
-            interface_hash=interface.hash(),
-            interface=interface,
-            tools=tools,
-            keywords_auto=keywords,
-            git_info=self.git_info,
-            canonical_url=canonical_url,
-            raw_url=raw_url,
+            **self._make_urls(path),
         )
 
     # ---------------------------------------------------------------------------
     # Registry-specific helpers (not covered by introspect)
     # ---------------------------------------------------------------------------
+
+    def _unpack_iface(self, iface) -> dict:
+        """Unpack a SnippetInterface (or None) into a plain dict with safe defaults."""
+        return {
+            "description": iface.description if iface else "",
+            "arguments": iface.arguments if iface else [],
+            "results": iface.results if iface else [],
+            "requirements": iface.requirements if iface else {},
+            "namespaces": iface.namespaces if iface else [],
+            "profile_vars": iface.profile_vars if iface else [],
+        }
+
+    def _make_urls(self, path: Path) -> dict:
+        """Return canonical_url and raw_url for a path using git_info."""
+        if not self.git_info:
+            return {"canonical_url": "", "raw_url": ""}
+        repo_rel_path = self.git_info.get_path_from_repo_root(path)
+        return {
+            "canonical_url": self.git_info.canonical_url(repo_rel_path),
+            "raw_url": self.git_info.raw_url(repo_rel_path),
+        }
 
     def _extract_title(self, content: str) -> str:
         """Extract title from markdown H1 heading."""

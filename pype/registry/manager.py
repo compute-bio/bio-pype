@@ -5,7 +5,6 @@ for querying package metadata, versions, and categories.
 """
 
 import re
-import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -13,6 +12,7 @@ import yaml
 
 from pype import __config__
 from pype.registry.database import PackageDatabase
+from pype.registry.git_utils import run_git
 
 
 class RegistryManager:
@@ -54,23 +54,14 @@ class RegistryManager:
         print(f"Syncing registry from {self.registry_url}...")
 
         if self.sync_dir.exists():
-            # Update existing
             print(f"Pulling updates...")
-            result = subprocess.run(
-                ["git", "-C", str(self.sync_dir), "pull", "--ff-only"],
-                capture_output=True,
-                text=True,
-            )
+            result = run_git(self.sync_dir, ["pull", "--ff-only"])
             if result.returncode != 0:
                 raise RuntimeError(f"Git pull failed: {result.stderr}")
         else:
-            # Clone new
             print(f"Cloning registry...")
-            result = subprocess.run(
-                ["git", "clone", self.registry_url, str(self.sync_dir)],
-                capture_output=True,
-                text=True,
-            )
+            # clone needs to run from parent dir; target is a new directory
+            result = run_git(self.sync_dir.parent, ["clone", self.registry_url, str(self.sync_dir)])
             if result.returncode != 0:
                 raise RuntimeError(f"Git clone failed: {result.stderr}")
 
@@ -176,40 +167,29 @@ class RegistryManager:
         try:
             content = yaml.safe_load(manifest.read_text())
             return content.get("latest")
-        except Exception:
+        except Exception as e:
+            print(f"Error reading manifest for {package_name}: {e}")
             return None
+
+    def _find_in_package_dir(self, package_name: str, filename: str) -> Optional[Path]:
+        """Find a file inside a package directory, searching across all categories."""
+        if not self.sync_dir.exists():
+            return None
+        for cat_dir in self.sync_dir.iterdir():
+            if not cat_dir.is_dir() or cat_dir.name.startswith("."):
+                continue
+            path = cat_dir / package_name / filename
+            if path.exists():
+                return path
+        return None
 
     def _find_manifest(self, package_name: str) -> Optional[Path]:
         """Find manifest.yaml for a package."""
-        if not self.sync_dir.exists():
-            return None
-
-        # Search through registry structure: {category}/{package}/manifest.yaml
-        for cat_dir in self.sync_dir.iterdir():
-            if not cat_dir.is_dir() or cat_dir.name.startswith("."):
-                continue
-            manifest = cat_dir / package_name / "manifest.yaml"
-            if manifest.exists():
-                return manifest
-
-        return None
+        return self._find_in_package_dir(package_name, "manifest.yaml")
 
     def _find_version_file(self, package_name: str, version: str) -> Optional[Path]:
         """Find version-specific YAML file."""
-        if not self.sync_dir.exists():
-            return None
-
-        version_filename = f"{package_name}-{version}.yaml"
-
-        # Search through registry structure: {category}/{package}/{package}-{version}.yaml
-        for cat_dir in self.sync_dir.iterdir():
-            if not cat_dir.is_dir() or cat_dir.name.startswith("."):
-                continue
-            version_file = cat_dir / package_name / version_filename
-            if version_file.exists():
-                return version_file
-
-        return None
+        return self._find_in_package_dir(package_name, f"{package_name}-{version}.yaml")
 
     def get_manifest(self, package_name: str) -> Optional[Dict]:
         """Get full manifest dict for a package."""
@@ -218,7 +198,8 @@ class RegistryManager:
             return None
         try:
             return yaml.safe_load(manifest.read_text())
-        except Exception:
+        except Exception as e:
+            print(f"Error reading manifest for {package_name}: {e}")
             return None
 
     def get_package_category(self, package_name: str) -> Optional[str]:

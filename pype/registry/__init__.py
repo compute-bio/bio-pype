@@ -3,7 +3,7 @@
 This package provides tools for:
 1. Extracting metadata from bio-pype workflows, profiles, and snippets
 2. Managing package installations from remote registries
-3. Version control and conflict resolution
+3. Git-based user change detection for installed packages
 
 Metadata Extraction (from snippet_registry):
     SnippetRegistry: Main registry for extracting workflow metadata
@@ -13,7 +13,7 @@ Package Management (from pype_registry_manager):
     RegistryManager: Sync and query remote package registries
     PackageDatabase: Track installed packages
     PackageInstaller: Install and uninstall packages
-    ConflictResolver: Handle version conflicts
+    ConflictDetector: Detect and export user changes via git
 
 Metadata Classes:
     WorkflowManifest: Complete workflow manifest
@@ -30,10 +30,10 @@ Utilities:
 # Metadata extraction components (snippet_registry)
 # Package management components (pype_registry_manager)
 from pype.registry.builder import RegistryBuilder
-from pype.registry.conflicts import ConflictResolver
+from pype.registry.conflicts import ConflictDetector
 from pype.registry.database import PackageDatabase
 from pype.registry.extractors import SnippetMetadataExtractor
-from pype.registry.git_utils import GitInfo, get_git_info
+from pype.registry.git_utils import GitInfo, get_git_info, run_git
 from pype.registry.installer import PackageInstaller
 from pype.registry.manager import RegistryManager
 from pype.registry.metadata import (
@@ -54,7 +54,7 @@ __all__ = [
     "RegistryManager",
     "PackageDatabase",
     "PackageInstaller",
-    "ConflictResolver",
+    "ConflictDetector",
     # Metadata classes
     "WorkflowManifest",
     "SnippetMetadata",
@@ -64,4 +64,5 @@ __all__ = [
     # Git utilities
     "GitInfo",
     "get_git_info",
+    "run_git",
 ]

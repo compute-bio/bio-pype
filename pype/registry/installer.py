@@ -4,8 +4,6 @@ This module handles downloading package files from registry metadata and
 installing them to the local cache directory with proper versioning.
 """
 
-import json
-import os
 import shutil
 import urllib.request
 from pathlib import Path
@@ -13,7 +11,8 @@ from typing import Dict
 
 from pype import __config__
 from pype.registry.database import PackageDatabase
-from pype.registry.hashing import compute_file_hash, ensure_dir
+from pype.registry.git_utils import run_git
+from pype.registry.hashing import ensure_dir
 
 
 class PackageInstaller:
@@ -118,8 +117,8 @@ class PackageInstaller:
                     print(f"  {f}")
                 raise RuntimeError(f"{len(failed)} download(s) failed")
 
-            # Save metadata
-            self._save_installation_metadata(version_dir, metadata)
+            # Init git repo to track user changes
+            self._git_init_version(version_dir, package_name, version)
 
             # Record in database
             self.db.install_package(
@@ -189,40 +188,14 @@ class PackageInstaller:
                     print(f"✗ Failed: {e}")
                     return False
 
-        return False
-
-    def _save_installation_metadata(self, version_dir: Path, metadata: Dict) -> None:
-        """Save installation metadata for conflict detection.
-
-        Creates .metadata.json with file checksums.
-        """
-        meta = {
-            "version": metadata.get("version"),
-            "installed_at": None,  # Set when actually written
-            "files": {},
-        }
-
-        # Compute checksums for tracking
-        for root, dirs, files in os.walk(version_dir):
-            for file in files:
-                if file == ".metadata.json":
-                    continue
-
-                file_path = Path(root) / file
-                rel_path = file_path.relative_to(version_dir)
-
-                try:
-                    hash_val = compute_file_hash(file_path)
-                    meta["files"][str(rel_path)] = {
-                        "original_hash": hash_val,
-                        "current_hash": hash_val,
-                        "upstream_hash": None,
-                    }
-                except Exception:
-                    pass
-
-        # Write metadata
-        meta_file = version_dir / ".metadata.json"
-        with open(meta_file, "w") as f:
-            json.dump(meta, f, indent=2)
+    def _git_init_version(self, version_dir: Path, package_name: str, version: str) -> None:
+        """Initialize a git repo in the version dir to track user changes."""
+        for args in [
+            ["init"],
+            ["config", "user.email", "pype@pype"],
+            ["config", "user.name", "pype"],
+            ["add", "."],
+            ["commit", "-m", f"install {package_name}=={version}"],
+        ]:
+            run_git(version_dir, args)
 
