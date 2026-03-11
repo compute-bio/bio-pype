@@ -1,18 +1,18 @@
 """Command handlers for registry operations.
 
 This module contains the command handler functions for registry operations
-like sync, install, list, search, update, remove, activate, and manifest.
+like sync, install, list, search, update, remove, path, and manifest.
 These handlers are called by the CLI in pype/modules/registry.py.
 """
 
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 from pype import __config__
 from pype.registry.conflicts import ConflictDetector
 from pype.registry.database import PackageDatabase
+from pype.registry.git_utils import run_git
 from pype.registry.installer import PackageInstaller
 from pype.registry.manager import RegistryManager
 
@@ -647,8 +647,6 @@ def cmd_path(args, cache_dir: Path = None):
     return 0
 
 
-
-
 def _verify_clean_working_tree(module_path: Path) -> None:
     """Check git status for the module directory.
 
@@ -656,12 +654,7 @@ def _verify_clean_working_tree(module_path: Path) -> None:
     Prints a warning for untracked files (harmless but worth noting).
     """
     # Get the git repo root
-    result = subprocess.run(
-        ["git", "-C", str(module_path), "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_git(module_path, ["rev-parse", "--show-toplevel"])
 
     if result.returncode != 0:
         raise ValueError(f"Failed to get git root: {result.stderr}")
@@ -678,12 +671,7 @@ def _verify_clean_working_tree(module_path: Path) -> None:
         )
 
     # Get git status for the entire repo
-    result = subprocess.run(
-        ["git", "-C", str(repo_root), "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_git(repo_root, ["status", "--porcelain"])
 
     if result.returncode != 0:
         raise ValueError(f"git status failed: {result.stderr}")
