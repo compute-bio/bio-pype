@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 from pype import __config__
-from pype.registry.activation import PackageActivator
 from pype.registry.conflicts import ConflictResolver
 from pype.registry.database import PackageDatabase
 from pype.registry.installer import PackageInstaller
@@ -607,53 +606,36 @@ def cmd_manifest(args, cache_dir: Path = None):
     return 1
 
 
-def cmd_activate(args, cache_dir: Path = None):
-    """Activate workflow(s) for use with bio-pype.
-
-    Updates ~/.bio_pype/config with PYPE_MODULES setting.
+def cmd_path(args, cache_dir: Path = None):
+    """Print the local path of an installed workflow version.
 
     Args:
-        args: Argparse namespace with package, registry, and cache attributes
+        args: Argparse namespace with `package` attribute (format: name==version)
         cache_dir: Cache directory (defaults to PYPE_HOME/cache/.registry_cache)
 
     Returns:
         Exit code (0 for success, 1 for failure)
     """
     cache_dir = _cache_dir(cache_dir)
-
     db = PackageDatabase(cache_dir / "db" / "installed.db")
-    registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
-    registry = RegistryManager(registry_url, cache_dir)
-    activator = PackageActivator(cache_dir, registry)
 
-    package_arg = getattr(args, "package", None)
-    if package_arg:
-        # Parse package==version syntax
-        if "==" in package_arg:
-            package_name, version = package_arg.split("==", 1)
-            # Find specific version
-            versions = [
-                v
-                for v in db.get_package_versions(package_name)
-                if v["version"] == version
-            ]
-            if not versions:
-                print(
-                    f"Error: {package_name}=={version} not installed", file=sys.stderr
-                )
-                return 1
-            # Switch to this version before activating
-            db.set_current_version(package_name, version)
+    if "==" not in args.package:
+        print("Error: specify package==version (e.g. qc==2025.12.31-1)", file=sys.stderr)
+        return 1
 
-        # Activate the package (will use current version)
-        if not activator.activate(package_arg.split("==")[0]):
-            return 1
-        return 0
-    else:
-        # Activate all installed packages
-        if not activator.activate(None):
-            return 1
-        return 0
+    package_name, version = args.package.split("==", 1)
+    versions = [v for v in db.get_package_versions(package_name) if v["version"] == version]
+    if not versions:
+        print(f"Error: {package_name}=={version} not installed", file=sys.stderr)
+        return 1
+
+    path = cache_dir / "installed" / versions[0]["category"] / package_name / version
+    if not path.exists():
+        print(f"Error: path not found: {path}", file=sys.stderr)
+        return 1
+
+    print(path)
+    return 0
 
 
 

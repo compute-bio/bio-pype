@@ -14,7 +14,6 @@ Package Management (from pype_registry_manager):
     PackageDatabase: Track installed packages
     PackageInstaller: Install and uninstall packages
     ConflictResolver: Handle version conflicts
-    PackageActivator: Activate packages for use with bio-pype
 
 Metadata Classes:
     WorkflowManifest: Complete workflow manifest
@@ -30,7 +29,6 @@ Utilities:
 
 # Metadata extraction components (snippet_registry)
 # Package management components (pype_registry_manager)
-from pype.registry.activation import PackageActivator
 from pype.registry.builder import RegistryBuilder
 from pype.registry.conflicts import ConflictResolver
 from pype.registry.database import PackageDatabase
@@ -57,7 +55,6 @@ __all__ = [
     "PackageDatabase",
     "PackageInstaller",
     "ConflictResolver",
-    "PackageActivator",
     # Metadata classes
     "WorkflowManifest",
     "SnippetMetadata",

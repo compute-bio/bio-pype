@@ -61,6 +61,7 @@ python_files = ["test_*.py"]
 norecursedirs = ["test/data"]
 
 [tool.setuptools]
+script-files = ["scripts/pype-activate"]
 packages = [
     "pype",
     "pype.utils",

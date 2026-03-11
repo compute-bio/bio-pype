@@ -7,7 +7,6 @@ from pype import __config__, argparse
 from pype.exceptions import PypeError
 from pype.registry import (
     ConflictResolver,
-    PackageActivator,
     PackageDatabase,
     PackageInstaller,
     RegistryManager,
@@ -99,15 +98,21 @@ def registry_args(parser, argv):
         help="Path to registry folder (e.g., ~/.bio_pype/cache/.registry_sync, or sci-bioinformatics/qc/qc, or . for current dir)",
     )
 
-    # activate command
-    activate_parser = subparsers.add_parser(
-        "activate", help="Activate workflow(s) for use with bio-pype"
+    # path command
+    path_parser = subparsers.add_parser(
+        "path",
+        help="Print local path of an installed workflow version",
+        description=(
+            "Resolves the local path for an installed workflow version.\n\n"
+            "Usage:\n"
+            "  source pype-activate qc==2025.12.31-1          # bash/zsh\n"
+            "  export PYPE_MODULES=$(pype registry path qc==2025.12.31-1)\n"
+            "  set -x PYPE_MODULES (pype registry path qc==2025.12.31-1)  # fish"
+        ),
     )
-    activate_parser.add_argument(
+    path_parser.add_argument(
         "package",
-        nargs="?",
-        default=None,
-        help="Workflow name or name==version (activates all if omitted)",
+        help="Workflow name==version (e.g. qc==2025.12.31-1)",
     )
 
     # publish command
@@ -131,11 +136,11 @@ def registry_args(parser, argv):
 
     # Import command handlers
     from pype.registry.commands import (
-        cmd_activate,
         cmd_init,
         cmd_install,
         cmd_list,
         cmd_manifest,
+        cmd_path,
         cmd_publish,
         cmd_remove,
         cmd_search,
@@ -153,7 +158,7 @@ def registry_args(parser, argv):
         "search": cmd_search,
         "update": cmd_update,
         "remove": cmd_remove,
-        "activate": cmd_activate,
+        "path": cmd_path,
         "manifest": cmd_manifest,
     }
 
