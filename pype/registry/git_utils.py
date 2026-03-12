@@ -68,6 +68,8 @@ class GitInfo:
             return f"{url}/blob/{ref}/{relative_path}"
         elif "gitlab" in url:
             return f"{url}/-/blob/{ref}/{relative_path}"
+        elif "codeberg" in url:
+            return f"{url}/src/commit/{ref}/{relative_path}"
         return f"{url}/{relative_path}"
 
     def raw_url(self, relative_path: str, use_commit: bool = True) -> str:
@@ -99,6 +101,8 @@ class GitInfo:
             return f"{raw_url}/{ref}/{relative_path}"
         elif "gitlab" in url:
             return f"{url}/-/raw/{ref}/{relative_path}"
+        elif "codeberg" in url:
+            return f"{url}/raw/commit/{ref}/{relative_path}"
         return f"{url}/{relative_path}"
 
     def version_string(self) -> str:

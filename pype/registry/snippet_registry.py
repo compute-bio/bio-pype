@@ -147,10 +147,6 @@ class SnippetRegistry:
             try:
                 snippet = self.extractor.extract(snippet_obj, path)
                 snippet.path = str(path.relative_to(self.root))
-                if self.git_info:
-                    repo_rel_path = self.git_info.get_path_from_repo_root(path)
-                    snippet.canonical_url = self.git_info.canonical_url(repo_rel_path)
-                    snippet.raw_url = self.git_info.raw_url(repo_rel_path)
                 snippets.append(snippet)
             except Exception as e:
                 logger.warning("Failed to parse %s: %s", path, e)
