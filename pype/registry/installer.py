@@ -5,7 +5,9 @@ installing them to the local cache directory with proper versioning.
 """
 
 import logging
+import random
 import shutil
+import time
 import urllib.request
 from pathlib import Path
 from typing import Dict
@@ -181,9 +183,11 @@ class PackageInstaller:
 
             except Exception as e:
                 if attempt < retries - 1:
-                    logger.warning("Retry %d for %s...", attempt + 1, dest.name)
+                    delay = 2 ** attempt + random.uniform(0, 1)
+                    logger.warning("Retry %d/%d for %s in %.1fs: %s", attempt + 1, retries - 1, dest.name, delay, e)
+                    time.sleep(delay)
                 else:
-                    logger.error("Failed to download %s: %s", dest.name, e)
+                    logger.error("Failed to download %s after %d attempts: %s", dest.name, retries, e)
                     return False
 
     def _git_init_version(self, version_dir: Path, package_name: str, version: str) -> None:
