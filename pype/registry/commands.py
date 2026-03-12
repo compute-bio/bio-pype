@@ -30,6 +30,42 @@ def _cache_dir(cache_dir):
     return Path(cache_dir)
 
 
+def _parse_atom(atom: str) -> tuple:
+    """Parse a package atom into (registry, category, name, version).
+
+    Supported formats:
+        name
+        name==version
+        category/name==version
+        registry::category/name==version
+
+    Any component except name may be empty string.
+    """
+    registry = ""
+    category = ""
+    version = ""
+
+    if "::" in atom:
+        registry, atom = atom.split("::", 1)
+
+    if "==" in atom:
+        atom, version = atom.split("==", 1)
+
+    if "/" in atom:
+        category, atom = atom.split("/", 1)
+
+    return registry, category, atom, version
+
+
+def _resolve_package(db, name: str, registry: str = "", category: str = "") -> list:
+    """Return all installed (registry_name, category) matches for a package name.
+
+    Used to detect ambiguity: if more than one match exists and the atom is
+    unqualified, the caller should warn and ask the user to qualify.
+    """
+    return db.find_package_matches(name, registry_name=registry, category=category)
+
+
 def _all_registries(cache_dir: Path):
     """Yield a RegistryManager for each synced registry found in cache_dir/registries/."""
     registries_dir = cache_dir / "registries"
@@ -128,30 +164,43 @@ def cmd_install(args, cache_dir: Path = None):
     """
     cache_dir = _cache_dir(cache_dir)
 
-    # Parse package==version syntax
-    if "==" in args.package:
-        package_name, version = args.package.split("==", 1)
-    else:
-        package_name = args.package
-        version = None
+    reg_filter, cat_filter, package_name, version = _parse_atom(args.package)
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
     # Find package across all synced registries
-    registry = None
+    matches = []  # list of RegistryManager that have this package
     for reg in _all_registries(cache_dir):
-        if reg.get_manifest(package_name):
-            registry = reg
-            break
+        if reg_filter and reg.sync_dir.name != reg_filter:
+            continue
+        manifest = reg.get_manifest(package_name)
+        if not manifest:
+            continue
+        pkg_category = manifest.get("category", "")
+        if cat_filter and pkg_category != cat_filter:
+            continue
+        matches.append(reg)
 
-    if registry is None:
+    if not matches:
         # Fall back to explicit --registry argument
         registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
         registry = RegistryManager(registry_url, cache_dir)
         if not registry.sync_dir.exists():
             registry.sync()
+        matches = [registry]
 
-    logger.info("Found '%s' in registry: %s", package_name, registry.sync_dir.name)
+    if len(matches) > 1:
+        logger.error(
+            "Ambiguous package '%s' found in multiple registries/categories:\n%s\n"
+            "Qualify with registry::category/name==version",
+            package_name,
+            "\n".join(f"  {r.sync_dir.name}::{r.get_package_category(package_name)}/{package_name}" for r in matches),
+        )
+        return 1
+
+    registry = matches[0]
+    registry_name = registry.sync_dir.name
+    logger.info("Found '%s' in registry: %s", package_name, registry_name)
 
     # Get version if not specified
     if not version:
@@ -167,22 +216,19 @@ def cmd_install(args, cache_dir: Path = None):
         logger.error("Cannot load metadata for %s@%s", package_name, version)
         return 1
 
-    category = registry.get_package_category(package_name)
-    if not category:
-        category = "unknown"
+    category = registry.get_package_category(package_name) or "unknown"
 
     detector = ConflictDetector(cache_dir, db)
     source_version = detector.pick_version_to_carry(package_name, version)
 
-    # Install
     installer = PackageInstaller(cache_dir, db)
-
     logger.info("Installing %s %s...", package_name, version)
-    if not installer.install(metadata, version, category=category):
+    if not installer.install(metadata, version, category=category, registry_name=registry_name):
         return 1
 
     if source_version:
-        detector.carry_changes(package_name, source_version, cache_dir / "installed" / category / package_name / version)
+        install_path = cache_dir / "installed" / registry_name / category / package_name / version
+        detector.carry_changes(package_name, source_version, install_path)
 
     return 0
 
@@ -316,42 +362,60 @@ def cmd_update(args, cache_dir: Path = None):
     """
     cache_dir = _cache_dir(cache_dir)
 
-    registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
-    registry = RegistryManager(registry_url, cache_dir)
+    reg_filter, cat_filter, package_name, _ = _parse_atom(args.package)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
-    # Sync registry if needed
-    if not registry.sync_dir.exists():
-        registry.sync()
-
-    # Check if installed
-    pkg = db.get_package(args.package)
+    # Check if installed; handle ambiguity
+    pkg = db.get_package(package_name, registry_name=reg_filter, category=cat_filter)
     if not pkg:
         logger.error("%s not installed", args.package)
         return 1
 
-    current_version = pkg["version"]
-    new_version = registry.get_latest_version(args.package)
+    # Check for ambiguity (same name in multiple registry/category combos)
+    all_matches = db.find_package_matches(package_name, registry_name=reg_filter, category=cat_filter)
+    if len(all_matches) > 1:
+        logger.error(
+            "Ambiguous package '%s' installed from multiple registries/categories:\n%s\n"
+            "Qualify with registry::category/name",
+            package_name,
+            "\n".join(f"  {m['registry_name']}::{m['category']}/{package_name}" for m in all_matches),
+        )
+        return 1
 
+    registry_name = pkg["registry_name"]
+    category = pkg["category"]
+    current_version = pkg["version"]
+
+    # Find this package's registry manager
+    registry = None
+    for reg in _all_registries(cache_dir):
+        if reg.sync_dir.name == registry_name:
+            registry = reg
+            break
+    if registry is None:
+        registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
+        registry = RegistryManager(registry_url, cache_dir)
+        if not registry.sync_dir.exists():
+            registry.sync()
+
+    new_version = registry.get_latest_version(package_name)
     if not new_version:
-        logger.error("%s not found in registry", args.package)
+        logger.error("%s not found in registry", package_name)
         return 1
 
     if new_version == current_version:
-        logger.info("%s already at latest version (%s)", args.package, current_version)
+        logger.info("%s already at latest version (%s)", package_name, current_version)
         return 0
 
-    logger.info("Updating %s: %s -> %s", args.package, current_version, new_version)
+    logger.info("Updating %s: %s -> %s", package_name, current_version, new_version)
 
-    # Get metadata
-    new_metadata = registry.get_package_metadata(args.package, new_version)
+    new_metadata = registry.get_package_metadata(package_name, new_version)
     if not new_metadata:
         logger.error("Cannot load metadata for %s", new_version)
         return 1
 
-    # Warn about user changes before overwriting
     detector = ConflictDetector(cache_dir, db)
-    changed = detector.changed_files(args.package, current_version)
+    changed = detector.changed_files(package_name, current_version)
     if changed:
         print("\nWarning: you modified these files:")
         for f in changed:
@@ -360,16 +424,14 @@ def cmd_update(args, cache_dir: Path = None):
             logger.info("Update cancelled")
             return 0
 
-    # Install new version
-    category = pkg["category"]
     installer = PackageInstaller(cache_dir, db)
-
-    logger.info("Downloading %s %s...", args.package, new_version)
-    if not installer.install(new_metadata, new_version, force=True, category=category):
+    logger.info("Downloading %s %s...", package_name, new_version)
+    if not installer.install(new_metadata, new_version, force=True, category=category, registry_name=registry_name):
         logger.error("Installation failed")
         return 1
 
-    detector.carry_changes(args.package, current_version, cache_dir / "installed" / category / args.package / new_version)
+    install_path = cache_dir / "installed" / registry_name / category / package_name / new_version
+    detector.carry_changes(package_name, current_version, install_path)
 
     return 0
 
@@ -386,32 +448,28 @@ def cmd_remove(args, cache_dir: Path = None):
     """
     cache_dir = _cache_dir(cache_dir)
 
+    reg_filter, cat_filter, package_name, version = _parse_atom(args.package)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
-    # Parse package==version syntax
-    if "==" in args.package:
-        package_name, version = args.package.split("==", 1)
-    else:
-        package_name = args.package
-        version = None
-
-    # Get versions to remove
+    versions = db.get_package_versions(package_name, registry_name=reg_filter, category=cat_filter)
     if version:
-        # Specific version
-        versions = [
-            v for v in db.get_package_versions(package_name) if v["version"] == version
-        ]
-        if not versions:
-            logger.error("%s==%s not installed", package_name, version)
-            return 1
-    else:
-        # All versions of package
-        versions = db.get_package_versions(package_name)
-        if not versions:
-            logger.error("%s not installed", package_name)
-            return 1
+        versions = [v for v in versions if v["version"] == version]
 
-    # Show what will be removed; warn about user changes
+    if not versions:
+        logger.error("%s not installed", args.package)
+        return 1
+
+    # Ambiguity check: unqualified name matching multiple registry/category combos
+    combos = {(v["registry_name"], v["category"]) for v in versions}
+    if not reg_filter and not cat_filter and len(combos) > 1:
+        logger.error(
+            "Ambiguous package '%s' installed from multiple registries/categories:\n%s\n"
+            "Qualify with registry::category/name",
+            package_name,
+            "\n".join(f"  {r}::{c}/{package_name}" for r, c in sorted(combos)),
+        )
+        return 1
+
     detector = ConflictDetector(cache_dir, db)
     if version:
         print(f"Remove {package_name} {version}?")
@@ -427,24 +485,15 @@ def cmd_remove(args, cache_dir: Path = None):
             marker = " (local changes)" if changed else ""
             print(f"  {v['version']}{marker}")
 
-    response = input("[y/n] ").strip().lower()
-    if response != "y":
+    if input("[y/n] ").strip().lower() != "y":
         logger.info("Remove cancelled")
         return 0
 
-    # Remove versions
     for v in versions:
-        category = v["category"]
-        ver = v["version"]
-        pkg_path = cache_dir / "installed" / category / package_name / ver
-
-        # Remove directory
+        pkg_path = cache_dir / "installed" / v["registry_name"] / v["category"] / package_name / v["version"]
         shutil.rmtree(pkg_path, ignore_errors=True)
-
-        # Remove from database
-        db.remove_package(package_name, ver)
-
-        logger.info("Removed %s %s", package_name, ver)
+        db.remove_package(package_name, v["version"], registry_name=v["registry_name"], category=v["category"])
+        logger.info("Removed %s %s", package_name, v["version"])
 
     return 0
 
@@ -634,17 +683,29 @@ def cmd_path(args, cache_dir: Path = None):
     cache_dir = _cache_dir(cache_dir)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
-    if "==" not in args.package:
+    reg_filter, cat_filter, package_name, version = _parse_atom(args.package)
+
+    if not version:
         logger.error("specify package==version (e.g. qc==2025.12.31-1)")
         return 1
 
-    package_name, version = args.package.split("==", 1)
-    versions = [v for v in db.get_package_versions(package_name) if v["version"] == version]
+    versions = [v for v in db.get_package_versions(package_name, registry_name=reg_filter, category=cat_filter)
+                if v["version"] == version]
     if not versions:
-        logger.error("%s==%s not installed", package_name, version)
+        logger.error("%s not installed", args.package)
         return 1
 
-    path = cache_dir / "installed" / versions[0]["category"] / package_name / version
+    if len(versions) > 1:
+        logger.error(
+            "Ambiguous: '%s' installed from multiple registries/categories:\n%s\n"
+            "Qualify with registry::category/name==version",
+            args.package,
+            "\n".join(f"  {v['registry_name']}::{v['category']}/{package_name}" for v in versions),
+        )
+        return 1
+
+    v = versions[0]
+    path = cache_dir / "installed" / v["registry_name"] / v["category"] / package_name / version
     if not path.exists():
         logger.error("path not found: %s", path)
         return 1

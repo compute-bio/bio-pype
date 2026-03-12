@@ -29,12 +29,13 @@ class PackageDatabase:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 category TEXT NOT NULL,
+                registry_name TEXT NOT NULL DEFAULT '',
                 version TEXT NOT NULL,
                 installed_at TEXT NOT NULL,
                 registry_url TEXT,
                 description TEXT,
                 homepage TEXT,
-                UNIQUE(name, version)
+                UNIQUE(registry_name, category, name, version)
             )
         """)
         self.conn.commit()
@@ -44,6 +45,7 @@ class PackageDatabase:
         name: str,
         category: str,
         version: str,
+        registry_name: str = "",
         registry_url: str = "",
         description: str = "",
         homepage: str = "",
@@ -53,50 +55,95 @@ class PackageDatabase:
         cursor.execute(
             """
             INSERT OR REPLACE INTO packages
-            (name, category, version, installed_at, registry_url, description, homepage)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            (name, category, registry_name, version, installed_at, registry_url, description, homepage)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (name, category, version, datetime.now().isoformat(), registry_url, description, homepage),
+            (name, category, registry_name, version, datetime.now().isoformat(), registry_url, description, homepage),
         )
         self.conn.commit()
 
     def get_installed_packages(self) -> List[Dict]:
         """Get list of all installed package versions."""
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM packages ORDER BY category, name, version")
+        cursor.execute("SELECT * FROM packages ORDER BY registry_name, category, name, version")
         return [dict(row) for row in cursor.fetchall()]
 
-    def get_package(self, name: str) -> Optional[Dict]:
-        """Get the most recently installed version of a package."""
+    def get_package(self, name: str, registry_name: str = "", category: str = "") -> Optional[Dict]:
+        """Get the most recently installed version of a package.
+
+        If registry_name or category are given, filter to that specific atom.
+        """
         cursor = self.conn.cursor()
-        cursor.execute(
-            "SELECT * FROM packages WHERE name = ? ORDER BY installed_at DESC LIMIT 1", (name,)
-        )
+        query = "SELECT * FROM packages WHERE name = ?"
+        params = [name]
+        if registry_name:
+            query += " AND registry_name = ?"
+            params.append(registry_name)
+        if category:
+            query += " AND category = ?"
+            params.append(category)
+        query += " ORDER BY installed_at DESC LIMIT 1"
+        cursor.execute(query, params)
         row = cursor.fetchone()
         return dict(row) if row else None
 
-    def get_package_versions(self, name: str) -> List[Dict]:
-        """Get all installed versions of a package."""
+    def get_package_versions(self, name: str, registry_name: str = "", category: str = "") -> List[Dict]:
+        """Get all installed versions of a package.
+
+        If registry_name or category are given, filter to that specific atom.
+        """
         cursor = self.conn.cursor()
-        cursor.execute(
-            "SELECT * FROM packages WHERE name = ? ORDER BY installed_at DESC", (name,)
-        )
+        query = "SELECT * FROM packages WHERE name = ?"
+        params = [name]
+        if registry_name:
+            query += " AND registry_name = ?"
+            params.append(registry_name)
+        if category:
+            query += " AND category = ?"
+            params.append(category)
+        query += " ORDER BY installed_at DESC"
+        cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
 
-    def remove_package(self, name: str, version: str = None) -> None:
+    def find_package_matches(self, name: str, registry_name: str = "", category: str = "") -> List[Dict]:
+        """Return all distinct (registry_name, category) combinations for a package name.
+
+        Used to detect ambiguity when an unqualified atom matches multiple installs.
+        """
+        cursor = self.conn.cursor()
+        query = "SELECT DISTINCT registry_name, category FROM packages WHERE name = ?"
+        params = [name]
+        if registry_name:
+            query += " AND registry_name = ?"
+            params.append(registry_name)
+        if category:
+            query += " AND category = ?"
+            params.append(category)
+        cursor.execute(query, params)
+        return [dict(row) for row in cursor.fetchall()]
+
+    def remove_package(self, name: str, version: str = None, registry_name: str = "", category: str = "") -> None:
         """Remove a package record.
 
         Args:
             name: Package name
             version: Specific version to remove. If None, removes all versions.
+            registry_name: Filter to specific registry (optional).
+            category: Filter to specific category (optional).
         """
         cursor = self.conn.cursor()
+        query = "DELETE FROM packages WHERE name = ?"
+        params = [name]
         if version:
-            cursor.execute(
-                "DELETE FROM packages WHERE name = ? AND version = ?", (name, version)
-            )
-        else:
-            cursor.execute("DELETE FROM packages WHERE name = ?", (name,))
+            query += " AND version = ?"
+            params.append(version)
+        if registry_name:
+            query += " AND registry_name = ?"
+            params.append(registry_name)
+        if category:
+            query += " AND category = ?"
+            params.append(category)
+        cursor.execute(query, params)
         self.conn.commit()
 
     def close(self):

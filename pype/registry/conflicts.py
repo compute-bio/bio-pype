@@ -38,7 +38,8 @@ class ConflictDetector:
         ]
         if not versions:
             return None
-        return self.installed_dir / versions[0]["category"] / package_name / version
+        v = versions[0]
+        return self.installed_dir / v["registry_name"] / v["category"] / package_name / version
 
     def has_changes(self, package_name: str, version: str) -> bool:
         """Return True if the user has modified any files in the installed version."""

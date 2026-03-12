@@ -42,7 +42,8 @@ class PackageInstaller:
         self.tmp_dir = self.cache_dir / "tmp"
 
     def install(
-        self, metadata: Dict, version: str, force: bool = False, category: str = None
+        self, metadata: Dict, version: str, force: bool = False,
+        category: str = None, registry_name: str = "",
     ) -> bool:
         """Install a package from metadata.
 
@@ -50,8 +51,9 @@ class PackageInstaller:
             metadata: Package metadata from version YAML
             version: Version string
             force: Overwrite existing installation
-            category: Category (e.g., 'sci-bioinformatics/qc'). If not provided,
+            category: Category (e.g., 'sci-genomics'). If not provided,
                      will use from metadata or default to 'unknown'
+            registry_name: Registry directory name (e.g., 'workflows-registry')
 
         Returns:
             True if successful
@@ -67,16 +69,14 @@ class PackageInstaller:
             return False
 
         # Check if already installed
-        existing = self.db.get_package(package_name)
+        existing = self.db.get_package(package_name, registry_name=registry_name, category=category)
         if existing and not force:
-            # Allow installing different version of same package
             if existing["version"] == version:
                 logger.info("Package already installed: %s @ %s", package_name, version)
                 return False
-            # Different version is OK - old version preserved on disk
 
         # Create versioned installation directory
-        version_dir = self._create_version_dir(package_name, category, version)
+        version_dir = self._create_version_dir(package_name, category, registry_name, version)
 
         try:
             # Create subdirectories
@@ -127,6 +127,7 @@ class PackageInstaller:
             self.db.install_package(
                 name=package_name,
                 category=category,
+                registry_name=registry_name,
                 version=version,
                 registry_url=source.get("repo", ""),
                 description=workflow.get("description", ""),
@@ -144,13 +145,13 @@ class PackageInstaller:
             return False
 
     def _create_version_dir(
-        self, package_name: str, category: str, version: str
+        self, package_name: str, category: str, registry_name: str, version: str
     ) -> Path:
         """Create versioned installation directory.
 
-        Structure: installed/sci-bioinformatics/qc/qc/2025.12.31-1/
+        Structure: installed/{registry_name}/{category}/{name}/{version}/
         """
-        version_dir = self.installed_dir / category / package_name / version
+        version_dir = self.installed_dir / registry_name / category / package_name / version
         ensure_dir(version_dir)
         return version_dir
 
