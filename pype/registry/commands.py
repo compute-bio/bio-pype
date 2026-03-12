@@ -30,6 +30,25 @@ def _cache_dir(cache_dir):
     return Path(cache_dir)
 
 
+def _all_registries(cache_dir: Path):
+    """Yield a RegistryManager for each synced registry found in cache_dir/registries/."""
+    registries_dir = cache_dir / "registries"
+    if not registries_dir.exists():
+        return
+    for reg_dir in sorted(registries_dir.iterdir()):
+        if not reg_dir.is_dir() or reg_dir.name.startswith("."):
+            continue
+        repo_yaml = reg_dir / "repo.yaml"
+        if not repo_yaml.exists():
+            continue
+        try:
+            with open(repo_yaml) as f:
+                sync_url = (yaml.safe_load(f) or {}).get("sync_url", "") or str(reg_dir)
+        except Exception:
+            sync_url = str(reg_dir)
+        yield RegistryManager(sync_url, cache_dir)
+
+
 def cmd_sync(args, cache_dir: Path = None):
     """Sync one or all registries.
 
@@ -116,20 +135,30 @@ def cmd_install(args, cache_dir: Path = None):
         package_name = args.package
         version = None
 
-    registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
-    registry = RegistryManager(registry_url, cache_dir)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
-    # Sync registry if needed
-    if not registry.sync_dir.exists():
-        registry.sync()
+    # Find package across all synced registries
+    registry = None
+    for reg in _all_registries(cache_dir):
+        if reg.get_manifest(package_name):
+            registry = reg
+            break
+
+    if registry is None:
+        # Fall back to explicit --registry argument
+        registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
+        registry = RegistryManager(registry_url, cache_dir)
+        if not registry.sync_dir.exists():
+            registry.sync()
+
+    logger.info("Found '%s' in registry: %s", package_name, registry.sync_dir.name)
 
     # Get version if not specified
     if not version:
         version = registry.get_latest_version(package_name)
 
     if not version:
-        logger.error("Workflow '%s' not found", package_name)
+        logger.error("Workflow '%s' not found in any synced registry", package_name)
         return 1
 
     # Get metadata and category
@@ -210,15 +239,14 @@ def cmd_search(args, cache_dir: Path = None):
     """
     cache_dir = _cache_dir(cache_dir)
 
-    registry_url = getattr(args, "registry", __config__.PYPE_REGISTRY)
-    registry = RegistryManager(registry_url, cache_dir)
+    # Collect packages and their registry manager from all synced registries
+    registry_for = {}  # pkg_name -> RegistryManager
+    for reg in _all_registries(cache_dir):
+        for pkg in reg.list_packages():
+            if pkg not in registry_for:
+                registry_for[pkg] = reg
 
-    # Sync registry if needed
-    if not registry.sync_dir.exists():
-        registry.sync()
-
-    # Get all packages
-    packages = registry.list_packages()
+    packages = list(registry_for)
 
     if not packages:
         logger.info("No workflows available")
@@ -244,20 +272,23 @@ def cmd_search(args, cache_dir: Path = None):
 
     print(f"Available workflows ({len(packages)}):")
     for pkg in sorted(packages):
-        manifest = registry.get_manifest(pkg)
+        reg = registry_for[pkg]
+        registry_name = reg.sync_dir.name
+        manifest = reg.get_manifest(pkg)
         latest = (manifest or {}).get("latest", "")
         description = (manifest or {}).get("description", "")
         installed_versions = installed.get(pkg, [])
         installed_str = f"  [installed: {', '.join(installed_versions)}]" if installed_versions else ""
 
         if not show_all:
-            print(f"  {pkg:30} {latest:20} {description}{installed_str}")
+            print(f"  {pkg:30} {latest:20} {description}{installed_str}  [{registry_name}]")
         else:
             versions = (manifest or {}).get("versions", [latest])
             maintainer = (manifest or {}).get("maintainer", "")
             tags = (manifest or {}).get("tags", [])
             homepage = (manifest or {}).get("homepage", "")
             print(f"  {pkg}")
+            print(f"    registry:    {registry_name}")
             print(f"    description: {description}")
             print(f"    latest:      {latest}")
             print(f"    versions:    {', '.join(str(v) for v in versions)}")
