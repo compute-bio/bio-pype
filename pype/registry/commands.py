@@ -322,12 +322,14 @@ def cmd_search(args, cache_dir: Path = None):
         registry_name = reg.sync_dir.name
         manifest = reg.get_manifest(pkg)
         latest = (manifest or {}).get("latest", "")
+        category = (manifest or {}).get("category", "")
         description = (manifest or {}).get("description", "")
         installed_versions = installed.get(pkg, [])
         installed_str = f"  [installed: {', '.join(installed_versions)}]" if installed_versions else ""
 
         if not show_all:
-            print(f"  {pkg:30} {latest:20} {description}{installed_str}  [{registry_name}]")
+            atom = f"{registry_name}::{category}/{pkg}" if category else f"{registry_name}::{pkg}"
+            print(f"  {pkg:30} {latest:20} {description}{installed_str}  [{atom}]")
         else:
             versions = (manifest or {}).get("versions", [latest])
             maintainer = (manifest or {}).get("maintainer", "")
@@ -335,6 +337,7 @@ def cmd_search(args, cache_dir: Path = None):
             homepage = (manifest or {}).get("homepage", "")
             print(f"  {pkg}")
             print(f"    registry:    {registry_name}")
+            print(f"    category:    {category}")
             print(f"    description: {description}")
             print(f"    latest:      {latest}")
             print(f"    versions:    {', '.join(str(v) for v in versions)}")
