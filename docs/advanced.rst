@@ -9,3 +9,4 @@ Advanced functionality for production pipelines.
    validation
    progress
    resume
+   builder

@@ -44,14 +44,6 @@ Environment variables override settings in the configuration file::
     export PYPE_SNIPPETS=/custom/path/snippets
     export PYPE_MEM="32GB"
 
-Environment Configuration
-----------------------
-
-The current module path is set to::
-
-    $ echo $PYPE_MODULES
-    test/data
-
 Configuration Variables
 --------------------
 
@@ -62,33 +54,41 @@ Configuration Variables
    * - Variable
      - Description
    * - PYPE_MODULES
-     - Base path for all module types (overrides individual module paths)
+     - Base path for all module types — sets snippets, pipelines, profiles, and queues subdirectories at once
    * - PYPE_SNIPPETS
-     - Path to snippet modules
+     - Path to snippet modules (overridden by PYPE_MODULES)
    * - PYPE_PROFILES
-     - Path to profile configurations
+     - Path to profile configurations (overridden by PYPE_MODULES)
    * - PYPE_PIPELINES
-     - Path to pipeline definitions
+     - Path to pipeline definitions (overridden by PYPE_MODULES)
    * - PYPE_QUEUES
-     - Path to queue system adapters
-   * - PYPE_REPOS
-     - Path to repository configuration file
+     - Path to queue system adapters (overridden by PYPE_MODULES)
+   * - PYPE_REGISTRY
+     - Registry git URL or local path (default: https://codeberg.org/bio-pype/workflows-registry.git)
    * - PYPE_NCPU
      - Maximum CPUs for parallel local execution
+   * - PYPE_MAX_JOBS_IN_QUEUE
+     - Maximum number of jobs to keep in the queue at once
    * - PYPE_MEM
      - Maximum memory for local execution
    * - PYPE_TMP
-     - Temporary directory (available as %(pype_tmp)s)
+     - Temporary directory (available as %(pype_tmp)s in snippets; default: /tmp)
    * - PYPE_LOGDIR
      - Log file directory (default: ~/.bio_pype/logs)
    * - PYPE_DOCKER
-     - Container runtime path (docker/singularity/udocker)
+     - Container runtime executable (default: docker)
+   * - PYPE_CONDA
+     - Conda executable path (default: conda)
    * - PYPE_SINGULARITY_CACHE
      - Singularity image cache directory
+   * - PYPE_EDITOR
+     - Editor for ``pype profiles edit`` (default: $EDITOR or vi)
+   * - PYPE_QUEUE_POLL_INTERVAL
+     - Seconds between queue poll cycles (default: 10)
    * - COMPUTE_BIO_API_URL
-     - compute.bio API endpoint for web monitoring (optional)
+     - compute.bio API endpoint for web monitoring (default: https://app.compute.bio/api/v1)
    * - COMPUTE_BIO_TOKEN
-     - API authentication token for compute.bio (optional)
+     - API authentication token for compute.bio (optional; leave unset to disable API integration)
 
 Compute.bio API Integration
 ----------------------------
@@ -104,12 +104,12 @@ To enable compute.bio integration:
 
 2. Add configuration to ``~/.bio_pype/config``::
 
-    COMPUTE_BIO_API_URL=https://api.compute.bio
+    COMPUTE_BIO_API_URL=https://app.compute.bio/api/v1
     COMPUTE_BIO_TOKEN=your_api_token_here
 
 Or set environment variables::
 
-    export COMPUTE_BIO_API_URL=https://api.compute.bio
+    export COMPUTE_BIO_API_URL=https://app.compute.bio/api/v1
     export COMPUTE_BIO_TOKEN=your_api_token_here
 
 Features
@@ -177,17 +177,17 @@ Bio_pype provides CLI commands for testing and running the compute.bio integrati
 
 **Test API connectivity**::
 
-    pype compute-bio --test
+    pype compute_bio --test
 
 Tests the API connection without creating any records. Verifies that
 ``COMPUTE_BIO_API_URL`` and ``COMPUTE_BIO_TOKEN`` are set correctly.
 
 **Run listener daemon**::
 
-    pype compute-bio --run
+    pype compute_bio --run
 
     # With custom log directory
-    pype compute-bio --run --log /path/to/logs
+    pype compute_bio --run --log /path/to/logs
 
 Starts a persistent daemon that monitors compute.bio for commands sent to
 pipelines running on this machine. The daemon:
@@ -199,7 +199,7 @@ pipelines running on this machine. The daemon:
 
 **Daemon usage notes:**
 
-- Run in the background: ``nohup pype compute-bio --run &``
+- Run in the background: ``nohup pype compute_bio --run &``
 - Only one daemon should run per machine
 - The daemon handles commands for all pipelines registered from this host
 - Press Ctrl+C to stop the daemon gracefully

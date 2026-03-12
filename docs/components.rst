@@ -11,3 +11,4 @@ The fundamental building blocks of Bio_pype pipelines.
    run
    profiles
    queues
+   registry

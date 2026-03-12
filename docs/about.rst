@@ -45,3 +45,17 @@ Profiles manage the execution environment by specifying:
 
 This allows pipelines to run consistently across different systems while
 maintaining their logical structure.
+
+Registry
+--------
+
+The workflow registry is a package manager for bioinformatics workflows. It allows
+you to:
+
+- **Discover** available workflows: ``pype registry search``
+- **Install** specific versions: ``pype registry install qc==2025.12.31-1``
+- **Activate** a workflow for use: set ``PYPE_MODULES`` to the installed path
+- **Publish** and distribute your own workflows
+
+Workflows are distributed via git repositories, versioned, and can be updated
+while preserving any local customizations made to previous versions.

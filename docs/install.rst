@@ -9,13 +9,7 @@ Requirements
 Bio-pype requires:
 
 - Python 3.4 or later
-- PyYAML for configuration parsing
-- psutil for resource management
-- semantic-version for version handling
-
-.. note::
-   While earlier versions supported Python 2.7, Bio-pype now requires Python 3
-   following Python 2's end-of-life in January 2020.
+- PyYAML, psutil, rich, semantic-version (installed automatically with pip)
 
 Installation
 -----------
@@ -39,40 +33,65 @@ For latest features or development::
 
     git clone https://codeberg.org/bio-pype/bio-pype
     cd bio-pype
-    python -m unittest discover
     pip install .
 
-Basic Setup
----------
+Quick Start: Using Workflows from the Registry
+----------------------------------------------
 
-1. Create configuration directory::
+The fastest way to get started is to install a workflow from the registry.
+No manual directory setup is required.
 
-    mkdir -p ~/.bio_pype
+1. **Sync the registry** to discover available workflows::
 
-2. Create minimal configuration::
+    pype registry sync
 
-    cat > ~/.bio_pype/config << EOF
-    PYPE_SNIPPETS=~/bio_pype_modules/snippets
-    PYPE_PIPELINES=~/bio_pype_modules/pipelines
-    PYPE_PROFILES=~/bio_pype_modules/profiles
-    EOF
+2. **Search for workflows**::
 
-3. Create module directories::
+    pype registry search
+
+3. **Install a workflow** (replace ``somatic`` with any workflow name from the search)::
+
+    pype registry install somatic
+
+4. **Set PYPE_MODULES** to activate the installed workflow. Use ``pype registry path``
+   to get the path for a specific version::
+
+    export PYPE_MODULES=$(pype registry path somatic==2026.03.11-1)
+
+5. **Configure your execution profile** (the profile stores paths to reference data,
+   software, and system settings)::
+
+    pype profiles edit hg38
+
+6. **Run a pipeline**::
+
+    pype run my_pipeline --sample sample_name --project_dir /scratch/project
+
+For help with profiles, see :ref:`profiles`. For pipeline execution options,
+see :ref:`pipelines`.
+
+Manual Setup (Advanced)
+----------------------
+
+If you are developing your own workflows rather than installing from the registry,
+create a directory structure for your snippets, pipelines, and profiles, then
+point bio-pype to them via configuration:
+
+1. Create module directories::
 
     mkdir -p ~/bio_pype_modules/{snippets,pipelines,profiles}
 
-First Steps
----------
+2. Create configuration file ``~/.bio_pype/config``::
 
-Try your first snippet (see :ref:`simple_snippet`):
+    PYPE_MODULES=~/bio_pype_modules
 
-1. Configure your environment
-2. Create a Profile
-3. Write a test snippet
-4. Run the snippet and verify the output
+Alternatively, point to individual directories::
 
-For detailed configuration, see :ref:`configuration`.
-For profile setup, see :ref:`profiles`.
+    PYPE_SNIPPETS=~/bio_pype_modules/snippets
+    PYPE_PIPELINES=~/bio_pype_modules/pipelines
+    PYPE_PROFILES=~/bio_pype_modules/profiles
+
+For detailed configuration options, see :ref:`configuration`.
 
 .. _virtualenv: https://virtualenv.pypa.io
 .. _python package index: https://pypi.org

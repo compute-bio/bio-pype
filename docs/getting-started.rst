@@ -9,4 +9,4 @@ Learn the basics of Bio_pype and get up and running quickly.
    about
    install
    configure
-   repos
+   registry
