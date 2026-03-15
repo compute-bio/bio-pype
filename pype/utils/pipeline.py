@@ -550,7 +550,7 @@ class Pipeline:
 
         log.log.info("Prepare argument parser for pipeline")
         parse_snippets = pipeline_argparse_ui(self, parser, log)
-        log.log.info("Parse arguments %s" % ", ".join(argv))
+        log.log.info("Parse arguments %s" % ", ".join(str(a) for a in argv))
         args = parse_snippets.parse_args(argv)
         args = vars(args)
         log.log.info("Run all snippets with arguments %s" % args)
@@ -789,9 +789,9 @@ def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
             if arg_dict[key] is not True:
                 # Handle both string values and lists (for repeated args)
                 if isinstance(arg_dict[key], list):
-                    arg_str.extend(arg_dict[key])
+                    arg_str.extend(str(v) for v in arg_dict[key])
                 else:
-                    arg_str.append(arg_dict[key])
+                    arg_str.append(str(arg_dict[key]))
     return arg_str
 
 
