@@ -538,6 +538,12 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                 resolved_args, pipeline.info.get("template_paths", {})
             )
 
+            # Pre-create extra directories needed by snippets internally
+            # (e.g. tmp folders, internal staging dirs not exposed as pipeline args)
+            for extra_path_template in pipeline.info.get("template_extra_paths", []):
+                extra_path = extra_path_template % vars_dict
+                os.makedirs(extra_path, exist_ok=True)
+
             # Determine log directory
             log_dir = args.log
             if log_dir == PYPE_LOGDIR and "logs" in resolved_args:
