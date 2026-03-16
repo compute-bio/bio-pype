@@ -451,6 +451,9 @@ class Command:
                 f"Purge the module env before loading {self.namespace.namespace}"
             )
             module("purge")
+            for modulepath in self.namespace.modulepaths:
+                self.log.info(f"Use modulepath {modulepath}")
+                module("use", modulepath)
             for nm in self.namespace.list:
                 self.log.info(f"Add env_module {nm}")
                 module("add", nm)
@@ -639,6 +642,7 @@ class Namespace:
         """
         self.type: Optional[str] = None
         self.list: List[str] = []
+        self.modulepaths: List[str] = []
         self.docker_extra_args = ""
         self.version = None
         self.namespace = None
@@ -691,10 +695,16 @@ class Namespace:
                     "All dependencies must be type path or env_module"
                 )
             self.list += dep_nm.list
+            self.modulepaths += dep_nm.modulepaths
         if self.type == "env_module":
             self.list.append(
                 program_string({"namespace": namespace_item, "version": version_str})
             )
+            modulepath = getattr(self.program, "modulepath", None) or (
+                self.program.get("modulepath") if isinstance(self.program, dict) else None
+            )
+            if modulepath:
+                self.modulepaths.append(modulepath)
         elif self.type == "docker":
             docker_cmd = PYPE_DOCKER
             docker_runtime = Path(docker_cmd).name
