@@ -220,6 +220,25 @@ COMPUTE_BIO_API_URL = env_dict["COMPUTE_BIO_API_URL"]
 COMPUTE_BIO_TOKEN = env_dict["COMPUTE_BIO_TOKEN"]
 
 
+def reload_env_config(*names):
+    """Reload plain env-var-backed config variables from the current os.environ.
+
+    Use this when environment variables are restored after initial config load
+    (e.g. during pipeline resume) so that downstream imports get the updated values.
+    Only works for variables tracked in env_vars; module-object vars like PYPE_QUEUES
+    need their own dedicated reload methods.
+
+    Args:
+        *names: Variable names to reload (must be keys in env_vars)
+    """
+    g = globals()
+    for name in names:
+        if name not in env_vars:
+            continue
+        val = os.environ.get(name)
+        g[name] = env_vars[name]["type"](val) if val is not None else env_vars[name]["default"]
+
+
 def reload_pype_queues():
     """Reload PYPE_QUEUES module after environment variable changes.
 
@@ -230,6 +249,8 @@ def reload_pype_queues():
         Reloaded PYPE_QUEUES module
     """
     global PYPE_QUEUES
+
+    reload_env_config("PYPE_QUEUE_PARTITIONS_CONFIG", "PYPE_MAX_JOBS_IN_QUEUE", "PYPE_QUEUE_POLL_INTERVAL")
 
     pype_modules = os.environ.get("PYPE_MODULES")
 
