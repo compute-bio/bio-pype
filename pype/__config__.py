@@ -100,7 +100,7 @@ for env_var, env_val in env_dict.items():
         "PYPE_QUEUES",
     ]:
         ignore_root_modules = True
-    elif not env_val and env_var in conf_dict.keys():
+    elif os.environ.get(env_var) is None and env_var in conf_dict.keys():
         if ignore_single_module and env_var in [
             "PYPE_SNIPPETS",
             "PYPE_PROFILES",
@@ -108,7 +108,7 @@ for env_var, env_val in env_dict.items():
             "PYPE_QUEUES",
         ]:
             continue
-        env_dict[env_var] = conf_dict[env_var]
+        env_dict[env_var] = env_vars[env_var]["type"](conf_dict[env_var])
 
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None
