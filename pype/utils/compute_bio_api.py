@@ -463,7 +463,7 @@ class ComputeBioAPIClient:
             "worker_id": self.worker_id,
         }
 
-        endpoint = f"pipelines/{self.pipeline_id}/progress/"
+        endpoint = f"pipeline-runs/{self.pipeline_id}/progress/"
         response = self._make_request("POST", endpoint, payload)
 
         if response:

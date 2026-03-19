@@ -287,7 +287,7 @@ def run_listener_daemon(queuelog):
        - Acknowledges it (status → ACKNOWLEDGED) so it won't be polled again
        - Processes it based on command type (get_snippet_logs, cancel, etc.)
        - Marks it COMPLETED (or FAILED) with results/status
-    4. UI can poll /api/v1/pipelines/<id>/commands/<cmd_id>/ to get the result
+    4. UI can poll /api/v1/pipeline-runs/<id>/commands/<cmd_id>/ to get the result
     5. Once COMPLETED, the command is no longer in the queue
 
     To see this in action:
