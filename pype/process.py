@@ -368,6 +368,7 @@ class Command:
         else:
             docker_cmd = (
                 f"{docker_data['docker']} run -i --rm "
+                f"--entrypoint \"\" "
                 f"{self.namespace.docker_extra_args} "
                 f"--user={docker_data['user']}:{docker_data['group']} "
                 f"--workdir=/var/spool/pype "
