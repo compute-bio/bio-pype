@@ -337,7 +337,7 @@ def dump_arguments(
                 "batch_arg",
             ):
                 arguments.append(argument)
-                if argument.type == "composite_arg" and hasattr(argument, "arguments"):
+                if hasattr(argument, "arguments") and argument.arguments is not None:
                     arguments += dump_arguments(argument.arguments)
                 continue
 
@@ -789,7 +789,7 @@ def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
             if arg_dict[key] is not True:
                 # Handle both string values and lists (for repeated args)
                 if isinstance(arg_dict[key], list):
-                    arg_str.extend(str(v) for v in arg_dict[key])
+                    arg_str.extend(str(v) for v in flat_list(arg_dict[key]))
                 else:
                     arg_str.append(str(arg_dict[key]))
     return arg_str
