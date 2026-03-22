@@ -65,6 +65,8 @@ env_vars = {
         "type": str,
     },
     "PYPE_NCPU": {"default": None, "type": str},
+    "PYPE_GPU": {"default": None, "type": str},
+    "PYPE_NPU": {"default": None, "type": str},
     "PYPE_MAX_JOBS_IN_QUEUE": {"default": None, "type": str},
     "PYPE_MEM": {"default": None, "type": str},
     "PYPE_TMP": {"default": "/tmp", "type": str},
@@ -209,6 +211,8 @@ PYPE_DOCKER = env_dict["PYPE_DOCKER"]
 PYPE_SINGULARITY_CACHE = env_dict["PYPE_SINGULARITY_CACHE"]
 PYPE_MEM = env_dict["PYPE_MEM"]
 PYPE_NCPU = env_dict["PYPE_NCPU"]
+PYPE_GPU = env_dict["PYPE_GPU"]
+PYPE_NPU = env_dict["PYPE_NPU"]
 PYPE_MAX_JOBS_IN_QUEUE = env_dict["PYPE_MAX_JOBS_IN_QUEUE"]
 PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
 PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
