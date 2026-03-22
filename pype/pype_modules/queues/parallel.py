@@ -16,7 +16,7 @@ import yaml
 from psutil import cpu_count, virtual_memory
 
 # Configuration
-from pype.__config__ import PYPE_MEM, PYPE_NCPU
+from pype.__config__ import PYPE_GPU, PYPE_MEM, PYPE_NCPU, PYPE_NPU
 from pype.misc import bases_format
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.queue_base import BaseQueue
@@ -37,6 +37,10 @@ if PYPE_MEM:
 else:
     MAX_MEM = virtual_memory()[1]
 
+# GPU/NPU: None means "not tracked" (no limit); set via PYPE_GPU / PYPE_NPU
+MAX_GPU = int(PYPE_GPU) if PYPE_GPU else None
+MAX_NPU = int(PYPE_NPU) if PYPE_NPU else None
+
 
 POLL_INTERVAL = 1  # seconds
 
@@ -51,45 +55,65 @@ class LocalResourceManager:
     multiprocessing pool to ensure resource constraints are respected.
     """
 
-    def __init__(self, max_cpus: int, max_mem: int):
+    def __init__(
+        self,
+        max_cpus: int,
+        max_mem: int,
+        max_gpus: Optional[int] = None,
+        max_npus: Optional[int] = None,
+    ):
         """Initialize resource manager.
 
         Args:
             max_cpus: Maximum CPUs to use
             max_mem: Maximum memory in bytes
+            max_gpus: Maximum GPUs to use (None = not tracked)
+            max_npus: Maximum NPUs to use (None = not tracked)
         """
         self.max_cpus = max_cpus
         self.max_mem = max_mem
-        self.allocated = {}  # job_id -> (cpus, mem) mapping
+        self.max_gpus = max_gpus
+        self.max_npus = max_npus
+        self.allocated = {}  # job_id -> (cpus, mem, gpus, npus) mapping
 
-    def can_allocate(self, cpus: int, mem: int) -> bool:
-        """Check if we have CPU and memory available.
+    def can_allocate(self, cpus: int, mem: int, gpus: int = 0, npus: int = 0) -> bool:
+        """Check if we have CPU, memory, GPU and NPU available.
 
         Args:
             cpus: CPUs required for task
             mem: Memory required in bytes
+            gpus: GPUs required (0 if none)
+            npus: NPUs required (0 if none)
 
         Returns:
             True if resources are available
         """
-        used_cpu = sum(c for c, m in self.allocated.values())
-        used_mem = sum(m for c, m in self.allocated.values())
+        used_cpu = sum(c for c, m, g, n in self.allocated.values())
+        used_mem = sum(m for c, m, g, n in self.allocated.values())
 
-        return used_cpu + cpus <= self.max_cpus and used_mem + mem <= self.max_mem
+        if used_cpu + cpus > self.max_cpus or used_mem + mem > self.max_mem:
+            return False
+        if self.max_gpus is not None:
+            used_gpu = sum(g for c, m, g, n in self.allocated.values())
+            if used_gpu + gpus > self.max_gpus:
+                return False
+        if self.max_npus is not None:
+            used_npu = sum(n for c, m, g, n in self.allocated.values())
+            if used_npu + npus > self.max_npus:
+                return False
+        return True
 
-    def allocate(self, task_id: str, cpus: int, mem: int) -> None:
+    def allocate(self, task_id: str, cpus: int, mem: int, gpus: int = 0, npus: int = 0) -> None:
         """Track resource allocation for a task.
 
         Args:
             task_id: Task identifier
             cpus: CPUs to allocate
             mem: Memory to allocate in bytes
-
-        Notes:
-            Always succeeds - tracks requested resources for visibility.
-            Actual enforcement happens via multiprocessing pool concurrency limits.
+            gpus: GPUs to allocate (0 if none)
+            npus: NPUs to allocate (0 if none)
         """
-        self.allocated[task_id] = (cpus, mem)
+        self.allocated[task_id] = (cpus, mem, gpus, npus)
 
     def release(self, task_id: str) -> None:
         """Free resources used by a task.
@@ -104,12 +128,12 @@ class LocalResourceManager:
         """Get current resource utilization.
 
         Returns:
-            Dict with CPU and memory statistics
+            Dict with CPU, memory, GPU and NPU statistics
         """
-        used_cpu = sum(c for c, m in self.allocated.values())
-        used_mem = sum(m for c, m in self.allocated.values())
+        used_cpu = sum(c for c, m, g, n in self.allocated.values())
+        used_mem = sum(m for c, m, g, n in self.allocated.values())
 
-        return {
+        stats = {
             "used_cpus": used_cpu,
             "max_cpus": self.max_cpus,
             "pct_cpu": 100.0 * used_cpu / self.max_cpus if self.max_cpus > 0 else 0,
@@ -118,6 +142,17 @@ class LocalResourceManager:
             "pct_mem": 100.0 * used_mem / self.max_mem if self.max_mem > 0 else 0,
             "running_tasks": len(self.allocated),
         }
+        if self.max_gpus is not None:
+            used_gpu = sum(g for c, m, g, n in self.allocated.values())
+            stats["used_gpus"] = used_gpu
+            stats["max_gpus"] = self.max_gpus
+            stats["pct_gpu"] = 100.0 * used_gpu / self.max_gpus if self.max_gpus > 0 else 0
+        if self.max_npus is not None:
+            used_npu = sum(n for c, m, g, n in self.allocated.values())
+            stats["used_npus"] = used_npu
+            stats["max_npus"] = self.max_npus
+            stats["pct_npu"] = 100.0 * used_npu / self.max_npus if self.max_npus > 0 else 0
+        return stats
 
 
 # ===== Parallel Command Handler =====
@@ -176,16 +211,16 @@ class ParallelCommandHandler(QueueCommandHandler):
             queue_deps: Unused for local execution (no native dependency system)
 
         Returns:
-            Job ID (run_id) for tracking
+            Job ID (run_id) for tracking, or None if resources unavailable
         """
 
-        cpus, mem = self._get_task_requirements(requirements)
+        cpus, mem, gpus, npus = self._get_task_requirements(requirements)
 
-        # Track resource requirements (for visibility and monitoring)
-        # Note: Don't block submission based on current resource availability
-        # The multiprocessing pool naturally limits concurrency.
-        # Resource tracking is for monitoring/reporting only.
-        self.resource_manager.allocate(run_id, cpus, mem)
+        # Check resource availability before submitting
+        if not self.resource_manager.can_allocate(cpus, mem, gpus, npus):
+            return None  # Defer until resources free up
+
+        self.resource_manager.allocate(run_id, cpus, mem, gpus, npus)
 
         # Queue the task for execution
         task_data = {"command": command}
@@ -200,7 +235,8 @@ class ParallelCommandHandler(QueueCommandHandler):
         """Check local job status.
 
         For local execution, the worker process updates status directly in YAML.
-        We check if job is still running based on resource allocation.
+        Read YAML first to pick up worker-written terminal states before falling
+        back to in-memory resource tracking.
 
         Args:
             queue_id: Job ID (run_id)
@@ -208,16 +244,34 @@ class ParallelCommandHandler(QueueCommandHandler):
         Returns:
             (status, reason) tuple
         """
-        # If job is in resource allocation, it's running or pending execution
+        # Read YAML directly - worker writes terminal status there.
+        # This prevents a race where the monitor overwrites "completed"/"failed"
+        # back to "running" because the in-memory resource is still allocated.
+        if self.runtime_file:
+            try:
+                with open(self.runtime_file, "r") as f:
+                    runtime_data = yaml.safe_load(f) or {}
+                job_data = runtime_data.get(queue_id, {})
+                yaml_status = job_data.get("status")
+                if yaml_status == "completed":
+                    self.running_jobs.pop(queue_id, None)
+                    return ("completed", None)
+                elif yaml_status == "failed":
+                    self.running_jobs.pop(queue_id, None)
+                    return ("failed", job_data.get("error_msg", ""))
+                elif yaml_status == "cancelled":
+                    self.running_jobs.pop(queue_id, None)
+                    return ("cancelled", None)
+            except Exception:
+                pass
+
+        # Fall back to in-memory check
         if queue_id in self.resource_manager.allocated:
             return ("running", None)
 
-        # If we're tracking it but not allocated, it might be queued
         if queue_id in self.running_jobs:
             return ("running", None)
 
-        # Job not found - it may have completed
-        # Status will be updated by worker process to YAML
         return ("unknown", None)
 
     def _cancel_job_impl(self, queue_id: str) -> bool:
@@ -287,28 +341,36 @@ class ParallelCommandHandler(QueueCommandHandler):
 
     # ===== Private Helper Methods =====
 
-    def _get_task_requirements(self, requirements: Dict[str, Any]) -> Tuple[int, int]:
-        """Extract CPU and memory requirements from task.
+    def _get_task_requirements(self, requirements: Dict[str, Any]) -> Tuple[int, int, int, int]:
+        """Extract CPU, memory, GPU and NPU requirements from task.
 
         Args:
-            requirements: Requirements dict with ncpu and mem
+            requirements: Requirements dict with ncpu, mem, gpu, npu
 
         Returns:
-            Tuple of (cpus, mem_bytes)
+            Tuple of (cpus, mem_bytes, gpus, npus)
         """
-        # Extract CPUs
         try:
             cpus = int(requirements.get("ncpu", 1))
         except (ValueError, TypeError):
             cpus = 1
 
-        # Extract memory
         try:
             mem = bases_format(requirements.get("mem", "1gb"), 1024)
         except (ValueError, TypeError):
             mem = 1024**3  # Default 1GB
 
-        return cpus, mem
+        try:
+            gpus = int(requirements.get("gpu", 0))
+        except (ValueError, TypeError):
+            gpus = 0
+
+        try:
+            npus = int(requirements.get("npu", 0))
+        except (ValueError, TypeError):
+            npus = 0
+
+        return cpus, mem, gpus, npus
 
 
 def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
@@ -405,7 +467,7 @@ class ParallelQueue(BaseQueue):
         runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
 
         # Create shared resource manager (used by both handler and queue for tracking)
-        self.resource_manager = LocalResourceManager(MAX_CPU, MAX_MEM)
+        self.resource_manager = LocalResourceManager(MAX_CPU, MAX_MEM, MAX_GPU, MAX_NPU)
 
         # Create handler with shared resource manager and logger
         self.task_queue = Queue()
@@ -420,6 +482,9 @@ class ParallelQueue(BaseQueue):
 
         # Initialize multiprocessing pool (will execute _worker_process)
         self.pool = Pool(MAX_CPU, _worker_process, (self.task_queue, runtime_file, log))
+
+        # Track run_ids for which cascade cancel has already been triggered
+        self._cascade_processed = set()
 
         # API watcher instances (initialized in _initialize_queue)
         self.api_client = None
@@ -437,6 +502,10 @@ class ParallelQueue(BaseQueue):
         max_mem_gb = MAX_MEM / (1024**3)
         self.log.log.info(f"Max CPUs: {MAX_CPU}")
         self.log.log.info(f"Max Memory: {max_mem_gb:.2f} GB ({MAX_MEM} bytes)")
+        if MAX_GPU is not None:
+            self.log.log.info(f"Max GPUs: {MAX_GPU}")
+        if MAX_NPU is not None:
+            self.log.log.info(f"Max NPUs: {MAX_NPU}")
 
         # Store parallel execution configuration in metadata for resume pattern
         try:
@@ -448,6 +517,8 @@ class ParallelQueue(BaseQueue):
                 runtime_data["__pipeline_metadata__"]["queue_config"] = {
                     "max_cpu": MAX_CPU,
                     "max_mem": MAX_MEM,
+                    "max_gpu": MAX_GPU,
+                    "max_npu": MAX_NPU,
                 }
 
                 with open(self.runtime_file, "w") as f:
@@ -558,10 +629,11 @@ class ParallelQueue(BaseQueue):
         if self.progress_watcher or self.command_watcher:
             stop_api_watchers(self.progress_watcher, self.command_watcher, self.log)
 
-        # Close multiprocessing pool
+        # Terminate pool and wait for worker processes to exit
         if self.pool:
-            self.pool.close()
             self.pool.terminate()
+            self.pool.join()
+            self.pool = None
 
     def _get_resource_manager(self):
         """Return the LocalResourceManager for progress tracking.
@@ -571,26 +643,29 @@ class ParallelQueue(BaseQueue):
         return self.resource_manager
 
     def _monitor_job_completion(self) -> None:
-        """Monitor submitted jobs for completion and release resources when done.
+        """Monitor job completion by reading worker-written status.
 
-        Extends BaseQueue's implementation to also release resources from the
-        resource manager when jobs complete or fail.
+        Unlike SLURM (where the main loop is the sole status writer), parallel
+        workers write all status transitions directly to YAML. Calling
+        super()._monitor_job_completion() would re-write "running" on top of a
+        worker-written "completed", causing a race condition.
+
+        Instead: read scheduler.runtime (already loaded this iteration), react
+        to terminal states, and never write status ourselves.
         """
-        # Call parent implementation to update job status
-        super()._monitor_job_completion()
-
-        # Release resources for all completed/failed/cancelled jobs
-        # Check all jobs in runtime, not just submitted ones
         for run_id, job_data in self.scheduler.runtime.items():
-            # Skip metadata entries
             if run_id.startswith("__"):
                 continue
 
             status = job_data.get("status")
             if status in ("completed", "failed", "cancelled"):
-                # Only release if still allocated (avoid double-release)
                 if run_id in self.resource_manager.allocated:
                     self.resource_manager.release(run_id)
+                self.handler.running_jobs.pop(run_id, None)
+
+            if status == "failed" and run_id not in self._cascade_processed:
+                self._cascade_processed.add(run_id)
+                self._cascade_cancel_on_failure(run_id)
 
     def _get_ready_jobs_queue_specific(self) -> List[Tuple[str, Dict[str, Any]]]:
         """Get jobs ready for local parallel execution.
@@ -664,13 +739,19 @@ def get_handler(
         config = metadata.get("queue_config", {})
         max_cpu = config.get("max_cpu", MAX_CPU)
         max_mem = config.get("max_mem", MAX_MEM)
+        max_gpu = config.get("max_gpu", MAX_GPU)
+        max_npu = config.get("max_npu", MAX_NPU)
     else:
         max_cpu = MAX_CPU
         max_mem = MAX_MEM
+        max_gpu = MAX_GPU
+        max_npu = MAX_NPU
 
     task_queue = Queue()
+    resource_manager = LocalResourceManager(max_cpu, max_mem, max_gpu, max_npu)
     return ParallelCommandHandler(
-        max_cpu, max_mem, task_queue, log=None, runtime_file=runtime_file
+        max_cpu, max_mem, task_queue, log=None,
+        resource_manager=resource_manager, runtime_file=runtime_file
     )
 
 
@@ -688,10 +769,4 @@ def post_run(log: Any) -> None:
     queuelog.log.info("=" * 80)
 
     queue = ParallelQueue(queuelog)
-    try:
-        queue.post_run()
-    except KeyboardInterrupt:
-        queuelog.log.info("\nParent caught KeyboardInterrupt! Terminating workers...")
-        queue.pool.terminate()  # Forcefully stop all worker processes
-        queue.pool.join()  # Wait for processes to actually exit
-        queuelog.log.info("Workers terminated.")
+    queue.post_run()
