@@ -623,7 +623,7 @@ def pipeline_argparse_ui(
             arguments.append(arg)
     log.log.info(
         ("Use unique tags %s with specified type to the pipeline argument parser")
-        % ", ".join([a.value for a in arguments])
+        % ", ".join([str(a.value) for a in arguments])
     )
     parser_req = parse_snippets.add_argument_group(
         title="Required", description="Required pipeline arguments"
@@ -647,6 +647,8 @@ def pipeline_argparse_ui(
 
     for arg_obj in arguments:
         arg = arg_obj.value
+        if not isinstance(arg, str):
+            continue
         # DEPRECATED: arg_obj.nargs from step-level definitions
         # This is kept for backward compatibility but will be phased out.
         # Use pipeline.info["nargs"][arg] instead (see below).
