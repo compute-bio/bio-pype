@@ -92,7 +92,7 @@ def registry_args(parser, argv):
         "path",
         nargs="?",
         default=None,
-        help="Path to registry folder (e.g., ~/.bio_pype/cache/.registry_sync, or sci-bioinformatics/qc/qc, or . for current dir)",
+        help="Path to a registry folder or subfolder (e.g., ~/.bio_pype/cache/registries/my_custom_registry, or sci-bioinformatics/qc, or . for current dir)",
     )
 
     # path command
