@@ -17,6 +17,7 @@ from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import (
     JobStatus,
+    ResourceManager,
     update_job_status,
     yaml_dump,
 )
@@ -61,7 +62,7 @@ def _get_resource_matcher() -> ResourceMatcher:
     return _RESOURCE_MATCHER
 
 
-class SlurmQuotaManager:
+class SlurmQuotaManager(ResourceManager):
     """Manage SLURM job queue with quota limits.
 
     Monitors job count in squeue and enforces a maximum number of

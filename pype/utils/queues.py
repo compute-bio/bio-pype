@@ -988,6 +988,9 @@ class SnippetRuntime:
 # Queue-specific resource constraints are managed by implementations
 
 
+# TODO: promote to a real ABC (class ResourceManager(ABC) with @abstractmethod
+# decorators) so Python enforces the contract at class definition time rather
+# than at runtime via NotImplementedError.
 class ResourceManager:
     """Abstract base class for managing queue-specific resource constraints.
 

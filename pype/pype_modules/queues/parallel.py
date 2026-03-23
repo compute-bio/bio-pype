@@ -21,7 +21,7 @@ from pype.misc import bases_format
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
-from pype.utils.queues import update_job_status, yaml_dump
+from pype.utils.queues import ResourceManager, update_job_status, yaml_dump
 from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
@@ -48,7 +48,7 @@ POLL_INTERVAL = 1  # seconds
 # ===== Local Resource Manager =====
 
 
-class LocalResourceManager:
+class LocalResourceManager(ResourceManager):
     """Manage local CPU and memory resources for parallel execution.
 
     Tracks CPU and memory allocation for tasks running in the local
