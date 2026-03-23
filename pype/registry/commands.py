@@ -285,16 +285,13 @@ def cmd_search(args, cache_dir: Path = None):
     """
     cache_dir = _cache_dir(cache_dir)
 
-    # Collect packages and their registry manager from all synced registries
-    registry_for = {}  # pkg_name -> RegistryManager
+    # Collect (pkg, reg) pairs from all synced registries — keep all, including duplicates
+    all_entries = []  # list of (pkg_name, RegistryManager)
     for reg in _all_registries(cache_dir):
         for pkg in reg.list_packages():
-            if pkg not in registry_for:
-                registry_for[pkg] = reg
+            all_entries.append((pkg, reg))
 
-    packages = list(registry_for)
-
-    if not packages:
+    if not all_entries:
         logger.info("No workflows available")
         return 0
 
@@ -302,9 +299,9 @@ def cmd_search(args, cache_dir: Path = None):
     query = getattr(args, "query", None)
     if query:
         query_lower = query.lower()
-        packages = [p for p in packages if query_lower in p.lower()]
+        all_entries = [(p, r) for p, r in all_entries if query_lower in p.lower()]
 
-    if not packages:
+    if not all_entries:
         logger.info("No workflows found matching '%s'", query)
         return 0
 
@@ -316,9 +313,8 @@ def cmd_search(args, cache_dir: Path = None):
     for row in db.get_installed_packages():
         installed.setdefault(row["name"], []).append(row["version"])
 
-    print(f"Available workflows ({len(packages)}):")
-    for pkg in sorted(packages):
-        reg = registry_for[pkg]
+    print(f"Available workflows ({len(all_entries)}):")
+    for pkg, reg in sorted(all_entries, key=lambda x: x[0]):
         registry_name = reg.sync_dir.name
         manifest = reg.get_manifest(pkg)
         latest = (manifest or {}).get("latest", "")
