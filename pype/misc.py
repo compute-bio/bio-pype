@@ -132,25 +132,26 @@ def get_modules_names(parent: types.ModuleType) -> List[str]:
     modules = []
 
     for mod in mods:
-        try:
-            mod_name = mod.split(".")[-1]
+        mod_name = mod.split(".")[-1]
 
-            # Try to find the module file in parent's __path__
-            for path_dir in parent.__path__:
-                module_file = Path(path_dir) / f"{mod_name}.py"
-                if module_file.exists():
-                    # Load module directly from file
-                    spec = spec_from_file_location(mod, str(module_file))
-                    if spec and spec.loader:
-                        loaded_mod = module_from_spec(spec)
-                        sys.modules[mod] = loaded_mod
-                        spec.loader.exec_module(loaded_mod)
-                        # Cache in parent for easy access
-                        setattr(parent, mod_name, loaded_mod)
-                        modules.append(mod_name)
-                    break
-        except (ModuleNotFoundError, ImportError, AttributeError):
-            pass
+        # Try to find the module file, searching paths in priority order
+        # (custom paths first, default paths as fallback)
+        for path_dir in parent.__path__:
+            module_file = Path(path_dir) / f"{mod_name}.py"
+            if not module_file.exists():
+                continue
+            try:
+                spec = spec_from_file_location(mod, str(module_file))
+                if spec and spec.loader:
+                    loaded_mod = module_from_spec(spec)
+                    sys.modules[mod] = loaded_mod
+                    spec.loader.exec_module(loaded_mod)
+                    # Cache in parent for easy access
+                    setattr(parent, mod_name, loaded_mod)
+                    modules.append(mod_name)
+                    break  # Successfully loaded, stop searching
+            except (ModuleNotFoundError, ImportError, AttributeError):
+                continue  # This path failed, try next (e.g. fall back to default)
 
     return modules
 
