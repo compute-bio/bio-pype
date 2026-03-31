@@ -26,6 +26,7 @@ from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, get_module_method
 from pype.utils.queues import (
+    _archive_job_attempt,
     _restore_environment_from_yaml,
     get_job_entries,
     is_metadata_key,
@@ -267,6 +268,10 @@ def _apply_force_mode(
         force_all: Reset all jobs to pending
         log: Logger instance
     """
+    def _reset_to_pending(job_data):
+        _archive_job_attempt(job_data)
+        job_data["status"] = "pending"
+
     try:
         runtime_data = read_pipeline_runtime(runtime_yaml)
         modified = 0
@@ -276,17 +281,17 @@ def _apply_force_mode(
 
             status = job_data.get("status")
             if status == "cancelled":
-                # Reset failed and cancelled jobs (cancelled = jobs stopped during resume)
-                job_data["status"] = "pending"
+                # Reset cancelled jobs (cancelled = jobs stopped during resume)
+                _reset_to_pending(job_data)
                 modified += 1
 
             if force_all:
                 # Reset everything to pending
-                job_data["status"] = "pending"
+                _reset_to_pending(job_data)
                 modified += 1
             elif force_errors and status == "failed":
-                # Reset failed and cancelled jobs (cancelled = jobs stopped during resume)
-                job_data["status"] = "pending"
+                # Reset failed jobs to pending for re-execution
+                _reset_to_pending(job_data)
                 modified += 1
 
         if modified > 0:

@@ -366,6 +366,42 @@ def should_skip_job(runtime_file: str, run_id: str) -> Tuple[bool, str]:
     return False, ""
 
 
+EXECUTION_FIELDS = [
+    "submitted_at",
+    "started_at",
+    "completed_at",
+    "error_msg",
+    "queue_id",
+    "resource_consumption",
+    "data_sizes",
+    "pid",
+    "resource_timeline",
+]
+
+
+def _archive_job_attempt(job_data: dict) -> None:
+    """Archive current execution data to previous_attempts before resetting.
+
+    Called before resetting a job to 'pending' so that timestamps, error
+    messages, resource data, and queue IDs from the previous run are not lost.
+    Does nothing if the job never started (no submitted_at or queue_id present).
+
+    Args:
+        job_data: In-memory job dict (mutated in place).
+    """
+    if "submitted_at" not in job_data and "queue_id" not in job_data:
+        return
+    attempt_entry = {"status": job_data.get("status")}
+    for field in EXECUTION_FIELDS:
+        if field in job_data:
+            attempt_entry[field] = job_data[field]
+    existing = job_data.get("previous_attempts", [])
+    attempt_entry["attempt"] = len(existing) + 1
+    job_data.setdefault("previous_attempts", []).append(attempt_entry)
+    for field in EXECUTION_FIELDS:
+        job_data.pop(field, None)
+
+
 def update_job_status(
     runtime_file: str, run_id: str, status: Optional[str], **kwargs
 ) -> None:
@@ -426,7 +462,9 @@ def update_job_status(
                 if status is not None:
                     runtime[run_id]["status"] = status
 
-                    # Add timestamps
+                    # Add timestamps (guards prevent overwrite on repeated polls;
+                    # _archive_job_attempt() clears these fields before each reset
+                    # so fresh timestamps are set correctly on the next attempt)
                     if (
                         status == JobStatus.SUBMITTED.value
                         and "submitted_at" not in runtime[run_id]
@@ -441,38 +479,30 @@ def update_job_status(
                     if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                         runtime[run_id]["completed_at"] = datetime.now().isoformat()
 
-                        # Read data_sizes.json and resource_consumption.json for completed jobs
-                        if status == JobStatus.COMPLETED.value:
-                            try:
-                                # Get command to extract log path
-                                command = runtime[run_id].get("command", "")
-                                if "--log" in command:
-                                    command_parts = command.split()
-                                    log_index = command_parts.index("--log")
-                                    if log_index + 1 < len(command_parts):
-                                        log_base_dir = command_parts[log_index + 1]
+                        # Read data_sizes.json and resource_consumption.json
+                        try:
+                            command = runtime[run_id].get("command", "")
+                            if "--log" in command:
+                                command_parts = command.split()
+                                log_index = command_parts.index("--log")
+                                if log_index + 1 < len(command_parts):
+                                    log_base_dir = command_parts[log_index + 1]
 
-                                        # Read data_sizes.json
-                                        data_sizes = read_json_from_log_subdirs(
-                                            log_base_dir, "data_sizes.json"
-                                        )
-                                        if data_sizes:
-                                            runtime[run_id]["data_sizes"] = data_sizes
+                                    data_sizes = read_json_from_log_subdirs(
+                                        log_base_dir, "data_sizes.json"
+                                    )
+                                    if data_sizes:
+                                        runtime[run_id]["data_sizes"] = data_sizes
 
-                                        # Read resource_consumption.json
-                                        resource_consumption = (
-                                            read_json_from_log_subdirs(
-                                                log_base_dir,
-                                                "resource_consumption.json",
-                                            )
+                                    resource_consumption = read_json_from_log_subdirs(
+                                        log_base_dir, "resource_consumption.json"
+                                    )
+                                    if resource_consumption:
+                                        runtime[run_id]["resource_consumption"] = (
+                                            resource_consumption
                                         )
-                                        if resource_consumption:
-                                            runtime[run_id]["resource_consumption"] = (
-                                                resource_consumption
-                                            )
-                            except (ValueError, IndexError):
-                                # If we can't parse the command, just skip it
-                                pass
+                        except (ValueError, IndexError):
+                            pass
 
                 # Update additional fields
                 for key, value in kwargs.items():
@@ -549,6 +579,48 @@ def read_json_from_log_subdirs(
         pass
 
     return None
+
+
+def update_job_resources(runtime_file: str, run_id: str, resource_point: dict) -> None:
+    """Append a compact resource point to job's resource_timeline list (file-locked).
+
+    Uses the same fcntl exclusive-lock + atomic-write pattern as update_job_status().
+    Each point has format: {"t": ISO_timestamp, "cpu": avg_cpu_pct, "mem_gb": avg_mem_gb}
+    with optional "gpu" key.
+
+    Args:
+        runtime_file: Path to pipeline_runtime.yaml
+        run_id: Job run ID to update
+        resource_point: Compact summary dict to append to resource_timeline
+    """
+    lock_file = runtime_file + ".lock"
+    lock_acquired = False
+    try:
+        with open(lock_file, "a") as lockf:
+            lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
+            try:
+                if os.path.isfile(runtime_file):
+                    with open(runtime_file, "rt") as f:
+                        runtime = yaml.safe_load(f)
+                else:
+                    return
+                if not runtime or run_id not in runtime:
+                    return
+                runtime[run_id].setdefault("resource_timeline", []).append(
+                    resource_point
+                )
+                temp_file = runtime_file + ".tmp"
+                with open(temp_file, "wt") as f:
+                    yaml.dump(runtime, f, default_flow_style=False)
+                os.replace(temp_file, runtime_file)
+            finally:
+                if lock_acquired:
+                    try:
+                        fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+                    except (OSError, ValueError):
+                        pass
+    except (OSError, IOError):
+        pass
 
 
 def get_ready_jobs(runtime_file: str) -> List[str]:
@@ -982,6 +1054,31 @@ class SnippetRuntime:
         self.runtime[self.run_id]["status"] = JobStatus.FAILED.value
         self.runtime[self.run_id]["error_msg"] = error_msg
         self.runtime[self.run_id]["completed_at"] = datetime.now().isoformat()
+
+        # Try to read resource data from log directory (mirrors mark_completed)
+        try:
+            command = self.runtime[self.run_id].get("command", "")
+            if "--log" in command:
+                command_parts = command.split()
+                log_index = command_parts.index("--log")
+                if log_index + 1 < len(command_parts):
+                    log_base_dir = command_parts[log_index + 1]
+
+                    data_sizes = read_json_from_log_subdirs(
+                        log_base_dir, "data_sizes.json"
+                    )
+                    if data_sizes:
+                        self.runtime[self.run_id]["data_sizes"] = data_sizes
+
+                    resource_consumption = read_json_from_log_subdirs(
+                        log_base_dir, "resource_consumption.json"
+                    )
+                    if resource_consumption:
+                        self.runtime[self.run_id]["resource_consumption"] = (
+                            resource_consumption
+                        )
+        except (ValueError, IndexError):
+            pass
 
 
 # ========== Resource Management Abstraction ==========
