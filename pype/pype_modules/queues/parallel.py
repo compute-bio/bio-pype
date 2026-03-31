@@ -18,7 +18,6 @@ from psutil import cpu_count, virtual_memory
 # Configuration
 from pype.__config__ import PYPE_GPU, PYPE_MEM, PYPE_NCPU, PYPE_NPU
 from pype.misc import bases_format
-from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import ResourceManager, update_job_status, yaml_dump
@@ -483,22 +482,15 @@ class ParallelQueue(BaseQueue):
         # Initialize multiprocessing pool (will execute _worker_process)
         self.pool = Pool(MAX_CPU, _worker_process, (self.task_queue, runtime_file, log))
 
-        # Track run_ids for which cascade cancel has already been triggered
-        self._cascade_processed = set()
 
-        # API watcher instances (initialized in _initialize_queue)
-        self.api_client = None
-        self.progress_watcher = None
-        self.command_watcher = None
-
-        # Pass handler to BaseQueue - it will use default implementations
+        # Pass handler to BaseQueue (api_client/progress_watcher/command_watcher
+        # are initialized in BaseQueue.__init__)
         super().__init__(
             log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
         )
 
     def _initialize_queue(self) -> None:
-        """Initialize queue-specific resources and store config for resume."""
-        # Log resource limits
+        """Initialize parallel-specific resources, store config, and start API watchers."""
         max_mem_gb = MAX_MEM / (1024**3)
         self.log.log.info(f"Max CPUs: {MAX_CPU}")
         self.log.log.info(f"Max Memory: {max_mem_gb:.2f} GB ({MAX_MEM} bytes)")
@@ -507,127 +499,17 @@ class ParallelQueue(BaseQueue):
         if MAX_NPU is not None:
             self.log.log.info(f"Max NPUs: {MAX_NPU}")
 
-        # Store parallel execution configuration in metadata for resume pattern
-        try:
-            with open(self.runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-
-            if "__pipeline_metadata__" in runtime_data:
-                # Store queue configuration so resume uses same settings
-                runtime_data["__pipeline_metadata__"]["queue_config"] = {
-                    "max_cpu": MAX_CPU,
-                    "max_mem": MAX_MEM,
-                    "max_gpu": MAX_GPU,
-                    "max_npu": MAX_NPU,
-                }
-
-                with open(self.runtime_file, "w") as f:
-                    yaml.dump(
-                        runtime_data, f, default_flow_style=False, sort_keys=False
-                    )
-
-                self.log.log.debug(
-                    "Stored parallel configuration in metadata for resume"
-                )
-        except Exception as e:
-            self.log.log.debug(f"Could not store queue config in metadata: {e}")
-
-        # Initialize API watchers for compute.bio monitoring (optional)
-        # Check for existing run_id and worker_id from previous execution (for resume)
-        existing_run_id = None
-        existing_worker_id = None
-        try:
-            with open(self.runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-                metadata = runtime_data.get("__pipeline_metadata__", {})
-                existing_run_id = metadata.get("run_id")
-                existing_worker_id = metadata.get("worker_id")
-                if existing_run_id:
-                    self.log.log.info(
-                        f"Found existing run_id in metadata: {existing_run_id}"
-                    )
-                if existing_worker_id:
-                    self.log.log.info(
-                        f"Found existing worker_id in metadata: {existing_worker_id}"
-                    )
-        except Exception as e:
-            self.log.log.debug(f"Could not read existing run_id/worker_id: {e}")
-
-        # Initialize API watchers
-        (
-            self.api_client,
-            self.progress_watcher,
-            self.command_watcher,
-            api_success,
-        ) = initialize_api_watcher(
-            self.runtime_file,
-            self.log,
-            existing_run_id=existing_run_id,
-            existing_worker_id=existing_worker_id,
-            queue_handler=self.handler,
-        )
-
-        if api_success:
-            self.log.log.info("API watchers initialized and running")
-
-            # Save run_id, run_hash, and worker_id to metadata if this is a new registration
-            if (
-                self.api_client
-                and self.api_client.pipeline_id
-                and existing_run_id is None
-            ):
-                try:
-                    # Update runtime YAML directly with run_id, run_hash, and worker_id
-                    with open(self.runtime_file, "r") as f:
-                        runtime_data = yaml.safe_load(f) or {}
-
-                    if "__pipeline_metadata__" in runtime_data:
-                        runtime_data["__pipeline_metadata__"]["run_id"] = (
-                            self.api_client.pipeline_id
-                        )
-                        runtime_data["__pipeline_metadata__"]["run_hash"] = (
-                            self.api_client.pipeline_hash
-                        )
-                        runtime_data["__pipeline_metadata__"]["worker_id"] = (
-                            self.api_client.worker_id
-                        )
-
-                        with open(self.runtime_file, "w") as f:
-                            yaml.dump(
-                                runtime_data,
-                                f,
-                                default_flow_style=False,
-                                sort_keys=False,
-                            )
-
-                        self.log.log.info(
-                            f"Saved run_id {self.api_client.pipeline_id} and worker_id {self.api_client.worker_id} to metadata"
-                        )
-                    else:
-                        self.log.log.warning(
-                            "No __pipeline_metadata__ section found in runtime YAML"
-                        )
-                except Exception as e:
-                    self.log.log.warning(
-                        f"Failed to save run_id/worker_id to metadata: {e}"
-                    )
-        else:
-            self.log.log.info("API integration not configured or failed to initialize")
+        self._save_queue_config_to_metadata({
+            "max_cpu": MAX_CPU,
+            "max_mem": MAX_MEM,
+            "max_gpu": MAX_GPU,
+            "max_npu": MAX_NPU,
+        })
+        self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
-        """Close multiprocessing pool and stop API watchers."""
-        # Send final progress update before stopping watchers
-        if self.api_client:
-            try:
-                self.log.log.info("Sending final progress update...")
-                self.api_client.send_progress(self.runtime_file)
-                self.log.log.info("Final progress update sent")
-            except Exception as e:
-                self.log.log.error(f"Failed to send final progress update: {e}")
-
-        # Stop API watchers before pool cleanup
-        if self.progress_watcher or self.command_watcher:
-            stop_api_watchers(self.progress_watcher, self.command_watcher, self.log)
+        """Stop API watchers and close multiprocessing pool."""
+        self._cleanup_api_watchers()
 
         # Terminate pool and wait for worker processes to exit
         if self.pool:
@@ -642,30 +524,19 @@ class ParallelQueue(BaseQueue):
         """
         return self.resource_manager
 
-    def _monitor_job_completion(self) -> None:
-        """Monitor job completion by reading worker-written status.
+    def _get_jobs_to_monitor(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Include all jobs: workers write terminal states directly to YAML."""
+        return [
+            (run_id, job_data)
+            for run_id, job_data in self.scheduler.runtime.items()
+            if not run_id.startswith("__")
+        ]
 
-        Unlike SLURM (where the main loop is the sole status writer), parallel
-        workers write all status transitions directly to YAML. Calling
-        super()._monitor_job_completion() would re-write "running" on top of a
-        worker-written "completed", causing a race condition.
-
-        Instead: read scheduler.runtime (already loaded this iteration), react
-        to terminal states, and never write status ourselves.
-        """
-        for run_id, job_data in self.scheduler.runtime.items():
-            if run_id.startswith("__"):
-                continue
-
-            status = job_data.get("status")
-            if status in ("completed", "failed", "cancelled"):
-                if run_id in self.resource_manager.allocated:
-                    self.resource_manager.release(run_id)
-                self.handler.running_jobs.pop(run_id, None)
-
-            if status == "failed" and run_id not in self._cascade_processed:
-                self._cascade_processed.add(run_id)
-                self._cascade_cancel_on_failure(run_id)
+    def _on_job_terminal(self, run_id: str, status: str) -> None:
+        """Release local CPU/memory resources when a job finishes."""
+        if run_id in self.resource_manager.allocated:
+            self.resource_manager.release(run_id)
+        self.handler.running_jobs.pop(run_id, None)
 
     def _get_ready_jobs_queue_specific(self) -> List[Tuple[str, Dict[str, Any]]]:
         """Get jobs ready for local parallel execution.

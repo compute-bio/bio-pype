@@ -10,9 +10,6 @@ import shlex
 import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
-import yaml
-
-from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import (
@@ -554,146 +551,34 @@ class SlurmQueue(BaseQueue):
             max_jobs=MAX_JOBS_IN_QUEUE,
         )
 
-        # API watcher instances (initialized in _initialize_queue)
-        self.api_client = None
-        self.progress_watcher = None
-        self.command_watcher = None
-
-        # Pass handler to BaseQueue
+        # Pass handler to BaseQueue (api_client/progress_watcher/command_watcher
+        # are initialized in BaseQueue.__init__)
         super().__init__(
             log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
         )
 
     def _initialize_queue(self) -> None:
-        """Initialize queue-specific resources and API watchers."""
-        # Log SLURM configuration
-        self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
+        """Initialize SLURM-specific resources, store config, and start API watchers."""
         username = USER
         account = PYPE_SLURM_ACCOUNT
         partition = PYPE_SLURM_PARTITION
 
+        self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
         self.log.log.info(f"SLURM User: {username}")
         self.log.log.info(f"SLURM Account: {account}")
         self.log.log.info(f"SLURM Partition: {partition}")
 
-        # Store SLURM configuration in metadata for resume pattern
-        try:
-            with open(self.runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-
-            if "__pipeline_metadata__" in runtime_data:
-                # Store queue configuration so resume uses same settings
-                runtime_data["__pipeline_metadata__"]["queue_config"] = {
-                    "username": username,
-                    "account": account,
-                    "partition": partition,
-                    "max_jobs": MAX_JOBS_IN_QUEUE,
-                }
-
-                with open(self.runtime_file, "w") as f:
-                    yaml.dump(
-                        runtime_data, f, default_flow_style=False, sort_keys=False
-                    )
-
-                self.log.log.debug("Stored SLURM configuration in metadata for resume")
-        except Exception as e:
-            self.log.log.debug(f"Could not store queue config in metadata: {e}")
-
-        # Initialize API watchers for compute.bio monitoring (optional)
-        # Check for existing run_id and worker_id from previous execution (for resume)
-        existing_run_id = None
-        existing_worker_id = None
-        try:
-            with open(self.runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-                metadata = runtime_data.get("__pipeline_metadata__", {})
-                existing_run_id = metadata.get("run_id")
-                existing_worker_id = metadata.get("worker_id")
-                if existing_run_id:
-                    self.log.log.info(
-                        f"Found existing run_id in metadata: {existing_run_id}"
-                    )
-                if existing_worker_id:
-                    self.log.log.info(
-                        f"Found existing worker_id in metadata: {existing_worker_id}"
-                    )
-        except Exception as e:
-            self.log.log.debug(f"Could not read existing run_id/worker_id: {e}")
-
-        # Initialize API watchers
-        (
-            self.api_client,
-            self.progress_watcher,
-            self.command_watcher,
-            api_success,
-        ) = initialize_api_watcher(
-            self.runtime_file,
-            self.log,
-            existing_run_id=existing_run_id,
-            existing_worker_id=existing_worker_id,
-            queue_handler=self.handler,
-        )
-
-        if api_success:
-            self.log.log.info("API watchers initialized and running")
-
-            # Save run_id, run_hash, and worker_id to metadata if this is a new registration
-            if (
-                self.api_client
-                and self.api_client.pipeline_id
-                and existing_run_id is None
-            ):
-                try:
-                    # Update runtime YAML directly with run_id, run_hash, and worker_id
-                    with open(self.runtime_file, "r") as f:
-                        runtime_data = yaml.safe_load(f) or {}
-
-                    if "__pipeline_metadata__" in runtime_data:
-                        runtime_data["__pipeline_metadata__"]["run_id"] = (
-                            self.api_client.pipeline_id
-                        )
-                        runtime_data["__pipeline_metadata__"]["run_hash"] = (
-                            self.api_client.pipeline_hash
-                        )
-                        runtime_data["__pipeline_metadata__"]["worker_id"] = (
-                            self.api_client.worker_id
-                        )
-
-                        with open(self.runtime_file, "w") as f:
-                            yaml.dump(
-                                runtime_data,
-                                f,
-                                default_flow_style=False,
-                                sort_keys=False,
-                            )
-
-                        self.log.log.info(
-                            f"Saved run_id {self.api_client.pipeline_id} and worker_id {self.api_client.worker_id} to metadata"
-                        )
-                except Exception as e:
-                    self.log.log.warning(
-                        f"Failed to save run_id/worker_id to metadata: {e}"
-                    )
-        else:
-            self.log.log.info("API integration not configured or failed to initialize")
+        self._save_queue_config_to_metadata({
+            "username": username,
+            "account": account,
+            "partition": partition,
+            "max_jobs": MAX_JOBS_IN_QUEUE,
+        })
+        self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
         """Stop API watchers and cleanup."""
-        # Send final progress update before stopping watchers
-        if self.api_client:
-            try:
-                self.log.log.info("Sending final progress update...")
-                self.api_client.send_progress(self.runtime_file)
-                self.log.log.info("Final progress update sent")
-            except Exception as e:
-                self.log.log.error(f"Failed to send final progress update: {e}")
-
-        # Stop API watchers
-        if self.progress_watcher or self.command_watcher:
-            try:
-                stop_api_watchers(self.progress_watcher, self.command_watcher, self.log)
-            except Exception as e:
-                self.log.log.warning(f"Error stopping API watchers: {e}")
+        self._cleanup_api_watchers()
 
     def _monitor_job_completion(self) -> None:
         """Monitor submitted jobs for completion and release quota when done.

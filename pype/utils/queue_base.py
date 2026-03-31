@@ -19,8 +19,12 @@ import os
 import sys
 import time
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+import yaml
+
+from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.progress import ProgressDisplay
 from pype.utils.queues import (
     JobStatus,
@@ -29,7 +33,9 @@ from pype.utils.queues import (
     cascade_cancel_dependents,
     check_for_blocked_jobs,
     handle_graceful_shutdown,
+    read_json_from_log_subdirs,
     show_final_summary,
+    update_job_resources,
     update_job_status,
 )
 
@@ -100,6 +106,123 @@ class BaseQueue(ABC):
         self.progress_display = None
         self.shutdown_pending = False
         self.initial_jobs_observed = False
+        self.api_client = None
+        self.progress_watcher = None
+        self.command_watcher = None
+        # Per-job index tracking for incremental resource_timeline updates
+        # Maps run_id -> index of last processed sample in resource_samples.json
+        self._last_resource_sample_idx: Dict[str, int] = {}
+        # Jobs whose terminal state has already been handled (prevents re-processing)
+        self._terminal_jobs_handled: set = set()
+        # Jobs for which cascade cancellation has already been triggered
+        self._cascade_processed: set = set()
+
+    # ===== API Watcher Lifecycle Helpers =====
+
+    def _save_queue_config_to_metadata(self, queue_config: dict) -> None:
+        """Write queue config into __pipeline_metadata__ for resume support.
+
+        Args:
+            queue_config: Dict of queue-specific settings to persist.
+        """
+        try:
+            with open(self.runtime_file, "r") as f:
+                runtime_data = yaml.safe_load(f) or {}
+            if "__pipeline_metadata__" in runtime_data:
+                runtime_data["__pipeline_metadata__"]["queue_config"] = queue_config
+                with open(self.runtime_file, "w") as f:
+                    yaml.dump(
+                        runtime_data, f, default_flow_style=False, sort_keys=False
+                    )
+                self.log.log.debug("Stored queue configuration in metadata for resume")
+        except Exception as e:
+            self.log.log.debug(f"Could not store queue config in metadata: {e}")
+
+    def _initialize_api_watchers(self) -> None:
+        """Start API watchers and register run_id/worker_id in metadata."""
+        existing_run_id = None
+        existing_worker_id = None
+        try:
+            with open(self.runtime_file, "r") as f:
+                runtime_data = yaml.safe_load(f) or {}
+            metadata = runtime_data.get("__pipeline_metadata__", {})
+            existing_run_id = metadata.get("run_id")
+            existing_worker_id = metadata.get("worker_id")
+            if existing_run_id:
+                self.log.log.info(
+                    f"Found existing run_id in metadata: {existing_run_id}"
+                )
+            if existing_worker_id:
+                self.log.log.info(
+                    f"Found existing worker_id in metadata: {existing_worker_id}"
+                )
+        except Exception as e:
+            self.log.log.debug(f"Could not read existing run_id/worker_id: {e}")
+
+        (
+            self.api_client,
+            self.progress_watcher,
+            self.command_watcher,
+            api_success,
+        ) = initialize_api_watcher(
+            self.runtime_file,
+            self.log,
+            existing_run_id=existing_run_id,
+            existing_worker_id=existing_worker_id,
+            queue_handler=self.handler,
+        )
+
+        if api_success:
+            self.log.log.info("API watchers initialized and running")
+
+            # Save run_id, run_hash, and worker_id if this is a new registration
+            if self.api_client and self.api_client.pipeline_id and existing_run_id is None:
+                try:
+                    with open(self.runtime_file, "r") as f:
+                        runtime_data = yaml.safe_load(f) or {}
+                    if "__pipeline_metadata__" in runtime_data:
+                        runtime_data["__pipeline_metadata__"]["run_id"] = (
+                            self.api_client.pipeline_id
+                        )
+                        runtime_data["__pipeline_metadata__"]["run_hash"] = (
+                            self.api_client.pipeline_hash
+                        )
+                        runtime_data["__pipeline_metadata__"]["worker_id"] = (
+                            self.api_client.worker_id
+                        )
+                        with open(self.runtime_file, "w") as f:
+                            yaml.dump(
+                                runtime_data,
+                                f,
+                                default_flow_style=False,
+                                sort_keys=False,
+                            )
+                        self.log.log.info(
+                            f"Saved run_id {self.api_client.pipeline_id} and "
+                            f"worker_id {self.api_client.worker_id} to metadata"
+                        )
+                except Exception as e:
+                    self.log.log.warning(
+                        f"Failed to save run_id/worker_id to metadata: {e}"
+                    )
+        else:
+            self.log.log.info("API integration not configured or failed to initialize")
+
+    def _cleanup_api_watchers(self) -> None:
+        """Send final progress and stop API watcher processes."""
+        if self.api_client:
+            try:
+                self.log.log.info("Sending final progress update...")
+                self.api_client.send_progress(self.runtime_file)
+                self.log.log.info("Final progress update sent")
+            except Exception as e:
+                self.log.log.error(f"Failed to send final progress update: {e}")
+
+        if self.progress_watcher or self.command_watcher:
+            try:
+                stop_api_watchers(self.progress_watcher, self.command_watcher, self.log)
+            except Exception as e:
+                self.log.log.warning(f"Error stopping API watchers: {e}")
 
     # ===== Template Method - Main Execution Loop =====
     # This is the core orchestration logic shared by all queue types.
@@ -428,43 +551,137 @@ class BaseQueue(ABC):
         if submitted_count > 0:
             self.log.log.debug(f"Submitted {submitted_count} job(s)")
 
-    def _monitor_job_completion(self) -> None:
-        """Monitor submitted jobs for completion and status transitions.
+    def _get_jobs_to_monitor(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Return jobs to inspect this poll cycle.
 
-        Calls _check_job_status() for each submitted job and updates YAML
-        when jobs transition to running, completed, failed, or cancelled states.
+        Default: submitted and running jobs (appropriate for remote queues like
+        SLURM where the monitor is the sole status writer).
 
-        When a job fails, automatically cancels all jobs that depend on it
-        (cascade cancellation).
+        Override for queues where workers write status directly (e.g. parallel),
+        so that worker-written terminal states are also visible.
         """
-        submitted = self.scheduler.get_submitted_jobs()
-        for run_id, job_data in submitted:
+        return self.scheduler.get_submitted_jobs()
+
+    def _on_job_terminal(self, run_id: str, status: str) -> None:
+        """Hook called once when a job reaches a terminal state.
+
+        Override to release queue-specific resources (e.g. CPU/memory pool slots).
+        Called after the YAML status has been written and before cascade cancellation.
+
+        Args:
+            run_id: Pipeline job ID
+            status: Terminal status ('completed', 'failed', or 'cancelled')
+        """
+        pass
+
+    def _poll_running_job_resources(self, run_id: str, job_data: Dict[str, Any]) -> None:
+        """Read resource_samples.json for a running job and append new points to timeline.
+
+        Reads only samples beyond the last processed index to avoid reprocessing.
+
+        Args:
+            run_id: Pipeline job ID
+            job_data: Job configuration dict (contains 'command' with --log path)
+        """
+        try:
+            command = job_data.get("command", "")
+            if "--log" not in command:
+                return
+            command_parts = command.split()
+            log_index = command_parts.index("--log")
+            if log_index + 1 >= len(command_parts):
+                return
+            log_base_dir = command_parts[log_index + 1]
+
+            samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
+            if not samples or not isinstance(samples, list):
+                return
+
+            last_idx = self._last_resource_sample_idx.get(run_id, 0)
+            new_samples = samples[last_idx:]
+            if not new_samples:
+                return
+
+            # Compute compact summary over new samples
+            cpu_values = [s.get("cpu_percent", 0) for s in new_samples]
+            mem_values = [s.get("memory_rss_mb", 0) for s in new_samples]
+            gpu_values = []
+            for s in new_samples:
+                for dev in s.get("gpu_devices", []):
+                    gpu_values.append(dev.get("utilization_pct", 0))
+
+            point: Dict[str, Any] = {
+                "t": datetime.now().isoformat(),
+                "cpu": round(sum(cpu_values) / len(cpu_values), 1) if cpu_values else 0,
+                "mem_gb": round(
+                    (sum(mem_values) / len(mem_values)) / 1024, 3
+                ) if mem_values else 0,
+            }
+            if gpu_values:
+                point["gpu"] = round(sum(gpu_values) / len(gpu_values), 1)
+
+            update_job_resources(self.runtime_file, run_id, point)
+            self._last_resource_sample_idx[run_id] = last_idx + len(new_samples)
+
+        except (ValueError, IndexError, KeyError, TypeError):
+            pass
+
+    def _monitor_job_completion(self) -> None:
+        """Monitor jobs for completion and status transitions.
+
+        Uses _get_jobs_to_monitor() to determine which jobs to inspect, so
+        subclasses can change the iteration scope without reimplementing the
+        full reaction logic.
+
+        Status write logic:
+        - "running": only writes the submitted→running transition. Checks the
+          scheduler's in-memory status first to avoid racing with authoritative
+          writers (e.g. parallel workers) that may have already written "running"
+          or even "completed" to YAML between the reload and this check.
+        - Terminal states: written once (guarded by _terminal_jobs_handled).
+
+        Resource polling runs for running jobs and once on terminal transition.
+        """
+        for run_id, job_data in self._get_jobs_to_monitor():
             status, reason = self._check_job_status(run_id, job_data)
 
             if status == "running":
-                # Job transitioned from submitted to running
-                update_job_status(self.runtime_file, run_id, JobStatus.RUNNING.value)
-                self.log.log.debug(f"[RUNNING] {run_id}")
-            elif status == "completed":
-                update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
-                self.log.log.debug(f"[COMPLETED] {run_id}")
-            elif status == "cancelled":
-                update_job_status(self.runtime_file, run_id, JobStatus.CANCELLED.value)
-                self.log.log.info(f"[CANCELLED] {run_id}")
-            elif status == "failed":
-                error_msg = "Job failed"
-                if reason:
-                    error_msg += f": {reason}"
-                update_job_status(
-                    self.runtime_file,
-                    run_id,
-                    JobStatus.FAILED.value,
-                    error_msg=error_msg,
-                )
-                self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
+                # Only write the submitted→running transition to avoid racing
+                # with authoritative writers (parallel workers).
+                current = self.scheduler.runtime.get(run_id, {}).get("status")
+                if current == JobStatus.SUBMITTED.value:
+                    update_job_status(self.runtime_file, run_id, JobStatus.RUNNING.value)
+                    self.log.log.debug(f"[RUNNING] {run_id}")
+                self._poll_running_job_resources(run_id, job_data)
 
-                # Cascade cancel all dependent jobs
-                self._cascade_cancel_on_failure(run_id)
+            elif run_id not in self._terminal_jobs_handled:
+                self._terminal_jobs_handled.add(run_id)
+                # Capture final resource samples before writing terminal status
+                self._poll_running_job_resources(run_id, job_data)
+
+                if status == "completed":
+                    update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
+                    self.log.log.debug(f"[COMPLETED] {run_id}")
+                    self._on_job_terminal(run_id, "completed")
+
+                elif status == "cancelled":
+                    update_job_status(self.runtime_file, run_id, JobStatus.CANCELLED.value)
+                    self.log.log.info(f"[CANCELLED] {run_id}")
+                    self._on_job_terminal(run_id, "cancelled")
+
+                elif status == "failed":
+                    error_msg = "Job failed"
+                    if reason:
+                        error_msg += f": {reason}"
+                    update_job_status(
+                        self.runtime_file, run_id, JobStatus.FAILED.value,
+                        error_msg=error_msg,
+                    )
+                    self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
+                    self._on_job_terminal(run_id, "failed")
+                    if run_id not in self._cascade_processed:
+                        self._cascade_processed.add(run_id)
+                        self._cascade_cancel_on_failure(run_id)
 
     def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
         """Cancel all jobs that depend on a failed job (cascade cancellation).
