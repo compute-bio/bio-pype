@@ -16,6 +16,7 @@ Example:
     stats, samples = monitor.stop()
 """
 
+import json
 import os
 import subprocess
 import threading
@@ -407,15 +408,26 @@ class ResourceMonitor:
     and provides summary statistics.
     """
 
-    def __init__(self, enable_gpu: bool = False, log=None):
+    def __init__(
+        self,
+        enable_gpu: bool = False,
+        log=None,
+        flush_path: Optional[str] = None,
+        flush_interval: float = 60.0,
+    ):
         """Initialize resource monitor.
 
         Args:
             enable_gpu: Enable GPU monitoring if True
             log: Optional Python logger (e.g. PypeLogger.log) for debug output
+            flush_path: If set, periodically write current samples to this path
+                        (overwrites; same format as the final write in snippets.py).
+            flush_interval: Seconds between periodic flushes (default: 60).
         """
         self.enable_gpu = enable_gpu
         self.log = log
+        self.flush_path = flush_path
+        self.flush_interval = flush_interval
         self.interval = float(os.environ.get("PYPE_MONITOR_INTERVAL", "1.0"))
 
         self.process_tracker = ProcessTreeTracker(log=log)
@@ -441,6 +453,7 @@ class ResourceMonitor:
         self._root_pid = None
         self._samples = []
         self._start_time = None
+        self._last_flush_time = 0.0
 
     def start(self, pid: int, interval: Optional[float] = None):
         """Start monitoring a process tree.
@@ -522,6 +535,21 @@ class ResourceMonitor:
                     self.log.debug(
                         f"ResourceMonitor sample error (skipping): {type(e).__name__}: {e}"
                     )
+
+            # Periodic flush to flush_path if configured
+            if self.flush_path:
+                now = time.time()
+                if now - self._last_flush_time >= self.flush_interval:
+                    try:
+                        with open(self.flush_path, "w") as f:
+                            json.dump(self._samples, f, indent=2)
+                        self._last_flush_time = now
+                    except (OSError, IOError) as e:
+                        if self.log:
+                            self.log.debug(
+                                f"ResourceMonitor flush error: {type(e).__name__}: {e}"
+                            )
+
             self._stop_event.wait(self.interval)
 
     def _collect_sample(self) -> Optional[Dict[str, Any]]:

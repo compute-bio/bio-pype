@@ -74,6 +74,8 @@ env_vars = {
     "PYPE_CONDA": {"default": "conda", "type": str},
     "PYPE_DOCKER": {"default": "docker", "type": str},
     "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
+    "PYPE_MONITOR_INTERVAL": {"default": 1.0, "type": float},
+    "PYPE_MONITOR_FLUSH_INTERVAL": {"default": 5.0, "type": float},
     "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
     "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
     "PYPE_EDITOR": {"default": os.environ.get("EDITOR", "vi"), "type": str},
@@ -215,6 +217,8 @@ PYPE_GPU = env_dict["PYPE_GPU"]
 PYPE_NPU = env_dict["PYPE_NPU"]
 PYPE_MAX_JOBS_IN_QUEUE = env_dict["PYPE_MAX_JOBS_IN_QUEUE"]
 PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
+PYPE_MONITOR_INTERVAL = env_dict["PYPE_MONITOR_INTERVAL"]
+PYPE_MONITOR_FLUSH_INTERVAL = env_dict["PYPE_MONITOR_FLUSH_INTERVAL"]
 PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
 PYPE_EDITOR = env_dict["PYPE_EDITOR"]
 

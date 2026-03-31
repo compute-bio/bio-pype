@@ -226,8 +226,16 @@ def snippets_args(parser, argv, profile):
             )
             gpu_required = requirements.get("gpu", 0) > 0
 
-            # Start resource monitoring
-            monitor = ResourceMonitor(enable_gpu=gpu_required, log=log.log)
+            # Start resource monitoring with periodic flush
+            from pype.__config__ import PYPE_MONITOR_FLUSH_INTERVAL
+
+            flush_path = os.path.join(log.__path__, "resource_samples.json")
+            monitor = ResourceMonitor(
+                enable_gpu=gpu_required,
+                log=log.log,
+                flush_path=flush_path,
+                flush_interval=PYPE_MONITOR_FLUSH_INTERVAL,
+            )
 
             monitor.start(os.getpid(), interval=1.0)
             resource_stats = {}
