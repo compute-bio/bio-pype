@@ -476,7 +476,10 @@ def update_job_status(
                     ):
                         runtime[run_id]["started_at"] = datetime.now().isoformat()
 
-                    if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+                    if (
+                        status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
+                        and "completed_at" not in runtime[run_id]
+                    ):
                         runtime[run_id]["completed_at"] = datetime.now().isoformat()
 
                         # Read data_sizes.json and resource_consumption.json

@@ -655,6 +655,8 @@ class BaseQueue(ABC):
                 self._poll_running_job_resources(run_id, job_data)
 
             elif run_id not in self._terminal_jobs_handled:
+                if status not in ("completed", "failed", "cancelled"):
+                    continue  # Pending/unknown - not terminal yet; revisit next cycle
                 self._terminal_jobs_handled.add(run_id)
                 # Capture final resource samples before writing terminal status
                 self._poll_running_job_resources(run_id, job_data)
