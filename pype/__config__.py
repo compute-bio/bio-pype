@@ -81,6 +81,10 @@ env_vars = {
     "PYPE_EDITOR": {"default": os.environ.get("EDITOR", "vi"), "type": str},
     "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
     "COMPUTE_BIO_TOKEN": {"default": None, "type": str},
+    # Carbon tracking (optional)
+    "ENTSOE_API_KEY": {"default": None, "type": str},
+    "PYPE_CARBON_COUNTRY": {"default": "EU", "type": str},
+    "PYPE_CARBON_CPU_TDP_W": {"default": 100.0, "type": float},
 }
 env_dict = {}
 
@@ -226,6 +230,10 @@ PYPE_EDITOR = env_dict["PYPE_EDITOR"]
 # Set these environment variables or add to ~/.bio_pype/config to enable API monitoring
 COMPUTE_BIO_API_URL = env_dict["COMPUTE_BIO_API_URL"]
 COMPUTE_BIO_TOKEN = env_dict["COMPUTE_BIO_TOKEN"]
+
+ENTSOE_API_KEY = env_dict["ENTSOE_API_KEY"]
+PYPE_CARBON_COUNTRY = env_dict["PYPE_CARBON_COUNTRY"]
+PYPE_CARBON_CPU_TDP_W = env_dict["PYPE_CARBON_CPU_TDP_W"]
 
 
 def reload_env_config(*names):
