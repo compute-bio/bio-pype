@@ -31,7 +31,8 @@ import re
 import subprocess
 import sys
 import time
-from typing import Any, Dict, Optional
+import datetime as dt
+from typing import Any, Dict, List, Optional
 
 # ---------------------------------------------------------------------------
 # Emission factors (gCO2eq/kWh) — IPCC AR5 / EMBER values
@@ -93,16 +94,251 @@ _MEMORY_W_PER_GB: float = 0.375
 
 
 # ---------------------------------------------------------------------------
+# ENTSO-E psrType code → EMISSION_FACTORS key
+# ---------------------------------------------------------------------------
+
+PSRTYPE_MAP: Dict[str, str] = {
+    "B01": "Biomass",
+    "B02": "Fossil Brown coal/Lignite",
+    "B04": "Fossil Gas",
+    "B05": "Fossil Hard coal",
+    "B06": "Fossil Oil",
+    "B09": "Other renewable",   # Geothermal
+    "B11": "Hydro Run-of-river and poundage",
+    "B12": "Hydro Water Reservoir",
+    "B14": "Nuclear",
+    "B15": "Other renewable",
+    "B16": "Solar",
+    "B17": "Waste",
+    "B18": "Wind Offshore",
+    "B19": "Wind Onshore",
+    "B20": "Other",
+}
+
+
+# ---------------------------------------------------------------------------
 # ENTSO-E live query
 # ---------------------------------------------------------------------------
+
+
+def _parse_generation_xml(xml_str: str) -> Dict[str, float]:
+    """Parse a GL_MarketDocument XML string into {fuel_name: latest_mw}.
+
+    Each TimeSeries element carries one fuel type (psrType code) and one or
+    more Period/Point entries.  We take the last Point of the last Period,
+    which corresponds to the most recently completed interval.
+    """
+    import xml.etree.ElementTree as ET
+
+    ns = {"gl": "urn:iec62325.351:tc57wg16:451-6:generationloaddocument:3:0"}
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return {}
+
+    generation: Dict[str, float] = {}
+    for ts in root.findall("gl:TimeSeries", ns):
+        psr_el = ts.find("gl:MktPSRType/gl:psrType", ns)
+        if psr_el is None:
+            continue
+        fuel = PSRTYPE_MAP.get(psr_el.text.strip() if psr_el.text else "")
+        if not fuel:
+            continue
+        periods = ts.findall("gl:Period", ns)
+        if not periods:
+            continue
+        points = periods[-1].findall("gl:Point", ns)
+        if not points:
+            continue
+        qty_el = points[-1].find("gl:quantity", ns)
+        if qty_el is None or not qty_el.text:
+            continue
+        try:
+            generation[fuel] = generation.get(fuel, 0.0) + float(qty_el.text)
+        except ValueError:
+            continue
+    return generation
+
+
+def _parse_resolution_minutes(resolution: str) -> int:
+    """Parse ISO 8601 duration string (PT60M, PT15M, PT1H) to minutes."""
+    m = re.match(r"PT(\d+)([MH])", (resolution or "").upper())
+    if not m:
+        return 60
+    value, unit = int(m.group(1)), m.group(2)
+    return value if unit == "M" else value * 60
+
+
+def _parse_forecast_xml(xml_str: str) -> Dict[dt.datetime, Dict[str, float]]:
+    """Parse a GL_MarketDocument forecast XML into {utc_datetime: {fuel: mw}}.
+
+    Iterates over all TimeSeries/Period/Point entries, reconstructing the
+    absolute UTC timestamp for each slot from the period start time and the
+    point position index.
+    """
+    import xml.etree.ElementTree as ET
+
+    ns = {"gl": "urn:iec62325.351:tc57wg16:451-6:generationloaddocument:3:0"}
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return {}
+
+    slots: Dict[dt.datetime, Dict[str, float]] = {}
+
+    for ts in root.findall("gl:TimeSeries", ns):
+        psr_el = ts.find("gl:MktPSRType/gl:psrType", ns)
+        if psr_el is None:
+            continue
+        fuel = PSRTYPE_MAP.get(psr_el.text.strip() if psr_el.text else "")
+        if not fuel:
+            continue
+
+        for period in ts.findall("gl:Period", ns):
+            start_el = period.find("gl:timeInterval/gl:start", ns)
+            res_el = period.find("gl:resolution", ns)
+            if start_el is None or not start_el.text:
+                continue
+            try:
+                period_start = dt.datetime.fromisoformat(
+                    start_el.text.replace("Z", "+00:00")
+                )
+            except ValueError:
+                continue
+
+            res_min = _parse_resolution_minutes(res_el.text if res_el is not None else "PT60M")
+
+            for point in period.findall("gl:Point", ns):
+                pos_el = point.find("gl:position", ns)
+                qty_el = point.find("gl:quantity", ns)
+                if pos_el is None or qty_el is None:
+                    continue
+                try:
+                    slot_ts = period_start + dt.timedelta(minutes=res_min * (int(pos_el.text) - 1))
+                    mw = float(qty_el.text)
+                except (ValueError, TypeError):
+                    continue
+                slot = slots.setdefault(slot_ts, {})
+                slot[fuel] = slot.get(fuel, 0.0) + mw
+
+    return slots
+
+
+def forecast_carbon_intensity(
+    api_key: str,
+    country_code: str = "EU",
+    hours_ahead: int = 24,
+) -> List[Dict[str, Any]]:
+    """Return an hourly carbon intensity forecast for the next *hours_ahead* hours.
+
+    Queries the ENTSO-E day-ahead generation forecast (``query_generation_forecast``),
+    parses each hourly slot, and applies ``EMISSION_FACTORS`` to compute a
+    weighted intensity per slot.  The result is a list sorted by timestamp —
+    ready to be consumed by a scheduler looking for low-carbon windows.
+
+    Args:
+        api_key: ENTSO-E API key.
+        country_code: ENTSO-E area code (e.g. ``"DK2"``, ``"FR"``).
+        hours_ahead: How many hours of forecast to fetch (default 24).
+
+    Returns:
+        List of dicts sorted by timestamp::
+
+            [
+                {
+                    "timestamp": datetime(2026, 4, 5, 14, 0, tzinfo=UTC),
+                    "co2_g_per_kwh": 95.3,
+                    "total_mw": 42300.0,
+                },
+                ...
+            ]
+
+        Returns an empty list if entsoe-py is not installed, the API call
+        fails, or no forecast data is available for the region.
+    """
+    try:
+        import pandas as pd
+        from entsoe import EntsoeRawClient
+    except ImportError:
+        return []
+
+    try:
+        client = EntsoeRawClient(api_key=api_key)
+        now = pd.Timestamp.now(tz="UTC")
+        end = now + pd.Timedelta(hours=hours_ahead)
+
+        xml_str = client.query_generation_forecast(country_code, start=now, end=end)
+        slots = _parse_forecast_xml(xml_str)
+
+        result = []
+        for slot_ts in sorted(slots):
+            gen = slots[slot_ts]
+            total_mw = sum(gen.values())
+            if total_mw == 0:
+                continue
+            co2 = sum(
+                (mw / total_mw) * EMISSION_FACTORS.get(fuel, EMISSION_FACTORS["Other"])
+                for fuel, mw in gen.items()
+            )
+            result.append({
+                "timestamp": slot_ts,
+                "co2_g_per_kwh": round(co2, 1),
+                "total_mw": round(total_mw, 1),
+            })
+        return result
+    except Exception:
+        return []
+
+
+def find_green_window(
+    forecast: List[Dict[str, Any]],
+    duration_hours: float = 1.0,
+    deadline: Optional[dt.datetime] = None,
+) -> Optional[Dict[str, Any]]:
+    """Find the lowest-carbon contiguous window in a forecast.
+
+    Given the output of ``forecast_carbon_intensity``, returns the start slot
+    whose *duration_hours*-wide window has the lowest mean intensity, optionally
+    constrained to finish before *deadline*.
+
+    Args:
+        forecast: Sorted list of hourly slots from ``forecast_carbon_intensity``.
+        duration_hours: Required window width in hours (default 1).
+        deadline: Latest acceptable finish time.  ``None`` means no constraint.
+
+    Returns:
+        Dict with ``timestamp`` (window start), ``co2_g_per_kwh`` (mean intensity
+        over the window), and ``slots`` (list of constituent slot dicts).
+        Returns ``None`` if no suitable window exists.
+    """
+    if not forecast:
+        return None
+
+    n_slots = max(1, round(duration_hours))  # forecast is hourly
+    best: Optional[Dict[str, Any]] = None
+
+    for i in range(len(forecast) - n_slots + 1):
+        window = forecast[i: i + n_slots]
+        if deadline is not None and window[-1]["timestamp"] > deadline:
+            break
+        mean_co2 = sum(s["co2_g_per_kwh"] for s in window) / len(window)
+        if best is None or mean_co2 < best["co2_g_per_kwh"]:
+            best = {
+                "timestamp": window[0]["timestamp"],
+                "co2_g_per_kwh": round(mean_co2, 1),
+                "slots": window,
+            }
+
+    return best
 
 
 def get_current_co2eq(api_key: str, country_code: str = "EU") -> Optional[float]:
     """Return the current carbon intensity (gCO2eq/kWh) for *country_code*.
 
-    Queries the ENTSO-E Transparency Platform for the most recent complete
-    hourly generation mix, then applies ``EMISSION_FACTORS`` to compute a
-    weighted average intensity.
+    Uses ``EntsoeRawClient`` to fetch a raw XML generation document, then
+    parses it with stdlib ``xml.etree.ElementTree``.  ``pandas`` is imported
+    only for the two ``Timestamp`` objects required by the client API (it is a
+    transitive dependency of entsoe-py regardless).
 
     Requires the ``entsoe-py`` package and a valid ENTSO-E API key (free
     registration at transparency.entsoe.eu).
@@ -112,30 +348,28 @@ def get_current_co2eq(api_key: str, country_code: str = "EU") -> Optional[float]
     """
     try:
         import pandas as pd
-        from entsoe import EntsoePandasClient
+        from entsoe import EntsoeRawClient
     except ImportError:
         return None
 
     try:
-        client = EntsoePandasClient(api_key=api_key)
-        now = pd.Timestamp.now(tz="Europe/Brussels")
+        client = EntsoeRawClient(api_key=api_key)
+        now = pd.Timestamp.now(tz="UTC")
         start = now - pd.Timedelta(hours=2)
 
-        generation = client.query_generation(country_code, start=start, end=now)
-        if generation is None or generation.empty:
-            return None
+        xml_str = client.query_generation(country_code, start=start, end=now)
+        generation = _parse_generation_xml(xml_str)
 
-        latest = generation.iloc[-1]
-        total_mw = latest.sum()
+        total_mw = sum(generation.values())
         if total_mw == 0:
             return None
 
         co2eq = sum(
-            (latest.get(src, 0) / total_mw) * factor
-            for src, factor in EMISSION_FACTORS.items()
+            (mw / total_mw) * EMISSION_FACTORS.get(fuel, EMISSION_FACTORS["Other"])
+            for fuel, mw in generation.items()
         )
         return round(co2eq, 1)
-    except Exception:  # network errors, API errors, data shape changes
+    except Exception:  # network errors, API errors, unexpected XML shape
         return None
 
 
@@ -304,6 +538,223 @@ def resolve_carbon_intensity(
             return live
 
     return COUNTRY_DEFAULTS.get(country_code or "EU", COUNTRY_DEFAULTS["EU"])
+
+
+# ---------------------------------------------------------------------------
+# Intensity cache (SQLite)
+# ---------------------------------------------------------------------------
+
+def _fetch_compute_bio_intensity(
+    base_url: str,
+    token: str,
+    region: str,
+) -> Optional[tuple]:
+    """Fetch carbon intensity (and optional forecast) from the compute.bio API.
+
+    Expected response shape::
+
+        {
+          "co2_g_per_kwh": 95.3,
+          "forecast": [                          # optional
+            {"timestamp": "2026-04-05T14:00Z", "co2_g_per_kwh": 95.3, "total_mw": 42300},
+            ...
+          ]
+        }
+
+    Returns ``(current_intensity, forecast_list)`` on success, ``None`` on any
+    error.  ``forecast_list`` may be empty if the API does not include it.
+    """
+    import json
+    import urllib.request
+
+    url = f"{base_url.rstrip('/')}/carbon/intensity/{region}"
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode())
+    except Exception:
+        return None
+
+    value = data.get("co2_g_per_kwh")
+    if value is None:
+        return None
+
+    # Normalise forecast slots to the same shape as forecast_carbon_intensity()
+    forecast = []
+    for slot in data.get("forecast", []):
+        try:
+            ts = dt.datetime.fromisoformat(slot["timestamp"].replace("Z", "+00:00"))
+            forecast.append({
+                "timestamp": ts,
+                "co2_g_per_kwh": float(slot["co2_g_per_kwh"]),
+                "total_mw": float(slot.get("total_mw", 0)),
+            })
+        except (KeyError, ValueError):
+            continue
+
+    return float(value), forecast
+
+
+_CACHE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS carbon_intensity (
+    timestamp     TEXT NOT NULL,
+    region        TEXT NOT NULL,
+    co2_g_per_kwh REAL NOT NULL,
+    source        TEXT NOT NULL DEFAULT 'entsoe',
+    PRIMARY KEY (timestamp, region)
+)
+"""
+
+
+class CarbonCache:
+    """SQLite-backed hourly carbon intensity cache.
+
+    Safe for concurrent use by multiple workers:
+
+    - **WAL journal mode** — readers never block writers; separate-region
+      writes proceed in parallel without contention.
+    - **connect(timeout=10)** — instead of immediately raising
+      ``OperationalError: database is locked``, SQLite retries for up to
+      10 seconds, covering the milliseconds a write lock is ever held.
+    - **INSERT OR IGNORE** — if two workers race to insert the same
+      ``(timestamp, region)`` row (the only real conflict scenario), the
+      second write is silently discarded.  The value is identical anyway
+      since both fetched the same ENTSO-E hour.
+
+    The table stays small: one row per hour per active region; old rows are
+    never purged because they are needed for post-hoc CO2 accounting.
+    """
+
+    def __init__(self, db_path: str):
+        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+        self.db_path = db_path
+        self._init_db()
+
+    def _connect(self):
+        import sqlite3
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn.execute("PRAGMA journal_mode=WAL")
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.execute(_CACHE_SCHEMA)
+
+    @staticmethod
+    def _hour_key(ts: dt.datetime) -> str:
+        """Normalise a datetime to an hourly ISO8601 UTC string."""
+        utc = ts.astimezone(dt.timezone.utc).replace(
+            minute=0, second=0, microsecond=0
+        )
+        return utc.strftime("%Y-%m-%dT%H:00+00:00")
+
+    def get(self, region: str, hour: dt.datetime) -> Optional[float]:
+        """Return cached intensity for *region* at *hour*, or ``None``."""
+        import sqlite3
+        key = self._hour_key(hour)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT co2_g_per_kwh FROM carbon_intensity WHERE timestamp=? AND region=?",
+                (key, region),
+            ).fetchone()
+        return row[0] if row else None
+
+    def put(
+        self,
+        region: str,
+        hour: dt.datetime,
+        co2_g_per_kwh: float,
+        source: str = "entsoe",
+    ) -> None:
+        """Insert *co2_g_per_kwh* for *region* at *hour*.  No-op if row exists."""
+        import sqlite3
+        key = self._hour_key(hour)
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO carbon_intensity VALUES (?, ?, ?, ?)",
+                    (key, region, co2_g_per_kwh, source),
+                )
+        except sqlite3.OperationalError:
+            pass  # lock timeout — another worker already wrote it
+
+    def put_forecast(self, region: str, forecast: List[Dict[str, Any]]) -> None:
+        """Bulk-insert all slots from ``forecast_carbon_intensity`` output.
+
+        Fetching and caching a full 24h forecast in one call means subsequent
+        workers skip the API entirely for the rest of the day.
+        """
+        import sqlite3
+        rows = [
+            (self._hour_key(s["timestamp"]), region, s["co2_g_per_kwh"], "entsoe_forecast")
+            for s in forecast
+        ]
+        try:
+            with self._connect() as conn:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO carbon_intensity VALUES (?, ?, ?, ?)",
+                    rows,
+                )
+        except sqlite3.OperationalError:
+            pass
+
+    def get_or_fetch(
+        self,
+        region: str,
+        compute_bio_url: Optional[str] = None,
+        compute_bio_token: Optional[str] = None,
+        entsoe_api_key: Optional[str] = None,
+    ) -> float:
+        """Return intensity for the current hour using a four-level fallback chain.
+
+        1. **Local cache** — single SQLite read; free and instant.
+        2. **compute.bio API** — one HTTP call per installation per hour per
+           region; also caches any forecast slots returned so the rest of the
+           day is free for all workers.
+        3. **ENTSO-E direct** — used when compute.bio is not configured or
+           unavailable; fetches the full day-ahead forecast and caches it.
+        4. **Static country average** — always succeeds; cached so even this
+           lookup is paid only once per hour.
+
+        The first worker that misses the cache pays the fetch cost; every
+        subsequent worker that hour just hits the SQLite row.
+        """
+        now = dt.datetime.now(dt.timezone.utc)
+
+        # 1. Cache hit
+        cached = self.get(region, now)
+        if cached is not None:
+            return cached
+
+        # 2. compute.bio API
+        if compute_bio_url and compute_bio_token:
+            result = _fetch_compute_bio_intensity(compute_bio_url, compute_bio_token, region)
+            if result is not None:
+                value, forecast = result
+                if forecast:
+                    self.put_forecast(region, forecast)
+                else:
+                    self.put(region, now, value, source="compute_bio")
+                current = self.get(region, now)
+                if current is not None:
+                    return current
+
+        # 3. ENTSO-E direct
+        if entsoe_api_key:
+            forecast = forecast_carbon_intensity(entsoe_api_key, region, hours_ahead=24)
+            if forecast:
+                self.put_forecast(region, forecast)
+                current = self.get(region, now)
+                if current is not None:
+                    return current
+
+        # 4. Static fallback
+        value = COUNTRY_DEFAULTS.get(region, COUNTRY_DEFAULTS["EU"])
+        self.put(region, now, value, source="static_fallback")
+        return value
 
 
 # ---------------------------------------------------------------------------

@@ -234,6 +234,7 @@ COMPUTE_BIO_TOKEN = env_dict["COMPUTE_BIO_TOKEN"]
 ENTSOE_API_KEY = env_dict["ENTSOE_API_KEY"]
 PYPE_CARBON_COUNTRY = env_dict["PYPE_CARBON_COUNTRY"]
 PYPE_CARBON_CPU_TDP_W = env_dict["PYPE_CARBON_CPU_TDP_W"]
+PYPE_CARBON_CACHE = os.path.join(PYPE_HOME, "carbon_cache.db")
 
 
 def reload_env_config(*names):
