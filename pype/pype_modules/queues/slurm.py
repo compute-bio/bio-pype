@@ -327,6 +327,10 @@ class SlurmCommandHandler(QueueCommandHandler):
         if "gpu" in adjusted_requirements and adjusted_requirements["gpu"] > 0:
             sbatch_args.extend([f"--gres=gpu:{adjusted_requirements['gpu']}"])
 
+        # Exclusive node access (e.g. for benchmarking or memory-bound jobs)
+        if adjusted_requirements.get("type") == "exclusive":
+            sbatch_args.append("--exclusive")
+
         # Dependencies (SLURM native --dependency=afterok:jobid1,jobid2)
         if queue_deps:
             depend_str = "afterok:" + ",".join(queue_deps)
