@@ -414,6 +414,7 @@ class ResourceMonitor:
         log=None,
         flush_path: Optional[str] = None,
         flush_interval: float = 60.0,
+        intensity_fn=None,
     ):
         """Initialize resource monitor.
 
@@ -423,11 +424,16 @@ class ResourceMonitor:
             flush_path: If set, periodically write current samples to this path
                         (overwrites; same format as the final write in snippets.py).
             flush_interval: Seconds between periodic flushes (default: 60).
+            intensity_fn: Optional callable ``() -> float | None``.  Called on
+                each sample; when it returns a value the sample gets a
+                ``co2_g_per_kwh`` field.  The function is responsible for
+                in-memory caching so it is cheap to call at 1-second intervals.
         """
         self.enable_gpu = enable_gpu
         self.log = log
         self.flush_path = flush_path
         self.flush_interval = flush_interval
+        self.intensity_fn = intensity_fn
         self.interval = float(os.environ.get("PYPE_MONITOR_INTERVAL", "1.0"))
 
         self.process_tracker = ProcessTreeTracker(log=log)
@@ -583,6 +589,14 @@ class ResourceMonitor:
             gpu_stats = self.gpu_monitor.get_gpu_stats()
             if gpu_stats:
                 sample["gpu_devices"] = gpu_stats
+
+        if self.intensity_fn is not None:
+            try:
+                intensity = self.intensity_fn()
+                if intensity is not None:
+                    sample["co2_g_per_kwh"] = intensity
+            except Exception:
+                pass  # never let carbon errors break resource monitoring
 
         return sample
 

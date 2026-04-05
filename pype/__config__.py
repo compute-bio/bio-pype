@@ -86,6 +86,8 @@ env_vars = {
     "ELECTRICITY_MAPS_API_KEY": {"default": None, "type": str},
     "PYPE_CARBON_COUNTRY": {"default": "EU", "type": str},
     "PYPE_CARBON_CPU_TDP_W": {"default": 100.0, "type": float},
+    "PYPE_POWER_IDLE_W": {"default": None, "type": float},
+    "PYPE_POWER_LOADED_W": {"default": None, "type": float},
     "PYPE_CO2EQ_SRC": {"default": "entsoe", "type": str},
 }
 env_dict = {}
@@ -237,6 +239,8 @@ ENTSOE_API_KEY = env_dict["ENTSOE_API_KEY"]
 ELECTRICITY_MAPS_API_KEY = env_dict["ELECTRICITY_MAPS_API_KEY"]
 PYPE_CARBON_COUNTRY = env_dict["PYPE_CARBON_COUNTRY"]
 PYPE_CARBON_CPU_TDP_W = env_dict["PYPE_CARBON_CPU_TDP_W"]
+PYPE_POWER_IDLE_W = env_dict["PYPE_POWER_IDLE_W"]
+PYPE_POWER_LOADED_W = env_dict["PYPE_POWER_LOADED_W"]
 PYPE_CO2EQ_SRC = env_dict["PYPE_CO2EQ_SRC"]
 PYPE_CARBON_CACHE = os.path.join(PYPE_HOME, "carbon_cache.db")
 

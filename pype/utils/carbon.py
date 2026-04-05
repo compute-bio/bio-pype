@@ -438,6 +438,100 @@ def estimate_power_w(
 # ---------------------------------------------------------------------------
 
 
+def estimate_job_co2_from_samples(
+    resource_samples: List[Dict[str, Any]],
+    cache: Optional["CarbonCache"] = None,
+    region: Optional[str] = None,
+    cpu_tdp_w: float = 100.0,
+    partition_config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Timeline-matched CO2 estimate using per-sample carbon intensity.
+
+    Prefers the ``co2_g_per_kwh`` field embedded in each sample by
+    ``ResourceMonitor`` (written at collection time — most accurate).  Falls
+    back to a ``CarbonCache`` lookup when the field is absent (e.g. older
+    sample files), and finally to the static ``COUNTRY_DEFAULTS`` table.
+
+    For each consecutive pair of samples the energy drawn over that interval
+    is multiplied by the intensity recorded at the start of the interval,
+    giving a per-interval CO2 contribution that is summed across the job.
+
+    Args:
+        resource_samples: List of sample dicts from ``resource_samples.json``.
+            Expected keys: ``elapsed_seconds``, ``cpu_percent``,
+            ``memory_rss_mb``; optional ``co2_g_per_kwh``, ``timestamp``.
+        cache: Optional ``CarbonCache`` used as fallback when ``co2_g_per_kwh``
+            is absent from a sample.  If ``None`` and samples lack the field,
+            ``COUNTRY_DEFAULTS`` is used.
+        region: Zone/area code for the cache/defaults fallback.
+        cpu_tdp_w: CPU package TDP fallback when no partition config given.
+        partition_config: Optional dict with ``power_idle_w`` / ``power_loaded_w``.
+
+    Returns:
+        Dict with ``co2_g``, ``energy_kwh``, ``carbon_intensity_g_per_kwh``
+        (intensity averaged over the job), ``power_w_avg``, ``duration_seconds``,
+        and ``method`` (``"timeline"``).  Empty dict if fewer than 2 samples.
+    """
+    if len(resource_samples) < 2:
+        return {}
+
+    fallback_intensity = COUNTRY_DEFAULTS.get(region or "EU", COUNTRY_DEFAULTS["EU"])
+
+    total_co2_g = 0.0
+    total_energy_kwh = 0.0
+    total_power_w_sum = 0.0
+    total_intensity_sum = 0.0
+    n_intervals = 0
+
+    for i in range(len(resource_samples) - 1):
+        s0 = resource_samples[i]
+        s1 = resource_samples[i + 1]
+
+        dt_s = s1.get("elapsed_seconds", 0.0) - s0.get("elapsed_seconds", 0.0)
+        if dt_s <= 0:
+            continue
+
+        sample_rc = {
+            "cpu_percent_avg": s0.get("cpu_percent", 0.0),
+            "memory_rss_mb_avg": s0.get("memory_rss_mb", 0.0),
+            "gpu_power_w_avg": s0.get("gpu_power_w", 0.0),
+        }
+        power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
+        energy_kwh = (power_w * dt_s) / 3_600_000.0
+
+        # Prefer embedded intensity, then cache, then static default
+        if "co2_g_per_kwh" in s0:
+            intensity = s0["co2_g_per_kwh"]
+        elif cache is not None and region and "timestamp" in s0:
+            ts = dt.datetime.fromtimestamp(s0["timestamp"], tz=dt.timezone.utc)
+            intensity = cache.get(region, ts) or fallback_intensity
+        else:
+            intensity = fallback_intensity
+
+        total_co2_g += energy_kwh * intensity
+        total_energy_kwh += energy_kwh
+        total_power_w_sum += power_w
+        total_intensity_sum += intensity
+        n_intervals += 1
+
+    duration_s = (
+        resource_samples[-1].get("elapsed_seconds", 0.0)
+        - resource_samples[0].get("elapsed_seconds", 0.0)
+    )
+
+    avg_intensity = round(total_intensity_sum / n_intervals, 1) if n_intervals else 0.0
+    avg_power_w = round(total_power_w_sum / n_intervals, 2) if n_intervals else 0.0
+
+    return {
+        "co2_g": round(total_co2_g, 4),
+        "energy_kwh": round(total_energy_kwh, 6),
+        "carbon_intensity_g_per_kwh": avg_intensity,
+        "power_w_avg": avg_power_w,
+        "duration_seconds": round(duration_s, 2),
+        "method": "timeline",
+    }
+
+
 def estimate_job_co2(
     resource_consumption: Dict[str, Any],
     carbon_intensity_g_per_kwh: float,

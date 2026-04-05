@@ -169,6 +169,75 @@ def write_resource_stats(log, resource_stats):
         log.log.warning(f"Failed to write resource consumption: {e}")
 
 
+def write_co2_estimate(log, resource_stats, resource_samples):
+    """Merge CO2eq footprint into ``resource_consumption.json``.
+
+    Computes the estimate and writes it under a ``"co2"`` key in
+    *resource_stats*, then rewrites ``resource_consumption.json``.
+
+    Uses the timeline-matched method when *resource_samples* have embedded
+    ``co2_g_per_kwh`` values (written by ``ResourceMonitor`` at collection
+    time).  Falls back to the summary-based method using the static country
+    default when no samples are available.
+
+    Does nothing if carbon tracking is not configured (``PYPE_CARBON_COUNTRY``
+    unset).  Never raises — failures are logged as warnings.
+    """
+    from pype.__config__ import (
+        PYPE_CARBON_COUNTRY,
+        PYPE_CARBON_CPU_TDP_W,
+        PYPE_CO2EQ_SRC,
+        PYPE_POWER_IDLE_W,
+        PYPE_POWER_LOADED_W,
+    )
+    from pype.utils.carbon import COUNTRY_DEFAULTS, estimate_job_co2, estimate_job_co2_from_samples
+
+    region = PYPE_CARBON_COUNTRY
+    if not region:
+        return
+
+    partition_config = None
+    if PYPE_POWER_IDLE_W is not None and PYPE_POWER_LOADED_W is not None:
+        partition_config = {
+            "power_idle_w": PYPE_POWER_IDLE_W,
+            "power_loaded_w": PYPE_POWER_LOADED_W,
+        }
+
+    try:
+        if resource_samples and len(resource_samples) >= 2:
+            co2 = estimate_job_co2_from_samples(
+                resource_samples,
+                cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
+                partition_config=partition_config,
+            )
+        else:
+            co2 = {}
+
+        if not co2 and resource_stats:
+            intensity = COUNTRY_DEFAULTS.get(region, COUNTRY_DEFAULTS["EU"])
+            co2 = estimate_job_co2(
+                resource_stats, intensity,
+                cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
+                partition_config=partition_config,
+            )
+            co2["method"] = "summary"
+
+        if co2:
+            co2["region"] = region
+            co2["provider"] = PYPE_CO2EQ_SRC
+            resource_stats["co2"] = co2
+            resource_file = os.path.join(log.__path__, "resource_consumption.json")
+            with open(resource_file, "w") as f:
+                json.dump(resource_stats, f, indent=2)
+            log.log.debug(
+                f"CO2 estimate: {co2.get('co2_g', 0):.4f} gCO2eq "
+                f"({co2.get('energy_kwh', 0)*1000:.4f} Wh), "
+                f"intensity {co2.get('carbon_intensity_g_per_kwh', 0):.0f} gCO2eq/kWh [{region}]"
+            )
+    except Exception as e:
+        log.log.warning(f"Failed to write CO2 estimate: {e}")
+
+
 def write_resource_samples(log, samples):
     """Write full time-series resource samples to JSON file.
 
@@ -227,7 +296,44 @@ def snippets_args(parser, argv, profile):
             gpu_required = requirements.get("gpu", 0) > 0
 
             # Start resource monitoring with periodic flush
-            from pype.__config__ import PYPE_MONITOR_FLUSH_INTERVAL
+            from pype.__config__ import (
+                COMPUTE_BIO_API_URL,
+                COMPUTE_BIO_TOKEN,
+                ELECTRICITY_MAPS_API_KEY,
+                ENTSOE_API_KEY,
+                PYPE_CARBON_CACHE,
+                PYPE_CARBON_COUNTRY,
+                PYPE_CO2EQ_SRC,
+                PYPE_MONITOR_FLUSH_INTERVAL,
+            )
+
+            # Build a carbon intensity function if tracking is configured.
+            # Uses an in-memory hour cache so the hot path (same hour) is free —
+            # only the first sample of each new hour touches SQLite / the API.
+            intensity_fn = None
+            if PYPE_CARBON_COUNTRY:
+                import datetime as _dt
+                from pype.utils.carbon import CarbonCache as _CarbonCache
+                _carbon_cache = _CarbonCache(PYPE_CARBON_CACHE)
+                _last_hour = [None]   # list for closure mutability
+                _last_value = [None]
+
+                def intensity_fn():
+                    now = _dt.datetime.now(_dt.timezone.utc)
+                    hour = now.replace(minute=0, second=0, microsecond=0)
+                    if _last_hour[0] == hour and _last_value[0] is not None:
+                        return _last_value[0]
+                    val = _carbon_cache.get_or_fetch(
+                        PYPE_CARBON_COUNTRY,
+                        compute_bio_url=COMPUTE_BIO_API_URL,
+                        compute_bio_token=COMPUTE_BIO_TOKEN,
+                        entsoe_api_key=ENTSOE_API_KEY,
+                        electricity_maps_api_key=ELECTRICITY_MAPS_API_KEY,
+                        providers=PYPE_CO2EQ_SRC,
+                    )
+                    _last_hour[0] = hour
+                    _last_value[0] = val
+                    return val
 
             flush_path = os.path.join(log.__path__, "resource_samples.json")
             monitor = ResourceMonitor(
@@ -235,6 +341,7 @@ def snippets_args(parser, argv, profile):
                 log=log.log,
                 flush_path=flush_path,
                 flush_interval=PYPE_MONITOR_FLUSH_INTERVAL,
+                intensity_fn=intensity_fn,
             )
 
             monitor.start(os.getpid(), interval=1.0)
@@ -332,6 +439,7 @@ def snippets_args(parser, argv, profile):
                                 # Write resource monitoring data
                                 write_resource_stats(log, resource_stats)
                                 write_resource_samples(log, resource_samples)
+                                write_co2_estimate(log, resource_stats, resource_samples)
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
                     log.log.debug(f"Snippet {used_snippet} has no results() method")
@@ -340,9 +448,11 @@ def snippets_args(parser, argv, profile):
                 # Ensure monitoring is stopped on error
                 if monitor.is_running():
                     resource_stats, resource_samples = monitor.stop()
+                if resource_stats:
                     # Still write resource data on failure for debugging
                     write_resource_stats(log, resource_stats)
                     write_resource_samples(log, resource_samples)
+                    write_co2_estimate(log, resource_stats, resource_samples)
                 log.log.error(f"Snippet execution failed: {e}")
                 sys.exit(1)
             except KeyboardInterrupt:
