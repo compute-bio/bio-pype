@@ -4,24 +4,33 @@ Estimates CO2 emissions from resource consumption telemetry using a
 simple CPU/GPU power model combined with an electricity carbon intensity
 value (gCO2eq/kWh).
 
-Carbon intensity is derived from the ENTSO-E generation mix when the
-optional ``entsoe-py`` package is installed and an API key is configured
-(``ENTSOE_API_KEY`` env var or ``~/.bio_pype/config``).  Without it, a
-static per-country average is used as a fallback.
+Carbon intensity is obtained from one or more configurable providers,
+selected via the ``PYPE_CO2EQ_SRC`` config variable (comma-separated,
+tried in order).  Supported providers:
+
+- ``entsoe`` — ENTSO-E generation mix → CO2eq via ``ENTSOE_API_KEY``
+  (requires ``entsoe-py``; area codes e.g. ``DK2``, ``FR``).
+- ``electricitymaps`` — Electricity Maps direct CO2eq via
+  ``ELECTRICITY_MAPS_API_KEY`` (zone codes e.g. ``DK-DK2``, ``FR``).
+
+When no live provider is available a static per-country average is used.
 
 Public API
 ----------
 get_current_co2eq(api_key, country_code) -> float | None
     Fetch live carbon intensity (gCO2eq/kWh) from ENTSO-E.
 
-estimate_energy_kwh(resource_consumption, cpu_tdp_w, partition_config) -> float
-    Compute energy (kWh) from a resource_consumption summary dict.
+resolve_carbon_intensity(country_code, api_key, electricity_maps_api_key, providers) -> float
+    Resolve intensity via configured providers with static fallback.
 
 estimate_job_co2(resource_consumption, carbon_intensity_g_per_kwh, ...) -> dict
     Combine energy estimate with intensity to get gCO2eq for a single job.
 
 estimate_workflow_co2(runtime, carbon_intensity_g_per_kwh, ...) -> dict
     Aggregate CO2 across all jobs in a pipeline_runtime dict.
+
+CarbonCache
+    SQLite-backed hourly intensity cache with multi-provider fallback chain.
 """
 
 from __future__ import annotations
@@ -518,24 +527,36 @@ def estimate_workflow_co2(
 def resolve_carbon_intensity(
     country_code: Optional[str] = None,
     api_key: Optional[str] = None,
+    electricity_maps_api_key: Optional[str] = None,
+    providers: Optional[str] = None,
 ) -> float:
     """Return carbon intensity (gCO2eq/kWh) for *country_code*.
 
-    Tries ENTSO-E live query first (requires ``entsoe-py`` and *api_key*),
-    then falls back to the static ``COUNTRY_DEFAULTS`` table, then to the
-    EU average (300 gCO2eq/kWh).
+    Tries live providers in the order given by *providers* (comma-separated,
+    default ``"entsoe"``), then falls back to the static ``COUNTRY_DEFAULTS``
+    table and finally the EU average (300 gCO2eq/kWh).
 
     Args:
-        country_code: ENTSO-E area code (e.g. ``"DK2"``, ``"FR"``).
-        api_key: ENTSO-E API key.  If ``None`` the live query is skipped.
+        country_code: Area/zone code.  Format depends on provider:
+            ``"DK2"`` for ENTSO-E, ``"DK-DK2"`` for Electricity Maps.
+        api_key: ENTSO-E API key.
+        electricity_maps_api_key: Electricity Maps API key.
+        providers: Comma-separated provider list (e.g. ``"electricitymaps"``).
+            Defaults to ``"entsoe"``.
 
     Returns:
         Carbon intensity in gCO2eq/kWh.
     """
-    if api_key and country_code:
-        live = get_current_co2eq(api_key, country_code)
-        if live is not None:
-            return live
+    provider_list = [p.strip() for p in (providers or "entsoe").split(",") if p.strip()]
+    for provider in provider_list:
+        if provider == "entsoe" and api_key and country_code:
+            live = get_current_co2eq(api_key, country_code)
+            if live is not None:
+                return live
+        elif provider == "electricitymaps" and electricity_maps_api_key and country_code:
+            result = _fetch_electricity_maps_intensity(electricity_maps_api_key, country_code)
+            if result is not None:
+                return result[0]
 
     return COUNTRY_DEFAULTS.get(country_code or "EU", COUNTRY_DEFAULTS["EU"])
 
@@ -594,6 +615,68 @@ def _fetch_compute_bio_intensity(
             })
         except (KeyError, ValueError):
             continue
+
+    return float(value), forecast
+
+
+def _fetch_electricity_maps_intensity(
+    api_key: str,
+    zone: str,
+) -> Optional[tuple]:
+    """Fetch carbon intensity (and forecast) from the Electricity Maps API.
+
+    Returns CO2eq directly — no energy-mix calculation needed.
+
+    Note on zone naming: Electricity Maps uses IETF-style codes (e.g. ``DK-DK2``,
+    ``FR``, ``DE``) which differ from ENTSO-E area codes (``DK2``, ``FR``, ``DE``).
+    Set ``PYPE_CARBON_COUNTRY`` to the correct format for the active provider.
+
+    Expected response shapes::
+
+        # /v3/carbon-intensity/latest
+        {"zone": "DK-DK2", "carbonIntensity": 150, "datetime": "2026-04-05T14:00Z", ...}
+
+        # /v3/carbon-intensity/forecast
+        {"zone": "DK-DK2", "forecast": [{"datetime": "...", "carbonIntensity": 150}, ...]}
+
+    Returns ``(current_intensity, forecast_list)`` on success, ``None`` on any error.
+    ``forecast_list`` may be empty if the forecast endpoint fails.
+    """
+    import json
+    import urllib.request
+
+    base = "https://api.electricitymap.org/v3"
+    headers = {"auth-token": api_key, "Accept": "application/json"}
+
+    def _get(url: str):
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read().decode())
+
+    try:
+        data = _get(f"{base}/carbon-intensity/latest?zone={zone}")
+    except Exception:
+        return None
+
+    value = data.get("carbonIntensity")
+    if value is None:
+        return None
+
+    forecast = []
+    try:
+        fdata = _get(f"{base}/carbon-intensity/forecast?zone={zone}")
+        for slot in fdata.get("forecast", []):
+            try:
+                ts = dt.datetime.fromisoformat(slot["datetime"].replace("Z", "+00:00"))
+                forecast.append({
+                    "timestamp": ts,
+                    "co2_g_per_kwh": float(slot["carbonIntensity"]),
+                    "total_mw": 0.0,
+                })
+            except (KeyError, ValueError):
+                continue
+    except Exception:
+        pass
 
     return float(value), forecast
 
@@ -681,15 +764,15 @@ class CarbonCache:
         except sqlite3.OperationalError:
             pass  # lock timeout — another worker already wrote it
 
-    def put_forecast(self, region: str, forecast: List[Dict[str, Any]]) -> None:
-        """Bulk-insert all slots from ``forecast_carbon_intensity`` output.
+    def put_forecast(self, region: str, forecast: List[Dict[str, Any]], source: str = "entsoe_forecast") -> None:
+        """Bulk-insert all slots from a forecast list.
 
         Fetching and caching a full 24h forecast in one call means subsequent
         workers skip the API entirely for the rest of the day.
         """
         import sqlite3
         rows = [
-            (self._hour_key(s["timestamp"]), region, s["co2_g_per_kwh"], "entsoe_forecast")
+            (self._hour_key(s["timestamp"]), region, s["co2_g_per_kwh"], source)
             for s in forecast
         ]
         try:
@@ -707,15 +790,24 @@ class CarbonCache:
         compute_bio_url: Optional[str] = None,
         compute_bio_token: Optional[str] = None,
         entsoe_api_key: Optional[str] = None,
+        electricity_maps_api_key: Optional[str] = None,
+        providers: Optional[str] = None,
     ) -> float:
-        """Return intensity for the current hour using a four-level fallback chain.
+        """Return intensity for the current hour using a fallback chain.
 
         1. **Local cache** — single SQLite read; free and instant.
         2. **compute.bio API** — one HTTP call per installation per hour per
            region; also caches any forecast slots returned so the rest of the
            day is free for all workers.
-        3. **ENTSO-E direct** — used when compute.bio is not configured or
-           unavailable; fetches the full day-ahead forecast and caches it.
+        3. **Live providers** — iterated in the order given by *providers*
+           (comma-separated, default ``"entsoe"``).  Supported values:
+
+           - ``"entsoe"`` — ENTSO-E day-ahead generation mix → CO2eq.
+             Requires *entsoe_api_key* and ENTSO-E area code (e.g. ``DK2``).
+           - ``"electricitymaps"`` — Electricity Maps direct CO2eq.
+             Requires *electricity_maps_api_key* and EM zone code (e.g. ``DK-DK2``).
+
+           First provider that returns a result wins; the rest are skipped.
         4. **Static country average** — always succeeds; cached so even this
            lookup is paid only once per hour.
 
@@ -742,14 +834,27 @@ class CarbonCache:
                 if current is not None:
                     return current
 
-        # 3. ENTSO-E direct
-        if entsoe_api_key:
-            forecast = forecast_carbon_intensity(entsoe_api_key, region, hours_ahead=24)
-            if forecast:
-                self.put_forecast(region, forecast)
-                current = self.get(region, now)
-                if current is not None:
-                    return current
+        # 3. Live providers (in configured order)
+        provider_list = [p.strip() for p in (providers or "entsoe").split(",") if p.strip()]
+        for provider in provider_list:
+            if provider == "entsoe" and entsoe_api_key:
+                forecast = forecast_carbon_intensity(entsoe_api_key, region, hours_ahead=24)
+                if forecast:
+                    self.put_forecast(region, forecast, source="entsoe_forecast")
+                    current = self.get(region, now)
+                    if current is not None:
+                        return current
+            elif provider == "electricitymaps" and electricity_maps_api_key:
+                result = _fetch_electricity_maps_intensity(electricity_maps_api_key, region)
+                if result is not None:
+                    value, forecast = result
+                    if forecast:
+                        self.put_forecast(region, forecast, source="electricitymaps_forecast")
+                    else:
+                        self.put(region, now, value, source="electricitymaps")
+                    current = self.get(region, now)
+                    if current is not None:
+                        return current
 
         # 4. Static fallback
         value = COUNTRY_DEFAULTS.get(region, COUNTRY_DEFAULTS["EU"])
