@@ -35,13 +35,24 @@ CarbonCache
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
+import urllib.request
+import xml.etree.ElementTree as ET
 import datetime as dt
 from typing import Any, Dict, List, Optional
+
+try:
+    import pandas as pd
+    from entsoe import EntsoeRawClient
+    _ENTSOE_AVAILABLE = True
+except ImportError:
+    _ENTSOE_AVAILABLE = False
 
 # ---------------------------------------------------------------------------
 # Emission factors (gCO2eq/kWh) — IPCC AR5 / EMBER values
@@ -125,6 +136,25 @@ PSRTYPE_MAP: Dict[str, str] = {
 }
 
 
+# ENTSO-E GL_MarketDocument XML namespace
+_ENTSOE_NS = {"gl": "urn:iec62325.351:tc57wg16:451-6:generationloaddocument:3:0"}
+
+
+# ---------------------------------------------------------------------------
+# HTTP helper
+# ---------------------------------------------------------------------------
+
+
+def _http_get_json(url: str, headers: Dict[str, str], timeout: int = 5) -> Any:
+    """GET *url* with *headers*, parse response as JSON and return the result.
+
+    Raises on any network or HTTP error (caller decides how to handle).
+    """
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
 # ---------------------------------------------------------------------------
 # ENTSO-E live query
 # ---------------------------------------------------------------------------
@@ -137,29 +167,26 @@ def _parse_generation_xml(xml_str: str) -> Dict[str, float]:
     more Period/Point entries.  We take the last Point of the last Period,
     which corresponds to the most recently completed interval.
     """
-    import xml.etree.ElementTree as ET
-
-    ns = {"gl": "urn:iec62325.351:tc57wg16:451-6:generationloaddocument:3:0"}
     try:
         root = ET.fromstring(xml_str)
     except ET.ParseError:
         return {}
 
     generation: Dict[str, float] = {}
-    for ts in root.findall("gl:TimeSeries", ns):
-        psr_el = ts.find("gl:MktPSRType/gl:psrType", ns)
+    for ts in root.findall("gl:TimeSeries", _ENTSOE_NS):
+        psr_el = ts.find("gl:MktPSRType/gl:psrType", _ENTSOE_NS)
         if psr_el is None:
             continue
         fuel = PSRTYPE_MAP.get(psr_el.text.strip() if psr_el.text else "")
         if not fuel:
             continue
-        periods = ts.findall("gl:Period", ns)
+        periods = ts.findall("gl:Period", _ENTSOE_NS)
         if not periods:
             continue
-        points = periods[-1].findall("gl:Point", ns)
+        points = periods[-1].findall("gl:Point", _ENTSOE_NS)
         if not points:
             continue
-        qty_el = points[-1].find("gl:quantity", ns)
+        qty_el = points[-1].find("gl:quantity", _ENTSOE_NS)
         if qty_el is None or not qty_el.text:
             continue
         try:
@@ -185,9 +212,6 @@ def _parse_forecast_xml(xml_str: str) -> Dict[dt.datetime, Dict[str, float]]:
     absolute UTC timestamp for each slot from the period start time and the
     point position index.
     """
-    import xml.etree.ElementTree as ET
-
-    ns = {"gl": "urn:iec62325.351:tc57wg16:451-6:generationloaddocument:3:0"}
     try:
         root = ET.fromstring(xml_str)
     except ET.ParseError:
@@ -195,17 +219,17 @@ def _parse_forecast_xml(xml_str: str) -> Dict[dt.datetime, Dict[str, float]]:
 
     slots: Dict[dt.datetime, Dict[str, float]] = {}
 
-    for ts in root.findall("gl:TimeSeries", ns):
-        psr_el = ts.find("gl:MktPSRType/gl:psrType", ns)
+    for ts in root.findall("gl:TimeSeries", _ENTSOE_NS):
+        psr_el = ts.find("gl:MktPSRType/gl:psrType", _ENTSOE_NS)
         if psr_el is None:
             continue
         fuel = PSRTYPE_MAP.get(psr_el.text.strip() if psr_el.text else "")
         if not fuel:
             continue
 
-        for period in ts.findall("gl:Period", ns):
-            start_el = period.find("gl:timeInterval/gl:start", ns)
-            res_el = period.find("gl:resolution", ns)
+        for period in ts.findall("gl:Period", _ENTSOE_NS):
+            start_el = period.find("gl:timeInterval/gl:start", _ENTSOE_NS)
+            res_el = period.find("gl:resolution", _ENTSOE_NS)
             if start_el is None or not start_el.text:
                 continue
             try:
@@ -217,9 +241,9 @@ def _parse_forecast_xml(xml_str: str) -> Dict[dt.datetime, Dict[str, float]]:
 
             res_min = _parse_resolution_minutes(res_el.text if res_el is not None else "PT60M")
 
-            for point in period.findall("gl:Point", ns):
-                pos_el = point.find("gl:position", ns)
-                qty_el = point.find("gl:quantity", ns)
+            for point in period.findall("gl:Point", _ENTSOE_NS):
+                pos_el = point.find("gl:position", _ENTSOE_NS)
+                qty_el = point.find("gl:quantity", _ENTSOE_NS)
                 if pos_el is None or qty_el is None:
                     continue
                 try:
@@ -265,10 +289,7 @@ def forecast_carbon_intensity(
         Returns an empty list if entsoe-py is not installed, the API call
         fails, or no forecast data is available for the region.
     """
-    try:
-        import pandas as pd
-        from entsoe import EntsoeRawClient
-    except ImportError:
+    if not _ENTSOE_AVAILABLE:
         return []
 
     try:
@@ -355,10 +376,7 @@ def get_current_co2eq(api_key: str, country_code: str = "EU") -> Optional[float]
     Returns ``None`` if entsoe-py is not installed, the API call fails, or
     the generation data is unavailable.
     """
-    try:
-        import pandas as pd
-        from entsoe import EntsoeRawClient
-    except ImportError:
+    if not _ENTSOE_AVAILABLE:
         return None
 
     try:
@@ -494,7 +512,9 @@ def estimate_job_co2_from_samples(
         sample_rc = {
             "cpu_percent_avg": s0.get("cpu_percent", 0.0),
             "memory_rss_mb_avg": s0.get("memory_rss_mb", 0.0),
-            "gpu_power_w_avg": s0.get("gpu_power_w", 0.0),
+            "gpu_power_w_avg": sum(
+                d.get("power_w", 0.0) for d in s0.get("gpu_devices", [])
+            ),
         }
         power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
         energy_kwh = (power_w * dt_s) / 3_600_000.0
@@ -679,17 +699,9 @@ def _fetch_compute_bio_intensity(
     Returns ``(current_intensity, forecast_list)`` on success, ``None`` on any
     error.  ``forecast_list`` may be empty if the API does not include it.
     """
-    import json
-    import urllib.request
-
     url = f"{base_url.rstrip('/')}/carbon/intensity/{region}"
-    req = urllib.request.Request(
-        url,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-    )
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode())
+        data = _http_get_json(url, {"Authorization": f"Bearer {token}", "Accept": "application/json"})
     except Exception:
         return None
 
@@ -736,19 +748,11 @@ def _fetch_electricity_maps_intensity(
     Returns ``(current_intensity, forecast_list)`` on success, ``None`` on any error.
     ``forecast_list`` may be empty if the forecast endpoint fails.
     """
-    import json
-    import urllib.request
-
     base = "https://api.electricitymap.org/v3"
     headers = {"auth-token": api_key, "Accept": "application/json"}
 
-    def _get(url: str):
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            return json.loads(resp.read().decode())
-
     try:
-        data = _get(f"{base}/carbon-intensity/latest?zone={zone}")
+        data = _http_get_json(f"{base}/carbon-intensity/latest?zone={zone}", headers)
     except Exception:
         return None
 
@@ -758,7 +762,7 @@ def _fetch_electricity_maps_intensity(
 
     forecast = []
     try:
-        fdata = _get(f"{base}/carbon-intensity/forecast?zone={zone}")
+        fdata = _http_get_json(f"{base}/carbon-intensity/forecast?zone={zone}", headers)
         for slot in fdata.get("forecast", []):
             try:
                 ts = dt.datetime.fromisoformat(slot["datetime"].replace("Z", "+00:00"))
@@ -811,7 +815,6 @@ class CarbonCache:
         self._init_db()
 
     def _connect(self):
-        import sqlite3
         conn = sqlite3.connect(self.db_path, timeout=10)
         conn.execute("PRAGMA journal_mode=WAL")
         return conn
@@ -830,7 +833,6 @@ class CarbonCache:
 
     def get(self, region: str, hour: dt.datetime) -> Optional[float]:
         """Return cached intensity for *region* at *hour*, or ``None``."""
-        import sqlite3
         key = self._hour_key(hour)
         with self._connect() as conn:
             row = conn.execute(
@@ -847,7 +849,6 @@ class CarbonCache:
         source: str = "entsoe",
     ) -> None:
         """Insert *co2_g_per_kwh* for *region* at *hour*.  No-op if row exists."""
-        import sqlite3
         key = self._hour_key(hour)
         try:
             with self._connect() as conn:
@@ -864,7 +865,6 @@ class CarbonCache:
         Fetching and caching a full 24h forecast in one call means subsequent
         workers skip the API entirely for the rest of the day.
         """
-        import sqlite3
         rows = [
             (self._hour_key(s["timestamp"]), region, s["co2_g_per_kwh"], source)
             for s in forecast
