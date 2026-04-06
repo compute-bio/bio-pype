@@ -15,6 +15,7 @@ Example:
 """
 
 import subprocess
+import sys
 
 from pype.__config__ import (
     PYPE_DOCKER,
@@ -291,6 +292,4 @@ def pull_profiles(parser, profiles_list, argv):
     )
 
     if failed_count > 0:
-        import sys
-
         sys.exit(1)

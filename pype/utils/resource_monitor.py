@@ -23,6 +23,19 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+# ---------------------------------------------------------------------------
+# Stall detection thresholds
+# ---------------------------------------------------------------------------
+# A sample interval is considered "stalled" when ALL applicable conditions hold:
+#   - RSS change across the window < _STALL_MEMORY_DELTA_MB  (primary signal)
+#   - CPU utilisation < _STALL_CPU_PCT                        (confirming)
+#   - GPU utilisation < _STALL_GPU_PCT  (only when GPU data present)
+# A stall episode must last at least _STALL_MIN_SECONDS to be counted.
+_STALL_MEMORY_DELTA_MB: float = 50.0
+_STALL_CPU_PCT: float = 2.0
+_STALL_GPU_PCT: float = 5.0
+_STALL_MIN_SECONDS: float = 30.0
+
 # Package name: nvidia-ml-py (replaces deprecated pynvml)
 # Import name is still 'pynvml' for backward compatibility
 import pynvml
@@ -600,6 +613,82 @@ class ResourceMonitor:
 
         return sample
 
+    def _calculate_stall_stats(self) -> Dict[str, Any]:
+        """Detect stall episodes from the collected samples.
+
+        A stall is a consecutive run of samples where:
+        - RSS change across the run < ``_STALL_MEMORY_DELTA_MB`` (primary)
+        - CPU < ``_STALL_CPU_PCT``                                (confirming)
+        - GPU utilisation < ``_STALL_GPU_PCT`` when GPU data present
+
+        Only episodes lasting at least ``_STALL_MIN_SECONDS`` are counted.
+
+        Returns a dict with ``stall_ratio``, ``stall_seconds``, and
+        ``stall_episodes``, or an empty dict when fewer than 2 samples exist.
+        """
+        if len(self._samples) < 2:
+            return {}
+
+        has_gpu = any("gpu_devices" in s for s in self._samples)
+        total_duration = self._samples[-1]["elapsed_seconds"] - self._samples[0]["elapsed_seconds"]
+        if total_duration <= 0:
+            return {}
+
+        stall_seconds = 0.0
+        stall_episodes = 0
+        in_stall = False
+        stall_start_elapsed = 0.0
+        stall_start_rss = 0.0
+
+        for i in range(len(self._samples) - 1):
+            s = self._samples[i]
+            s_next = self._samples[i + 1]
+            dt = s_next["elapsed_seconds"] - s["elapsed_seconds"]
+            if dt <= 0:
+                continue
+
+            cpu_stalled = s.get("cpu_percent", 0.0) < _STALL_CPU_PCT
+
+            if not in_stall:
+                if cpu_stalled:
+                    # Tentatively start a stall window
+                    in_stall = True
+                    stall_start_elapsed = s["elapsed_seconds"]
+                    stall_start_rss = s.get("memory_rss_mb", 0.0)
+            else:
+                rss_delta = abs(s.get("memory_rss_mb", 0.0) - stall_start_rss)
+                memory_stalled = rss_delta < _STALL_MEMORY_DELTA_MB
+
+                gpu_stalled = True
+                if has_gpu and "gpu_devices" in s:
+                    gpu_utils = [d.get("utilization_pct", 0.0) for d in s["gpu_devices"]]
+                    if gpu_utils:
+                        gpu_stalled = max(gpu_utils) < _STALL_GPU_PCT
+
+                if not (cpu_stalled and memory_stalled and gpu_stalled):
+                    # Stall window ended — check if it was long enough
+                    episode_duration = s["elapsed_seconds"] - stall_start_elapsed
+                    if episode_duration >= _STALL_MIN_SECONDS:
+                        stall_seconds += episode_duration
+                        stall_episodes += 1
+                    in_stall = False
+
+        # Close any open stall window at the end of the run
+        if in_stall:
+            last = self._samples[-1]
+            rss_delta = abs(last.get("memory_rss_mb", 0.0) - stall_start_rss)
+            if rss_delta < _STALL_MEMORY_DELTA_MB:
+                episode_duration = last["elapsed_seconds"] - stall_start_elapsed
+                if episode_duration >= _STALL_MIN_SECONDS:
+                    stall_seconds += episode_duration
+                    stall_episodes += 1
+
+        return {
+            "stall_ratio": round(stall_seconds / total_duration, 4) if total_duration > 0 else 0.0,
+            "stall_seconds": round(stall_seconds, 2),
+            "stall_episodes": stall_episodes,
+        }
+
     def _calculate_stats(self) -> Dict[str, Any]:
         """Calculate summary statistics from samples."""
         if not self._samples:
@@ -645,4 +734,5 @@ class ResourceMonitor:
                     stats["gpu_power_w_avg"] = sum(all_powers) / len(all_powers)
                     stats["gpu_power_w_max"] = max(all_powers)
 
+        stats.update(self._calculate_stall_stats())
         return stats

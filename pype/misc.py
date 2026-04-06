@@ -4,6 +4,7 @@ import os
 import secrets
 import string
 import sys
+import textwrap
 import time
 import types
 from importlib.util import module_from_spec, spec_from_file_location
@@ -332,7 +333,6 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
 
     def _format_grouped_subcommands(self, action: argparse.Action) -> str:
         """Format subcommands grouped by category with text wrapping."""
-        import textwrap
 
         # Build reverse mapping: command -> category
         cmd_to_category = {}

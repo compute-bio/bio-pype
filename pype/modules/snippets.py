@@ -14,15 +14,35 @@ Example:
     pype snippets --help
 """
 
+import datetime as _dt
 import json
 import os
 import sys
 
-from pype.__config__ import PYPE_LOGDIR
+from pype.__config__ import (
+    COMPUTE_BIO_API_URL,
+    COMPUTE_BIO_TOKEN,
+    ELECTRICITY_MAPS_API_KEY,
+    ENTSOE_API_KEY,
+    PYPE_CARBON_CACHE,
+    PYPE_CARBON_COUNTRY,
+    PYPE_CARBON_CPU_TDP_W,
+    PYPE_CO2EQ_SRC,
+    PYPE_LOGDIR,
+    PYPE_MONITOR_FLUSH_INTERVAL,
+    PYPE_POWER_IDLE_W,
+    PYPE_POWER_LOADED_W,
+)
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import CommandError, SnippetExecutionError
 from pype.logger import PypeLogger
 from pype.modules.profiles import get_profiles
+from pype.utils.carbon import (
+    COUNTRY_DEFAULTS,
+    estimate_job_co2,
+    estimate_job_co2_from_samples,
+)
+from pype.utils.carbon import CarbonCache as _CarbonCache
 from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.snippets import snippets_modules_list
 
@@ -183,14 +203,6 @@ def write_co2_estimate(log, resource_stats, resource_samples):
     Does nothing if carbon tracking is not configured (``PYPE_CARBON_COUNTRY``
     unset).  Never raises — failures are logged as warnings.
     """
-    from pype.__config__ import (
-        PYPE_CARBON_COUNTRY,
-        PYPE_CARBON_CPU_TDP_W,
-        PYPE_CO2EQ_SRC,
-        PYPE_POWER_IDLE_W,
-        PYPE_POWER_LOADED_W,
-    )
-    from pype.utils.carbon import COUNTRY_DEFAULTS, estimate_job_co2, estimate_job_co2_from_samples
 
     region = PYPE_CARBON_COUNTRY
     if not region:
@@ -216,7 +228,8 @@ def write_co2_estimate(log, resource_stats, resource_samples):
         if not co2 and resource_stats:
             intensity = COUNTRY_DEFAULTS.get(region, COUNTRY_DEFAULTS["EU"])
             co2 = estimate_job_co2(
-                resource_stats, intensity,
+                resource_stats,
+                intensity,
                 cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
                 partition_config=partition_config,
             )
@@ -231,7 +244,7 @@ def write_co2_estimate(log, resource_stats, resource_samples):
                 json.dump(resource_stats, f, indent=2)
             log.log.debug(
                 f"CO2 estimate: {co2.get('co2_g', 0):.4f} gCO2eq "
-                f"({co2.get('energy_kwh', 0)*1000:.4f} Wh), "
+                f"({co2.get('energy_kwh', 0) * 1000:.4f} Wh), "
                 f"intensity {co2.get('carbon_intensity_g_per_kwh', 0):.0f} gCO2eq/kWh [{region}]"
             )
     except Exception as e:
@@ -296,26 +309,14 @@ def snippets_args(parser, argv, profile):
             gpu_required = requirements.get("gpu", 0) > 0
 
             # Start resource monitoring with periodic flush
-            from pype.__config__ import (
-                COMPUTE_BIO_API_URL,
-                COMPUTE_BIO_TOKEN,
-                ELECTRICITY_MAPS_API_KEY,
-                ENTSOE_API_KEY,
-                PYPE_CARBON_CACHE,
-                PYPE_CARBON_COUNTRY,
-                PYPE_CO2EQ_SRC,
-                PYPE_MONITOR_FLUSH_INTERVAL,
-            )
 
             # Build a carbon intensity function if tracking is configured.
             # Uses an in-memory hour cache so the hot path (same hour) is free —
             # only the first sample of each new hour touches SQLite / the API.
             intensity_fn = None
             if PYPE_CARBON_COUNTRY:
-                import datetime as _dt
-                from pype.utils.carbon import CarbonCache as _CarbonCache
                 _carbon_cache = _CarbonCache(PYPE_CARBON_CACHE)
-                _last_hour = [None]   # list for closure mutability
+                _last_hour = [None]  # list for closure mutability
                 _last_value = [None]
 
                 def intensity_fn():
@@ -439,7 +440,9 @@ def snippets_args(parser, argv, profile):
                                 # Write resource monitoring data
                                 write_resource_stats(log, resource_stats)
                                 write_resource_samples(log, resource_samples)
-                                write_co2_estimate(log, resource_stats, resource_samples)
+                                write_co2_estimate(
+                                    log, resource_stats, resource_samples
+                                )
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
                     log.log.debug(f"Snippet {used_snippet} has no results() method")

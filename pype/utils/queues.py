@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime
 from enum import Enum
 from time import sleep
@@ -31,7 +32,7 @@ import yaml
 
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
-from pype.misc import generate_uid, get_module_method
+from pype.misc import bases_format, generate_uid, get_module_method
 
 
 class JobStatus(str, Enum):
@@ -138,7 +139,6 @@ def _try_acquire_lock(
     Returns:
         True if lock acquired, False if all retries exhausted
     """
-    import time
 
     for attempt in range(max_retries):
         try:
@@ -1419,8 +1419,6 @@ class TaskScheduler:
                 # Try to parse memory requirement
                 mem_str = requirements.get("mem", "1gb")
                 if isinstance(mem_str, str):
-                    from pype.misc import bases_format
-
                     mem = bases_format(mem_str, 1024)
                 else:
                     mem = mem_str

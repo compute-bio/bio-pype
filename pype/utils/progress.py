@@ -5,6 +5,7 @@ Provides:
 - Works with ResourceManager + TaskScheduler paradigm
 """
 
+import hashlib
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -87,7 +88,8 @@ class ProgressDisplay:
         """
         # Filter out metadata entries internally - don't rely on callers
         filtered_jobs = [
-            (run_id, job_data) for run_id, job_data in jobs
+            (run_id, job_data)
+            for run_id, job_data in jobs
             if not run_id.startswith("__")
         ]
 
@@ -97,7 +99,6 @@ class ProgressDisplay:
         )
 
         # Create a hashable representation of the current state
-        import hashlib
         state_str = str((filtered_jobs, stats, resource_stats))
         state_hash = hashlib.md5(state_str.encode()).hexdigest()
 

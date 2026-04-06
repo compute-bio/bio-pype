@@ -3,6 +3,20 @@ from pathlib import Path
 
 from pype import __config__, argparse
 
+# Import command handlers
+from pype.registry.commands import (
+    cmd_init,
+    cmd_install,
+    cmd_list,
+    cmd_manifest,
+    cmd_path,
+    cmd_publish,
+    cmd_remove,
+    cmd_search,
+    cmd_sync,
+    cmd_update,
+)
+
 
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(
@@ -56,7 +70,8 @@ def registry_args(parser, argv):
         help="Search term (optional, shows all if omitted)",
     )
     search_parser.add_argument(
-        "-a", "--all",
+        "-a",
+        "--all",
         action="store_true",
         default=False,
         help="Show all versions, maintainer, tags, and homepage",
@@ -80,7 +95,9 @@ def registry_args(parser, argv):
         default=None,
         help="Path to registry directory (default: current directory)",
     )
-    init_parser.add_argument("--name", default=None, help="Registry name (default: directory name)")
+    init_parser.add_argument(
+        "--name", default=None, help="Registry name (default: directory name)"
+    )
     init_parser.add_argument("--description", default="", help="Registry description")
     init_parser.add_argument("--maintainer", default="", help="Maintainer name/email")
 
@@ -132,20 +149,6 @@ def registry_args(parser, argv):
         return 0
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-
-    # Import command handlers
-    from pype.registry.commands import (
-        cmd_init,
-        cmd_install,
-        cmd_list,
-        cmd_manifest,
-        cmd_path,
-        cmd_publish,
-        cmd_remove,
-        cmd_search,
-        cmd_sync,
-        cmd_update,
-    )
 
     # Route to appropriate command handler
     command_map = {

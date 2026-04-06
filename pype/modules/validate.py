@@ -16,13 +16,14 @@ from typing import List
 
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
+from pype.lsp import start_server
 from pype.validation import (
-    ValidationContext,
-    SnippetValidator,
-    ProfileValidator,
     PipelineValidator,
-    discover_modules,
+    ProfileValidator,
+    SnippetValidator,
+    ValidationContext,
     detect_module_root,
+    discover_modules,
 )
 
 
@@ -46,10 +47,15 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
     subparsers = parser.add_subparsers(dest="validate_cmd", help="Validation target")
 
     # validate snippet
-    snippet_parser = subparsers.add_parser("snippet", add_help=False, help="Validate snippet file(s)")
+    snippet_parser = subparsers.add_parser(
+        "snippet", add_help=False, help="Validate snippet file(s)"
+    )
     snippet_parser.add_argument("path", help="Path to snippet file or directory")
     snippet_parser.add_argument(
-        "-r", "--recursive", action="store_true", help="Recursively validate all snippets in directory"
+        "-r",
+        "--recursive",
+        action="store_true",
+        help="Recursively validate all snippets in directory",
     )
     snippet_parser.add_argument(
         "--format",
@@ -62,10 +68,15 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
     )
 
     # validate profile
-    profile_parser = subparsers.add_parser("profile", add_help=False, help="Validate profile file(s)")
+    profile_parser = subparsers.add_parser(
+        "profile", add_help=False, help="Validate profile file(s)"
+    )
     profile_parser.add_argument("path", help="Path to profile file or directory")
     profile_parser.add_argument(
-        "-r", "--recursive", action="store_true", help="Recursively validate all profiles in directory"
+        "-r",
+        "--recursive",
+        action="store_true",
+        help="Recursively validate all profiles in directory",
     )
     profile_parser.add_argument(
         "--format",
@@ -78,10 +89,15 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
     )
 
     # validate pipeline
-    pipeline_parser = subparsers.add_parser("pipeline", add_help=False, help="Validate pipeline file(s)")
+    pipeline_parser = subparsers.add_parser(
+        "pipeline", add_help=False, help="Validate pipeline file(s)"
+    )
     pipeline_parser.add_argument("path", help="Path to pipeline file or directory")
     pipeline_parser.add_argument(
-        "-r", "--recursive", action="store_true", help="Recursively validate all pipelines in directory"
+        "-r",
+        "--recursive",
+        action="store_true",
+        help="Recursively validate all pipelines in directory",
     )
     pipeline_parser.add_argument(
         "--format",
@@ -94,9 +110,13 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
     )
 
     # validate all (workspace)
-    all_parser = subparsers.add_parser("all", add_help=False, help="Validate entire workspace")
+    all_parser = subparsers.add_parser(
+        "all", add_help=False, help="Validate entire workspace"
+    )
     all_parser.add_argument(
-        "--workspace", default=".", help="Workspace root directory (default: current directory)"
+        "--workspace",
+        default=".",
+        help="Workspace root directory (default: current directory)",
     )
     all_parser.add_argument(
         "--format",
@@ -109,15 +129,25 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
     )
 
     # validate lsp (start LSP server)
-    lsp_parser = subparsers.add_parser("lsp", add_help=False, help="Start LSP server for editor integration")
-    lsp_parser.add_argument(
-        "--stdio", action="store_true", default=True, help="Use stdio for communication (default)"
+    lsp_parser = subparsers.add_parser(
+        "lsp", add_help=False, help="Start LSP server for editor integration"
     )
     lsp_parser.add_argument(
-        "--tcp", type=int, metavar="PORT", help="Use TCP on specified port (for debugging)"
+        "--stdio",
+        action="store_true",
+        default=True,
+        help="Use stdio for communication (default)",
     )
     lsp_parser.add_argument(
-        "--log-file", type=str, help="Log file for debugging (default: /tmp/bio_pype_lsp.log)"
+        "--tcp",
+        type=int,
+        metavar="PORT",
+        help="Use TCP on specified port (for debugging)",
+    )
+    lsp_parser.add_argument(
+        "--log-file",
+        type=str,
+        help="Log file for debugging (default: /tmp/bio_pype_lsp.log)",
     )
 
     # Parse arguments
@@ -131,7 +161,9 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
     _handle_validation(args, extra)
 
 
-def validate(subparsers: _SubParsersAction, module_name: str, argv: List[str], profile: str) -> None:
+def validate(
+    subparsers: _SubParsersAction, module_name: str, argv: List[str], profile: str
+) -> None:
     """Main validate command entry point.
 
     Args:
@@ -236,7 +268,9 @@ def _validate_profiles(args) -> None:
         results.append(result)
     elif path.is_dir() and args.recursive:
         # Directory - recursive
-        for profile_file in sorted(path.glob("**/*.yaml")) + sorted(path.glob("**/*.yml")):
+        for profile_file in sorted(path.glob("**/*.yaml")) + sorted(
+            path.glob("**/*.yml")
+        ):
             result = validator.validate(profile_file)
             results.append(result)
     elif path.is_dir():
@@ -280,7 +314,9 @@ def _validate_pipelines(args) -> None:
         results.append(result)
     elif path.is_dir() and args.recursive:
         # Directory - recursive
-        for pipeline_file in sorted(path.glob("**/*.yaml")) + sorted(path.glob("**/*.yml")):
+        for pipeline_file in sorted(path.glob("**/*.yaml")) + sorted(
+            path.glob("**/*.yml")
+        ):
             result = validator.validate(pipeline_file)
             results.append(result)
     elif path.is_dir():
@@ -341,7 +377,6 @@ def _start_lsp_server(args) -> None:
     Args:
         args: Parsed arguments with stdio, tcp, log_file
     """
-    from pype.lsp import start_server
 
     log_file = args.log_file or "/tmp/bio_pype_lsp.log"
 
@@ -385,12 +420,17 @@ def _print_text_results(results: List, no_warnings: bool = False) -> None:
 
     total_files = len(results)
     valid_files = sum(1 for r in results if r.is_valid)
-    error_count = sum(len([d for d in r.diagnostics if d.severity.value == "error"]) for r in results)
-    warning_count = sum(len([d for d in r.diagnostics if d.severity.value == "warning"]) for r in results)
+    error_count = sum(
+        len([d for d in r.diagnostics if d.severity.value == "error"]) for r in results
+    )
+    warning_count = sum(
+        len([d for d in r.diagnostics if d.severity.value == "warning"])
+        for r in results
+    )
 
     # Print summary header
     print(f"\n{BLUE}Validation Results{END}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     # Print details for each file
     for result in results:
@@ -414,15 +454,17 @@ def _print_text_results(results: List, no_warnings: bool = False) -> None:
             if no_warnings and diag.severity.value == "warning":
                 continue
 
-            line_info = f":{diag.location.line+1}"
-            print(f"  {severity_color}[{severity_str.upper()}]{END} {line_info} {diag.message}")
+            line_info = f":{diag.location.line + 1}"
+            print(
+                f"  {severity_color}[{severity_str.upper()}]{END} {line_info} {diag.message}"
+            )
             if diag.code:
                 print(f"            ({diag.code})")
             if diag.suggestion:
                 print(f"            {GREEN}→ {diag.suggestion}{END}")
 
     # Print summary
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(
         f"Files: {valid_files}/{total_files} valid | "
         f"Errors: {RED}{error_count}{END} | "

@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional
 
 from pype.__config__ import PYPE_LOGDIR
 from pype.argparse import ArgumentParser, _SubParsersAction
+from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import generate_uid
 from pype.modules.pipelines import (
@@ -477,7 +478,6 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
     Raises:
         PypeError: If no queue systems available or pipeline execution fails
     """
-    from pype.exceptions import PypeError
 
     # Get available queue systems and add common arguments
     queues, default_q = _get_queue_system()
