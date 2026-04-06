@@ -1756,6 +1756,120 @@ def setup_api_watchers(
     return api_client, progress_watcher, command_watcher, api_success
 
 
+def _write_pipeline_carbon_summary(
+    runtime_file: str, runtime: Dict[str, Any], log: Any
+) -> Optional[Dict[str, Any]]:
+    """Compute pipeline-level carbon and stall summary and write into __pipeline_metadata__.
+
+    Rolls up per-job ``resource_consumption.co2`` and stall metrics across all job entries.
+    Computes SCI (Software Carbon Intensity) as total_co2_g / total_gb_processed when
+    data sizes are available.
+
+    Args:
+        runtime_file: Path to pipeline_runtime.yaml (used for the locked write).
+        runtime: In-memory runtime dict (already reloaded before call).
+        log: Logger object.
+
+    Returns:
+        The summary dict written, or ``None`` if no data was available.
+    """
+    total_co2_g = 0.0
+    total_energy_kwh = 0.0
+    jobs_with_co2 = 0
+
+    total_stall_seconds = 0.0
+    total_duration_seconds = 0.0
+    total_stall_episodes = 0
+    jobs_with_stall = 0
+
+    total_input_bytes = 0
+    total_output_bytes = 0
+
+    for key, job in runtime.items():
+        if key.startswith("__"):
+            continue
+        if not isinstance(job, dict):
+            continue
+
+        rc = job.get("resource_consumption")
+        if isinstance(rc, dict):
+            co2 = rc.get("co2")
+            if isinstance(co2, dict) and "co2_g" in co2:
+                total_co2_g += co2.get("co2_g", 0.0)
+                total_energy_kwh += co2.get("energy_kwh", 0.0)
+                jobs_with_co2 += 1
+
+            dur = rc.get("duration_seconds", 0.0)
+            stall_s = rc.get("stall_seconds", 0.0)
+            if dur > 0:
+                total_duration_seconds += dur
+                total_stall_seconds += stall_s
+                total_stall_episodes += rc.get("stall_episodes", 0)
+                jobs_with_stall += 1
+
+        ds = job.get("data_sizes")
+        if isinstance(ds, dict):
+            total_input_bytes += ds.get("input_size_bytes", 0)
+            total_output_bytes += ds.get("output_size_bytes", 0)
+
+    total_bytes = total_input_bytes + total_output_bytes
+    total_gb = total_bytes / 1_073_741_824.0  # bytes → GiB
+
+    summary: Dict[str, Any] = {}
+
+    if jobs_with_co2 > 0:
+        summary["total_co2_g"] = round(total_co2_g, 4)
+        summary["total_energy_kwh"] = round(total_energy_kwh, 6)
+        summary["jobs_with_co2"] = jobs_with_co2
+        if total_gb > 0:
+            summary["sci_g_co2_per_gb"] = round(total_co2_g / total_gb, 4)
+            summary["total_gb_processed"] = round(total_gb, 4)
+
+    if jobs_with_stall > 0:
+        overall_stall_ratio = (
+            total_stall_seconds / total_duration_seconds if total_duration_seconds > 0 else 0.0
+        )
+        summary["stall_ratio"] = round(overall_stall_ratio, 4)
+        summary["stall_seconds"] = round(total_stall_seconds, 1)
+        summary["stall_episodes"] = total_stall_episodes
+
+    if not summary:
+        return None
+
+    lock_file = runtime_file + ".lock"
+    lock_acquired = False
+    try:
+        with open(lock_file, "a") as lockf:
+            lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
+            try:
+                if os.path.isfile(runtime_file):
+                    with open(runtime_file, "rt") as f:
+                        data = yaml.safe_load(f) or {}
+                else:
+                    data = {}
+
+                if "__pipeline_metadata__" not in data:
+                    data["__pipeline_metadata__"] = {}
+                data["__pipeline_metadata__"]["carbon"] = summary
+
+                temp_file = runtime_file + ".tmp"
+                with open(temp_file, "wt") as f:
+                    yaml.dump(data, f, default_flow_style=False)
+                os.replace(temp_file, runtime_file)
+            finally:
+                if lock_acquired:
+                    try:
+                        fcntl.flock(lockf, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+    except Exception as e:
+        if log:
+            log.log.warning(f"Failed to write pipeline carbon summary: {e}")
+        return None
+
+    return summary
+
+
 def show_final_summary(
     scheduler: TaskScheduler,
     progress_display: "ProgressDisplay",
@@ -1787,6 +1901,11 @@ def show_final_summary(
         failed=final_stats["failed"],
         cancelled=final_stats.get("cancelled", 0),
     )
+
+    # Write pipeline-level carbon + stall summary into __pipeline_metadata__ and print it
+    carbon_summary = _write_pipeline_carbon_summary(scheduler.runtime_file, scheduler.runtime, log)
+    if carbon_summary:
+        progress_display.show_carbon_summary(carbon_summary)
 
     # Report final pipeline status
     if final_stats["failed"] > 0 or final_stats.get("cancelled", 0) > 0:

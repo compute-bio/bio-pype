@@ -243,3 +243,32 @@ class ProgressDisplay:
         result = "\n".join(lines)
         self.console.print(result)
         return result
+
+    def show_carbon_summary(self, carbon: Dict[str, Any]) -> None:
+        """Print pipeline-level carbon and stall summary to the console.
+
+        Args:
+            carbon: The ``__pipeline_metadata__.carbon`` dict produced by
+                    ``_write_pipeline_carbon_summary``.
+        """
+        lines = ["\nCarbon & efficiency summary"]
+        if "total_co2_g" in carbon:
+            co2_g = carbon["total_co2_g"]
+            kwh = carbon["total_energy_kwh"]
+            lines.append(f"  Energy:       {kwh:.4f} kWh")
+            if co2_g >= 1000:
+                lines.append(f"  CO2eq:        {co2_g / 1000:.3f} kg")
+            else:
+                lines.append(f"  CO2eq:        {co2_g:.2f} g")
+            if "sci_g_co2_per_gb" in carbon:
+                lines.append(
+                    f"  SCI:          {carbon['sci_g_co2_per_gb']:.2f} gCO2/GB"
+                    f"  ({carbon['total_gb_processed']:.2f} GB processed)"
+                )
+        if "stall_ratio" in carbon:
+            pct = carbon["stall_ratio"] * 100
+            lines.append(
+                f"  Stall ratio:  {pct:.1f}%"
+                f"  ({carbon['stall_seconds']:.0f}s across {carbon['stall_episodes']} episode(s))"
+            )
+        self.console.print("\n".join(lines))
