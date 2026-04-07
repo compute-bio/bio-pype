@@ -53,6 +53,8 @@ class ComputeTargetLimits:
     max_time_seconds: float
     max_gpus: int
     raw_max_time: str  # Original time string for display/sbatch
+    accounts: List[str] = field(default_factory=list)  # Valid billing accounts for this target
+    node_count: int = 0  # Number of nodes in this partition (used as availability tiebreaker)
     extra: Dict[str, Any] = field(default_factory=dict)  # Queue-specific extras
 
 
@@ -188,6 +190,16 @@ class ComputeTargetConfig:
         for name, info in raw_config.items():
             raw_time = info.get("max_time", "1-00:00:00")
 
+            _known_keys = {
+                "max_cpus_per_node",
+                "max_gpus_per_node",
+                "max_mem_gb_per_node",
+                "max_time",
+                "nodes",
+                "notes",
+                "accounts",
+            }
+            nodes = info.get("nodes", [])
             partitions[name] = ComputeTargetLimits(
                 name=name,
                 max_cpus=int(info.get("max_cpus_per_node", 1)),
@@ -195,17 +207,9 @@ class ComputeTargetConfig:
                 max_time_seconds=parse_time_to_seconds(raw_time),
                 max_gpus=int(info.get("max_gpus_per_node", 0)),
                 raw_max_time=raw_time,
-                extra={
-                    k: v
-                    for k, v in info.items()
-                    if k
-                    not in (
-                        "max_cpus_per_node",
-                        "max_gpus_per_node",
-                        "max_mem_gb_per_node",
-                        "max_time",
-                    )
-                },
+                accounts=info.get("accounts", []),
+                node_count=len(nodes) if isinstance(nodes, list) else 1,
+                extra={k: v for k, v in info.items() if k not in _known_keys},
             )
 
         return cls(partitions)
@@ -322,18 +326,19 @@ class ResourceMatcher:
                 continue
 
             fits = self._check_fit(req, limits)
-            # Score by time limit: good proxy for overall partition capacity
-            # as cluster admins typically scale time limits with partition size
-            capacity_score = limits.max_time_seconds
-            scored.append((name, limits, fits, capacity_score))
+            hook_score = self._score_partition(name, limits)
+            # fits_bonus is small so hook_score (e.g. fairshare) can dominate
+            fits_bonus = 0.05 if fits else 0.0
+            # node_count as tiebreaker: more nodes = more availability
+            # normalised to stay well below fits_bonus (max realistic ~100 nodes -> 0.001)
+            node_score = limits.node_count / 100_000
+            score = hook_score + fits_bonus + node_score
+            scored.append((name, limits, fits, score))
 
         if not scored:
             return self._fallback_selection(req, requirements)
 
-        # Sort: fits first (True > False), then by highest capacity (most headroom)
-        # Among fitting partitions, prefer highest capacity for safety margin
-        # Among non-fitting partitions, prefer highest capacity for least capping
-        scored.sort(key=lambda x: (x[2], x[3]), reverse=True)
+        scored.sort(key=lambda x: x[3], reverse=True)
 
         best_name, best_limits, fits, _ = scored[0]
 
@@ -379,6 +384,17 @@ class ResourceMatcher:
 
         req = ParsedRequirements.from_dict(requirements)
         return self._adjust_requirements(req, limits, requirements)
+
+    def _score_partition(self, name: str, limits: ComputeTargetLimits) -> float:
+        """Queue-specific partition score; override in subclasses.
+
+        Returns a float where higher = more preferred. The default returns 0.0
+        (neutral), leaving selection driven by fit and capacity alone.
+
+        Example: a Slurm subclass can override this to return the user's
+        fairshare score for the best available account on this partition.
+        """
+        return 0.0
 
     def _check_fit(
         self, req: "ParsedRequirements", limits: ComputeTargetLimits

@@ -49,12 +49,81 @@ PYPE_SLURM_PARTITION = os.environ.get("PYPE_SLURM_PARTITION")
 _RESOURCE_MATCHER = None
 
 
-def _get_resource_matcher() -> ResourceMatcher:
+def get_user_fairshare(username: str) -> Dict[str, float]:
+    """Query sshare for current per-account fairshare scores for this user.
+
+    Returns empty dict if sshare is unavailable (graceful degradation:
+    partition selection falls back to fit+capacity scoring only).
+    """
+    try:
+        result = subprocess.run(
+            ["sshare", "-u", username, "--parsable2", "--noheader"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        scores = {}
+        for line in result.stdout.strip().splitlines():
+            parts = line.split("|")
+            # columns: Account|User|RawShares|NormShares|RawUsage|EffectvUsage|FairShare
+            if len(parts) >= 7 and parts[1].strip() == username:
+                try:
+                    scores[parts[0].strip()] = float(parts[6].strip())
+                except ValueError:
+                    pass
+        return scores
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return {}
+
+
+class SlurmResourceMatcher(ResourceMatcher):
+    """ResourceMatcher extended with Slurm fairshare-aware partition scoring.
+
+    When partition entries in the YAML include an `accounts` list, this
+    subclass queries `sshare` at init time and uses each partition's best
+    available account fairshare score to influence partition selection.
+
+    If `accounts` is absent from a partition entry, _score_partition returns
+    0.0 (neutral) and selection falls back to the base fit+capacity logic.
+    If sshare is unavailable, the same neutral fallback applies.
+    """
+
+    def __init__(self, config, default_partition=None, username=None):
+        super().__init__(config, default_partition)
+        self._fairshare: Dict[str, float] = (
+            get_user_fairshare(username) if username else {}
+        )
+        if self._fairshare:
+            print(f"Loaded fairshare scores: {self._fairshare}")
+
+    def _score_partition(self, name: str, limits) -> float:
+        """Return max fairshare score among this partition's valid accounts."""
+        if not limits.accounts or not self._fairshare:
+            return 0.0
+        return max(self._fairshare.get(acc, 0.0) for acc in limits.accounts)
+
+    def get_best_account(self, partition_name: str) -> Optional[str]:
+        """Return highest-fairshare account for this partition.
+
+        Returns None if no `accounts` list is configured (caller falls back
+        to PYPE_SLURM_ACCOUNT env var).
+        """
+        limits = self.config.get(partition_name)
+        if not limits or not limits.accounts:
+            return None
+        if not self._fairshare:
+            return limits.accounts[0]  # fallback: first in list
+        return max(limits.accounts, key=lambda a: self._fairshare.get(a, 0.0))
+
+
+def _get_resource_matcher() -> SlurmResourceMatcher:
     global _RESOURCE_MATCHER
     if _RESOURCE_MATCHER is None:
         config = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
-        _RESOURCE_MATCHER = ResourceMatcher(
-            config, default_partition=PYPE_SLURM_PARTITION
+        _RESOURCE_MATCHER = SlurmResourceMatcher(
+            config,
+            default_partition=PYPE_SLURM_PARTITION,
+            username=USER,
         )
     return _RESOURCE_MATCHER
 
@@ -336,9 +405,10 @@ class SlurmCommandHandler(QueueCommandHandler):
             depend_str = "afterok:" + ",".join(queue_deps)
             sbatch_args.extend(["--dependency", depend_str])
 
-        # Optional SLURM parameters
-        if self.account:
-            sbatch_args.extend(["--account", self.account])
+        # Resolve account: partition config (fairshare-aware) takes priority over env var
+        account = resource_matcher.get_best_account(selected_partition) or self.account
+        if account:
+            sbatch_args.extend(["--account", account])
 
         # Disable automatic requeue on job failure (let pipeline handle retries)
         sbatch_args.append("--no-requeue")
