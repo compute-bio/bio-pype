@@ -761,8 +761,30 @@ class ChunksCommands:
                     input_file = input_file[:-3]
                     self.commands[chunk.id].add_input(input_file, match="recursive")
                 elif input_file.endswith("(~)"):
+                    # (~) binds the parent directory as read-only (a single mount
+                    # for the whole folder, e.g. a reference genome directory).
+                    # Risk: if any output file lives inside that same directory,
+                    # the container runtime will see a ro directory mount AND a rw
+                    # file mount for the same host path.  Docker resolves this with
+                    # last-mount-wins semantics; Singularity may error or silently
+                    # keep the ro constraint.  Either way the behaviour is undefined,
+                    # so we emit a warning when the overlap is detected.
                     input_path = os.path.dirname(input_file)
                     self.commands[chunk.id].add_input(input_path)
+                    overlapping = [
+                        out for out in chunk.output
+                        if out == input_path or out.startswith(input_path + os.sep)
+                    ]
+                    if overlapping:
+                        self.log.log.warning(
+                            "(~) wildcard binds '%s' as read-only, but output(s) %s "
+                            "reside inside the same directory. Container runtimes handle "
+                            "overlapping ro/rw bind mounts inconsistently; the output "
+                            "write may silently fail. Consider using a separate output "
+                            "directory or removing the (~) annotation.",
+                            input_path,
+                            overlapping,
+                        )
                 elif input_file.endswith("(..)"):
                     input_file = input_file[:-4]
                     input_file = os.path.join(
