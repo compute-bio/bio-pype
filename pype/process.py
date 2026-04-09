@@ -262,11 +262,12 @@ class Command:
         """Add volume to track."""
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
+        new_to_bind = volume.to_bind  # effective mount root (parent dir for outputs)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
             mode_i = self.volumes[i].mode
             has_same_mode = mode_i == volume.mode
-            if is_direct_child_of(path_i, path) and has_same_mode:
+            if is_direct_child_of(path_i, new_to_bind) and has_same_mode:
                 self.volumes[i].replace_bind_volume(volume.bind_volume)
             elif is_direct_child_of(path, path_i) and has_same_mode:
                 volume.replace_bind_volume(self.volumes[i].bind_volume)

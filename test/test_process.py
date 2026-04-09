@@ -340,6 +340,32 @@ class TestCommand(unittest.TestCase):
         # Should only have 2 unique bind mounts (one per directory)
         self.assertEqual(len(unique_volumes), 2)
 
+    def test_output_directory_with_subdirectory_files(self):
+        """Regression: output dir arg + file args in subdirs must not share a bind mount."""
+        cmd = Command("test", self.mock_log, self.mock_profile)
+
+        cmd.add_volume("/path/to/qc/bam", output=True)           # directory (like --qc)
+        cmd.add_volume("/path/to/qc/bam/bqsr/recal.tsv", output=True)  # --base-recal
+        cmd.add_volume("/path/to/qc/bam/dups/dups.tsv", output=True)   # --dup-metrics
+
+        qc_vol   = cmd.volumes[0]
+        bqsr_vol = cmd.volumes[1]
+        dups_vol = cmd.volumes[2]
+
+        # to_bind should be independent per volume
+        self.assertEqual(qc_vol.to_bind, "/path/to/qc")
+        self.assertEqual(bqsr_vol.to_bind, "/path/to/qc/bam/bqsr")
+        self.assertEqual(dups_vol.to_bind, "/path/to/qc/bam/dups")
+
+        # none of the subdirectory volumes should share the qc volume's bind_volume
+        self.assertNotEqual(qc_vol.bind_volume, bqsr_vol.bind_volume)
+        self.assertNotEqual(qc_vol.bind_volume, dups_vol.bind_volume)
+
+        # bind_files must resolve correctly
+        self.assertTrue(qc_vol.bind_file.endswith("/bam"))
+        self.assertTrue(bqsr_vol.bind_file.endswith("/recal.tsv"))
+        self.assertTrue(dups_vol.bind_file.endswith("/dups.tsv"))
+
     def test_add_namespace(self):
         """Test adding namespace."""
         cmd = Command("test", self.mock_log, self.mock_profile)
