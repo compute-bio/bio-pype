@@ -618,5 +618,603 @@ class TestVolumeBehavior(unittest.TestCase):
         self.assertGreaterEqual(len(cmd.volumes), 1)
 
 
+class TestVolumeComprehensive(unittest.TestCase):
+    """Comprehensive tests for volume binding logic covering all known edge cases.
+
+    Organized into five groups:
+      1. Input volumes (ro) — to_bind == path
+      2. Output volumes (rw) — to_bind == parent(path), with root special-case
+      3. Mixed input+output — mode isolation (ro/rw never interact)
+      4. normalize_volumes deduplication
+      5. bind_file correctness and path substitution
+    """
+
+    def setUp(self):
+        self.mock_log = MagicMock()
+        self.mock_log.log = MagicMock()
+        self.mock_profile = MagicMock()
+
+    def _cmd(self):
+        return Command("test", self.mock_log, self.mock_profile)
+
+    def _assert_separate(self, v1, v2, msg=""):
+        self.assertNotEqual(v1.bind_volume, v2.bind_volume,
+            msg or f"Expected separate bind_volumes but both are {v1.bind_volume!r}")
+
+    def _assert_shared(self, v1, v2, msg=""):
+        self.assertEqual(v1.bind_volume, v2.bind_volume,
+            msg or f"Expected shared bind_volume but got {v1.bind_volume!r} vs {v2.bind_volume!r}")
+
+    def _assert_bind_file_ends(self, vol, suffix):
+        self.assertTrue(vol.bind_file.endswith(suffix),
+            f"bind_file {vol.bind_file!r} should end with {suffix!r}")
+
+    # ------------------------------------------------------------------
+    # Group 1: Input volumes (mode=ro)
+    # Semantics: to_bind = path itself; bind_file = bind_volume
+    # ------------------------------------------------------------------
+
+    def test_input_single_file(self):
+        """Input file: to_bind is the file itself, bind_file ends with filename."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f.txt", output=False)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/a/b/f.txt")
+        self.assertEqual(v.mode, "ro")
+        self._assert_bind_file_ends(v, "/f.txt")
+        # For inputs bind_file == bind_volume
+        self.assertEqual(v.bind_file, v.bind_volume)
+
+    def test_input_sibling_files(self):
+        """Two input files in the same directory end up in the same container parent dir.
+
+        For inputs, bind_file == bind_volume (each file is its own bind point).
+        Sibling merging puts them under the same random parent, so the container
+        parent dirs match even though bind_volume strings differ.
+        """
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f1.txt", output=False)
+        cmd.add_volume("/a/b/f2.txt", output=False)
+        self._assert_bind_file_ends(cmd.volumes[0], "/f1.txt")
+        self._assert_bind_file_ends(cmd.volumes[1], "/f2.txt")
+        # Each input file has its own bind_volume (the file path in the container)
+        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+        # But both sit under the same container parent directory
+        parent0 = cmd.volumes[0].bind_file.rsplit("/", 1)[0]
+        parent1 = cmd.volumes[1].bind_file.rsplit("/", 1)[0]
+        self.assertEqual(parent0, parent1, "Sibling inputs should share container parent dir")
+
+    def test_input_dir_then_child_file(self):
+        """Input directory + child file: file's bind_volume is under dir's bind_volume."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b", output=False)
+        cmd.add_volume("/a/b/f.txt", output=False)
+        dir_bv = cmd.volumes[0].bind_volume
+        file_bv = cmd.volumes[1].bind_volume
+        # File bind is placed under the dir's container path
+        self.assertTrue(file_bv.startswith(dir_bv),
+            f"File bind_volume {file_bv!r} should be under dir bind_volume {dir_bv!r}")
+
+    def test_input_file_then_parent_dir(self):
+        """Input file + its parent directory: file gets remapped under the dir's bind."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f.txt", output=False)
+        cmd.add_volume("/a/b", output=False)
+        dir_bv = cmd.volumes[1].bind_volume
+        file_bv = cmd.volumes[0].bind_volume
+        # File was remapped to be under the dir's container path
+        self.assertTrue(file_bv.startswith(dir_bv),
+            f"File bind_volume {file_bv!r} should be under dir bind_volume {dir_bv!r}")
+
+    def test_input_files_different_dirs(self):
+        """Input files in completely different directories get separate binds."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/f.txt", output=False)
+        cmd.add_volume("/b/g.txt", output=False)
+        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+
+    def test_input_root_child_file(self):
+        """Input file directly inside a root-level dir: to_bind is the file itself."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch/f.txt", output=False)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/scratch/f.txt")
+        unique = cmd.normalize_volumes()
+        self.assertEqual(len(unique), 1)
+
+    def test_input_three_siblings(self):
+        """Three input files in the same directory all land in the same container parent dir.
+
+        Each file gets its own bind mount (separate bind_volumes), but they all
+        share the same container parent directory (same random prefix).
+        """
+        cmd = self._cmd()
+        cmd.add_volume("/data/a.fastq.gz", output=False)
+        cmd.add_volume("/data/b.fastq.gz", output=False)
+        cmd.add_volume("/data/c.fastq.gz", output=False)
+        parents = [v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes]
+        self.assertEqual(parents[0], parents[1], "Siblings should share container parent dir")
+        self.assertEqual(parents[1], parents[2], "Siblings should share container parent dir")
+
+    # ------------------------------------------------------------------
+    # Group 2: Output volumes (mode=rw)
+    # Semantics: to_bind = parent(path); except when parent is "/" → to_bind = path
+    # ------------------------------------------------------------------
+
+    def test_output_single_file(self):
+        """Output file: to_bind is parent dir, bind_file ends with filename."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/out.txt", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/a/b")
+        self.assertEqual(v.mode, "rw")
+        self._assert_bind_file_ends(v, "/out.txt")
+
+    def test_output_sibling_files(self):
+        """Two output files in same dir share bind; one unique mount."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f1.txt", output=True)
+        cmd.add_volume("/a/b/f2.txt", output=True)
+        self._assert_shared(cmd.volumes[0], cmd.volumes[1])
+        self._assert_bind_file_ends(cmd.volumes[0], "/f1.txt")
+        self._assert_bind_file_ends(cmd.volumes[1], "/f2.txt")
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    def test_output_files_different_dirs(self):
+        """Output files in different directories get separate binds."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/f.txt", output=True)
+        cmd.add_volume("/b/g.txt", output=True)
+        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+        self.assertEqual(len(cmd.normalize_volumes()), 2)
+
+    def test_output_directory_arg(self):
+        """Output directory arg: to_bind is its parent, bind_file ends with dirname."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/qc", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/a/b")
+        self._assert_bind_file_ends(v, "/qc")
+
+    def test_output_sibling_dirs(self):
+        """Two output directory args that are siblings must NOT share a bind.
+
+        E.g. --out /proj/bam  and  --qc /proj/qc: both have to_bind=/proj,
+        so they ARE siblings sharing the same parent mount. Correct — they use
+        the same parent bind and are addressed as subpaths within it.
+        """
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/bam", output=True)   # to_bind=/a/b
+        cmd.add_volume("/a/b/qc", output=True)    # to_bind=/a/b  (same parent!)
+        # They share the same parent (to_bind) so they DO share a bind — that's correct.
+        # What matters: both bind_files are distinct and reachable.
+        self._assert_bind_file_ends(cmd.volumes[0], "/bam")
+        self._assert_bind_file_ends(cmd.volumes[1], "/qc")
+        # bind_files must differ even if bind_volume is shared
+        self.assertNotEqual(cmd.volumes[0].bind_file, cmd.volumes[1].bind_file)
+
+    def test_output_dir_with_subdir_files_regression(self):
+        """Regression: output dir + files in its subdirs must all be independent.
+
+        Pattern: --qc /proj/qc/bam  +  --base-recal /proj/qc/bam/bqsr/r.tsv
+                                    +  --dup-metrics /proj/qc/bam/dups/d.tsv
+        Bug: bqsr and dups incorrectly inherited qc's bind_volume.
+        """
+        cmd = self._cmd()
+        cmd.add_volume("/proj/qc/bam",            output=True)   # dir, to_bind=/proj/qc
+        cmd.add_volume("/proj/qc/bam/bqsr/r.tsv", output=True)   # to_bind=/proj/qc/bam/bqsr
+        cmd.add_volume("/proj/qc/bam/dups/d.tsv", output=True)   # to_bind=/proj/qc/bam/dups
+
+        qc_dir, bqsr, dups = cmd.volumes
+        self.assertEqual(qc_dir.to_bind, "/proj/qc")
+        self.assertEqual(bqsr.to_bind,   "/proj/qc/bam/bqsr")
+        self.assertEqual(dups.to_bind,   "/proj/qc/bam/dups")
+
+        self._assert_separate(qc_dir, bqsr)
+        self._assert_separate(qc_dir, dups)
+        self._assert_bind_file_ends(qc_dir, "/bam")
+        self._assert_bind_file_ends(bqsr,   "/r.tsv")
+        self._assert_bind_file_ends(dups,   "/d.tsv")
+
+    def test_output_file_at_root(self):
+        """Output file directly under /: to_bind is the file itself (root special-case)."""
+        cmd = self._cmd()
+        cmd.add_volume("/out.txt", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/out.txt")
+
+    def test_output_dir_at_root(self):
+        """Output directory directly under /: to_bind is the dir itself (root special-case)."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/scratch")
+
+    def test_output_file_in_root_dir(self):
+        """Output file inside /scratch: to_bind=/scratch, single unique mount."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch/out.txt", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/scratch")
+        self._assert_bind_file_ends(v, "/out.txt")
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    def test_output_two_files_in_root_dir(self):
+        """Two output files in /scratch share a single bind mount."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch/a.txt", output=True)
+        cmd.add_volume("/scratch/b.txt", output=True)
+        self._assert_shared(cmd.volumes[0], cmd.volumes[1])
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    def test_output_deeply_nested(self):
+        """Deeply nested output file: to_bind is its direct parent."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/c/d/e/f/out.txt", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.to_bind, "/a/b/c/d/e/f")
+        self._assert_bind_file_ends(v, "/out.txt")
+
+    def test_output_many_files_same_deep_dir(self):
+        """Many output files in the same deep directory: 1 unique bind mount."""
+        cmd = self._cmd()
+        for name in ["a.bam", "a.bam.bai", "a.bam.md5", "a.flagstat"]:
+            cmd.add_volume(f"/proj/data/sample/bam/{name}", output=True)
+        self.assertEqual(len(cmd.volumes), 4)
+        bv = cmd.volumes[0].bind_volume
+        for v in cmd.volumes[1:]:
+            self.assertEqual(v.bind_volume, bv, "All files in same dir must share bind_volume")
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    # ------------------------------------------------------------------
+    # Group 3: Mixed input + output — mode isolation
+    # ro and rw volumes must NEVER interact
+    # ------------------------------------------------------------------
+
+    def test_mixed_same_path_input_and_output(self):
+        """Same path registered as both input and output: must produce separate binds."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f.txt", output=False)
+        cmd.add_volume("/a/b/f.txt", output=True)
+        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+        self.assertEqual(cmd.volumes[0].mode, "ro")
+        self.assertEqual(cmd.volumes[1].mode, "rw")
+
+    def test_mixed_input_file_inside_output_dir(self):
+        """Input file inside an output directory: different modes → separate binds."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b", output=True)        # rw, to_bind=/a
+        cmd.add_volume("/a/b/f.txt", output=False) # ro, to_bind=/a/b/f.txt
+        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+
+    def test_mixed_sibling_files_different_modes(self):
+        """Input and output files in the same dir: mode mismatch → separate binds."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/f.txt", output=False)  # ro
+        cmd.add_volume("/a/g.txt", output=True)   # rw
+        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+
+    def test_mixed_many_inputs_many_outputs(self):
+        """Multiple inputs and outputs: each mode group merges within itself, never cross-mode.
+
+        Inputs (ro): sibling files share container parent dir (separate bind_volumes per file).
+        Outputs (rw): sibling files share bind_volume (one bind mount covers the dir).
+        Cross-mode: never interact.
+        """
+        cmd = self._cmd()
+        cmd.add_volume("/in/a.fastq", output=False)
+        cmd.add_volume("/in/b.fastq", output=False)
+        cmd.add_volume("/out/a.bam",  output=True)
+        cmd.add_volume("/out/b.bam",  output=True)
+
+        in1, in2, out1, out2 = cmd.volumes
+        # inputs share container parent dir (but separate bind_volumes per file)
+        in1_parent = in1.bind_file.rsplit("/", 1)[0]
+        in2_parent = in2.bind_file.rsplit("/", 1)[0]
+        self.assertEqual(in1_parent, in2_parent, "Sibling inputs share container parent dir")
+        # outputs share bind_volume (one rw mount covers the directory)
+        self._assert_shared(out1, out2)
+        # no cross-mode sharing
+        self._assert_separate(in1, out1)
+        self._assert_separate(in2, out2)
+
+    # ------------------------------------------------------------------
+    # Group 4: normalize_volumes deduplication
+    # ------------------------------------------------------------------
+
+    def test_normalize_same_input_twice(self):
+        """Same input path added twice: 2 volumes for substitution, 1 unique bind."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/f.txt", output=False)
+        cmd.add_volume("/a/f.txt", output=False)
+        self.assertEqual(len(cmd.volumes), 2)
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    def test_normalize_same_output_twice(self):
+        """Same output path added twice: 2 volumes for substitution, 1 unique bind."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/f.txt", output=True)
+        cmd.add_volume("/a/f.txt", output=True)
+        self.assertEqual(len(cmd.volumes), 2)
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    def test_normalize_sibling_outputs_one_mount(self):
+        """Three output files in same dir: 3 volumes but 1 unique mount."""
+        cmd = self._cmd()
+        cmd.add_volume("/bam/out.bam",     output=True)
+        cmd.add_volume("/bam/out.bam.bai", output=True)
+        cmd.add_volume("/bam/out.bam.md5", output=True)
+        self.assertEqual(len(cmd.volumes), 3)
+        self.assertEqual(len(cmd.normalize_volumes()), 1)
+
+    def test_normalize_mixed_modes_two_mounts(self):
+        """Input and output in separate dirs: 2 unique mounts."""
+        cmd = self._cmd()
+        cmd.add_volume("/in/f.fastq", output=False)
+        cmd.add_volume("/out/f.bam",  output=True)
+        self.assertEqual(len(cmd.normalize_volumes()), 2)
+
+    def test_normalize_all_separate_outputs(self):
+        """Four output files in four different dirs: 4 unique mounts."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/f1.txt", output=True)
+        cmd.add_volume("/b/f2.txt", output=True)
+        cmd.add_volume("/c/f3.txt", output=True)
+        cmd.add_volume("/d/f4.txt", output=True)
+        self.assertEqual(len(cmd.normalize_volumes()), 4)
+
+    def test_normalize_preserves_all_volumes_for_substitution(self):
+        """normalize_volumes must not remove entries from self.volumes."""
+        cmd = self._cmd()
+        cmd.add_volume("/bam/a.bam",     output=True)
+        cmd.add_volume("/bam/a.bam.bai", output=True)
+        before = len(cmd.volumes)
+        cmd.normalize_volumes()
+        self.assertEqual(len(cmd.volumes), before, "normalize_volumes must not mutate self.volumes")
+
+    # ------------------------------------------------------------------
+    # Group 5: bind_file correctness and path substitution invariants
+    # ------------------------------------------------------------------
+
+    def test_bindfile_input_equals_bind_volume(self):
+        """For input volumes bind_file must equal bind_volume."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f.txt", output=False)
+        v = cmd.volumes[0]
+        self.assertEqual(v.bind_file, v.bind_volume)
+
+    def test_bindfile_output_file_is_under_bind_volume(self):
+        """For output files bind_file must be bind_volume/filename."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/out.txt", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.bind_file, v.bind_volume + "/out.txt")
+
+    def test_bindfile_output_dir_is_under_bind_volume(self):
+        """For output directory args bind_file must be bind_volume/dirname."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/qc", output=True)
+        v = cmd.volumes[0]
+        self.assertEqual(v.bind_file, v.bind_volume + "/qc")
+
+    def test_bindfile_reachable_via_unique_mount(self):
+        """Every bind_file must be prefixed by the bind_volume of the unique mount
+        that covers it (i.e. the bind_file is reachable inside the container)."""
+        cmd = self._cmd()
+        cmd.add_volume("/bam/a.bam",     output=True)
+        cmd.add_volume("/bam/a.bam.bai", output=True)
+
+        unique = cmd.normalize_volumes()
+        self.assertEqual(len(unique), 1)
+        mount_prefix = unique[0].bind_volume
+
+        for v in cmd.volumes:
+            self.assertTrue(
+                v.bind_file.startswith(mount_prefix),
+                f"bind_file {v.bind_file!r} not under mount {mount_prefix!r}",
+            )
+
+    def test_path_substitution_via_path(self):
+        """A command argument equal to volume.path is replaced with bind_file."""
+        cmd = self._cmd()
+        cmd.add_volume("/in/f.fastq", output=False)
+        v = cmd.volumes[0]
+        # Simulate what docker_run does
+        arg = v.path
+        result = v.bind_file if arg == v.path or arg == v.to_bind else arg
+        self.assertEqual(result, v.bind_file)
+
+    def test_path_substitution_via_to_bind(self):
+        """A command argument equal to volume.to_bind is also replaced with bind_file."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/qc", output=True)
+        v = cmd.volumes[0]
+        # to_bind is the parent dir; snippets may pass it as a directory argument
+        arg = v.to_bind
+        result = v.bind_file if arg == v.path or arg == v.to_bind else arg
+        self.assertEqual(result, v.bind_file)
+
+    def test_path_substitution_unrelated_arg_unchanged(self):
+        """A command argument unrelated to any volume is not substituted."""
+        cmd = self._cmd()
+        cmd.add_volume("/a/b/f.txt", output=False)
+        v = cmd.volumes[0]
+        unrelated = "/other/path/x.txt"
+        result = v.bind_file if unrelated == v.path or unrelated == v.to_bind else unrelated
+        self.assertEqual(result, unrelated)
+
+    def test_sibling_bind_files_differ(self):
+        """Sibling files sharing a bind_volume must have distinct bind_files."""
+        cmd = self._cmd()
+        cmd.add_volume("/bam/a.bam",     output=True)
+        cmd.add_volume("/bam/a.bam.bai", output=True)
+        self.assertNotEqual(cmd.volumes[0].bind_file, cmd.volumes[1].bind_file)
+
+    # ------------------------------------------------------------------
+    # Group 6 — Wildcard annotation expansion behavior
+    #
+    # Mirrors the three snippet wildcard annotations:
+    #   (*) → glob(f"{path}*") → add each match as an input
+    #   (~) → add_input(dirname(path))
+    #   (..) → glob(f"{dirname}/{stem}*") → add each match as an input
+    #
+    # All glob-expanded files from the same directory are input volumes
+    # (mode=ro). Siblings share a container parent prefix via the
+    # has_same_basedir + replace_bind_dirname logic in add_volume.
+    # ------------------------------------------------------------------
+
+    def test_wildcard_star_siblings_share_container_parent(self):
+        """(*) expansion: all files from same dir land in same container parent."""
+        # Simulate: ref.fa(*) expands to ref.fa, ref.fa.bwt, ref.fa.pac, ref.fa.ann
+        cmd = self._cmd()
+        expanded = [
+            "/ref/genome.fa",
+            "/ref/genome.fa.bwt",
+            "/ref/genome.fa.pac",
+            "/ref/genome.fa.ann",
+            "/ref/genome.fa.amb",
+        ]
+        for f in expanded:
+            cmd.add_volume(f, output=False)
+
+        # Every bind_file must share the same container parent directory
+        parents = {v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes}
+        self.assertEqual(len(parents), 1,
+            f"All (*)-expanded siblings should share one container parent, got: {parents}")
+
+    def test_wildcard_star_bind_files_are_distinct(self):
+        """(*) expansion: each expanded file gets a unique bind_file path."""
+        cmd = self._cmd()
+        expanded = [
+            "/ref/genome.fa",
+            "/ref/genome.fa.bwt",
+            "/ref/genome.fa.pac",
+        ]
+        for f in expanded:
+            cmd.add_volume(f, output=False)
+
+        bind_files = [v.bind_file for v in cmd.volumes]
+        self.assertEqual(len(bind_files), len(set(bind_files)),
+            "Each expanded file must have a distinct bind_file")
+
+    def test_wildcard_star_each_file_gets_own_mount(self):
+        """(*) expansion: each input file gets its own bind mount (one per file)."""
+        cmd = self._cmd()
+        files = ["/ref/genome.fa", "/ref/genome.fa.bwt", "/ref/genome.fa.pac"]
+        for f in files:
+            cmd.add_volume(f, output=False)
+
+        unique = cmd.normalize_volumes()
+        self.assertEqual(len(unique), len(files),
+            "Each input file from (*) expansion gets its own bind mount")
+
+    def test_wildcard_tilde_directory_input(self):
+        """(~) expansion: directory-level input binds the directory itself."""
+        cmd = self._cmd()
+        # add_input(dirname(path)) → add_volume(parent_dir, output=False)
+        cmd.add_volume("/ref/genome", output=False)  # dirname of the file
+
+        v = cmd.volumes[0]
+        # For an input, to_bind == path (the dir itself)
+        self.assertEqual(v.to_bind, "/ref/genome")
+        # bind_file == bind_volume (no subpath appended for inputs)
+        self.assertEqual(v.bind_file, v.bind_volume)
+
+    def test_wildcard_tilde_one_mount(self):
+        """(~) expansion: single directory input produces exactly 1 unique mount."""
+        cmd = self._cmd()
+        cmd.add_volume("/ref/genome", output=False)
+        unique = cmd.normalize_volumes()
+        self.assertEqual(len(unique), 1)
+
+    def test_wildcard_dotdot_stem_siblings_share_container_parent(self):
+        """(..) expansion: files matching a stem prefix share container parent."""
+        # Simulate: sample(..) → glob("dir/sample*") → sample.bam, sample.bam.bai
+        cmd = self._cmd()
+        stem_expanded = [
+            "/bam/sample.bam",
+            "/bam/sample.bam.bai",
+        ]
+        for f in stem_expanded:
+            cmd.add_volume(f, output=False)
+
+        parents = {v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes}
+        self.assertEqual(len(parents), 1,
+            "All (..)-expanded siblings should share one container parent")
+
+    def test_wildcard_dotdot_each_file_gets_own_mount(self):
+        """(..) expansion: each stem-expanded input file gets its own bind mount."""
+        cmd = self._cmd()
+        files = ["/bam/sample.bam", "/bam/sample.bam.bai"]
+        for f in files:
+            cmd.add_volume(f, output=False)
+
+        unique = cmd.normalize_volumes()
+        self.assertEqual(len(unique), len(files),
+            "Each (..) input file gets its own bind mount")
+
+    @patch("pype.process.glob")
+    def test_add_input_recursive_volumes(self, mock_glob):
+        """add_input(match='recursive') adds one volume per glob-expanded file."""
+        mock_glob.return_value = [
+            "/ref/genome.fa",
+            "/ref/genome.fa.bwt",
+            "/ref/genome.fa.pac",
+        ]
+        cmd = self._cmd()
+        # add_input with recursive match; volumes are added separately
+        cmd.add_input("/ref/genome.fa", match="recursive")
+        # add_input only tracks inputs, not volumes — add volumes manually as snippets do
+        for f in cmd.inputs:
+            cmd.add_volume(f, output=False)
+
+        self.assertEqual(len(cmd.volumes), 3)
+        # All should share same container parent
+        parents = {v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes}
+        self.assertEqual(len(parents), 1)
+
+    def test_wildcard_star_files_from_two_different_dirs_separate_container_parents(self):
+        """(*) on two different dirs: each group shares its own container parent prefix."""
+        cmd = self._cmd()
+        # genome index files
+        for f in ["/ref/genome.fa", "/ref/genome.fa.bwt"]:
+            cmd.add_volume(f, output=False)
+        # annotation files in a different dir
+        for f in ["/annot/genes.gtf", "/annot/genes.gtf.tbi"]:
+            cmd.add_volume(f, output=False)
+
+        ref_vols = cmd.volumes[:2]
+        annot_vols = cmd.volumes[2:]
+
+        # Files within /ref share a container parent prefix
+        ref_parents = {v.bind_file.rsplit("/", 1)[0] for v in ref_vols}
+        self.assertEqual(len(ref_parents), 1, "ref files share container parent")
+
+        # Files within /annot share a container parent prefix
+        annot_parents = {v.bind_file.rsplit("/", 1)[0] for v in annot_vols}
+        self.assertEqual(len(annot_parents), 1, "annot files share container parent")
+
+        # But the two groups have different container parent prefixes
+        self.assertNotEqual(ref_parents, annot_parents,
+            "Files from different host dirs must not share container parent prefix")
+
+    def test_wildcard_star_mixed_with_output_no_cross_merge(self):
+        """(*)-expanded input files do not merge with output files in the same dir."""
+        cmd = self._cmd()
+        # Input index files
+        for f in ["/data/ref.fa", "/data/ref.fa.bwt"]:
+            cmd.add_volume(f, output=False)
+        # Output file in the same directory
+        cmd.add_volume("/data/result.bam", output=True)
+
+        # Input volumes (ro) must not share bind_volume with output volume (rw)
+        in_vols = [v for v in cmd.volumes if v.mode == "ro"]
+        out_vols = [v for v in cmd.volumes if v.mode == "rw"]
+        self.assertEqual(len(out_vols), 1)
+        for iv in in_vols:
+            self.assertNotEqual(iv.bind_volume, out_vols[0].bind_volume,
+                "Input and output volumes must never share bind_volume")
+
+
 if __name__ == "__main__":
     unittest.main()
