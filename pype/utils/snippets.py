@@ -713,16 +713,7 @@ class ChunksCommands:
             results: Results from the chunks
             requirements: Requirements for the chunks
         """
-        profile_dict = {
-            "profile_%s" % key: val for key, val in self.profile.files.items()
-        }
-        if hasattr(self.profile, "variables") and self.profile.variables:
-            profile_dict.update(
-                {
-                    "profile_%s" % key: val
-                    for key, val in self.profile.variables.items()
-                }
-            )
+        profile_dict = self.profile.to_dict()
         results_dict = {"results_%s" % key: val for key, val in results.items()}
         requirements_dict = {
             "requirements_%s" % key: val for key, val in requirements.items()
@@ -734,13 +725,6 @@ class ChunksCommands:
             requirements_dict["requirements_mem"] = mem_req_mb
         except KeyError:
             pass
-        try:
-            profile_genome_build = {"profile_genome_build": self.profile.genome_build}
-        except AttributeError:
-            self.log.log.warning(
-                f"Profile {self.profile.__name__} doesn't have a genome_build attribute"
-            )
-            profile_genome_build = {"genome_build": None}
         tmp_dict = {"pype_tmp": PYPE_TMP}
         extra_args = {
             **args,
@@ -748,8 +732,6 @@ class ChunksCommands:
             **results_dict,
             **tmp_dict,
             **requirements_dict,
-            **profile_genome_build,
-            "profile_name": self.profile.__name__,
         }
         for chunk in chunks:
             chunk.set_io(extra_args)

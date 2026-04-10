@@ -327,6 +327,22 @@ class Profile:
                 f"Failed to load profile {name}", profile_name=name
             ) from e
 
+    def to_dict(self) -> Dict[str, str]:
+        """Return a flat dict of all profile values for use in snippet templates.
+
+        Keys follow the profile_<key> convention used in SnippetMd templates.
+        Both files and variables use the same prefix; the distinction is in the
+        YAML structure, not in the template namespace.
+        """
+        d: Dict[str, str] = {"profile_name": self.__name__}
+        d.update({"profile_%s" % k: v for k, v in self.files.items()})
+        d.update({"profile_%s" % k: v for k, v in self.variables.items()})
+        try:
+            d["profile_genome_build"] = self.genome_build
+        except AttributeError:
+            pass
+        return d
+
     def describe(self) -> None:
         """Print human readable profile description."""
         print("Name       : %s" % self.__name__)
