@@ -111,17 +111,28 @@ class ProcessTreeTracker:
                 )
         return children
 
-    def get_cpu_stats(self, pid: int) -> Optional[Dict[str, float]]:
-        """Get CPU time statistics for a single process."""
+    def get_cpu_stats(self, pid: int, include_children_time: bool = False) -> Optional[Dict[str, float]]:
+        """Get CPU time statistics for a single process.
+
+        include_children_time: if True, also add cutime/cstime (CPU time of
+        waited-for children). Use only for the root PID to capture short-lived
+        forked workers (e.g. R mclapply) that exit between samples.
+        """
         try:
             with open(f"/proc/{pid}/stat", "r") as f:
                 stat = f.read().split()
-            utime = int(stat[13]) / os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-            stime = int(stat[14]) / os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+            clk = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+            utime = int(stat[13]) / clk
+            stime = int(stat[14]) / clk
+            total = utime + stime
+            if include_children_time:
+                cutime = int(stat[15]) / clk
+                cstime = int(stat[16]) / clk
+                total += cutime + cstime
             return {
                 "user_time": utime,
                 "system_time": stime,
-                "total_time": utime + stime,
+                "total_time": total,
             }
         except (FileNotFoundError, PermissionError) as e:
             if self.log:
@@ -170,8 +181,9 @@ class ProcessTreeTracker:
         total_vms = 0
         active_pids = 0
 
+        root_pid = pids[0] if pids else None
         for pid in pids:
-            cpu_stats = self.get_cpu_stats(pid)
+            cpu_stats = self.get_cpu_stats(pid, include_children_time=(pid == root_pid))
             if cpu_stats:
                 total_cpu_time += cpu_stats["total_time"]
                 active_pids += 1
@@ -184,7 +196,7 @@ class ProcessTreeTracker:
         if pids and pids[0] in self._last_cpu_time:
             time_delta = current_time - self._last_sample_time[pids[0]]
             cpu_delta = total_cpu_time - self._last_cpu_time[pids[0]]
-            if time_delta > 0:
+            if time_delta > 0 and cpu_delta >= 0:
                 cpu_percent = (cpu_delta / time_delta) * 100.0
 
         if pids:
