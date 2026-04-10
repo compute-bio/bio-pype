@@ -719,7 +719,7 @@ class ChunksCommands:
         if hasattr(self.profile, "variables") and self.profile.variables:
             profile_dict.update(
                 {
-                    "profile_variable_%s" % key: val
+                    "profile_%s" % key: val
                     for key, val in self.profile.variables.items()
                 }
             )
@@ -749,6 +749,7 @@ class ChunksCommands:
             **tmp_dict,
             **requirements_dict,
             **profile_genome_build,
+            "profile_name": self.profile.__name__,
         }
         for chunk in chunks:
             chunk.set_io(extra_args)
