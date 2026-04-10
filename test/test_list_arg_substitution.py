@@ -260,11 +260,10 @@ class TestToDictAccumulationTypeSwitch(unittest.TestCase):
 
 
 class TestExpandListValuesGuard(unittest.TestCase):
-    """CompositeArgument._expand_list_values is the upstream guard that splits
-    list values from to_dict into scalar dicts before snippet.results() is called.
-
-    If it works correctly, return_args never sees a list. These tests verify
-    the guard handles all the cases produced by to_dict.
+    """CompositeArgument._expand_list_values splits ExpandableList values
+    (produced by composite_arg resolution) into scalar dicts before snippet.results()
+    is called.  Plain lists (explicit multi-value YAML args) are left intact so the
+    whole list is passed as a single argument to one results() call.
     """
 
     def expand(self, d):
@@ -277,45 +276,54 @@ class TestExpandListValuesGuard(unittest.TestCase):
         result = self.expand(d)
         self.assertEqual(result, [d])
 
-    def test_single_item_list_from_nargs_expands_to_scalar(self):
-        """['val1'] (nargs with 1 value) → one dict with scalar 'val1'."""
-        result = self.expand({'--input': ['val1'], '--out': '/dir'})
+    def test_plain_list_is_not_expanded(self):
+        """Plain list (explicit YAML multi-value arg) → passed as-is, one dict."""
+        result = self.expand({'--input': ['n.bam', 't.bam'], '--out': '/dir'})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['--input'], ['n.bam', 't.bam'])
+
+    def test_single_item_expandable_list_expands_to_scalar(self):
+        """ExpandableList with 1 item → one dict with scalar value."""
+        from pype.utils.arguments import ExpandableList
+        result = self.expand({'--input': ExpandableList(['val1']), '--out': '/dir'})
         self.assertEqual(len(result), 1)
         self.assertNotIsInstance(result[0]['--input'], list)
         self.assertEqual(result[0]['--input'], 'val1')
 
-    def test_two_item_list_from_accumulation_expands_to_two_dicts(self):
-        """['normal.bam', 'tumor.bam'] from two YAML entries → 2 scalar dicts."""
-        result = self.expand({'--input': ['n.bam', 't.bam'], '--out': '/dir'})
+    def test_two_item_expandable_list_expands_to_two_dicts(self):
+        """ExpandableList with 2 items (e.g. interval files) → 2 scalar dicts."""
+        from pype.utils.arguments import ExpandableList
+        result = self.expand({'--input': ExpandableList(['a.interval', 'b.interval']), '--out': '/dir'})
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]['--input'], 'n.bam')
-        self.assertEqual(result[1]['--input'], 't.bam')
-        # scalar arg is broadcast to both
+        self.assertEqual(result[0]['--input'], 'a.interval')
+        self.assertEqual(result[1]['--input'], 'b.interval')
         self.assertEqual(result[0]['--out'], '/dir')
         self.assertEqual(result[1]['--out'], '/dir')
 
-    def test_nested_list_from_composite_result_flattened(self):
-        """[['val1', 'val2']] (composite returning a list, wrapped) is
-        flattened before expansion: [[a,b]] → [a,b] → 2 dicts."""
-        result = self.expand({'--input': [['val1', 'val2']], '--out': '/dir'})
+    def test_nested_expandable_list_flattened(self):
+        """ExpandableList([[a,b]]) is flattened to [a,b] then expanded to 2 dicts."""
+        from pype.utils.arguments import ExpandableList
+        result = self.expand({'--input': ExpandableList([['val1', 'val2']]), '--out': '/dir'})
         self.assertEqual(len(result), 2)
         self.assertEqual(result[0]['--input'], 'val1')
         self.assertEqual(result[1]['--input'], 'val2')
 
-    def test_multiple_lists_zipped(self):
-        """Multiple list-valued keys are zipped together."""
+    def test_multiple_expandable_lists_zipped(self):
+        """Multiple ExpandableList keys are zipped together."""
+        from pype.utils.arguments import ExpandableList
         result = self.expand({
-            '--input': ['a.bam', 'b.bam'],
-            '--output': ['a.vcf', 'b.vcf'],
+            '--input': ExpandableList(['a.bam', 'b.bam']),
+            '--output': ExpandableList(['a.vcf', 'b.vcf']),
         })
         self.assertEqual(len(result), 2)
         self.assertEqual(result[0], {'--input': 'a.bam', '--output': 'a.vcf'})
         self.assertEqual(result[1], {'--input': 'b.bam', '--output': 'b.vcf'})
 
-    def test_mismatched_lengths_raises(self):
+    def test_mismatched_expandable_lengths_raises(self):
         from pype.exceptions import ArgumentError
+        from pype.utils.arguments import ExpandableList
         with self.assertRaises(ArgumentError):
-            self.expand({'--input': ['a', 'b'], '--output': ['x']})
+            self.expand({'--input': ExpandableList(['a', 'b']), '--output': ExpandableList(['x'])})
 
 
 class TestCurrentStrelkaWorkaround(unittest.TestCase):

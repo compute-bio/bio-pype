@@ -425,12 +425,23 @@ class TestCompositeArgumentExpandListValues(unittest.TestCase):
         result = arg._expand_list_values({'a': 1, 'b': 'x'})
         self.assertEqual(result, [{'a': 1, 'b': 'x'}])
 
-    def test_expand_single_list(self):
-        """Single list should expand into multiple dicts."""
+    def test_plain_list_not_expanded(self):
+        """Plain list (explicit YAML multi-value arg) is passed as-is — no expansion."""
+        from pype.utils.arguments import ExpandableList
         arg = object.__new__(CompositeArgument)
         arg._expand_list_values = CompositeArgument._expand_list_values.__get__(arg)
 
         result = arg._expand_list_values({'--input': ['f1.txt', 'f2.txt'], '--out': '/dir'})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['--input'], ['f1.txt', 'f2.txt'])
+
+    def test_expand_single_expandable_list(self):
+        """ExpandableList expands into multiple dicts."""
+        from pype.utils.arguments import ExpandableList
+        arg = object.__new__(CompositeArgument)
+        arg._expand_list_values = CompositeArgument._expand_list_values.__get__(arg)
+
+        result = arg._expand_list_values({'--input': ExpandableList(['f1.txt', 'f2.txt']), '--out': '/dir'})
         expected = [
             {'--input': 'f1.txt', '--out': '/dir'},
             {'--input': 'f2.txt', '--out': '/dir'}
@@ -438,13 +449,14 @@ class TestCompositeArgumentExpandListValues(unittest.TestCase):
         self.assertEqual(result, expected)
 
     def test_expand_multiple_lists_zipped(self):
-        """Multiple lists should be zipped together."""
+        """Multiple ExpandableLists are zipped together."""
+        from pype.utils.arguments import ExpandableList
         arg = object.__new__(CompositeArgument)
         arg._expand_list_values = CompositeArgument._expand_list_values.__get__(arg)
 
         result = arg._expand_list_values({
-            '--input': ['f1', 'f2', 'f3'],
-            '--output': ['o1', 'o2', 'o3']
+            '--input': ExpandableList(['f1', 'f2', 'f3']),
+            '--output': ExpandableList(['o1', 'o2', 'o3'])
         })
         expected = [
             {'--input': 'f1', '--output': 'o1'},
@@ -454,11 +466,12 @@ class TestCompositeArgumentExpandListValues(unittest.TestCase):
         self.assertEqual(result, expected)
 
     def test_expand_nested_list_flattened(self):
-        """Nested list [[a, b]] should be flattened to [a, b]."""
+        """ExpandableList([[a, b]]) is flattened to [a, b] then expanded."""
+        from pype.utils.arguments import ExpandableList
         arg = object.__new__(CompositeArgument)
         arg._expand_list_values = CompositeArgument._expand_list_values.__get__(arg)
 
-        result = arg._expand_list_values({'--input': [['f1', 'f2']]})
+        result = arg._expand_list_values({'--input': ExpandableList([['f1', 'f2']])})
         expected = [
             {'--input': 'f1'},
             {'--input': 'f2'}
@@ -466,14 +479,15 @@ class TestCompositeArgumentExpandListValues(unittest.TestCase):
         self.assertEqual(result, expected)
 
     def test_expand_mismatched_lengths_error(self):
-        """Mismatched list lengths should raise ArgumentError."""
+        """Mismatched ExpandableList lengths raise ArgumentError."""
+        from pype.utils.arguments import ExpandableList
         arg = object.__new__(CompositeArgument)
         arg._expand_list_values = CompositeArgument._expand_list_values.__get__(arg)
 
         with self.assertRaises(ArgumentError) as ctx:
             arg._expand_list_values({
-                '--input': ['f1', 'f2'],
-                '--output': ['o1']
+                '--input': ExpandableList(['f1', 'f2']),
+                '--output': ExpandableList(['o1'])
             })
         self.assertIn('mismatched lengths', str(ctx.exception))
 

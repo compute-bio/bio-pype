@@ -19,6 +19,16 @@ import re
 from copy import copy
 from typing import Any, Dict, List, Optional, Union
 
+
+class ExpandableList(list):
+    """A list produced by composite_arg resolution.
+
+    Each item represents a separate batch context and should be expanded
+    into individual results() calls.  Plain lists (explicit YAML multi-value
+    args) are left intact so the whole list is passed as a single argument.
+    """
+    pass
+
 from pype.exceptions import ArgumentError, InvalidTemplateVariableMixError
 from pype.misc import xopen
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES
@@ -341,18 +351,23 @@ class CompositeArgument(Argument):
             expanded_args = []
             for res_arg in res_args:
                 expanded_args.extend(self._expand_list_values(res_arg))
-            value = []
+            value = ExpandableList()
             for res_arg in expanded_args:
                 snippet_module = copy(PYPE_SNIPPETS_MODULES[snippet])
                 value.append(snippet_module.results(res_arg)[res_key])
         return [self.key, value]
 
     def _expand_list_values(self, arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Expand dict with list values into multiple dicts (zip lists together)."""
+        """Expand dict with ExpandableList values into multiple dicts (zip lists together).
+
+        Only ExpandableList values (produced by composite_arg resolution) are expanded.
+        Plain lists (explicit multi-value YAML args) are treated as scalar and passed
+        as-is to a single results() call.
+        """
         list_args = {}
         scalar_args = {}
         for k, v in arg_dict.items():
-            if isinstance(v, list):
+            if isinstance(v, ExpandableList):
                 # Flatten [[item1, item2]] to [item1, item2]
                 list_args[k] = v[0] if len(v) == 1 and isinstance(v[0], list) else v
             else:
