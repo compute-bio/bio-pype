@@ -303,6 +303,25 @@ class Profile:
                     for prog_name, prog_data in self.programs.items():
                         if isinstance(prog_data, dict):
                             self.programs[prog_name] = ProfileProgram(**prog_data)
+
+                # 'name' is reserved — it is injected automatically as profile_name
+                for section, label in ((self.files, "files"), (self.variables, "variables")):
+                    if "name" in section:
+                        raise ProfileError(
+                            f"Profile '{name}' uses reserved key 'name' in {label}. "
+                            f"'profile_name' is automatically set to the profile name; "
+                            f"remove or rename the '{label}.name' entry.",
+                            profile_name=name,
+                        )
+
+                # files and variables must not share keys — both map to profile_<key>
+                duplicates = self.files.keys() & self.variables.keys()
+                if duplicates:
+                    raise ProfileError(
+                        f"Profile '{name}' has keys defined in both files and variables: "
+                        f"{sorted(duplicates)}. Each key must appear in only one section.",
+                        profile_name=name,
+                    )
         except Exception as e:
             raise ProfileError(
                 f"Failed to load profile {name}", profile_name=name
