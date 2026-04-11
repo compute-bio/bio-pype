@@ -57,6 +57,7 @@ class ProcessTreeTracker:
         """
         self.log = log
         self._last_cpu_time = {}
+        self._last_io_bytes = {}  # root_pid -> (read_bytes, write_bytes)
         self._last_sample_time = {}
         try:
             self._cpu_count = os.cpu_count() or 1
@@ -147,6 +148,31 @@ class ProcessTreeTracker:
                 )
             return None
 
+    def get_io_stats(self, pid: int) -> Optional[Dict[str, int]]:
+        """Get cumulative I/O byte counters for a single process via /proc/<pid>/io."""
+        try:
+            with open(f"/proc/{pid}/io", "r") as f:
+                content = f.read()
+            read_bytes = write_bytes = 0
+            for line in content.splitlines():
+                if line.startswith("read_bytes:"):
+                    read_bytes = int(line.split()[1])
+                elif line.startswith("write_bytes:"):
+                    write_bytes = int(line.split()[1])
+            return {"read_bytes": read_bytes, "write_bytes": write_bytes}
+        except (FileNotFoundError, PermissionError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: cannot read /proc/{pid}/io: {type(e).__name__}: {e}"
+                )
+            return None
+        except (ValueError, OSError) as e:
+            if self.log:
+                self.log.debug(
+                    f"ProcessTreeTracker: error parsing io stats for pid {pid}: {type(e).__name__}: {e}"
+                )
+            return None
+
     def get_memory_stats(self, pid: int) -> Optional[Dict[str, int]]:
         """Get memory statistics for a single process."""
         try:
@@ -174,11 +200,13 @@ class ProcessTreeTracker:
             return None
 
     def aggregate_tree_stats(self, pids: List[int]) -> Dict[str, Any]:
-        """Aggregate CPU and memory stats across process tree."""
+        """Aggregate CPU, memory, and I/O stats across process tree."""
         current_time = time.time()
         total_cpu_time = 0
         total_rss = 0
         total_vms = 0
+        total_read_bytes = 0
+        total_write_bytes = 0
         active_pids = 0
 
         root_pid = pids[0] if pids else None
@@ -191,22 +219,35 @@ class ProcessTreeTracker:
             if mem_stats:
                 total_rss += mem_stats["rss_bytes"]
                 total_vms += mem_stats["vms_bytes"]
+            io_stats = self.get_io_stats(pid)
+            if io_stats:
+                total_read_bytes += io_stats["read_bytes"]
+                total_write_bytes += io_stats["write_bytes"]
 
         cpu_percent = 0.0
-        if pids and pids[0] in self._last_cpu_time:
+        io_read_mb_s = 0.0
+        io_write_mb_s = 0.0
+        if pids and pids[0] in self._last_sample_time:
             time_delta = current_time - self._last_sample_time[pids[0]]
-            cpu_delta = total_cpu_time - self._last_cpu_time[pids[0]]
-            if time_delta > 0 and cpu_delta >= 0:
-                cpu_percent = (cpu_delta / time_delta) * 100.0
+            if time_delta > 0:
+                cpu_delta = total_cpu_time - self._last_cpu_time.get(pids[0], total_cpu_time)
+                if cpu_delta >= 0:
+                    cpu_percent = (cpu_delta / time_delta) * 100.0
+                last_read, last_write = self._last_io_bytes.get(pids[0], (total_read_bytes, total_write_bytes))
+                io_read_mb_s = max(0.0, (total_read_bytes - last_read) / time_delta) / (1024**2)
+                io_write_mb_s = max(0.0, (total_write_bytes - last_write) / time_delta) / (1024**2)
 
         if pids:
             self._last_cpu_time[pids[0]] = total_cpu_time
+            self._last_io_bytes[pids[0]] = (total_read_bytes, total_write_bytes)
             self._last_sample_time[pids[0]] = current_time
 
         return {
             "cpu_percent": cpu_percent,
             "memory_rss_mb": total_rss / (1024**2),
             "memory_vms_mb": total_vms / (1024**2),
+            "io_read_mb_s": io_read_mb_s,
+            "io_write_mb_s": io_write_mb_s,
             "process_count": active_pids,
         }
 
@@ -304,33 +345,15 @@ class GPUMonitor:
                 )
 
     def _init_amd(self):
-        """Initialize AMD GPU monitoring via rocm-smi."""
-        try:
-            result = subprocess.run(
-                ["rocm-smi", "--showid"], capture_output=True, timeout=2
-            )
-            if result.returncode == 0:
-                self.backend = "rocm-smi"
-                self._initialized = True
-                if self.log:
-                    self.log.info("GPUMonitor: AMD backend ready")
-            else:
-                if self.log:
-                    self.log.info(
-                        f"GPUMonitor: rocm-smi returned non-zero: {result.returncode}"
-                    )
-                self.backend = None
-                self._initialized = False
-        except FileNotFoundError:
-            if self.log:
-                self.log.debug("GPUMonitor: rocm-smi not found during AMD init")
-            self.backend = None
-            self._initialized = False
-        except subprocess.TimeoutExpired:
-            if self.log:
-                self.log.debug("GPUMonitor: rocm-smi timed out during AMD init")
-            self.backend = None
-            self._initialized = False
+        """Initialize AMD GPU monitoring via rocm-smi.
+
+        Vendor detection already confirmed rocm-smi is present and responsive,
+        so just mark the backend as ready.
+        """
+        self.backend = "rocm-smi"
+        self._initialized = True
+        if self.log:
+            self.log.info("GPUMonitor: AMD backend ready")
 
     def get_gpu_stats(self) -> List[Dict[str, Any]]:
         """Get GPU statistics for all devices."""
@@ -394,27 +417,8 @@ class GPUMonitor:
         return gpu_stats
 
     def _get_amd_stats(self) -> List[Dict[str, Any]]:
-        """Get AMD GPU stats via rocm-smi."""
-        gpu_stats = []
-        try:
-            result = subprocess.run(
-                ["rocm-smi", "--showuse", "--showmeminfo", "vram"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-            if result.returncode != 0 and self.log:
-                self.log.debug(
-                    f"GPUMonitor: rocm-smi stats returned non-zero: {result.returncode}"
-                )
-            # TODO: Implement AMD parsing if needed
-        except FileNotFoundError:
-            if self.log:
-                self.log.debug("GPUMonitor: rocm-smi not found during stats query")
-        except subprocess.TimeoutExpired:
-            if self.log:
-                self.log.debug("GPUMonitor: rocm-smi timed out during stats query")
-        return gpu_stats
+        """Get AMD GPU stats via rocm-smi. Not yet implemented."""
+        return []
 
     def cleanup(self):
         """Cleanup GPU monitoring resources."""
@@ -607,6 +611,8 @@ class ResourceMonitor:
             "cpu_percent": process_stats["cpu_percent"],
             "memory_rss_mb": process_stats["memory_rss_mb"],
             "memory_vms_mb": process_stats["memory_vms_mb"],
+            "io_read_mb_s": process_stats["io_read_mb_s"],
+            "io_write_mb_s": process_stats["io_write_mb_s"],
             "process_count": process_stats["process_count"],
         }
 
@@ -624,6 +630,18 @@ class ResourceMonitor:
                 pass  # never let carbon errors break resource monitoring
 
         return sample
+
+    def _sample_is_stalled(self, s: Dict[str, Any], has_gpu: bool, start_rss: float) -> bool:
+        """Return True if sample ``s`` meets all stall conditions relative to ``start_rss``."""
+        if s.get("cpu_percent", 0.0) >= _STALL_CPU_PCT:
+            return False
+        if abs(s.get("memory_rss_mb", 0.0) - start_rss) >= _STALL_MEMORY_DELTA_MB:
+            return False
+        if has_gpu and "gpu_devices" in s:
+            gpu_utils = [d.get("utilization_pct", 0.0) for d in s["gpu_devices"]]
+            if gpu_utils and max(gpu_utils) >= _STALL_GPU_PCT:
+                return False
+        return True
 
     def _calculate_stall_stats(self) -> Dict[str, Any]:
         """Detect stall episodes from the collected samples.
@@ -648,48 +666,29 @@ class ResourceMonitor:
 
         stall_seconds = 0.0
         stall_episodes = 0
-        in_stall = False
-        stall_start_elapsed = 0.0
+        stall_start_elapsed = None
         stall_start_rss = 0.0
 
-        for i in range(len(self._samples) - 1):
-            s = self._samples[i]
-            s_next = self._samples[i + 1]
-            dt = s_next["elapsed_seconds"] - s["elapsed_seconds"]
-            if dt <= 0:
-                continue
+        for s in self._samples:
+            stalled = stall_start_elapsed is not None and self._sample_is_stalled(s, has_gpu, stall_start_rss)
 
-            cpu_stalled = s.get("cpu_percent", 0.0) < _STALL_CPU_PCT
-
-            if not in_stall:
-                if cpu_stalled:
-                    # Tentatively start a stall window
-                    in_stall = True
+            if stall_start_elapsed is None:
+                # Not in a stall — start one if CPU is low
+                if s.get("cpu_percent", 0.0) < _STALL_CPU_PCT:
                     stall_start_elapsed = s["elapsed_seconds"]
                     stall_start_rss = s.get("memory_rss_mb", 0.0)
-            else:
-                rss_delta = abs(s.get("memory_rss_mb", 0.0) - stall_start_rss)
-                memory_stalled = rss_delta < _STALL_MEMORY_DELTA_MB
-
-                gpu_stalled = True
-                if has_gpu and "gpu_devices" in s:
-                    gpu_utils = [d.get("utilization_pct", 0.0) for d in s["gpu_devices"]]
-                    if gpu_utils:
-                        gpu_stalled = max(gpu_utils) < _STALL_GPU_PCT
-
-                if not (cpu_stalled and memory_stalled and gpu_stalled):
-                    # Stall window ended — check if it was long enough
-                    episode_duration = s["elapsed_seconds"] - stall_start_elapsed
-                    if episode_duration >= _STALL_MIN_SECONDS:
-                        stall_seconds += episode_duration
-                        stall_episodes += 1
-                    in_stall = False
+            elif not stalled:
+                # Stall window ended
+                episode_duration = s["elapsed_seconds"] - stall_start_elapsed
+                if episode_duration >= _STALL_MIN_SECONDS:
+                    stall_seconds += episode_duration
+                    stall_episodes += 1
+                stall_start_elapsed = None
 
         # Close any open stall window at the end of the run
-        if in_stall:
+        if stall_start_elapsed is not None:
             last = self._samples[-1]
-            rss_delta = abs(last.get("memory_rss_mb", 0.0) - stall_start_rss)
-            if rss_delta < _STALL_MEMORY_DELTA_MB:
+            if self._sample_is_stalled(last, has_gpu, stall_start_rss):
                 episode_duration = last["elapsed_seconds"] - stall_start_elapsed
                 if episode_duration >= _STALL_MIN_SECONDS:
                     stall_seconds += episode_duration
@@ -701,6 +700,13 @@ class ResourceMonitor:
             "stall_episodes": stall_episodes,
         }
 
+    @staticmethod
+    def _avg_max(values: List[float], prefix: str) -> Dict[str, float]:
+        """Return {prefix_avg, prefix_max} for a non-empty list, else {}."""
+        if not values:
+            return {}
+        return {f"{prefix}_avg": sum(values) / len(values), f"{prefix}_max": max(values)}
+
     def _calculate_stats(self) -> Dict[str, Any]:
         """Calculate summary statistics from samples."""
         if not self._samples:
@@ -708,43 +714,28 @@ class ResourceMonitor:
                 self.log.info("ResourceMonitor: no samples collected")
             return {"duration_seconds": 0.0, "sample_count": 0}
 
-        cpu_values = [s["cpu_percent"] for s in self._samples]
-        rss_values = [s["memory_rss_mb"] for s in self._samples]
-        vms_values = [s["memory_vms_mb"] for s in self._samples]
-
         stats = {
             "duration_seconds": self._samples[-1]["elapsed_seconds"],
             "sample_count": len(self._samples),
-            "cpu_percent_avg": sum(cpu_values) / len(cpu_values),
-            "cpu_percent_max": max(cpu_values),
-            "memory_rss_mb_avg": sum(rss_values) / len(rss_values),
-            "memory_rss_mb_max": max(rss_values),
-            "memory_vms_mb_avg": sum(vms_values) / len(vms_values),
-            "memory_vms_mb_max": max(vms_values),
+            **self._avg_max([s["cpu_percent"] for s in self._samples], "cpu_percent"),
+            **self._avg_max([s["memory_rss_mb"] for s in self._samples], "memory_rss_mb"),
+            **self._avg_max([s["memory_vms_mb"] for s in self._samples], "memory_vms_mb"),
+            **self._avg_max([s["io_read_mb_s"] for s in self._samples], "io_read_mb_s"),
+            **self._avg_max([s["io_write_mb_s"] for s in self._samples], "io_write_mb_s"),
         }
 
-        if self.gpu_monitor and any("gpu_devices" in s for s in self._samples):
-            gpu_samples = [
-                s["gpu_devices"] for s in self._samples if "gpu_devices" in s
-            ]
-            if gpu_samples:
-                all_utils, all_mems, all_powers = [], [], []
-                for sample_devices in gpu_samples:
-                    for device in sample_devices:
-                        all_utils.append(device.get("utilization_pct", 0))
-                        all_mems.append(device.get("memory_used_mb", 0))
-                        if "power_w" in device:
-                            all_powers.append(device["power_w"])
-
-                if all_utils:
-                    stats["gpu_utilization_avg"] = sum(all_utils) / len(all_utils)
-                    stats["gpu_utilization_max"] = max(all_utils)
-                if all_mems:
-                    stats["gpu_memory_mb_avg"] = sum(all_mems) / len(all_mems)
-                    stats["gpu_memory_mb_max"] = max(all_mems)
-                if all_powers:
-                    stats["gpu_power_w_avg"] = sum(all_powers) / len(all_powers)
-                    stats["gpu_power_w_max"] = max(all_powers)
+        gpu_samples = [s["gpu_devices"] for s in self._samples if "gpu_devices" in s]
+        if self.gpu_monitor and gpu_samples:
+            all_utils, all_mems, all_powers = [], [], []
+            for devices in gpu_samples:
+                for device in devices:
+                    all_utils.append(device.get("utilization_pct", 0))
+                    all_mems.append(device.get("memory_used_mb", 0))
+                    if "power_w" in device:
+                        all_powers.append(device["power_w"])
+            stats.update(self._avg_max(all_utils, "gpu_utilization"))
+            stats.update(self._avg_max(all_mems, "gpu_memory_mb"))
+            stats.update(self._avg_max(all_powers, "gpu_power_w"))
 
         stats.update(self._calculate_stall_stats())
         return stats
