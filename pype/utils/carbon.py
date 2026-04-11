@@ -552,6 +552,66 @@ def estimate_job_co2_from_samples(
     }
 
 
+def pipeline_cpu_curve(
+    pipeline_runtime: Dict[str, Any],
+    n_bins: int = 100,
+) -> List[Dict[str, Any]]:
+    """Produce a low-resolution CPU utilisation curve over the pipeline lifetime.
+
+    Aligns all jobs' resource_timeline points by wall-clock timestamp and bins
+    total CPU% across concurrent jobs into ``n_bins`` equally-spaced windows.
+
+    Args:
+        pipeline_runtime: Loaded pipeline_runtime.yaml dict.
+        n_bins: Number of time buckets (default 100).
+
+    Returns:
+        List of ``{t, cpu_pct}`` dicts ordered by time.
+        ``t`` is an ISO timestamp at the midpoint of each bin.
+        ``cpu_pct`` is the average total CPU across all jobs active in that bin.
+        Empty bins (no jobs active) have ``cpu_pct=0.0``.
+    """
+    points = []  # (unix_ts, cpu_pct)
+    for key, job in pipeline_runtime.items():
+        if key.startswith("__") or not isinstance(job, dict):
+            continue
+        for pt in job.get("resource_timeline", []):
+            try:
+                ts = dt.datetime.fromisoformat(pt["t"]).timestamp()
+                cpu = float(pt["cpu"])
+                if cpu >= 0:
+                    points.append((ts, cpu))
+            except (KeyError, ValueError, TypeError):
+                continue
+
+    if not points:
+        return []
+
+    t_start = min(p[0] for p in points)
+    t_end = max(p[0] for p in points)
+    duration = t_end - t_start
+    if duration <= 0:
+        return [{"t": dt.datetime.fromtimestamp(t_start).isoformat(), "cpu_pct": sum(p[1] for p in points)}]
+
+    bin_size = duration / n_bins
+    cpu_sum = [0.0] * n_bins
+    count = [0] * n_bins
+
+    for ts, cpu in points:
+        idx = min(int((ts - t_start) / bin_size), n_bins - 1)
+        cpu_sum[idx] += cpu
+        count[idx] += 1
+
+    result = []
+    for i in range(n_bins):
+        mid_ts = t_start + (i + 0.5) * bin_size
+        result.append({
+            "t": dt.datetime.fromtimestamp(mid_ts).isoformat(),
+            "cpu_pct": round(cpu_sum[i] / count[i], 1) if count[i] > 0 else 0.0,
+        })
+    return result
+
+
 def estimate_job_co2(
     resource_consumption: Dict[str, Any],
     carbon_intensity_g_per_kwh: float,
