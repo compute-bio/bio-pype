@@ -588,8 +588,8 @@ def update_job_resources(runtime_file: str, run_id: str, resource_point: dict) -
     """Append a compact resource point to job's resource_timeline list (file-locked).
 
     Uses the same fcntl exclusive-lock + atomic-write pattern as update_job_status().
-    Each point has format: {"t": ISO_timestamp, "cpu": avg_cpu_pct, "mem_gb": avg_mem_gb}
-    with optional "gpu" key.
+    Each point has format: {"t": ISO_timestamp, "cpu": avg_cpu_pct, "mem_gb": avg_mem_gb,
+    "io_r": avg_read_mb_s, "io_w": avg_write_mb_s} with optional "gpu" key.
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml

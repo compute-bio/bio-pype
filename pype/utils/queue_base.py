@@ -605,6 +605,8 @@ class BaseQueue(ABC):
             # Compute compact summary over new samples
             cpu_values = [s.get("cpu_percent", 0) for s in new_samples]
             mem_values = [s.get("memory_rss_mb", 0) for s in new_samples]
+            io_r_values = [s.get("io_read_mb_s", 0) for s in new_samples]
+            io_w_values = [s.get("io_write_mb_s", 0) for s in new_samples]
             gpu_values = []
             for s in new_samples:
                 for dev in s.get("gpu_devices", []):
@@ -616,6 +618,8 @@ class BaseQueue(ABC):
                 "mem_gb": round(
                     (sum(mem_values) / len(mem_values)) / 1024, 3
                 ) if mem_values else 0,
+                "io_r": round(sum(io_r_values) / len(io_r_values), 3) if io_r_values else 0,
+                "io_w": round(sum(io_w_values) / len(io_w_values), 3) if io_w_values else 0,
             }
             if gpu_values:
                 point["gpu"] = round(sum(gpu_values) / len(gpu_values), 1)
