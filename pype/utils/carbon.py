@@ -9,7 +9,7 @@ selected via the ``PYPE_CO2EQ_SRC`` config variable (comma-separated,
 tried in order).  Supported providers:
 
 - ``entsoe`` — ENTSO-E generation mix → CO2eq via ``ENTSOE_API_KEY``
-  (requires ``entsoe-py``; area codes e.g. ``DK2``, ``FR``).
+  (requires ``entsoe-py``; area codes e.g. ``DK_2``, ``FR``, ``IT_NORD``).
 - ``electricitymaps`` — Electricity Maps direct CO2eq via
   ``ELECTRICITY_MAPS_API_KEY`` (zone codes e.g. ``DK-DK2``, ``FR``).
 
@@ -42,6 +42,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import datetime as dt
@@ -69,7 +70,7 @@ EMISSION_FACTORS: Dict[str, float] = {
     "Solar": 41,
     "Hydro Run-of-river and poundage": 24,
     "Hydro Water Reservoir": 24,
-    "Biomass": 230,
+    "Biomass": 0,    # biogenic carbon — carbon-neutral per EU/IPCC grid accounting
     "Other renewable": 50,
     "Other": 300,
     "Waste": 330,
@@ -87,14 +88,17 @@ COUNTRY_DEFAULTS: Dict[str, float] = {
     "DE_LU": 385,
     "DK": 160,
     "DK1": 160,
+    "DK-DK1": 160,
     "DK2": 200,
+    "DK-DK2": 200,
     "ES": 202,
     "FI": 98,
     "FR": 85,
     "GR": 390,
     "HR": 193,
     "HU": 238,
-    "IE": 350,
+    "GB": 238,
+    "IE": 379,
     "IT": 370,
     "NL": 290,
     "NO": 26,
@@ -105,12 +109,28 @@ COUNTRY_DEFAULTS: Dict[str, float] = {
     "SE": 46,
     "SI": 230,
     "SK": 135,
+    "TR": 339,
     "UK": 225,
     "EU": 300,  # rough EU-27 average
 }
 
 # Memory power: ~0.375 W per GB (DRAM TDP estimate)
 _MEMORY_W_PER_GB: float = 0.375
+
+
+def _country_default(region: Optional[str]) -> float:
+    """Return static fallback intensity for *region*.
+
+    Normalises common format variants before lookup:
+    - Electricity Maps prefix: ``"DK-DK2"`` → ``"DK2"``
+    - ENTSO-E underscore suffix: ``"DK_2"`` → ``"DK2"``
+    """
+    r = region or "EU"
+    if r not in COUNTRY_DEFAULTS and "-" in r:
+        r = r.split("-", 1)[1]   # DK-DK2 → DK2
+    if r not in COUNTRY_DEFAULTS and "_" in r:
+        r = r.replace("_", "")   # DK_2 → DK2, NO_2 → NO2, DE_LU → DELU (best effort)
+    return COUNTRY_DEFAULTS.get(r, COUNTRY_DEFAULTS["EU"])
 
 
 # ---------------------------------------------------------------------------
@@ -264,30 +284,29 @@ def forecast_carbon_intensity(
 ) -> List[Dict[str, Any]]:
     """Return an hourly carbon intensity forecast for the next *hours_ahead* hours.
 
-    Queries the ENTSO-E day-ahead generation forecast (``query_generation_forecast``),
-    parses each hourly slot, and applies ``EMISSION_FACTORS`` to compute a
-    weighted intensity per slot.  The result is a list sorted by timestamp —
-    ready to be consumed by a scheduler looking for low-carbon windows.
+    Strategy:
+    1. Fetch current actual generation mix (3h lookback) to establish the
+       non-renewable baseline (biomass, fossil, waste, etc.).
+    2. Fetch the wind+solar forecast for the next *hours_ahead* hours.
+    3. For each forecast slot, substitute the forecast renewables into the
+       baseline mix, recompute total MW and weighted CO2 intensity.
+
+    The assumption is that dispatchable generation stays roughly flat in the
+    near term — what varies is wind and solar. This gives a much better
+    estimate than a static country default.
+
+    Falls back to ``query_generation_forecast`` (total, no fuel breakdown) if
+    wind/solar forecast is unavailable; in that case returns an empty list
+    since fuel composition cannot be determined.
 
     Args:
         api_key: ENTSO-E API key.
-        country_code: ENTSO-E area code (e.g. ``"DK2"``, ``"FR"``).
+        country_code: ENTSO-E area code (e.g. ``"DK_2"``, ``"FR"``).
         hours_ahead: How many hours of forecast to fetch (default 24).
 
     Returns:
-        List of dicts sorted by timestamp::
-
-            [
-                {
-                    "timestamp": datetime(2026, 4, 5, 14, 0, tzinfo=UTC),
-                    "co2_g_per_kwh": 95.3,
-                    "total_mw": 42300.0,
-                },
-                ...
-            ]
-
-        Returns an empty list if entsoe-py is not installed, the API call
-        fails, or no forecast data is available for the region.
+        List of ``{"timestamp", "co2_g_per_kwh", "total_mw"}`` dicts sorted
+        by timestamp, or an empty list on any failure.
     """
     if not _ENTSOE_AVAILABLE:
         return []
@@ -295,14 +314,30 @@ def forecast_carbon_intensity(
     try:
         client = EntsoeRawClient(api_key=api_key)
         now = pd.Timestamp.now(tz="UTC")
-        end = now + pd.Timedelta(hours=hours_ahead)
 
-        xml_str = client.query_generation_forecast(country_code, start=now, end=end)
-        slots = _parse_forecast_xml(xml_str)
+        # 1. Current actual generation mix — non-renewable baseline
+        actual_xml = client.query_generation(
+            country_code, start=now - pd.Timedelta(hours=3), end=now
+        )
+        actual_mix = _parse_generation_xml(actual_xml)
+        # Keep only non-renewable fuels as the dispatchable baseline
+        _renewable = {"Wind Offshore", "Wind Onshore", "Solar"}
+        non_renewable = {f: mw for f, mw in actual_mix.items() if f not in _renewable}
 
+        # 2. Wind + solar forecast
+        forecast_xml = client.query_wind_and_solar_forecast(
+            country_code, start=now, end=now + pd.Timedelta(hours=hours_ahead)
+        )
+        renewable_slots = _parse_forecast_xml(forecast_xml)
+
+        if not renewable_slots:
+            return []
+
+        # 3. Combine per slot
         result = []
-        for slot_ts in sorted(slots):
-            gen = slots[slot_ts]
+        for slot_ts in sorted(renewable_slots):
+            gen = dict(non_renewable)
+            gen.update(renewable_slots[slot_ts])  # substitute forecast renewables
             total_mw = sum(gen.values())
             if total_mw == 0:
                 continue
@@ -365,39 +400,42 @@ def find_green_window(
 def get_current_co2eq(api_key: str, country_code: str = "EU") -> Optional[float]:
     """Return the current carbon intensity (gCO2eq/kWh) for *country_code*.
 
-    Uses ``EntsoeRawClient`` to fetch a raw XML generation document, then
-    parses it with stdlib ``xml.etree.ElementTree``.  ``pandas`` is imported
-    only for the two ``Timestamp`` objects required by the client API (it is a
-    transitive dependency of entsoe-py regardless).
+    Tries the forecast first slot (more accurate — current hour estimate based
+    on today's wind/solar forecast + dispatchable baseline), then falls back to
+    the 3h-delayed actual generation mix if the forecast is unavailable.
 
     Requires the ``entsoe-py`` package and a valid ENTSO-E API key (free
     registration at transparency.entsoe.eu).
 
-    Returns ``None`` if entsoe-py is not installed, the API call fails, or
-    the generation data is unavailable.
+    Returns ``None`` if entsoe-py is not installed or both data sources fail.
     """
     if not _ENTSOE_AVAILABLE:
         return None
 
+    # Primary: forecast first slot (current hour)
+    try:
+        slots = forecast_carbon_intensity(api_key, country_code, hours_ahead=2)
+        if slots:
+            return slots[0]["co2_g_per_kwh"]
+    except Exception:
+        pass
+
+    # Fallback: 3h-delayed actual generation mix
     try:
         client = EntsoeRawClient(api_key=api_key)
         now = pd.Timestamp.now(tz="UTC")
-        start = now - pd.Timedelta(hours=2)
-
-        xml_str = client.query_generation(country_code, start=start, end=now)
+        xml_str = client.query_generation(country_code, start=now - pd.Timedelta(hours=3), end=now)
         generation = _parse_generation_xml(xml_str)
-
         total_mw = sum(generation.values())
-        if total_mw == 0:
-            return None
+        if total_mw > 0:
+            return round(sum(
+                (mw / total_mw) * EMISSION_FACTORS.get(fuel, EMISSION_FACTORS["Other"])
+                for fuel, mw in generation.items()
+            ), 1)
+    except Exception:
+        pass
 
-        co2eq = sum(
-            (mw / total_mw) * EMISSION_FACTORS.get(fuel, EMISSION_FACTORS["Other"])
-            for fuel, mw in generation.items()
-        )
-        return round(co2eq, 1)
-    except Exception:  # network errors, API errors, unexpected XML shape
-        return None
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -493,7 +531,7 @@ def estimate_job_co2_from_samples(
     if len(resource_samples) < 2:
         return {}
 
-    fallback_intensity = COUNTRY_DEFAULTS.get(region or "EU", COUNTRY_DEFAULTS["EU"])
+    fallback_intensity = _country_default(region)
 
     total_co2_g = 0.0
     total_energy_kwh = 0.0
@@ -732,7 +770,7 @@ def resolve_carbon_intensity(
             if result is not None:
                 return result[0]
 
-    return COUNTRY_DEFAULTS.get(country_code or "EU", COUNTRY_DEFAULTS["EU"])
+    return _country_default(country_code)
 
 
 # ---------------------------------------------------------------------------
@@ -813,7 +851,11 @@ def _fetch_electricity_maps_intensity(
 
     try:
         data = _http_get_json(f"{base}/carbon-intensity/latest?zone={zone}", headers)
-    except Exception:
+    except urllib.error.HTTPError as e:
+        sys.stderr.write(f"[carbon] electricitymaps API error: HTTP {e.code} for zone={zone}\n")
+        return None
+    except Exception as e:
+        sys.stderr.write(f"[carbon] electricitymaps request failed: {type(e).__name__}: {e}\n")
         return None
 
     value = data.get("carbonIntensity")
@@ -894,12 +936,15 @@ class CarbonCache:
     def get(self, region: str, hour: dt.datetime) -> Optional[float]:
         """Return cached intensity for *region* at *hour*, or ``None``."""
         key = self._hour_key(hour)
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT co2_g_per_kwh FROM carbon_intensity WHERE timestamp=? AND region=?",
-                (key, region),
-            ).fetchone()
-        return row[0] if row else None
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT co2_g_per_kwh FROM carbon_intensity WHERE timestamp=? AND region=?",
+                    (key, region),
+                ).fetchone()
+            return row[0] if row else None
+        except (sqlite3.OperationalError, sqlite3.DatabaseError):
+            return None
 
     def put(
         self,
@@ -935,7 +980,7 @@ class CarbonCache:
                     "INSERT OR IGNORE INTO carbon_intensity VALUES (?, ?, ?, ?)",
                     rows,
                 )
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, sqlite3.DatabaseError):
             pass
 
     def get_or_fetch(
@@ -984,9 +1029,9 @@ class CarbonCache:
                     self.put_forecast(region, forecast)
                 else:
                     self.put(region, now, value, source="compute_bio")
-                current = self.get(region, now)
-                if current is not None:
-                    return current
+                cached = self.get(region, now)
+                if cached is not None:
+                    return cached
 
         # 3. Live providers (in configured order)
         provider_list = [p.strip() for p in (providers or "entsoe").split(",") if p.strip()]
@@ -995,9 +1040,9 @@ class CarbonCache:
                 forecast = forecast_carbon_intensity(entsoe_api_key, region, hours_ahead=24)
                 if forecast:
                     self.put_forecast(region, forecast, source="entsoe_forecast")
-                    current = self.get(region, now)
-                    if current is not None:
-                        return current
+                    cached = self.get(region, now)
+                    if cached is not None:
+                        return cached
             elif provider == "electricitymaps" and electricity_maps_api_key:
                 result = _fetch_electricity_maps_intensity(electricity_maps_api_key, region)
                 if result is not None:
@@ -1006,14 +1051,12 @@ class CarbonCache:
                         self.put_forecast(region, forecast, source="electricitymaps_forecast")
                     else:
                         self.put(region, now, value, source="electricitymaps")
-                    current = self.get(region, now)
-                    if current is not None:
-                        return current
+                    cached = self.get(region, now)
+                    if cached is not None:
+                        return cached
 
-        # 4. Static fallback
-        value = COUNTRY_DEFAULTS.get(region, COUNTRY_DEFAULTS["EU"])
-        self.put(region, now, value, source="static_fallback")
-        return value
+        # 4. Static fallback — not cached in SQLite so the API is retried next hour
+        return _country_default(region)
 
 
 # ---------------------------------------------------------------------------

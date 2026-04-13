@@ -316,15 +316,9 @@ def snippets_args(parser, argv, profile):
             intensity_fn = None
             if PYPE_CARBON_COUNTRY:
                 _carbon_cache = _CarbonCache(PYPE_CARBON_CACHE)
-                _last_hour = [None]  # list for closure mutability
-                _last_value = [None]
 
                 def intensity_fn():
-                    now = _dt.datetime.now(_dt.timezone.utc)
-                    hour = now.replace(minute=0, second=0, microsecond=0)
-                    if _last_hour[0] == hour and _last_value[0] is not None:
-                        return _last_value[0]
-                    val = _carbon_cache.get_or_fetch(
+                    return _carbon_cache.get_or_fetch(
                         PYPE_CARBON_COUNTRY,
                         compute_bio_url=COMPUTE_BIO_API_URL,
                         compute_bio_token=COMPUTE_BIO_TOKEN,
@@ -332,9 +326,6 @@ def snippets_args(parser, argv, profile):
                         electricity_maps_api_key=ELECTRICITY_MAPS_API_KEY,
                         providers=PYPE_CO2EQ_SRC,
                     )
-                    _last_hour[0] = hour
-                    _last_value[0] = val
-                    return val
 
             flush_path = os.path.join(log.__path__, "resource_samples.json")
             monitor = ResourceMonitor(
