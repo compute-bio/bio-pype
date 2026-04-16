@@ -113,9 +113,13 @@ class Volume:
         bind_base = Path(self.bind_prefix) / random_str / Path(self.to_bind).name
 
         self.bind_volume = str(bind_base)
-        self.bind_file = (
-            str(bind_base / Path(self.path).name) if self.output else self.bind_volume
-        )
+        # When to_bind == path (root-level dir special case), the dir itself is
+        # the mount point so bind_file == bind_volume; otherwise the file/dir
+        # sits one level inside the bound parent directory.
+        if self.output and self.to_bind != self.path:
+            self.bind_file = str(bind_base / Path(self.path).name)
+        else:
+            self.bind_file = self.bind_volume
 
     def remove_mode(self) -> None:
         """Remove mode specifier for udocker compatibility."""

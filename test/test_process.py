@@ -830,6 +830,29 @@ class TestVolumeComprehensive(unittest.TestCase):
         v = cmd.volumes[0]
         self.assertEqual(v.to_bind, "/scratch")
 
+    def test_output_dir_at_root_bind_file_no_double_component(self):
+        """Regression: /scratch as output must not produce bind_file ending in /scratch/scratch."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch", output=True)
+        v = cmd.volumes[0]
+        # bind_file must equal bind_volume (the dir IS the mount point)
+        self.assertEqual(v.bind_file, v.bind_volume,
+            f"bind_file {v.bind_file!r} should equal bind_volume {v.bind_volume!r}, "
+            f"not have a duplicated path component")
+        self.assertFalse(v.bind_file.endswith("/scratch/scratch"),
+            f"bind_file {v.bind_file!r} must not end with /scratch/scratch")
+
+    def test_output_dir_at_root_path_substitution(self):
+        """Regression: a script arg of /scratch must translate to bind_file, not /scratch/scratch."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch", output=True)
+        v = cmd.volumes[0]
+        # Simulate what docker_run does when it encounters the arg
+        arg = "/scratch"
+        translated = v.bind_file if (arg == v.path or arg == v.to_bind) else arg
+        self.assertEqual(translated, v.bind_file)
+        self.assertNotIn("/scratch/scratch", translated)
+
     def test_output_file_in_root_dir(self):
         """Output file inside /scratch: to_bind=/scratch, single unique mount."""
         cmd = self._cmd()
