@@ -573,8 +573,11 @@ class Command:
         code_lines = ""
         with open(code_file, "rt") as code:
             for line in code:
+                seen_paths: set = set()
                 for volume in self.volumes:
-                    line = line.replace(volume.path, volume.bind_file)
+                    if volume.path not in seen_paths:
+                        line = line.replace(volume.path, volume.bind_file)
+                        seen_paths.add(volume.path)
                 code_lines += line
         with open(code_file, "wt") as code:
             code.write(code_lines)

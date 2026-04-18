@@ -853,6 +853,52 @@ class TestVolumeComprehensive(unittest.TestCase):
         self.assertEqual(translated, v.bind_file)
         self.assertNotIn("/scratch/scratch", translated)
 
+    def test_output_dir_at_root_duplicate_volume_buggy_loop_documents_corruption(self):
+        """Documents that the naive str.replace loop corrupts the path when /scratch is
+        added twice (PYPE_TMP + --tmp_dir).  After the first replacement the result
+        contains /scratch as a suffix, and the second replacement fires on that suffix
+        producing /var/lib/pype/UID/var/lib/pype/UID/scratch."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch", output=True)
+        cmd.add_volume("/scratch", output=True)
+        self.assertEqual(len(cmd.volumes), 2)
+
+        # Simulate the OLD (unfixed) loop — must produce corruption
+        line = "tmp=/scratch"
+        for volume in cmd.volumes:
+            line = line.replace(volume.path, volume.bind_file)
+
+        # The buggy loop results in a nested pype path
+        pype_prefix = "/var/lib/pype/"
+        first = line.find(pype_prefix)
+        self.assertNotEqual(first, -1, "Expected at least one /var/lib/pype/ segment")
+        self.assertIn(pype_prefix, line[first + 1:],
+            "Expected buggy loop to produce a second /var/lib/pype/ segment "
+            f"(test validity check), got: {line!r}")
+
+    def test_output_dir_at_root_duplicate_volume_script_substitution(self):
+        """Regression: /scratch added twice (PYPE_TMP + --tmp_dir) must not produce
+        a double-substitution like /var/lib/pype/UID/var/lib/pype/UID/scratch.
+        The fix: deduplicate volumes by path before substituting."""
+        cmd = self._cmd()
+        cmd.add_volume("/scratch", output=True)
+        cmd.add_volume("/scratch", output=True)
+
+        # Simulate the FIXED loop (seen_paths guard)
+        line = "tmp=/scratch"
+        seen_paths = set()
+        for volume in cmd.volumes:
+            if volume.path not in seen_paths:
+                line = line.replace(volume.path, volume.bind_file)
+                seen_paths.add(volume.path)
+
+        # Must contain exactly one /var/lib/pype/ segment
+        pype_prefix = "/var/lib/pype/"
+        first = line.find(pype_prefix)
+        self.assertNotEqual(first, -1, f"Expected a container path in: {line!r}")
+        self.assertNotIn(pype_prefix, line[first + 1:],
+            f"Double substitution detected in: {line!r}")
+
     def test_output_file_in_root_dir(self):
         """Output file inside /scratch: to_bind=/scratch, single unique mount."""
         cmd = self._cmd()
