@@ -70,6 +70,8 @@ class SnippetInterface:
     requirements: Dict[str, Any] = field(default_factory=dict)
     namespaces: List[str] = field(default_factory=list)    # profile program keys referenced
     profile_vars: List[str] = field(default_factory=list)  # profile file/variable keys referenced
+    inputs: List[str] = field(default_factory=list)        # _input_ declaration keys (bare, no wildcards)
+    outputs: List[str] = field(default_factory=list)       # _output_ declaration keys
 
 
 @dataclass
@@ -124,6 +126,10 @@ DUMMY_PROFILE = _DummyProfile()
 # ---------------------------------------------------------------------------
 # Body-level reference patterns (not expressible via argparse)
 # ---------------------------------------------------------------------------
+
+# Matches: _input_ / _output_ declaration lines in SnippetMd snippet section
+_IO_INPUT_PATTERN = re.compile(r"_input_\s*:\s*(.*)")
+_IO_OUTPUT_PATTERN = re.compile(r"_output_\s*:\s*(.*)")
 
 # Matches: namespace=program_name in SnippetMd chunk headers
 _NAMESPACE_PATTERN = re.compile(r"namespace=(\w+)")
@@ -336,6 +342,33 @@ def _extract_snippet_results(snippet_module, arguments: List[ArgumentInfo]) -> L
     return []
 
 
+def _extract_snippet_io(snippet_module) -> "tuple[List[str], List[str]]":
+    """Extract bare _input_ and _output_ key names from a SnippetMd snippet section.
+
+    Returns (inputs, outputs). Both are empty lists for Python snippets (which
+    declare IO via argparse + results(), not inline declarations).
+    Wildcards (*~.) are stripped from each key, matching CodeChunk.set_io behaviour.
+
+    # TODO: support Python-based snippets — derive inputs from required arguments
+    # whose names match known input naming conventions, and outputs from results() keys.
+    """
+    if not hasattr(snippet_module, "argparse"):
+        return [], []
+
+    text = snippet_module.mod.get("snippet", "") or ""
+    inputs: List[str] = []
+    outputs: List[str] = []
+    for line in text.splitlines():
+        line = line.strip().lstrip(">").strip()
+        m = _IO_INPUT_PATTERN.match(line)
+        if m:
+            inputs = [item.rstrip("*~.") for item in m.group(1).split() if item]
+        m = _IO_OUTPUT_PATTERN.match(line)
+        if m:
+            outputs = [item.rstrip("*~.") for item in m.group(1).split() if item]
+    return inputs, outputs
+
+
 def _extract_snippet_namespaces(snippet_module) -> List[str]:
     """Extract program namespace keys referenced in the snippet code body."""
     return _scan_body(
@@ -405,6 +438,8 @@ def get_snippet_interface(snippet_module, name: str) -> SnippetInterface:
     except Exception:
         requirements = {}
 
+    inputs, outputs = _extract_snippet_io(snippet_module)
+
     return SnippetInterface(
         name=name,
         description=_extract_snippet_description(snippet_module, name),
@@ -413,6 +448,8 @@ def get_snippet_interface(snippet_module, name: str) -> SnippetInterface:
         requirements=requirements,
         namespaces=_extract_snippet_namespaces(snippet_module),
         profile_vars=_extract_profile_vars(snippet_module),
+        inputs=inputs,
+        outputs=outputs,
     )
 
 
