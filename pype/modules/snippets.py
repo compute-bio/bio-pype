@@ -27,6 +27,7 @@ from pype.__config__ import (
     PYPE_CARBON_CACHE,
     PYPE_CARBON_COUNTRY,
     PYPE_CARBON_CPU_TDP_W,
+    PYPE_CARBON_FALLBACK_G_PER_KWH,
     PYPE_CO2EQ_SRC,
     PYPE_LOGDIR,
     PYPE_MONITOR_FLUSH_INTERVAL,
@@ -38,11 +39,10 @@ from pype.exceptions import CommandError, SnippetExecutionError
 from pype.logger import PypeLogger
 from pype.modules.profiles import get_profiles
 from pype.utils.carbon import (
-    COUNTRY_DEFAULTS,
+    CarbonCache,
     estimate_job_co2,
     estimate_job_co2_from_samples,
 )
-from pype.utils.carbon import CarbonCache as _CarbonCache
 from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.snippets import snippets_modules_list
 
@@ -219,17 +219,17 @@ def write_co2_estimate(log, resource_stats, resource_samples):
         if resource_samples and len(resource_samples) >= 2:
             co2 = estimate_job_co2_from_samples(
                 resource_samples,
+                fallback_intensity=PYPE_CARBON_FALLBACK_G_PER_KWH,
                 cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
                 partition_config=partition_config,
             )
         else:
             co2 = {}
 
-        if not co2 and resource_stats:
-            intensity = COUNTRY_DEFAULTS.get(region, COUNTRY_DEFAULTS["EU"])
+        if not co2 and resource_stats and PYPE_CARBON_FALLBACK_G_PER_KWH is not None:
             co2 = estimate_job_co2(
                 resource_stats,
-                intensity,
+                PYPE_CARBON_FALLBACK_G_PER_KWH,
                 cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
                 partition_config=partition_config,
             )
@@ -237,7 +237,8 @@ def write_co2_estimate(log, resource_stats, resource_samples):
 
         if co2:
             co2["region"] = region
-            co2["provider"] = PYPE_CO2EQ_SRC
+            co2["provider"] = PYPE_CO2EQ_SRC or "fallback"
+            co2["accounting"] = "consumption" if PYPE_CO2EQ_SRC == "electricitymaps" else "production"
             resource_stats["co2"] = co2
             resource_file = os.path.join(log.__path__, "resource_consumption.json")
             with open(resource_file, "w") as f:
@@ -310,21 +311,23 @@ def snippets_args(parser, argv, profile):
 
             # Start resource monitoring with periodic flush
 
-            # Build a carbon intensity function if tracking is configured.
-            # Uses an in-memory hour cache so the hot path (same hour) is free —
-            # only the first sample of each new hour touches SQLite / the API.
+            # intensity_fn is called once per ResourceMonitor sample (~1 s).
+            # get_current() costs no IO within the same hour (in-memory cache);
+            # at each hour boundary it refreshes from DB or fetches via the
+            # configured provider (with a fetch-lock so only one process calls
+            # the API per hour across all concurrent snippets/workflows).
             intensity_fn = None
             if PYPE_CARBON_COUNTRY:
-                _carbon_cache = _CarbonCache(PYPE_CARBON_CACHE)
+                _carbon_cache = CarbonCache(PYPE_CARBON_CACHE)
 
                 def intensity_fn():
-                    return _carbon_cache.get_or_fetch(
+                    return _carbon_cache.get_current(
                         PYPE_CARBON_COUNTRY,
-                        compute_bio_url=COMPUTE_BIO_API_URL,
-                        compute_bio_token=COMPUTE_BIO_TOKEN,
+                        provider=PYPE_CO2EQ_SRC,
                         entsoe_api_key=ENTSOE_API_KEY,
                         electricity_maps_api_key=ELECTRICITY_MAPS_API_KEY,
-                        providers=PYPE_CO2EQ_SRC,
+                        compute_bio_url=COMPUTE_BIO_API_URL,
+                        compute_bio_token=COMPUTE_BIO_TOKEN,
                     )
 
             flush_path = os.path.join(log.__path__, "resource_samples.json")

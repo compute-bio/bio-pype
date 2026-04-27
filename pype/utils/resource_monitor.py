@@ -23,6 +23,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from pype.__config__ import PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL
+
 # ---------------------------------------------------------------------------
 # Stall detection thresholds
 # ---------------------------------------------------------------------------
@@ -463,7 +465,7 @@ class ResourceMonitor:
         self.flush_path = flush_path
         self.flush_interval = flush_interval
         self.intensity_fn = intensity_fn
-        self.interval = float(os.environ.get("PYPE_MONITOR_INTERVAL", "1.0"))
+        self.interval = _DEFAULT_MONITOR_INTERVAL
 
         self.process_tracker = ProcessTreeTracker(log=log)
         self.gpu_monitor = None

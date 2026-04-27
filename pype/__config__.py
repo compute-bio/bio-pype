@@ -84,11 +84,12 @@ env_vars = {
     # Carbon tracking (optional)
     "ENTSOE_API_KEY": {"default": None, "type": str},
     "ELECTRICITY_MAPS_API_KEY": {"default": None, "type": str},
-    "PYPE_CARBON_COUNTRY": {"default": "EU", "type": str},
+    "PYPE_CARBON_COUNTRY": {"default": None, "type": str},
+    "PYPE_CARBON_FALLBACK_G_PER_KWH": {"default": 300.0, "type": float},
     "PYPE_CARBON_CPU_TDP_W": {"default": 100.0, "type": float},
     "PYPE_POWER_IDLE_W": {"default": None, "type": float},
     "PYPE_POWER_LOADED_W": {"default": None, "type": float},
-    "PYPE_CO2EQ_SRC": {"default": "entsoe", "type": str},
+    "PYPE_CO2EQ_SRC": {"default": None, "type": str},
 }
 env_dict = {}
 
@@ -238,6 +239,7 @@ COMPUTE_BIO_TOKEN = env_dict["COMPUTE_BIO_TOKEN"]
 ENTSOE_API_KEY = env_dict["ENTSOE_API_KEY"]
 ELECTRICITY_MAPS_API_KEY = env_dict["ELECTRICITY_MAPS_API_KEY"]
 PYPE_CARBON_COUNTRY = env_dict["PYPE_CARBON_COUNTRY"]
+PYPE_CARBON_FALLBACK_G_PER_KWH = env_dict["PYPE_CARBON_FALLBACK_G_PER_KWH"]
 PYPE_CARBON_CPU_TDP_W = env_dict["PYPE_CARBON_CPU_TDP_W"]
 PYPE_POWER_IDLE_W = env_dict["PYPE_POWER_IDLE_W"]
 PYPE_POWER_LOADED_W = env_dict["PYPE_POWER_LOADED_W"]

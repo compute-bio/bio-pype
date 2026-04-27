@@ -44,9 +44,6 @@ test = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
 ]
-carbon = [
-    "entsoe-py>=0.6",
-]
 docs = [
     "sphinx>=4.0",
     "sphinx-rtd-theme>=1.0",
