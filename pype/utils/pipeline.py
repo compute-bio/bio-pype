@@ -583,9 +583,11 @@ class Pipeline:
             # Execute step with dependency job IDs
             results = item.run(args, queue, profile, log, dep_jobs, progress)
 
-            # Track results for this step
+            # Track results for this step.
+            # If the step was skipped (files already exist → returns []), propagate
+            # dep_jobs so downstream steps still inherit the correct dependency chain.
             if hasattr(item, "step_id") and item.step_id:
-                step_results[item.step_id] = results if results else []
+                step_results[item.step_id] = results if results else dep_jobs
 
             # Only accumulate results for leaf steps (not depended on by any other step)
             if not item.step_id or item.step_id not in depended_step_ids:
