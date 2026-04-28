@@ -289,7 +289,10 @@ def snippets_args(parser, argv, profile):
         help=("Path used for the snippet logs. Default: %s" % PYPE_LOGDIR),
     )
     for snippet_name in PYPE_SNIPPETS_MODULES:
-        PYPE_SNIPPETS_MODULES[snippet_name].add_parser(lastparsers)
+        if snippet_name.startswith("_"):
+            lastparsers.add_parser(snippet_name, add_help=False)
+        else:
+            PYPE_SNIPPETS_MODULES[snippet_name].add_parser(lastparsers)
     args, extra = parser.parse_known_args(argv)
     try:
         used_snippet = args.snippet
