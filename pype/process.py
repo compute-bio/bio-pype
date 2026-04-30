@@ -392,7 +392,7 @@ class Command:
 
         volumes_files = []
         if local_script:
-            exec_file = self.cmd[0]
+            exec_file = self.cmd[-1]
             self.add_volume(exec_file)
             self.replace_values_in_code(exec_file)
 

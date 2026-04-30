@@ -562,7 +562,7 @@ class ResultsChunk(CodeChunk):
     def run(self) -> Any:
         """Run the results chunk."""
         parsed_results = None
-        command = Popen([self.code_file], stdin=PIPE, stdout=PIPE)
+        command = Popen(self.program.split() + [self.code_file], stdin=PIPE, stdout=PIPE)
         results = command.communicate()
         if self.parser == "yaml":
             parsed_results = yaml.safe_load(results[0])
@@ -586,7 +586,7 @@ class NameChunk(CodeChunk):
 
     def run(self) -> str:
         """Run the name chunk."""
-        command = Popen([self.code_file], stdin=PIPE, stdout=PIPE)
+        command = Popen(self.program.split() + [self.code_file], stdin=PIPE, stdout=PIPE)
         results = command.communicate()
         os.remove(self.code_file)
         return results[0].strip().decode("utf-8")
@@ -737,7 +737,7 @@ class ChunksCommands:
             chunk.set_io(extra_args)
             chunk.write_code(extra_args, self.log)
             self.commands[chunk.id] = Command(
-                chunk.code_file, self.log, self.profile, chunk.id
+                "%s %s" % (chunk.program, chunk.code_file), self.log, self.profile, chunk.id
             )
             for input_file in chunk.input:
                 if input_file.endswith("(*)"):
