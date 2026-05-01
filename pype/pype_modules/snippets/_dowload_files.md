@@ -51,11 +51,11 @@ print('dowload_'+ n)
     - type: str
     - required: true
     - nargs: *
-3. output/o
+2. output/o
     - help: Output directory
     - type: str
     - required: true
-4. tmp/t
+3. tmp/t
     - help: Temporary folder
     - type: str
     - default: /scratch

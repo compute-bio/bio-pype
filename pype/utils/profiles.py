@@ -12,11 +12,12 @@ Key functions:
 """
 
 import os
+import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, fields as dc_fields, is_dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
 
@@ -246,6 +247,28 @@ def print_checks(check: Dict[str, Any], profile_dict: Dict[str, Any]) -> None:
             print(f"{redcol}{type_check} ERROR{endcol} - {key} {type_str}: {message}")
 
 
+def get_profiles_specs(
+    profs_specs: Dict[str, "ProfileSpec"],
+) -> Dict[str, "ProfileSpec"]:
+    """Load available profile specifications.
+
+    Args:
+        profs_specs: Dict to store loaded profiles
+
+    Returns:
+        Dict of loaded profiles specs
+    """
+    profiles_specs = package_files(PYPE_PROFILES, ".yaml.spec")
+    for profile_spec in sorted(profiles_specs):
+        try:
+            basename = os.path.basename(profile_spec)
+            prof_name = basename[: -len(".yaml.spec")] if basename.endswith(".yaml.spec") else os.path.splitext(basename)[0]
+            profs_specs[prof_name] = ProfileSpec(profile_spec, prof_name)
+        except AttributeError:
+            pass
+    return profs_specs
+
+
 def get_profiles(profs: Dict[str, "Profile"]) -> Dict[str, "Profile"]:
     """Load available profile configurations.
 
@@ -305,7 +328,10 @@ class Profile:
                             self.programs[prog_name] = ProfileProgram(**prog_data)
 
                 # 'name' is reserved — it is injected automatically as profile_name
-                for section, label in ((self.files, "files"), (self.variables, "variables")):
+                for section, label in (
+                    (self.files, "files"),
+                    (self.variables, "variables"),
+                ):
                     if "name" in section:
                         raise ProfileError(
                             f"Profile '{name}' uses reserved key 'name' in {label}. "
@@ -363,6 +389,147 @@ class Profile:
             print("\t\tnamespace: %s" % prog_obj.namespace)
             print("\t\tversion: %s" % prog_obj.version)
         print("File Path  : %s" % self.__path__)
+
+
+class ProfileSpec(Profile):
+    """Profile specifications container.
+
+    Parses .yaml.spec files and drives the `pype profile build` workflow:
+    1. Pull containers/conda envs (programs section, same as Profile)
+    2. Build reference files by executing snippets in topological dependency order
+
+    The files section may contain plain path strings (static, passed through as-is)
+    or build spec dicts with snippet, depends_on, source, and target fields.
+    After building, write_profile() produces the equivalent .yaml profile.
+
+    Attributes:
+        spec_files: Raw files dict from YAML (str values = static, dict values = build specs)
+        files: Static file paths only (used for profile template substitution during build)
+        programs: Dict of program configurations (same as Profile)
+        info: Profile metadata; info.arguments declares CLI args for `pype profile build`
+        build: Genome build info
+    """
+
+    def __init__(self, path: Union[str, Path], name: str):
+        super().__init__(path, name)
+        # All files entries in a spec are build specs (dicts), never plain paths
+        self.spec_files: Dict[str, Any] = self.files
+        self.files = {}
+
+    def _build_entries(self) -> Dict[str, Any]:
+        """Return all spec file entries (every entry is a build spec)."""
+        return self.spec_files
+
+    def user_arguments(self) -> List[str]:
+        """Discover user-provided CLI argument names by scanning %(key)s refs.
+
+        Scans build.args values and variables values for %(key)s patterns, then
+        subtracts auto-populated keys (source_urls, target.results_key values,
+        variables keys) to find what the user must supply on the CLI.
+
+        info.arguments is optional and only provides descriptions — it does NOT
+        define what arguments exist (analogous to pipeline info.arguments).
+        """
+        _tpl = re.compile(r"%\((\w+)\)[sif]")
+        all_refs: set = set()
+        auto_keys: set = {"source_urls"}
+
+        for entry in self.spec_files.values():
+            if not isinstance(entry, dict):
+                continue
+            results_key = entry.get("target", {}).get("results_key")
+            if results_key:
+                auto_keys.add(results_key)
+            for val in entry.get("build", {}).get("args", {}).values():
+                if isinstance(val, str):
+                    all_refs.update(m.group(1) for m in _tpl.finditer(val))
+
+        # Variable values may also reference user args (e.g. %(ref_dir)s/annotation)
+        for val in getattr(self, "variables", {}).values():
+            if isinstance(val, str):
+                all_refs.update(m.group(1) for m in _tpl.finditer(val))
+
+        # Programs path/modulepath may also reference user args (e.g. %(modulepath)s)
+        for prog in getattr(self, "programs", {}).values():
+            for val in (getattr(prog, "path", None), getattr(prog, "modulepath", None)):
+                if isinstance(val, str):
+                    all_refs.update(m.group(1) for m in _tpl.finditer(val))
+
+        spec_defined = auto_keys | set(getattr(self, "variables", {}).keys())
+        return sorted(all_refs - spec_defined)
+
+    def build_order(self) -> List[str]:
+        """Return build entry keys sorted in topological dependency order."""
+        # lazy import: pipeline.py → modules/snippets → modules/profiles → utils/profiles (circular)
+        from pype.utils.pipeline import topological_sort
+        return topological_sort(self._build_entries())
+
+    def output_profile_path(self) -> str:
+        """Return co-located .yaml path (strips .spec suffix from .yaml.spec)."""
+        return str(self.__path__)[:-5]
+
+    def write_profile(
+        self, built_files: Dict[str, str], template_vars: Optional[Dict[str, str]] = None
+    ) -> str:
+        """Write the output .yaml profile combining static and built file paths.
+
+        Applies %(key)s substitution (using template_vars) to all string-valued
+        fields before writing: static file paths, variables, and programs path /
+        modulepath fields. Built file paths are already resolved and are written
+        as-is. Strips info.arguments (build-phase only). Converts ProfileProgram
+        dataclasses back to plain dicts, omitting None fields.
+
+        Args:
+            built_files: Mapping of file key → resolved absolute path from build steps.
+            template_vars: Template variables for %(key)s substitution (CLI args +
+                           spec variables + accumulated built paths).
+
+        Returns:
+            Path to the written .yaml file.
+        """
+        tv = template_vars or {}
+
+        def _sub(value: Any) -> Any:
+            if isinstance(value, str):
+                try:
+                    return value % tv
+                except (KeyError, TypeError):
+                    return value
+            return value
+
+        info = dict(self.info) if isinstance(getattr(self, "info", None), dict) else {}
+        info.pop("arguments", None)
+
+        profile_data: Dict[str, Any] = {"info": info}
+        if hasattr(self, "genome_build"):
+            profile_data["genome_build"] = self.genome_build
+
+        profile_data["files"] = built_files
+        if getattr(self, "variables", {}):
+            profile_data["variables"] = {k: _sub(v) for k, v in self.variables.items()}
+
+        if getattr(self, "programs", {}):
+            progs: Dict[str, Any] = {}
+            for k, v in self.programs.items():
+                if is_dataclass(v):
+                    prog_dict = {
+                        f.name: getattr(v, f.name)
+                        for f in dc_fields(v)
+                        if getattr(v, f.name) is not None
+                    }
+                    # path and modulepath may contain %(var)s placeholders
+                    for field in ("path", "modulepath"):
+                        if field in prog_dict:
+                            prog_dict[field] = _sub(prog_dict[field])
+                    progs[k] = prog_dict
+                else:
+                    progs[k] = v
+            profile_data["programs"] = progs
+
+        out_path = self.output_profile_path()
+        with open(out_path, "w") as fh:
+            yaml.dump(profile_data, fh, default_flow_style=False, sort_keys=False)
+        return out_path
 
 
 def pull_singularity_image(

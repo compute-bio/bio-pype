@@ -14,6 +14,7 @@ Example:
     pype profiles check my_profile --files
 """
 
+import os
 import subprocess
 import sys
 
@@ -27,8 +28,10 @@ from pype.__config__ import (
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.utils.profiles import (
+    Profile,
     check_profile_files,
     get_profiles,
+    get_profiles_specs,
     print_checks,
     pull_profile_images,
     validate_all_programs,
@@ -55,18 +58,26 @@ def profiles_args(parser, argv):
         "edit", add_help=False, help="Edit a profile to adjust files paths"
     )
     lastparsers.add_parser(
-        "pull", add_help=False, help="Pull Singularity images for a profile"
+        "install_programs",
+        add_help=False,
+        help="Pull containers and install conda envs for a profile",
+    )
+    lastparsers.add_parser(
+        "build", add_help=False, help="Build profile from a .yaml.spec file"
     )
     args, extra = parser.parse_known_args(argv)
     profiles_list = get_profiles({})
+    profile_specs_list = get_profiles_specs({})
     if args.profile == "info":
         info_profiles(lastparsers, profiles_list, extra)
     elif args.profile == "check":
         check_profiles(lastparsers, profiles_list, extra)
     elif args.profile == "edit":
         edit_profiles(lastparsers, profiles_list, extra)
-    elif args.profile == "pull":
-        pull_profiles(lastparsers, profiles_list, extra)
+    elif args.profile == "install_programs":
+        install_programs_profiles(lastparsers, profiles_list, extra)
+    elif args.profile == "build":
+        build_profiles(lastparsers, profile_specs_list, extra)
     else:
         parser.print_help()
 
@@ -162,26 +173,109 @@ def info_profiles(parser, profiles_list, argv):
         subparser.print_help()
 
 
-def pull_profiles(parser, profiles_list, argv):
-    """Pull container images and check/create conda environments for a profile.
+def _run_pull(profile, force, log):
+    """Pull containers and create conda envs for a profile, print results."""
+    results = pull_profile_images(
+        profile,
+        PYPE_SINGULARITY_CACHE,
+        PYPE_DOCKER,
+        PYPE_TMP,
+        log,
+        force=force,
+        conda_exec=None,  # falls back to PYPE_CONDA env var
+        create_conda_envs=True,  # always create missing envs
+    )
+    success = failed = skipped = 0
+    for prog, result in results.items():
+        if result["success"]:
+            success += 1
+            tag = "OK  "
+        elif "skipped" in result["message"].lower():
+            skipped += 1
+            tag = "SKIP"
+        else:
+            failed += 1
+            tag = "FAIL"
+        print(f"  {tag} {prog:30} {result['message']}")
+    print(f"  {success} ok, {skipped} skipped, {failed} failed")
+    return failed
 
-    Fetches all docker-namespace container images in a profile to the
-    Singularity cache or Docker. Checks conda-namespace environments and
-    optionally creates them from embedded specifications. Images and
-    environments are stored using paths that match the Namespace class
-    construction.
+
+def install_programs_profiles(parser, profiles_list, argv):
+    """Pull container images and create conda environments for a profile.
+
+    Uses cache/tmp/conda paths from pype config (PYPE_SINGULARITY_CACHE,
+    PYPE_TMP, PYPE_CONDA). Skips programs that are already available unless
+    --force is given.
 
     Args:
         parser: Argument subparsers object
         profiles_list: Dict of available profiles
         argv: Command-line arguments
     """
-    subparser = parser.add_parser("pull", add_help=False)
+    subparser = parser.add_parser("install_programs", add_help=False)
     subparser.add_argument(
         "name",
         action="store",
         choices=profiles_list.keys(),
-        help="Name of profile to pull images for",
+        help="Name of profile to install programs for",
+    )
+    subparser.add_argument(
+        "--force",
+        dest="force",
+        action="store_true",
+        help="Re-pull images / recreate conda envs even if they already exist",
+    )
+    args = subparser.parse_args(argv)
+    profile = profiles_list[args.name]
+
+    class SimpleLogger:
+        class Log:
+            @staticmethod
+            def info(msg):
+                print(f"  {msg}")
+
+            @staticmethod
+            def error(msg):
+                print(f"  ERROR: {msg}")
+
+            @staticmethod
+            def debug(msg):
+                pass
+
+        log = Log()
+
+    print(f"Profile: {args.name}")
+    print("=" * 80)
+    failed = _run_pull(profile, args.force, SimpleLogger())
+    if failed:
+        sys.exit(1)
+
+
+def build_profiles(parser, profiles_specs_list, argv):
+    """Build a profile from a .yaml.spec file.
+
+    Executes three phases in order:
+    1. Pull containers/conda envs defined in the spec's programs section.
+    2. Build reference files by running snippets in topological dependency order,
+       skipping any steps whose result files already exist (resumable).
+    3. Write the output .yaml profile co-located with the .yaml.spec file.
+
+    Args:
+        parser: Argument subparsers object
+        profiles_specs_list: Dict of available ProfileSpec objects
+        argv: Command-line arguments (after the 'build' subcommand token)
+    """
+    # lazy imports: pipeline.py → modules/snippets → modules/profiles (circular at module level)
+    from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+    from pype.utils.pipeline import PipelineItem, arg_dict_to_str
+
+    subparser = parser.add_parser("build", add_help=False)
+    subparser.add_argument(
+        "name",
+        action="store",
+        choices=profiles_specs_list.keys(),
+        help="Name of profile spec to build",
     )
     subparser.add_argument(
         "--force",
@@ -189,107 +283,174 @@ def pull_profiles(parser, profiles_list, argv):
         action="store_true",
         help="Re-pull images even if they already exist",
     )
-    subparser.add_argument(
-        "--cache",
-        dest="cache",
-        action="store",
-        default=PYPE_SINGULARITY_CACHE,
-        help=f"Singularity cache directory (default: {PYPE_SINGULARITY_CACHE})",
-    )
+    # Phase 1 of arg parsing: identify the spec before adding spec-specific args
+    args_partial, _ = subparser.parse_known_args(argv)
+    spec = profiles_specs_list[args_partial.name]
 
-    subparser.add_argument(
-        "--tmp",
-        dest="tmp",
-        action="store",
-        default=PYPE_TMP,
-        help=f"Temporary directory used by conda or singularity (default: {PYPE_TMP})",
-    )
+    # Auto-discover required args by scanning %(key)s refs in the spec (same pattern as pipelines).
+    # info.arguments provides optional descriptions only — it does not define which args exist.
+    # Guard against collision with built-in flags (name, force) by checking registered dests.
+    arg_descriptions = {}
+    if isinstance(getattr(spec, "info", None), dict):
+        arg_descriptions = spec.info.get("arguments", {})
+    registered_dests = {a.dest for a in subparser._actions}
+    for arg_name in spec.user_arguments():
+        if arg_name in registered_dests:
+            continue  # already a built-in flag; value comes from args.<arg_name>
+        subparser.add_argument(
+            f"--{arg_name}",
+            dest=arg_name,
+            required=True,
+            metavar=arg_name.upper(),
+            help=arg_descriptions.get(arg_name, f"{arg_name}"),
+        )
 
-    subparser.add_argument(
-        "--conda",
-        dest="conda",
-        action="store",
-        default=None,
-        help="Path to conda executable (default: PYPE_CONDA environment variable)",
-    )
-    subparser.add_argument(
-        "--create",
-        dest="create",
-        action="store_true",
-        help="Create missing conda environments from profile specifications",
-    )
+    # Phase 2: parse everything now that spec-specific args are registered
     args = subparser.parse_args(argv)
 
-    profile = profiles_list[args.name]
+    # Build template variable dict: spec variables + user-provided CLI args
+    template_vars = dict(getattr(spec, "variables", {}))
+    for arg_name in spec.user_arguments():
+        template_vars[arg_name] = getattr(args, arg_name)
 
-    # Create a simple logger
+    print(f"Building profile : {args.name}")
+    print(f"Output           : {spec.output_profile_path()}")
+    print("=" * 80)
+
+    # --- Step 1: Write partial profile (empty files, programs paths substituted) ---
+    # Writing first ensures pull_profile_images works on resolved paths (e.g. conda
+    # env path %(conda_envs_dir)s/myenv is substituted before the env is created).
+    # This also resolves the chicken-and-egg: snippets need a real Profile object for
+    # namespace setup; the partial yaml is that profile.
+    out_path = spec.write_profile({}, template_vars)
+    current_profile = Profile(out_path, spec.__name__)
+
+    # --- Step 2: Pull containers / conda envs from the resolved profile ---
+    print("\nStep 1: Pulling images and environments...")
+
     class SimpleLogger:
-        """Minimal logger for pull command output."""
-
         class Log:
             @staticmethod
             def info(msg):
-                print(f"INFO: {msg}")
+                print(f"  {msg}")
 
             @staticmethod
             def error(msg):
-                print(f"ERROR: {msg}")
+                print(f"  ERROR: {msg}")
 
             @staticmethod
             def debug(msg):
-                pass  # Suppress debug output for cleaner output
+                pass
 
         log = Log()
 
-    log = SimpleLogger()
-
-    print(f"Profile: {args.name}")
-    print(f"Cache: {args.cache}")
-    print("=" * 80)
-
-    # Pull images and check/create conda environments
-    results = pull_profile_images(
-        profile,
-        args.cache,
-        PYPE_DOCKER,
-        args.tmp,
-        log,
-        force=args.force,
-        conda_exec=args.conda,
-        create_conda_envs=args.create,
-    )
-
-    # Display results
-    print()
-    print("Pull Results:")
-    print("-" * 80)
-
-    success_count = 0
-    failed_count = 0
-    skipped_count = 0
-
-    for program_name, result in results.items():
-        status = (
-            "OK"
-            if result["success"]
-            else "ERROR"
-            if result["message"].startswith("Not a docker")
-            else "ERROR"
-        )
-
-        if result["success"]:
-            success_count += 1
-        elif "skipped" in result["message"].lower():
-            skipped_count += 1
-        else:
-            failed_count += 1
-
-        print(f"  {status} {program_name:20} {result['message']}")
-
-    print("-" * 80)
-    print(
-        f"Summary: {success_count} success, {failed_count} failed, {skipped_count} skipped"
-    )
-
-    if failed_count > 0:
+    if _run_pull(current_profile, args.force, SimpleLogger()):
         sys.exit(1)
+
+    print("\nStep 2: Building reference files...")
+
+    built_files = {}
+    build_entries = spec._build_entries()
+
+    for file_key in spec.build_order():
+        entry = build_entries[file_key]
+        build_def = entry.get("build", {})
+        snippet_name = build_def.get("snippet")
+        if not snippet_name:
+            continue
+
+        # Merge global template vars with this entry's source.urls if present
+        step_vars = dict(template_vars)
+        source_urls = entry.get("source", {}).get("urls")
+        if source_urls:
+            step_vars["source_urls"] = " ".join(source_urls)
+
+        # Construct PipelineItem from the spec entry (reuses PipelineItemArguments + Argument)
+        args_spec = build_def.get("args", {})
+        item_dict = {
+            "name": snippet_name,
+            "type": "snippet",
+            "arguments": [
+                {"prefix": flag, "pipeline_arg": val} for flag, val in args_spec.items()
+            ],
+            "depends_on": entry.get("depends_on", []),
+        }
+        item = PipelineItem(item_dict, PYPE_SNIPPETS_MODULES)
+
+        # Resolve %(key)s template variables → {--flag: value} arg dict
+        arg_dict = item.arguments.to_dict(step_vars)
+
+        # SnippetMd uses return_args to map --flag → flag for results()
+        results_arg_dict = arg_dict
+        if hasattr(item.snippet, "return_args"):
+            results_arg_dict = item.snippet.return_args(arg_dict)
+
+        results_key = entry["target"]["results_key"]
+
+        try:
+            results = item.snippet.results(results_arg_dict)
+        except Exception:
+            results = {}
+
+        result_paths = list(results.values()) if isinstance(results, dict) else [results]
+
+        # Skip check: all result files already exist → resume without re-running
+        if results and all(os.path.isfile(str(p)) for p in result_paths if p):
+            output_path = results[results_key]
+            print(f"  SKIP {file_key} (results exist): {output_path}")
+            built_files[file_key] = output_path
+            template_vars[file_key] = output_path
+            continue
+
+        print(f"  RUN  {file_key} ({snippet_name})...")
+
+        step_log = PypeLogger(snippet_name, PYPE_LOGDIR, current_profile)
+        tmp_subparsers = ArgumentParser(prog="pype").add_subparsers(dest="snippet")
+        arg_str = arg_dict_to_str(arg_dict, [])
+        try:
+            item.snippet.snippet(tmp_subparsers, arg_str, current_profile, step_log)
+        except Exception as e:
+            print(f"  ERROR {file_key}: {e}")
+            sys.exit(1)
+
+        if not results:
+            print(f"  ERROR {file_key}: could not determine result paths")
+            sys.exit(1)
+
+        missing = [str(p) for p in result_paths if p and not os.path.isfile(str(p))]
+        empty = [str(p) for p in result_paths if p and os.path.isfile(str(p)) and os.path.getsize(str(p)) == 0]
+        if missing:
+            print(f"  ERROR {file_key}: missing result files: {', '.join(missing)}")
+            sys.exit(1)
+        if empty:
+            print(f"  WARN  {file_key}: empty result files: {', '.join(empty)}")
+
+        output_path = results[results_key]
+        print(f"  OK   {file_key}: {output_path}")
+        built_files[file_key] = output_path
+        template_vars[file_key] = output_path
+
+        # Write updated profile and reload so the next snippet sees the new file path
+        spec.write_profile(built_files, template_vars)
+        current_profile = Profile(out_path, spec.__name__)
+
+    # --- Step 3: Final profile write ---
+    print("\nStep 3: Writing profile...")
+    out_path = spec.write_profile(built_files, template_vars)
+    print(f"  OK: {out_path}")
+
+    # --- Step 4: Validate the written profile ---
+    print("\nStep 4: Checking profile...")
+    final_profile = Profile(out_path, spec.__name__)
+    check_log = PypeLogger(f"{spec.__name__}_profile_check", PYPE_LOGDIR, final_profile)
+    files_check = check_profile_files(final_profile)
+    print_checks(files_check, final_profile.files)
+    programs_check = validate_all_programs(final_profile, check_log)
+    print_checks(programs_check, final_profile.programs)
+
+    failed = [k for k, v in {**files_check, **programs_check}.items() if not v.get("success")]
+    if failed:
+        print(f"\nProfile check failed: {', '.join(failed)}")
+        sys.exit(1)
+
+    print("\nDone.")
