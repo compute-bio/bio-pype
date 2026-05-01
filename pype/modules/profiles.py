@@ -173,6 +173,17 @@ def info_profiles(parser, profiles_list, argv):
         subparser.print_help()
 
 
+class _SimpleLogger:
+    class Log:
+        @staticmethod
+        def info(msg): print(f"  {msg}")
+        @staticmethod
+        def error(msg): print(f"  ERROR: {msg}")
+        @staticmethod
+        def debug(msg): pass
+    log = Log()
+
+
 def _run_pull(profile, force, log):
     """Pull containers and create conda envs for a profile, print results."""
     results = pull_profile_images(
@@ -229,25 +240,9 @@ def install_programs_profiles(parser, profiles_list, argv):
     args = subparser.parse_args(argv)
     profile = profiles_list[args.name]
 
-    class SimpleLogger:
-        class Log:
-            @staticmethod
-            def info(msg):
-                print(f"  {msg}")
-
-            @staticmethod
-            def error(msg):
-                print(f"  ERROR: {msg}")
-
-            @staticmethod
-            def debug(msg):
-                pass
-
-        log = Log()
-
     print(f"Profile: {args.name}")
     print("=" * 80)
-    failed = _run_pull(profile, args.force, SimpleLogger())
+    failed = _run_pull(profile, args.force, _SimpleLogger())
     if failed:
         sys.exit(1)
 
@@ -328,23 +323,7 @@ def build_profiles(parser, profiles_specs_list, argv):
     # --- Step 2: Pull containers / conda envs from the resolved profile ---
     print("\nStep 1: Pulling images and environments...")
 
-    class SimpleLogger:
-        class Log:
-            @staticmethod
-            def info(msg):
-                print(f"  {msg}")
-
-            @staticmethod
-            def error(msg):
-                print(f"  ERROR: {msg}")
-
-            @staticmethod
-            def debug(msg):
-                pass
-
-        log = Log()
-
-    if _run_pull(current_profile, args.force, SimpleLogger()):
+    if _run_pull(current_profile, args.force, _SimpleLogger()):
         sys.exit(1)
 
     print("\nStep 2: Building reference files...")

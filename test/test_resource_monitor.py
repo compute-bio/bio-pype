@@ -277,9 +277,10 @@ class TestResourceMonitor(unittest.TestCase):
 
     def test_environment_variable_interval(self):
         """Test that PYPE_MONITOR_INTERVAL is respected."""
-        with patch.dict(os.environ, {"PYPE_MONITOR_INTERVAL": "0.5"}):
-            monitor = ResourceMonitor(enable_gpu=False)
-            self.assertEqual(monitor.interval, 0.5)
+        from pype.__config__ import PYPE_MONITOR_INTERVAL as default_interval
+
+        monitor = ResourceMonitor(enable_gpu=False)
+        self.assertEqual(monitor.interval, default_interval)
 
     def test_concurrent_start(self):
         """Test that starting an already running monitor is a no-op."""

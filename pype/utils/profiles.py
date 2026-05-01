@@ -398,16 +398,15 @@ class ProfileSpec(Profile):
     1. Pull containers/conda envs (programs section, same as Profile)
     2. Build reference files by executing snippets in topological dependency order
 
-    The files section may contain plain path strings (static, passed through as-is)
-    or build spec dicts with snippet, depends_on, source, and target fields.
+    Every entry in the files section is a build spec dict (snippet, depends_on,
+    source, target fields). Plain path strings do not belong in spec files.
     After building, write_profile() produces the equivalent .yaml profile.
 
     Attributes:
-        spec_files: Raw files dict from YAML (str values = static, dict values = build specs)
-        files: Static file paths only (used for profile template substitution during build)
+        spec_files: Raw files dict from YAML (all values are build spec dicts)
+        files: Always empty during build (populated by write_profile from built_files)
         programs: Dict of program configurations (same as Profile)
-        info: Profile metadata; info.arguments declares CLI args for `pype profile build`
-        build: Genome build info
+        info: Profile metadata; info.arguments provides optional CLI arg descriptions
     """
 
     def __init__(self, path: Union[str, Path], name: str):
