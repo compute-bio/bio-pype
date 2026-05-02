@@ -448,13 +448,26 @@ class ProfileSpec(Profile):
             if isinstance(val, str):
                 all_refs.update(m.group(1) for m in _tpl.finditer(val))
 
+        # info.template_paths template strings may reference user args (same as run.py)
+        info_template_paths = {}
+        if isinstance(getattr(self, "info", None), dict):
+            info_template_paths = self.info.get("template_paths", {}) or {}
+        for path_spec in info_template_paths.values():
+            template_str = path_spec.get("template", "") if isinstance(path_spec, dict) else ""
+            if isinstance(template_str, str):
+                all_refs.update(m.group(1) for m in _tpl.finditer(template_str))
+
         # Programs path/modulepath may also reference user args (e.g. %(modulepath)s)
         for prog in getattr(self, "programs", {}).values():
             for val in (getattr(prog, "path", None), getattr(prog, "modulepath", None)):
                 if isinstance(val, str):
                     all_refs.update(m.group(1) for m in _tpl.finditer(val))
 
-        spec_defined = auto_keys | set(getattr(self, "variables", {}).keys())
+        spec_defined = (
+            auto_keys
+            | set(getattr(self, "variables", {}).keys())
+            | set(info_template_paths.keys())
+        )
         return sorted(all_refs - spec_defined)
 
     def build_order(self) -> List[str]:

@@ -375,14 +375,36 @@ def build_profiles(parser, profiles_specs_list, argv):
     # Phase 2: parse everything now that spec-specific args are registered
     args = subparser.parse_args(argv)
 
-    # Build template variable dict: spec variables + user-provided CLI args
-    template_vars = dict(getattr(spec, "variables", {}))
-    for arg_name in spec.user_arguments():
-        template_vars[arg_name] = getattr(args, arg_name)
+    # Build template_vars: CLI args + spec variables + resolved template_paths templates.
+    # Mirrors the run.py pattern: resolve_templates() expands template fields in
+    # template_paths (e.g. variants_dir template "%(ref_dir)s/variants") against
+    # user-supplied CLI args, producing derived paths without touching PipelineItem.
+    from pype.modules.run import create_template_directories, resolve_templates
+    cli_vars = {arg_name: getattr(args, arg_name) for arg_name in spec.user_arguments()}
+    spec_vars = {}
+    for k, v in getattr(spec, "variables", {}).items():
+        if isinstance(v, str):
+            try:
+                spec_vars[k] = v % cli_vars
+            except (KeyError, TypeError):
+                spec_vars[k] = v
+        else:
+            spec_vars[k] = v
+    resolved = resolve_templates(spec, cli_vars)
+    template_vars = {**spec_vars, **cli_vars, **resolved}
 
     print(f"Building profile : {args.name}")
     print(f"Output           : {spec.output_profile_path()}")
     print("=" * 80)
+
+    # Pre-create directories from info.template_paths before any snippet runs.
+    # Uses the same format and function as pype/modules/run.py.
+    template_paths = {}
+    if isinstance(getattr(spec, "info", None), dict):
+        template_paths = spec.info.get("template_paths", {}) or {}
+    if template_paths:
+        from pype.modules.run import create_template_directories
+        create_template_directories(template_vars, template_paths)
 
     # --- Step 1: Write partial profile (empty files, programs paths substituted) ---
     # Writing first ensures pull_profile_images works on resolved paths (e.g. conda
