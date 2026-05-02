@@ -387,6 +387,61 @@ def _extract_profile_vars(snippet_module) -> List[str]:
     )
 
 
+def _extract_py_inputs(
+    snippet_module, arguments: List[ArgumentInfo], profile_vars: List[str]
+) -> List[str]:
+    """Find which arguments and profile_vars are fed into add_input() calls.
+
+    Two-pass approach:
+    1. Build an assignment map from local variable names back to their source
+       (args.X or profile.files/variables['X']).
+    2. Scan add_input() call expressions; resolve indirect references via the map.
+
+    Cross-references against the already-known arguments and profile_vars so only
+    valid, declared inputs are returned.
+    """
+    try:
+        source = inspect.getsource(_get_mod(snippet_module))
+    except Exception:
+        return []
+
+    # Pass 1: assignment map  local_var → (kind, source_name)
+    assign_map: Dict[str, tuple] = {}
+    for m in re.finditer(r'(\w+)\s*=\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]', source):
+        assign_map[m.group(1)] = ("profile_var", m.group(2))
+    for m in re.finditer(r'(\w+)\s*=\s*args\.(\w+)', source):
+        assign_map[m.group(1)] = ("arg", m.group(2))
+    for m in re.finditer(r'for\s+(\w+)\s+in\s+args\.(\w+)', source):
+        assign_map[m.group(1)] = ("arg", m.group(2))
+
+    # Pass 2: collect (kind, name) from add_input call expressions
+    found: set = set()
+    for m in re.finditer(r'\.add_input\(\s*args\.(\w+)', source):
+        found.add(("arg", m.group(1)))
+    for m in re.finditer(r'\.add_input\(\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]', source):
+        found.add(("profile_var", m.group(1)))
+    for m in re.finditer(r'\.add_input\(\s*(\w+)', source):
+        var = m.group(1)
+        if var in assign_map:
+            found.add(assign_map[var])
+
+    # Cross-reference against known arguments and profile_vars
+    arg_names = {arg.name for arg in arguments}
+    alias_to_name = {arg.alias: arg.name for arg in arguments if arg.alias}
+    profile_var_set = set(profile_vars)
+
+    result = []
+    for kind, name in found:
+        if kind == "arg":
+            canonical = alias_to_name.get(name, name)
+            if canonical in arg_names:
+                result.append(canonical)
+        elif kind == "profile_var" and name in profile_var_set:
+            result.append(name)
+
+    return sorted(set(result))
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -438,7 +493,10 @@ def get_snippet_interface(snippet_module, name: str) -> SnippetInterface:
     except Exception:
         requirements = {}
 
+    profile_vars = _extract_profile_vars(snippet_module)
     inputs, outputs = _extract_snippet_io(snippet_module)
+    if not hasattr(snippet_module, "argparse") and not inputs:
+        inputs = _extract_py_inputs(snippet_module, arguments, profile_vars)
 
     return SnippetInterface(
         name=name,
@@ -447,7 +505,7 @@ def get_snippet_interface(snippet_module, name: str) -> SnippetInterface:
         results=_extract_snippet_results(snippet_module, arguments),
         requirements=requirements,
         namespaces=_extract_snippet_namespaces(snippet_module),
-        profile_vars=_extract_profile_vars(snippet_module),
+        profile_vars=profile_vars,
         inputs=inputs,
         outputs=outputs,
     )
