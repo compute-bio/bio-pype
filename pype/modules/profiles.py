@@ -65,6 +65,9 @@ def profiles_args(parser, argv):
     lastparsers.add_parser(
         "build", add_help=False, help="Build profile from a .yaml.spec file"
     )
+    lastparsers.add_parser(
+        "audit", add_help=False, help="Show which snippets use each profile entry"
+    )
     args, extra = parser.parse_known_args(argv)
     profiles_list = get_profiles({})
     profile_specs_list = get_profiles_specs({})
@@ -78,6 +81,8 @@ def profiles_args(parser, argv):
         install_programs_profiles(lastparsers, profiles_list, extra)
     elif args.profile == "build":
         build_profiles(lastparsers, profile_specs_list, extra)
+    elif args.profile == "audit":
+        audit_profiles(lastparsers, profiles_list, extra)
     else:
         parser.print_help()
 
@@ -245,6 +250,73 @@ def install_programs_profiles(parser, profiles_list, argv):
     failed = _run_pull(profile, args.force, _SimpleLogger())
     if failed:
         sys.exit(1)
+
+
+def audit_profiles(parser, profiles_list, argv):
+    """Show which snippets reference each entry in a profile.
+
+    For every file, variable, and program key defined in the profile, counts
+    (or lists with --all) the snippets that reference it via profile_vars /
+    namespaces as reported by get_snippet_interface.
+
+    Args:
+        parser: Argument subparsers object
+        profiles_list: Dict of available profiles
+        argv: Command-line arguments
+    """
+    from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+    from pype.utils.introspect import get_snippet_interface
+
+    subparser = parser.add_parser("audit", add_help=False)
+    subparser.add_argument(
+        "name",
+        action="store",
+        choices=profiles_list.keys(),
+        help="Name of profile to audit",
+    )
+    subparser.add_argument(
+        "--all",
+        dest="all",
+        action="store_true",
+        help="List snippet names per entry instead of counts",
+    )
+    args = subparser.parse_args(argv)
+    profile = profiles_list[args.name]
+
+    files_usage = {k: [] for k in profile.files}
+    vars_usage = {k: [] for k in profile.variables}
+    progs_usage = {k: [] for k in profile.programs}
+
+    for snippet_name, snippet_module in PYPE_SNIPPETS_MODULES.items():
+        try:
+            iface = get_snippet_interface(snippet_module, snippet_name)
+        except Exception:
+            continue
+        for key in iface.profile_vars:
+            if key in files_usage:
+                files_usage[key].append(snippet_name)
+            if key in vars_usage:
+                vars_usage[key].append(snippet_name)
+        for key in iface.namespaces:
+            if key in progs_usage:
+                progs_usage[key].append(snippet_name)
+
+    def _print_section(title, usage):
+        if not usage:
+            return
+        print(f"\n{title}:")
+        for key, snippets in sorted(usage.items()):
+            if args.all:
+                detail = ", ".join(sorted(snippets)) if snippets else "(unused)"
+                print(f"  {key}: {detail}")
+            else:
+                print(f"  {key}: {len(snippets)} snippet(s)")
+
+    print(f"Profile: {args.name}")
+    print("=" * 60)
+    _print_section("Files", files_usage)
+    _print_section("Variables", vars_usage)
+    _print_section("Programs", progs_usage)
 
 
 def build_profiles(parser, profiles_specs_list, argv):
