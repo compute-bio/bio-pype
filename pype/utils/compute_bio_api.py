@@ -187,6 +187,7 @@ def initialize_api_watcher(
             poll_interval=command_interval,
             runtime_file=runtime_file,
             queue_handler=queue_handler,
+            progress_watcher=progress_watcher,
         )
         command_watcher.start()
 
@@ -569,6 +570,7 @@ class ProgressWatcher(threading.Thread):
         self.queuelog = queuelog
         self.update_interval = update_interval
         self._stop_event = threading.Event()
+        self.force_push_event = threading.Event()
         self.last_runtime_data = None  # Track previous state for change detection
 
         self.queuelog.log.info(
@@ -595,23 +597,30 @@ class ProgressWatcher(threading.Thread):
         return current_states != last_states
 
     def run(self):
-        """Main watcher loop - only sends progress when state changes."""
+        """Main watcher loop - only sends progress when state changes or forced."""
         while not self._stop_event.is_set():
             try:
                 if self.runtime_file.exists():
                     # Read current runtime data
                     current_data = read_pipeline_runtime(str(self.runtime_file))
 
-                    # Only send if state changed
-                    if self._has_state_changed(current_data):
+                    forced = self.force_push_event.is_set()
+                    if forced or self._has_state_changed(current_data):
                         self.api_client.send_progress(self.runtime_file)
                         self.last_runtime_data = current_data
-                        self.queuelog.log.debug("Progress sent (state changed)")
+                        if forced:
+                            self.force_push_event.clear()
+                            self.queuelog.log.debug("Progress sent (on-demand push)")
+                        else:
+                            self.queuelog.log.debug("Progress sent (state changed)")
                     else:
                         self.queuelog.log.debug("Progress skipped (no state change)")
 
-                # Sleep in small increments so we can stop quickly
-                responsive_sleep(self._stop_event, self.update_interval)
+                # Sleep in 1s increments, waking early if stop or force-push is requested
+                for _ in range(self.update_interval):
+                    if self._stop_event.is_set() or self.force_push_event.is_set():
+                        break
+                    time.sleep(1)
 
             except Exception as e:
                 self.queuelog.log.error(f"Error in progress watcher: {e}")
@@ -638,6 +647,7 @@ class CommandWatcher(threading.Thread):
         poll_interval: int = 60,
         runtime_file: Optional[Path] = None,
         queue_handler: Optional[Any] = None,
+        progress_watcher: Optional[Any] = None,
     ):
         """
         Initialize command watcher.
@@ -649,6 +659,9 @@ class CommandWatcher(threading.Thread):
             runtime_file: Path to pipeline_runtime.yaml (for processing log commands)
             queue_handler: Optional QueueCommandHandler for queue-specific operations
                           (cancel_job, get_job_status, query_resources)
+            progress_watcher: Optional ProgressWatcher instance; when provided,
+                              a successful push_progress command sets its
+                              force_push_event so the next push fires within 1s
         """
         super().__init__(daemon=True)
         self.api_client = api_client
@@ -656,6 +669,7 @@ class CommandWatcher(threading.Thread):
         self.poll_interval = poll_interval
         self.runtime_file = Path(runtime_file) if runtime_file else None
         self.queue_handler = queue_handler
+        self.progress_watcher = progress_watcher
         self._stop_event = threading.Event()
         self.pending_commands: list = []
 
@@ -693,6 +707,12 @@ class CommandWatcher(threading.Thread):
                                 success=result.get("success", False),
                                 result=result,
                             )
+                            if (
+                                cmd_type == "push_progress"
+                                and result.get("success")
+                                and self.progress_watcher is not None
+                            ):
+                                self.progress_watcher.force_push_event.set()
                         else:
                             # No handler available
                             self.api_client.complete_command(

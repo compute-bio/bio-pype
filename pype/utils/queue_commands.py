@@ -292,6 +292,26 @@ class QueueCommandHandler(ABC):
             # Log error but don't raise - fail gracefully
             return None
 
+    def push_progress(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Trigger an immediate progress push to the API - API command handler.
+
+        Method name matches API command_type "push_progress".
+
+        The actual push is performed by ProgressWatcher (not this handler).
+        Returning success signals CommandWatcher to set force_push_event on the
+        ProgressWatcher, which fires the push within 1 second.
+
+        Older pype versions without this method return "Unknown command" via the
+        standard execute_command dispatch — no special handling needed.
+
+        API call:
+            {"type": "push_progress", "message": "{}"}
+
+        Returns:
+            {"success": True} always — signalling is best-effort
+        """
+        return {"success": True}
+
     def stop_following_logs(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Stop following logs for a snippet - API command handler.
 
