@@ -25,11 +25,12 @@ Example:
     handler.cancel_job(queue_id)
 """
 
+import fcntl
 import json
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
 
@@ -430,3 +431,227 @@ class QueueCommandHandler(ABC):
                 }
 
         return {"success": False, "error": "Missing queue_id or runtime_file"}
+
+    def resubmit_job(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Resubmit a failed/cancelled job, optionally with new resource requirements.
+
+        Method name matches API command_type "resubmit_job".
+
+        Atomically: validates, optionally edits requirements, cancels any
+        submitted/running transitive dependents in the queue system, then
+        resets the target job and all cancelled/failed dependents to 'pending'.
+        The running pipeline loop picks them up on the next poll.
+
+        API call (message field is a JSON string):
+
+            # resubmit only
+            {"type": "resubmit_job", "message": '{"run_id": "9QAPF5ACGM"}'}
+
+            # resubmit with bumped memory and time
+            {"type": "resubmit_job", "message": '{"run_id": "9QAPF5ACGM", "resources": {"mem": "32G", "time": "4h"}}'}
+
+        runtime_file is injected by CommandWatcher and must not be included in
+        the message. run_id is the top-level key in pipeline_runtime.yaml — the
+        10-character alphanumeric UID (e.g. "9QAPF5ACGM"), not the step name.
+
+        Args:
+            data: Should contain:
+                - runtime_file: Path to pipeline_runtime.yaml (injected by CommandWatcher)
+                - run_id: top-level key of the job in pipeline_runtime.yaml
+                - resources: optional dict of requirement overrides,
+                  e.g. {"mem": "32G", "time": "4h", "ncpu": 8}
+
+        Returns:
+            Dict with success status and reset_dependents count
+        """
+        from pype.utils.queues import (
+            _archive_job_attempt,
+            _read_runtime_file_locked,
+            _try_acquire_lock,
+            is_metadata_key,
+        )
+
+        runtime_file = data.get("runtime_file")
+        run_id = data.get("run_id")
+        resources = data.get("resources")
+
+        if not runtime_file or not run_id:
+            return {"success": False, "error": "Missing runtime_file or run_id"}
+
+        # Phase 1: validate and map dependents (shared-lock read)
+        runtime_data = _read_runtime_file_locked(runtime_file)
+
+        if run_id not in runtime_data:
+            return {"success": False, "error": f"Job '{run_id}' not found"}
+
+        job = runtime_data[run_id]
+        status = job.get("status", "")
+        if status not in ("failed", "cancelled"):
+            return {
+                "success": False,
+                "error": f"Job '{run_id}' has status '{status}'; expected failed or cancelled",
+            }
+
+        for dep_id in job.get("dependencies", []):
+            dep_status = runtime_data.get(dep_id, {}).get("status", "unknown")
+            if dep_status != "completed":
+                return {
+                    "success": False,
+                    "error": f"Dependency '{dep_id}' is not completed (status: {dep_status})",
+                }
+
+        # Build reverse dependency graph, BFS to find all transitive dependents
+        reverse_deps: Dict[str, List[str]] = {}
+        for rid, jdata in runtime_data.items():
+            if is_metadata_key(rid) or not isinstance(jdata, dict):
+                continue
+            for dep_id in jdata.get("dependencies", []):
+                reverse_deps.setdefault(dep_id, []).append(rid)
+
+        visited: set = set()
+        frontier = [run_id]
+        dependent_ids: List[str] = []
+        while frontier:
+            current = frontier.pop(0)
+            if current in visited:
+                continue
+            visited.add(current)
+            for dep_run_id in reverse_deps.get(current, []):
+                if dep_run_id not in visited:
+                    dependent_ids.append(dep_run_id)
+                    frontier.append(dep_run_id)
+
+        # Phase 2: cancel submitted/running dependents in queue system (outside lock)
+        to_cancel_in_queue = [
+            runtime_data[d]["queue_id"]
+            for d in dependent_ids
+            if runtime_data.get(d, {}).get("status") in ("submitted", "running")
+            and runtime_data.get(d, {}).get("queue_id")
+        ]
+        if to_cancel_in_queue:
+            self.cancel_jobs(to_cancel_in_queue)
+
+        # Phase 3: single exclusive-lock read-modify-write for all YAML changes
+        lock_file = runtime_file + ".lock"
+        reset_count = 0
+        try:
+            with open(lock_file, "a") as lockf:
+                lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
+                try:
+                    if os.path.isfile(runtime_file):
+                        with open(runtime_file, "rt") as f:
+                            runtime = yaml.safe_load(f) or {}
+                    else:
+                        runtime = {}
+
+                    target = runtime.get(run_id, {})
+                    if resources:
+                        target.setdefault("requirements", {}).update(resources)
+                    _archive_job_attempt(target)
+                    target["status"] = "pending"
+                    runtime[run_id] = target
+
+                    for dep_run_id in dependent_ids:
+                        dep = runtime.get(dep_run_id, {})
+                        if dep.get("status") in (
+                            "cancelled", "failed", "submitted", "running"
+                        ):
+                            _archive_job_attempt(dep)
+                            dep["status"] = "pending"
+                            runtime[dep_run_id] = dep
+                            reset_count += 1
+
+                    temp_file = runtime_file + ".tmp"
+                    with open(temp_file, "wt") as f:
+                        yaml.dump(runtime, f, default_flow_style=False)
+                    os.replace(temp_file, runtime_file)
+                finally:
+                    if lock_acquired:
+                        try:
+                            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+                        except (OSError, ValueError):
+                            pass
+        except Exception as e:
+            return {"success": False, "error": f"Failed to update runtime: {e}"}
+
+        msg = f"Job '{run_id}' reset to pending"
+        if reset_count:
+            msg += f"; {reset_count} dependent(s) also reset"
+        return {"success": True, "message": msg, "reset_dependents": reset_count}
+
+    def edit_job_resources(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Update resource requirements for a job without resubmitting.
+
+        Method name matches API command_type "edit_job_resources".
+
+        Safe to call on a currently-running job to pre-stage resource changes
+        for the next attempt. Does not affect job status. Use resubmit_job
+        (with resources) for an atomic edit+resubmit.
+
+        API call (message field is a JSON string):
+
+            {"type": "edit_job_resources", "message": '{"run_id": "9QAPF5ACGM", "resources": {"mem": "64G", "ncpu": 16}}'}
+
+        runtime_file is injected by CommandWatcher and must not be included in
+        the message. run_id is the top-level key in pipeline_runtime.yaml — the
+        10-character alphanumeric UID, not the step name.
+
+        Args:
+            data: Should contain:
+                - runtime_file: Path to pipeline_runtime.yaml (injected by CommandWatcher)
+                - run_id: top-level key of the job in pipeline_runtime.yaml
+                - resources: dict of requirement overrides,
+                  e.g. {"mem": "32G", "time": "4h", "ncpu": 8}
+
+        Returns:
+            Dict with success status
+        """
+        from pype.utils.queues import _read_runtime_file_locked, _try_acquire_lock
+
+        runtime_file = data.get("runtime_file")
+        run_id = data.get("run_id")
+        resources = data.get("resources")
+
+        if not runtime_file or not run_id:
+            return {"success": False, "error": "Missing runtime_file or run_id"}
+        if not resources or not isinstance(resources, dict):
+            return {"success": False, "error": "Missing or invalid resources dict"}
+
+        runtime_data = _read_runtime_file_locked(runtime_file)
+        if run_id not in runtime_data:
+            return {"success": False, "error": f"Job '{run_id}' not found"}
+
+        lock_file = runtime_file + ".lock"
+        try:
+            with open(lock_file, "a") as lockf:
+                lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
+                try:
+                    if os.path.isfile(runtime_file):
+                        with open(runtime_file, "rt") as f:
+                            runtime = yaml.safe_load(f) or {}
+                    else:
+                        runtime = {}
+
+                    if run_id not in runtime:
+                        return {"success": False, "error": f"Job '{run_id}' not found"}
+
+                    runtime[run_id].setdefault("requirements", {}).update(resources)
+
+                    temp_file = runtime_file + ".tmp"
+                    with open(temp_file, "wt") as f:
+                        yaml.dump(runtime, f, default_flow_style=False)
+                    os.replace(temp_file, runtime_file)
+                finally:
+                    if lock_acquired:
+                        try:
+                            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+                        except (OSError, ValueError):
+                            pass
+        except Exception as e:
+            return {"success": False, "error": f"Failed to update runtime: {e}"}
+
+        return {
+            "success": True,
+            "message": f"Resources updated for job '{run_id}'",
+            "resources": resources,
+        }
