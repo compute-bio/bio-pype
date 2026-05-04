@@ -111,6 +111,19 @@ def parse_fastq_name_illumina_no_index(line):
     }
 
 
+def parse_fastq_name_fallback(line):
+    machine_id = line.split()[0]
+    if machine_id.startswith("@"):
+        machine_id = machine_id[1:]
+    return {
+        "machine_id": machine_id,
+        "flowcell_id": None,
+        "lane": "1",
+        "mate": None,
+        "index": None,
+    }
+
+
 def fastq_name_info(fastq_file, n=50000, strict=False):
     reads_info = []
     with xopen(fastq_file, "rt") as fq:
@@ -122,7 +135,10 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                 try:
                     reads_info.append(parse_fastq_name_illumina_1_8(item["name"]))
                 except IndexError:
-                    reads_info.append(parse_fastq_name_illumina_no_index(item["name"]))
+                    try:
+                        reads_info.append(parse_fastq_name_illumina_no_index(item["name"]))
+                    except IndexError:
+                        reads_info.append(parse_fastq_name_fallback(item["name"]))
     info = reads_info[0]
 
     if strict:
