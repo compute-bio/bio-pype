@@ -1913,3 +1913,54 @@ def show_final_summary(
             f"Pipeline completed with errors: "
             f"{final_stats['failed']} failed, {final_stats.get('cancelled', 0)} cancelled"
         )
+
+
+def check_final_outputs(manifest_path: str, runtime_file: str, log: Any) -> None:
+    """Check existence of declared final outputs against runtime YAML status.
+
+    Logs warnings for:
+    - completed step + missing file: integrity issue (deletion, failed scratch move)
+    - failed step + present file: dangerous partial output that could corrupt downstream steps
+    """
+    import csv as _csv
+
+    if not os.path.isfile(manifest_path):
+        return
+
+    try:
+        with open(manifest_path, newline="") as f:
+            rows = list(_csv.DictReader(f, delimiter="\t"))
+    except (OSError, IOError):
+        return
+
+    final_rows = [r for r in rows if r.get("final", "").lower() == "true"]
+    if not final_rows:
+        return
+
+    runtime = _read_runtime_file_locked(runtime_file)
+
+    # Map job friendly name -> terminal status from runtime YAML
+    name_to_status: Dict[str, str] = {}
+    for run_id, job_data in runtime.items():
+        if is_metadata_key(run_id) or not isinstance(job_data, dict):
+            continue
+        name = job_data.get("name")
+        status = job_data.get("status", "")
+        if name:
+            name_to_status[name] = status
+
+    for row in final_rows:
+        path = row.get("path", "")
+        step = row.get("step_name", "")
+        status = name_to_status.get(step, "unknown")
+        exists = os.path.isfile(path)
+
+        if status == JobStatus.COMPLETED.value and not exists:
+            log.log.warning(
+                f"INTEGRITY: final output missing after completed step '{step}': {path}"
+            )
+        elif status == JobStatus.FAILED.value and exists:
+            log.log.warning(
+                f"PARTIAL OUTPUT: file exists after failed step '{step}' — "
+                f"downstream steps may consume corrupt data: {path}"
+            )

@@ -761,6 +761,19 @@ class BaseQueue(ABC):
 
         self.progress_display.show_pipeline_status(jobs, stats, resource_stats)
 
+    def _on_pipeline_complete(self, manifest_path: str) -> None:
+        """Post-pipeline hook: integrity check on declared final outputs.
+
+        Override in cloud-specific queues to add behaviour (e.g. object storage
+        transfer) before or after the default integrity check. Call super() to
+        keep the default check.
+
+        Args:
+            manifest_path: Path to pipeline_outputs.tsv written by Pipeline.submit()
+        """
+        from pype.utils.queues import check_final_outputs
+        check_final_outputs(manifest_path, self.runtime_file, self.log)
+
     def _finalize(self, total_jobs: int) -> None:
         """Show final summary and cleanup.
 
@@ -773,3 +786,5 @@ class BaseQueue(ABC):
             self.log,
             total_jobs,
         )
+        manifest_path = os.path.join(os.path.dirname(self.runtime_file), "pipeline_outputs.tsv")
+        self._on_pipeline_complete(manifest_path)

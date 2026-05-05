@@ -15,6 +15,9 @@ Key classes:
 - JobState: Pipeline execution state tracking
 """
 
+import csv
+import hashlib
+import json
 import os
 import re
 import shlex
@@ -43,6 +46,34 @@ from pype.utils.arguments import (
     get_arg_from_string,
 )
 from pype.utils.snippets import Snippet
+
+
+class PipelineRegistry:
+    """Per-run registry for deduplication and manifest tracking."""
+
+    def __init__(self):
+        self.manifest: List[Dict] = []
+        self.jobs_by_hash: Dict[str, Optional[str]] = {}  # hash -> run_id
+        self.jobs_by_path: Dict[str, str] = {}            # path -> hash
+
+    def write_tsv(self, path: str) -> None:
+        if not self.manifest:
+            return
+        with open(path, "w", newline="") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=["snippet_name", "step_name", "result_key", "path", "final"],
+                delimiter="\t",
+            )
+            writer.writeheader()
+            writer.writerows(self.manifest)
+
+
+def _results_hash(snippet_name: str, results_dict: dict) -> str:
+    payload = json.dumps(
+        {"snippet": snippet_name, "results": results_dict}, sort_keys=True
+    )
+    return hashlib.md5(payload.encode()).hexdigest()
 
 
 def get_visible_pipelines() -> List[str]:
@@ -267,6 +298,8 @@ def build_dag_structure(steps: Dict[str, Any]) -> List[Dict[str, Any]]:
             item["requirements"] = step["requirements"]
         if "mute" in step:
             item["mute"] = step["mute"]
+        if "final_outputs" in step:
+            item["final_outputs"] = step["final_outputs"]
 
         items.append(item)
 
@@ -379,6 +412,7 @@ class PipelineItem:
         self.jobs = []
         self.requirements = {}
         self.depends_on = item.get("depends_on", [])
+        self.final_outputs: List[str] = item.get("final_outputs", [])
         self.snippet: Optional[Snippet] = None  # Flat list of dependency step IDs
 
         try:
@@ -420,6 +454,7 @@ class PipelineItem:
         log: Any,
         jobs: List[Any],
         progress: Optional[Any] = None,
+        registry: Optional[PipelineRegistry] = None,
     ) -> Optional[List[Any]]:
         """Run pipeline item (without recursively running dependencies).
 
@@ -457,17 +492,17 @@ class PipelineItem:
         possible_types = ("snippet", "pipeline", "batch_snippet", "batch_pipeline")
         if self.type in possible_types:
             if self.type == "snippet":
-                item_run = exec_snippet(self, argv, queue, profile, log, progress)
+                item_run = exec_snippet(self, argv, queue, profile, log, progress, registry=registry)
             elif self.type == "pipeline":
-                item_run = exec_pipeline(self, argv, queue, profile, log, progress)
+                item_run = exec_pipeline(self, argv, queue, profile, log, progress, registry=registry)
             elif self.type == "batch_snippet":
                 item_run = batch_exec_unit(
-                    self, argv, queue, profile, log, exec_snippet_unit, progress
+                    self, argv, queue, profile, log, exec_snippet_unit, progress, registry=registry
                 )
             elif self.type == "batch_pipeline":
                 self.batch_id = None
                 item_run = batch_exec_unit(
-                    self, argv, queue, profile, log, exec_pipeline_unit, progress
+                    self, argv, queue, profile, log, exec_pipeline_unit, progress, registry=registry
                 )
             if self.mute:
                 return self.jobs
@@ -533,6 +568,7 @@ class Pipeline:
         log: Any,
         progress: Optional[Any] = None,
         jobs: Optional[List[Any]] = None,
+        registry: Optional[PipelineRegistry] = None,
     ):
         """Submit pipeline for execution using DAG-based dependency ordering.
 
@@ -544,6 +580,7 @@ class Pipeline:
             log: Logger instance
             progress: Optional Progress tracker for resumable execution
             jobs: Optional list of jobs
+            registry: Optional PipelineRegistry from parent pipeline (sub-pipeline calls only)
         """
         if jobs is None:
             jobs = []
@@ -554,6 +591,11 @@ class Pipeline:
         args = parse_snippets.parse_args(argv)
         args = vars(args)
         log.log.info("Run all snippets with arguments %s" % args)
+
+        # Root call creates the registry; sub-pipeline calls receive it from parent
+        is_root = registry is None
+        if is_root:
+            registry = PipelineRegistry()
 
         # DAG-based execution: execute items in order with proper dependency tracking
         step_results = {}  # Map of step_id -> job_ids
@@ -581,7 +623,7 @@ class Pipeline:
                         dep_jobs.append(jobs)
 
             # Execute step with dependency job IDs
-            results = item.run(args, queue, profile, log, dep_jobs, progress)
+            results = item.run(args, queue, profile, log, dep_jobs, progress, registry=registry)
 
             # Track results for this step.
             # If the step was skipped (files already exist → returns []), propagate
@@ -592,6 +634,11 @@ class Pipeline:
             # Only accumulate results for leaf steps (not depended on by any other step)
             if not item.step_id or item.step_id not in depended_step_ids:
                 self.__results__ += results if results else []
+
+        if is_root:
+            manifest_path = os.path.join(log.__path__, "pipeline_outputs.tsv")
+            registry.write_tsv(manifest_path)
+            log.log.info("Pipeline manifest written to %s" % manifest_path)
 
 
 def pipeline_argparse_ui(
@@ -806,6 +853,7 @@ def exec_snippet_unit(
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
+    registry: Optional[PipelineRegistry] = None,
 ) -> List[Any]:
     """Execute a single snippet with two-layer skip strategy.
 
@@ -841,14 +889,62 @@ def exec_snippet_unit(
     # Generate unique job ID for this snippet execution
     # job_id = "%s_%s" % (item.name, generate_uid(10)[-10:])
 
+    results_dict: Dict[str, Any] = {}
     try:
-        results = snippet.results(arg_dict)
-        results = flat_list(list(results.values()))
+        results_dict = snippet.results(arg_dict)
+        results = flat_list(list(results_dict.values()))
         log.log.info(
             "Results file(s) for snippet %s: %s" % (item.name, ", ".join(results))
         )
     except AttributeError:
         results = []
+
+    # Deduplication and manifest registration
+    if registry is not None and results_dict:
+        h = _results_hash(item.name, results_dict)
+        step_name = item.step_id or item.name
+        # Flatten list-valued results (e.g. scattered interval lists) to individual paths
+        flat_results = [
+            (key, str(p))
+            for key, value in results_dict.items()
+            for p in (flat_list(value) if isinstance(value, list) else [value])
+        ]
+        if h in registry.jobs_by_hash:
+            # Identical snippet+outputs already scheduled: reuse the existing job.
+            # Still record manifest rows so every step appears in the TSV.
+            existing_run_id = registry.jobs_by_hash[h]
+            for key, path in flat_results:
+                registry.manifest.append({
+                    "snippet_name": item.name,
+                    "step_name": step_name,
+                    "result_key": key,
+                    "path": path,
+                    "final": str(key in item.final_outputs).lower(),
+                })
+            log.log.info(
+                "Dedup: snippet %s outputs already scheduled, reusing job %s"
+                % (item.name, existing_run_id)
+            )
+            return [existing_run_id] if existing_run_id else []
+        # Conflict check: different snippet claiming same path
+        for key, path in flat_results:
+            existing_h = registry.jobs_by_path.get(path)
+            if existing_h and existing_h != h:
+                raise PipelineError(
+                    f"Output path conflict: {item.name} result '{key}' -> {path} "
+                    f"already claimed by a different snippet"
+                )
+        # Register paths and add manifest rows
+        registry.jobs_by_hash[h] = None  # placeholder; updated after submission
+        for key, path in flat_results:
+            registry.jobs_by_path[path] = h
+            registry.manifest.append({
+                "snippet_name": item.name,
+                "step_name": step_name,
+                "result_key": key,
+                "path": path,
+                "final": str(key in item.final_outputs).lower(),
+            })
 
     # NOTE: Progress tracking is deprecated and no longer supported
     # Job resumption and state tracking is now handled by queue modules via pipeline_runtime.yaml
@@ -909,6 +1005,11 @@ def exec_snippet_unit(
             raise
     log.log.info("Snippets %s returned %s" % (item.name, res_queue))
 
+    # Update hash placeholder with the actual run_id
+    if registry is not None and results_dict:
+        h = _results_hash(item.name, results_dict)
+        registry.jobs_by_hash[h] = res_queue
+
     return [res_queue]
 
 
@@ -919,6 +1020,7 @@ def exec_pipeline_unit(
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
+    registry: Optional[PipelineRegistry] = None,
 ) -> List[Any]:
     """Execute sub-pipeline unit.
 
@@ -929,6 +1031,7 @@ def exec_pipeline_unit(
         profile: Profile name
         log: Logger
         progress: Optional Progress tracker
+        registry: Optional PipelineRegistry shared with parent pipeline
 
     Returns:
         List of pipeline results
@@ -948,7 +1051,7 @@ def exec_pipeline_unit(
     # may as well try to change pype.utils.arguments.Argument.to_argv
     # return in case of store_true/false
     log.log.info("Pipeline %s relevant item.arguments: %s" % (item.name, arg_dict))
-    this_pipeline.submit(subparsers, arg_str, queue, profile, log, progress, item.jobs)
+    this_pipeline.submit(subparsers, arg_str, queue, profile, log, progress, item.jobs, registry=registry)
     return this_pipeline.__results__
 
 
@@ -959,6 +1062,7 @@ def exec_snippet(
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
+    registry: Optional[PipelineRegistry] = None,
 ) -> List[Any]:
     """Execute snippet with Progress tracking.
 
@@ -969,12 +1073,13 @@ def exec_snippet(
         profile: Profile name
         log: Logger
         progress: Optional Progress tracker
+        registry: Optional PipelineRegistry for dedup and manifest tracking
 
     Returns:
         List of job results
     """
     arg_dict = item.arguments.to_dict(argv)
-    results = exec_snippet_unit(item, arg_dict, queue, profile, log, progress)
+    results = exec_snippet_unit(item, arg_dict, queue, profile, log, progress, registry=registry)
     return results
 
 
@@ -985,6 +1090,7 @@ def exec_pipeline(
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
+    registry: Optional[PipelineRegistry] = None,
 ) -> List[Any]:
     """Execute sub-pipeline with Progress tracking.
 
@@ -995,12 +1101,13 @@ def exec_pipeline(
         profile: Profile name
         log: Logger
         progress: Optional Progress tracker
+        registry: Optional PipelineRegistry shared with parent pipeline
 
     Returns:
         List of pipeline results
     """
     arg_dict = item.arguments.to_dict(argv)
-    results = exec_pipeline_unit(item, arg_dict, queue, profile, log, progress)
+    results = exec_pipeline_unit(item, arg_dict, queue, profile, log, progress, registry=registry)
     return results
 
 
@@ -1012,6 +1119,7 @@ def batch_exec_unit(
     log: Any,
     exec_unit: Any,
     progress: Optional[Any] = None,
+    registry: Optional[PipelineRegistry] = None,
 ) -> List[Any]:
     """Execute batch unit.
 
@@ -1023,6 +1131,7 @@ def batch_exec_unit(
         log: Logger
         exec_unit: Execution function
         progress: Optional Progress tracker
+        registry: Optional PipelineRegistry for dedup and manifest tracking
 
     Returns:
         List of results
@@ -1031,5 +1140,5 @@ def batch_exec_unit(
     arg_dict = item.arguments.to_dict(argv)
     item.generate_batch_id()
     for tmp_argv in arg_dict:
-        results += exec_unit(item, tmp_argv, queue, profile, log, progress)
+        results += exec_unit(item, tmp_argv, queue, profile, log, progress, registry=registry)
     return results
