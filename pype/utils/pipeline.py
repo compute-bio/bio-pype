@@ -55,6 +55,7 @@ class PipelineRegistry:
         self.manifest: List[Dict] = []
         self.jobs_by_hash: Dict[str, Optional[str]] = {}  # hash -> run_id
         self.jobs_by_path: Dict[str, str] = {}            # path -> hash
+        self.finalized_steps: set = set()                 # step_ids whose finals are present
 
     def write_tsv(self, path: str) -> None:
         if not self.manifest:
@@ -559,6 +560,96 @@ class Pipeline:
             if hasattr(item, "step_id") and item.step_id:
                 self.step_map[item.step_id] = item
 
+    def _prune_upstream_jobs(
+        self,
+        finalized_step_id: str,
+        step_to_downstream: Dict[str, List[str]],
+        step_results: Dict[str, Any],
+        registry: PipelineRegistry,
+        runtime_file: str,
+        log: Any,
+    ) -> None:
+        """Cancel pending YAML jobs upstream of a finalized step.
+
+        Walks backward through the pipeline items. A step is prunable when:
+        - ALL its downstream steps are already prunable, AND EITHER
+          - it has no final_outputs (it only existed to feed downstream), OR
+          - all its declared final outputs are present on disk (already done).
+
+        Steps whose finals are missing are never pruned — they still need to run.
+        Only jobs with status 'pending' in the YAML are cancelled; submitted or
+        running jobs are left alone.
+        """
+        from pype.utils.queues import JobStatus, update_job_status
+
+        # Build finals status per step from the registry manifest
+        step_finals_status: Dict[str, Dict] = {}
+        for row in registry.manifest:
+            step_name = row.get("step_name", "")
+            if row.get("final", "").lower() == "true":
+                entry = step_finals_status.setdefault(
+                    step_name, {"has_finals": True, "all_present": True}
+                )
+                if not os.path.isfile(row.get("path", "")):
+                    entry["all_present"] = False
+
+        # Collect all steps reachable backward from finalized_step_id
+        step_to_upstream = {
+            item.step_id: item.depends_on
+            for item in self.pipelineitems
+            if item.step_id
+        }
+        reachable: set = set()
+        queue_bfs = list(step_to_upstream.get(finalized_step_id, []))
+        while queue_bfs:
+            sid = queue_bfs.pop(0)
+            if sid in reachable:
+                continue
+            reachable.add(sid)
+            queue_bfs.extend(step_to_upstream.get(sid, []))
+
+        if not reachable:
+            return
+
+        # Single reverse-topological pass (pipelineitems is deps-first; reversed = deps-last)
+        prunable: set = {finalized_step_id}
+        for item in reversed(self.pipelineitems):
+            sid = item.step_id
+            if not sid or sid not in reachable or sid in prunable:
+                continue
+            downstream = step_to_downstream.get(sid, [])
+            if not all(d in prunable for d in downstream):
+                continue
+            finals = step_finals_status.get(sid)
+            if finals:
+                if finals["all_present"]:
+                    prunable.add(sid)
+                # else: finals missing — step must run, stop propagation
+            else:
+                prunable.add(sid)  # no finals: only purpose was feeding downstream
+
+        prunable.discard(finalized_step_id)
+        if not prunable:
+            return
+
+        for sid in prunable:
+            run_ids = step_results.get(sid)
+            if not run_ids or not isinstance(run_ids, list):
+                continue
+            for run_id in run_ids:
+                if not isinstance(run_id, str):
+                    continue
+                log.log.info(
+                    "Pruning step '%s' (%s): not needed, downstream finals present"
+                    % (sid, run_id[:8])
+                )
+                update_job_status(
+                    runtime_file,
+                    run_id,
+                    JobStatus.CANCELLED.value,
+                    error_msg="Pruned: downstream finals already present",
+                )
+
     def submit(
         self,
         parser: ArgumentParser,
@@ -601,6 +692,13 @@ class Pipeline:
         step_results = {}  # Map of step_id -> job_ids
         # Pre-compute which step_ids are depended on by others; only leaf steps emit results
         depended_step_ids = {dep for item in self.pipelineitems for dep in getattr(item, "depends_on", [])}
+        # Map step_id -> downstream step_ids (used for upstream pruning)
+        step_to_downstream: Dict[str, List[str]] = {}
+        for _item in self.pipelineitems:
+            for _dep in getattr(_item, "depends_on", []):
+                step_to_downstream.setdefault(_dep, []).append(_item.step_id)
+        runtime_file = os.path.join(log.__path__, "pipeline_runtime.yaml")
+
         for item in self.pipelineitems:
             # Collect job IDs from dependencies
             dep_jobs = []
@@ -626,10 +724,18 @@ class Pipeline:
             results = item.run(args, queue, profile, log, dep_jobs, progress, registry=registry)
 
             # Track results for this step.
-            # If the step was skipped (files already exist → returns []), propagate
-            # dep_jobs so downstream steps still inherit the correct dependency chain.
             if hasattr(item, "step_id") and item.step_id:
-                step_results[item.step_id] = results if results else dep_jobs
+                if item.step_id in registry.finalized_steps:
+                    # Finals present: prune upstream pending jobs and cut dep chain so
+                    # downstream steps don't wait for work that no longer needs doing.
+                    self._prune_upstream_jobs(
+                        item.step_id, step_to_downstream, step_results,
+                        registry, runtime_file, log,
+                    )
+                    step_results[item.step_id] = []
+                else:
+                    # Normal: propagate dep_jobs when step was skipped (files exist)
+                    step_results[item.step_id] = results if results else dep_jobs
 
             # Only accumulate results for leaf steps (not depended on by any other step)
             if not item.step_id or item.step_id not in depended_step_ids:
@@ -950,15 +1056,32 @@ def exec_snippet_unit(
     # Job resumption and state tracking is now handled by queue modules via pipeline_runtime.yaml
     # The progress parameter is kept for backwards compatibility but not used
 
-    # LAYER 2: Check if result files exist
+    # LAYER 2a: Check if all declared final outputs exist.
+    # When finals are present, the step is treated as permanently complete even if non-final
+    # (temporary) outputs were cleaned up.  Records step_id in registry.finalized_steps so
+    # Pipeline.submit() can prune upstream pending jobs from the YAML.
+    if registry is not None and item.step_id and item.final_outputs and results_dict:
+        final_paths_flat = [
+            str(p)
+            for k in item.final_outputs
+            if k in results_dict
+            for p in (flat_list(results_dict[k]) if isinstance(results_dict[k], list) else [results_dict[k]])
+        ]
+        if final_paths_flat and all(os.path.isfile(p) for p in final_paths_flat):
+            registry.finalized_steps.add(item.step_id)
+            log.log.info(
+                "Final outputs present for snippet %s: treating as complete, will prune upstream"
+                % item.name
+            )
+            return []
+
+    # LAYER 2b: Check if all result files exist (standard skip)
     files_exist = all(os.path.isfile(x) for x in results) if results else False
     if files_exist:
         log.log.info(
             ("Found results file(s) %s: skipping execution of snippet %s")
             % (", ".join(results), item.name)
         )
-
-        # Files exist - skip execution
         return []
 
     # Neither layer says skip - execute the snippet
