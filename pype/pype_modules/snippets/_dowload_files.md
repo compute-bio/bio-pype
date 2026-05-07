@@ -79,7 +79,7 @@ for url in  ${urls}; do
     url_basename="$(basename ${url})"
     URL_TEMP=$(mktemp -p ${tmp_dir} ${url_basename}.XXXXX)
     echo "Saving ${url} to a temporary file ${URL_TEMP}"
-    curl -o  ${URL_TEMP} ${url} \
+    curl -fL -A "Mozilla/5.0" -o  ${URL_TEMP} ${url} \
         && mv ${URL_TEMP} ${out_dir}/${url_basename}
 done
 
