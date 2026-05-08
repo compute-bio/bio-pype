@@ -562,7 +562,9 @@ class ResultsChunk(CodeChunk):
     def run(self) -> Any:
         """Run the results chunk."""
         parsed_results = None
-        command = Popen(self.program.split() + [self.code_file], stdin=PIPE, stdout=PIPE)
+        command = Popen(
+            self.program.split() + [self.code_file], stdin=PIPE, stdout=PIPE
+        )
         results = command.communicate()
         if self.parser == "yaml":
             parsed_results = yaml.safe_load(results[0])
@@ -586,7 +588,9 @@ class NameChunk(CodeChunk):
 
     def run(self) -> str:
         """Run the name chunk."""
-        command = Popen(self.program.split() + [self.code_file], stdin=PIPE, stdout=PIPE)
+        command = Popen(
+            self.program.split() + [self.code_file], stdin=PIPE, stdout=PIPE
+        )
         results = command.communicate()
         os.remove(self.code_file)
         return results[0].strip().decode("utf-8")
@@ -737,9 +741,14 @@ class ChunksCommands:
             chunk.set_io(extra_args)
             chunk.write_code(extra_args, self.log)
             self.commands[chunk.id] = Command(
-                "%s %s" % (chunk.program, chunk.code_file), self.log, self.profile, chunk.id
+                "%s %s" % (chunk.program, chunk.code_file),
+                self.log,
+                self.profile,
+                chunk.id,
             )
             for input_file in chunk.input:
+                if input_file in ("None", "None(*)", "None(~)", "None(..)"):
+                    continue
                 if input_file.endswith("(*)"):
                     input_file = input_file[:-3]
                     self.commands[chunk.id].add_input(input_file, match="recursive")
@@ -755,7 +764,8 @@ class ChunksCommands:
                     input_path = os.path.dirname(input_file)
                     self.commands[chunk.id].add_input(input_path)
                     overlapping = [
-                        out for out in chunk.output
+                        out
+                        for out in chunk.output
                         if out == input_path or out.startswith(input_path + os.sep)
                     ]
                     if overlapping:
@@ -777,6 +787,8 @@ class ChunksCommands:
                 else:
                     self.commands[chunk.id].add_input(input_file)
             for output in chunk.output:
+                if output == "None":
+                    continue
                 self.commands[chunk.id].add_output(output)
             try:
                 self.commands[chunk.id].add_namespace(
