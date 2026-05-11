@@ -451,14 +451,17 @@ class Command:
         seen: set = set()
         output_dirs: List[str] = []
         for out in self.outputs:
-            d = str(Path(out).parent)
+            out_path = Path(out)
+            # Directory outputs (no suffix, or already a dir on disk) need the
+            # overlay mounted at the path itself so the tool can write inside it.
+            # File outputs need the overlay at the parent dir.
+            if out_path.is_dir() or not out_path.suffix:
+                d = str(out_path)
+            else:
+                d = str(out_path.parent)
             if d and d not in seen:
                 output_dirs.append(d)
                 seen.add(d)
-        for v in self.volumes:
-            if v.output and v.to_bind not in seen:
-                output_dirs.append(v.to_bind)
-                seen.add(v.to_bind)
 
         if not output_dirs:
             self.local_run(capture_stderr=capture_stderr)
