@@ -418,9 +418,8 @@ class Command:
         if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
             scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
             nfs_to_scratch: Dict[str, str] = {}
-            tmp_str = str(self.tmp)
             for volume in self.volumes:
-                if volume.output and volume.to_bind != tmp_str:
+                if volume.output:
                     nfs_dir = volume.to_bind
                     if nfs_dir not in nfs_to_scratch:
                         idx = len(nfs_to_scratch)
@@ -428,17 +427,31 @@ class Command:
                         Path(scratch_dir).mkdir(parents=True, exist_ok=True)
                         # Mirror subdirectory tree so container scripts can write
                         # into pre-existing subdirs (no files copied, dirs only)
-                        for root, dirs, _ in os.walk(nfs_dir):
+                        def _walk_warn(err):
+                            self.log.warning(f"Overlay dir mirror: cannot read {err.filename}: {err.strerror}")
+                        for root, dirs, _ in os.walk(nfs_dir, onerror=_walk_warn):
                             rel = os.path.relpath(root, nfs_dir)
                             for d in dirs:
                                 Path(scratch_dir, rel, d).mkdir(parents=True, exist_ok=True)
                         nfs_to_scratch[nfs_dir] = scratch_dir
                     volume.to_bind = nfs_to_scratch[nfs_dir]
             if nfs_to_scratch:
-                self._overlay_harvest = list(nfs_to_scratch.items())
+                # Only harvest dirs that are parents of declared outputs — tmp/scratch
+                # dirs are redirected (for cleanup) but never rsynced back to NFS.
+                result_dirs: set = set()
+                for out in self.outputs:
+                    p = Path(out)
+                    parent = str(p.parent)
+                    result_dirs.add(str(p) if parent in ("/", "") else parent)
+                self._overlay_harvest = [
+                    (nfs_dir, scratch_dir)
+                    for nfs_dir, scratch_dir in nfs_to_scratch.items()
+                    if nfs_dir in result_dirs
+                ]
                 self._overlay_scratch = str(scratch_base)
                 self.log.info(
-                    f"Container overlay: {len(nfs_to_scratch)} output dir(s) redirected to scratch"
+                    f"Container overlay: {len(nfs_to_scratch)} dir(s) redirected to scratch"
+                    f", {len(self._overlay_harvest)} will be harvested"
                 )
 
         # Then get deduplicated volumes for bind mounts
@@ -658,15 +671,20 @@ class Command:
 
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
 
-        if hasattr(self, "_overlay_harvest") and returncode == 0:
-            for odir, upper in self._overlay_harvest:
-                if Path(upper).exists():
-                    self.log.info(f"Harvest overlay {upper} → {odir}")
-                    subprocess.run(
-                        ["rsync", "-a", f"{upper}/", f"{odir}/"], check=True
-                    )
-        if hasattr(self, "_overlay_scratch"):
-            shutil.rmtree(self._overlay_scratch, ignore_errors=True)
+        try:
+            if hasattr(self, "_overlay_harvest") and returncode == 0:
+                for odir, upper in self._overlay_harvest:
+                    if Path(upper).exists():
+                        self.log.info(f"Harvest overlay {upper} → {odir}")
+                        subprocess.run(
+                            ["rsync", "-a", f"{upper}/", f"{odir}/"], check=True
+                        )
+        finally:
+            if hasattr(self, "_overlay_scratch"):
+                try:
+                    shutil.rmtree(self._overlay_scratch)
+                except OSError as e:
+                    self.log.warning(f"Could not clean overlay scratch {self._overlay_scratch}: {e}")
 
         if not ignore_returncode and returncode != 0:
             self.log.error(f"{self.name} failed with exit code {returncode}")

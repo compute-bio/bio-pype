@@ -5,11 +5,14 @@ Two execution modes:
   privileged    — uses plain mount/umount; caller must have root (cloud worker)
 """
 
+import logging
 import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import List, Optional
+
+_log = logging.getLogger(__name__)
 
 
 def check_unprivileged_overlay() -> tuple:
@@ -19,8 +22,8 @@ def check_unprivileged_overlay() -> tuple:
         try:
             if int(max_ns.read_text().strip()) == 0:
                 return False, "user namespaces disabled (max_user_namespaces=0)"
-        except ValueError:
-            pass
+        except ValueError as e:
+            _log.warning("Could not parse %s: %s", max_ns, e)
     result = subprocess.run(
         ["unshare", "--map-root-user", "--mount", "true"],
         capture_output=True,
@@ -95,7 +98,9 @@ def run_in_overlay(
         try:
             return subprocess.run(command, env=run_env, check=True)
         finally:
-            subprocess.run(["umount", str(merged)], check=False)
+            r = subprocess.run(["umount", str(merged)], capture_output=True)
+            if r.returncode != 0:
+                _log.warning("umount %s failed (rc=%d): %s", merged, r.returncode, r.stderr.decode().strip())
     else:
         # exec replaces the shell so the namespace tears down cleanly on exit
         inner = (
@@ -121,7 +126,10 @@ def harvest(upper: Path, output: Path, exclude: Optional[List[str]] = None) -> N
 
 def cleanup(job_scratch: Path) -> None:
     """Remove the job scratch directory after successful harvest."""
-    shutil.rmtree(job_scratch, ignore_errors=True)
+    try:
+        shutil.rmtree(job_scratch)
+    except OSError as e:
+        _log.warning("Could not clean overlay scratch %s: %s", job_scratch, e)
 
 
 def make_job_scratch(base: Path, job_id: str) -> tuple:
