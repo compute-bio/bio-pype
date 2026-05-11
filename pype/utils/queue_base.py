@@ -374,6 +374,23 @@ class BaseQueue(ABC):
         """
         pass
 
+    def _prepare_command(self, run_id: str, job_data: Dict[str, Any]) -> str:
+        """Return the command to submit, with overlay wrapping applied if active.
+
+        Resolves completed upstream overlay_upper paths from the in-memory
+        scheduler runtime and delegates to the active StorageBackend.
+        Subclasses that override _submit_job should call this instead of
+        job_data.get("command") directly.
+        """
+        command = job_data.get("command", "")
+        dependencies = job_data.get("dependencies", [])
+        lower_dirs = [
+            Path(self.scheduler.runtime[dep]["overlay_upper"])
+            for dep in dependencies
+            if self.scheduler.runtime.get(dep, {}).get("overlay_upper")
+        ]
+        return get_backend().wrap_command(run_id, command, lower_dirs)
+
     def _submit_job(
         self,
         run_id: str,
@@ -401,15 +418,8 @@ class BaseQueue(ABC):
         Override if you need custom submission logic beyond the handler.
         """
         if self.handler:
-            command = job_data.get("command")
+            command = self._prepare_command(run_id, job_data)
             requirements = job_data.get("requirements", {})
-            dependencies = job_data.get("dependencies", [])
-            lower_dirs = [
-                Path(self.scheduler.runtime[dep]["overlay_upper"])
-                for dep in dependencies
-                if self.scheduler.runtime.get(dep, {}).get("overlay_upper")
-            ]
-            command = get_backend().wrap_command(run_id, command, lower_dirs)
             return self.handler.submit_job(command, requirements, run_id=run_id)
         # Subclasses must override if no handler provided
         raise NotImplementedError(

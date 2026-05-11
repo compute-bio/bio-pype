@@ -66,18 +66,22 @@ class HPCOverlayBackend(StorageBackend):
         self.scratch_base = scratch_base
 
     def wrap_command(self, run_id, command, lower_dirs):
-        from pype.utils.overlay import make_job_scratch
+        scratch = self.scratch_base / run_id
+        upper = scratch / "upper"
+        work = scratch / "work"
+        merged = scratch / "merged"
 
-        upper, work, merged = make_job_scratch(self.scratch_base, run_id)
+        if lower_dirs:
+            dirs_to_create = [upper, work, merged]
+            lower_str = ":".join(str(d) for d in lower_dirs)
+        else:
+            stub = scratch / "lower_stub"
+            dirs_to_create = [upper, work, merged, stub]
+            lower_str = str(stub)
 
-        if not lower_dirs:
-            stub = self.scratch_base / run_id / "lower_stub"
-            stub.mkdir(parents=True, exist_ok=True)
-            lower_dirs = [stub]
-
-        lower_str = ":".join(str(d) for d in lower_dirs)
+        mkdir = "mkdir -p " + " ".join(f"'{d}'" for d in dirs_to_create)
         opts = f"lowerdir={lower_str},upperdir={upper},workdir={work}"
-        inner = f"mount -t overlay overlay -o '{opts}' '{merged}' && exec {command}"
+        inner = f"{mkdir} && mount -t overlay overlay -o '{opts}' '{merged}' && exec {command}"
         return f"unshare --mount --map-root-user sh -c {shlex.quote(inner)}"
 
     def record_completion(self, run_id):

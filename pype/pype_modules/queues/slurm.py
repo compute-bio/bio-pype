@@ -679,7 +679,7 @@ class SlurmQueue(BaseQueue):
         Returns:
             SLURM job ID or None if submission failed
         """
-        command = job_data.get("command")
+        command = self._prepare_command(run_id, job_data)
         requirements = dict(
             job_data.get("requirements", {})
         )  # Make copy to avoid modifying original
