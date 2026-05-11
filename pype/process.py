@@ -426,6 +426,12 @@ class Command:
                         idx = len(nfs_to_scratch)
                         scratch_dir = str(scratch_base / f"upper_{idx}")
                         Path(scratch_dir).mkdir(parents=True, exist_ok=True)
+                        # Mirror subdirectory tree so container scripts can write
+                        # into pre-existing subdirs (no files copied, dirs only)
+                        for root, dirs, _ in os.walk(nfs_dir):
+                            rel = os.path.relpath(root, nfs_dir)
+                            for d in dirs:
+                                Path(scratch_dir, rel, d).mkdir(parents=True, exist_ok=True)
                         nfs_to_scratch[nfs_dir] = scratch_dir
                     volume.to_bind = nfs_to_scratch[nfs_dir]
             if nfs_to_scratch:
