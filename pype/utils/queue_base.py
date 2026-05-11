@@ -20,14 +20,12 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.progress import ProgressDisplay
-from pype.utils.storage_backend import get_backend
 from pype.utils.queues import (
     JobStatus,
     ResourceManager,
@@ -374,23 +372,6 @@ class BaseQueue(ABC):
         """
         pass
 
-    def _prepare_command(self, run_id: str, job_data: Dict[str, Any]) -> str:
-        """Return the command to submit, with overlay wrapping applied if active.
-
-        Resolves completed upstream overlay_upper paths from the in-memory
-        scheduler runtime and delegates to the active StorageBackend.
-        Subclasses that override _submit_job should call this instead of
-        job_data.get("command") directly.
-        """
-        command = job_data.get("command", "")
-        dependencies = job_data.get("dependencies", [])
-        lower_dirs = [
-            Path(self.scheduler.runtime[dep]["overlay_upper"])
-            for dep in dependencies
-            if self.scheduler.runtime.get(dep, {}).get("overlay_upper")
-        ]
-        return get_backend().wrap_command(run_id, command, lower_dirs)
-
     def _submit_job(
         self,
         run_id: str,
@@ -418,7 +399,7 @@ class BaseQueue(ABC):
         Override if you need custom submission logic beyond the handler.
         """
         if self.handler:
-            command = self._prepare_command(run_id, job_data)
+            command = job_data.get("command")
             requirements = job_data.get("requirements", {})
             return self.handler.submit_job(command, requirements, run_id=run_id)
         # Subclasses must override if no handler provided
@@ -687,11 +668,6 @@ class BaseQueue(ABC):
                 if status == "completed":
                     update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
                     self.log.log.debug(f"[COMPLETED] {run_id}")
-                    upper_path = get_backend().record_completion(run_id)
-                    if upper_path:
-                        update_job_status(self.runtime_file, run_id, None, overlay_upper=upper_path)
-                        if run_id in self.scheduler.runtime:
-                            self.scheduler.runtime[run_id]["overlay_upper"] = upper_path
                     self._on_job_terminal(run_id, "completed")
 
                 elif status == "cancelled":

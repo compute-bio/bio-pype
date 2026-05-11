@@ -1,7 +1,12 @@
-"""Storage backend abstraction for snippet execution.
+"""Storage backend abstraction for cloud COW (copy-on-write) execution.
 
-Mode is controlled via PYPE_OVERLAY_MODE / PYPE_OVERLAY_SCRATCH, which can be
-set as environment variables or in the ~/.bio_pype/config file.
+PYPE_OVERLAY_MODE controls which backend is active:
+  "direct"  — no wrapping (default)
+  "overlay" — Command-level overlayfs at output dirs (HPC, handled in process.py)
+  "cow"     — Queue-level whole-job overlayfs for cloud snapshot chaining
+
+PYPE_OVERLAY_SCRATCH sets the local scratch base path.
+Both can be set as environment variables or in ~/.bio_pype/config.
 """
 
 import shlex
@@ -14,7 +19,7 @@ from pype.__config__ import PYPE_OVERLAY_MODE, PYPE_OVERLAY_SCRATCH
 
 def get_backend() -> "StorageBackend":
     """Return the active backend based on PYPE_OVERLAY_MODE."""
-    if PYPE_OVERLAY_MODE == "overlay":
+    if PYPE_OVERLAY_MODE == "cow":
         return HPCOverlayBackend(Path(PYPE_OVERLAY_SCRATCH))
     return HPCDirectBackend()
 

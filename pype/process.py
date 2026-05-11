@@ -1,5 +1,6 @@
 import os
 import shlex
+import shutil
 import subprocess
 import tempfile
 from copy import copy
@@ -8,7 +9,14 @@ from glob import glob
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from pype.__config__ import PYPE_CONDA, PYPE_DOCKER, PYPE_SINGULARITY_CACHE, PYPE_TMP
+from pype.__config__ import (
+    PYPE_CONDA,
+    PYPE_DOCKER,
+    PYPE_OVERLAY_MODE,
+    PYPE_OVERLAY_SCRATCH,
+    PYPE_SINGULARITY_CACHE,
+    PYPE_TMP,
+)
 from pype.exceptions import CommandNamespaceError, EnvModulesError
 from pype.misc import generate_uid
 from pype.utils.containers import get_singularity_image_path, parse_container_reference
@@ -430,7 +438,58 @@ class Command:
         self.log.info(f"Prepare Docker command {' '.join(docker_cmd)}")
         self.log.info(f"Replace {' '.join(self.cmd)} with Docker command")
         self.cmd = docker_cmd
+        self._no_overlay = True  # container provides its own isolation
         self.local_run()
+
+    def _overlay_execute(self, capture_stderr: bool = False) -> None:
+        """Execute self.cmd with per-output-dir overlayfs on local scratch.
+
+        Each output directory is overlay-mounted inside a user namespace so the
+        snippet writes to local scratch (upper/) rather than NFS. After the
+        namespace process exits the upper dirs are rsynced back to NFS.
+        """
+        seen: set = set()
+        output_dirs: List[str] = []
+        for out in self.outputs:
+            d = str(Path(out).parent)
+            if d and d not in seen:
+                output_dirs.append(d)
+                seen.add(d)
+        for v in self.volumes:
+            if v.output and v.to_bind not in seen:
+                output_dirs.append(v.to_bind)
+                seen.add(v.to_bind)
+
+        if not output_dirs:
+            self.local_run(capture_stderr=capture_stderr)
+            return
+
+        scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
+        setup: List[str] = [f"mkdir -p '{scratch_base}'"]
+        harvest_info: List[Tuple[str, str]] = []
+
+        for i, odir in enumerate(output_dirs):
+            upper = scratch_base / f"upper_{i}"
+            work = scratch_base / f"work_{i}"
+            setup.append(f"mkdir -p '{odir}' '{upper}' '{work}'")
+            opts = f"lowerdir={odir},upperdir={upper},workdir={work}"
+            setup.append(f"mount -t overlay overlay -o '{opts}' '{odir}'")
+            harvest_info.append((odir, str(upper)))
+
+        cmd_str = " ".join(shlex.quote(str(c)) for c in self.cmd)
+        inner = " && ".join(setup) + f" && exec {cmd_str}"
+        wrapped = ["unshare", "--mount", "--map-root-user", "sh", "-c", inner]
+
+        self.log.info(f"Overlay execute {self.name}: {len(output_dirs)} output dir(s) intercepted")
+        self.log.info(" ".join(shlex.quote(str(c)) for c in wrapped))
+
+        stderr_pipe = subprocess.PIPE if capture_stderr else None
+        self.proc = subprocess.Popen(
+            wrapped, stdin=self.stdin, stdout=self.stdout, stderr=stderr_pipe
+        )
+        self.stdout = self.proc.stdout
+        self._overlay_harvest = harvest_info
+        self._overlay_scratch = str(scratch_base)
 
     def local_run(self, capture_stderr: bool = False) -> None:
         """Execute command locally.
@@ -438,6 +497,14 @@ class Command:
         Args:
             capture_stderr: If True, capture stderr output (default False to maintain current behavior)
         """
+        if (
+            PYPE_OVERLAY_MODE == "overlay"
+            and self.outputs
+            and not getattr(self, "_no_overlay", False)
+        ):
+            self._overlay_execute(capture_stderr)
+            return
+
         self.log.info(f"Prepare {self.name} command line")
         self.log.info(" ".join(map(str, self.cmd)))
         self.log.info(f"Execute {self.name} with python subprocess.Popen")
@@ -557,6 +624,16 @@ class Command:
         returncode = self.proc.returncode
 
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
+
+        if hasattr(self, "_overlay_harvest") and returncode == 0:
+            for odir, upper in self._overlay_harvest:
+                if Path(upper).exists():
+                    self.log.info(f"Harvest overlay {upper} → {odir}")
+                    subprocess.run(
+                        ["rsync", "-a", f"{upper}/", f"{odir}/"], check=True
+                    )
+        if hasattr(self, "_overlay_scratch"):
+            shutil.rmtree(self._overlay_scratch, ignore_errors=True)
 
         if not ignore_returncode and returncode != 0:
             self.log.error(f"{self.name} failed with exit code {returncode}")
