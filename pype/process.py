@@ -411,6 +411,30 @@ class Command:
                 if self.cmd[i] == volume.path or self.cmd[i] == volume.to_bind:
                     cmd[i] = volume.bind_file
 
+        # In overlay mode, redirect each output bind mount to local scratch so the
+        # container writes to scratch rather than NFS. Harvest back in close().
+        # Done after cmd substitution (container paths already resolved) so only
+        # the host-side of the bind mount changes.
+        if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
+            scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
+            nfs_to_scratch: Dict[str, str] = {}
+            tmp_str = str(self.tmp)
+            for volume in self.volumes:
+                if volume.output and volume.to_bind != tmp_str:
+                    nfs_dir = volume.to_bind
+                    if nfs_dir not in nfs_to_scratch:
+                        idx = len(nfs_to_scratch)
+                        scratch_dir = str(scratch_base / f"upper_{idx}")
+                        Path(scratch_dir).mkdir(parents=True, exist_ok=True)
+                        nfs_to_scratch[nfs_dir] = scratch_dir
+                    volume.to_bind = nfs_to_scratch[nfs_dir]
+            if nfs_to_scratch:
+                self._overlay_harvest = list(nfs_to_scratch.items())
+                self._overlay_scratch = str(scratch_base)
+                self.log.info(
+                    f"Container overlay: {len(nfs_to_scratch)} output dir(s) redirected to scratch"
+                )
+
         # Then get deduplicated volumes for bind mounts
         unique_volumes = self.normalize_volumes()
 
@@ -438,7 +462,7 @@ class Command:
         self.log.info(f"Prepare Docker command {' '.join(docker_cmd)}")
         self.log.info(f"Replace {' '.join(self.cmd)} with Docker command")
         self.cmd = docker_cmd
-        self._no_overlay = True  # container provides its own isolation
+        self._no_overlay = True  # overlay redirect already handled above; skip _overlay_execute
         self.local_run()
 
     def _overlay_execute(self, capture_stderr: bool = False) -> None:
