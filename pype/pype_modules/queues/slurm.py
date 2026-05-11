@@ -418,19 +418,10 @@ class SlurmCommandHandler(QueueCommandHandler):
             sbatch_args.extend(["--partition", selected_partition])
 
         # Extract log directory from command (if present) for stdout/stderr redirection
-        # Command format: "... --log <log_dir> ..."
-        try:
-            command_parts = shlex.split(command)
-            if "--log" in command_parts:
-                log_index = command_parts.index("--log")
-                if log_index + 1 < len(command_parts):
-                    log_dir = command_parts[log_index + 1]
-                    # Use SLURM's output/error redirection
-                    sbatch_args.extend(["--output", f"{log_dir}/stdout"])
-                    sbatch_args.extend(["--error", f"{log_dir}/stderr"])
-        except (ValueError, IndexError):
-            # No --log flag or couldn't parse, continue without redirection
-            pass
+        log_dir = SlurmCommandHandler.extract_log_path(command)
+        if log_dir:
+            sbatch_args.extend(["--output", f"{log_dir}/stdout"])
+            sbatch_args.extend(["--error", f"{log_dir}/stderr"])
 
         # Add command with --wrap
         sbatch_args.extend(["--wrap", command])

@@ -90,6 +90,9 @@ env_vars = {
     "PYPE_POWER_IDLE_W": {"default": None, "type": float},
     "PYPE_POWER_LOADED_W": {"default": None, "type": float},
     "PYPE_CO2EQ_SRC": {"default": None, "type": str},
+    # Overlay execution mode
+    "PYPE_OVERLAY_MODE": {"default": "direct", "type": str},
+    "PYPE_OVERLAY_SCRATCH": {"default": "/tmp/pype-overlay", "type": str},
 }
 env_dict = {}
 
@@ -245,6 +248,8 @@ PYPE_POWER_IDLE_W = env_dict["PYPE_POWER_IDLE_W"]
 PYPE_POWER_LOADED_W = env_dict["PYPE_POWER_LOADED_W"]
 PYPE_CO2EQ_SRC = env_dict["PYPE_CO2EQ_SRC"]
 PYPE_CARBON_CACHE = os.path.join(PYPE_HOME, "carbon_cache.db")
+PYPE_OVERLAY_MODE = env_dict["PYPE_OVERLAY_MODE"]
+PYPE_OVERLAY_SCRATCH = env_dict["PYPE_OVERLAY_SCRATCH"]
 
 
 def reload_env_config(*names):

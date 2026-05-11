@@ -28,6 +28,7 @@ Example:
 import fcntl
 import json
 import os
+import re
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -111,6 +112,18 @@ class QueueCommandHandler(ABC):
     - Use queue commands from other modules
     - Test queue-specific behavior in isolation
     """
+
+    # ===== SHARED UTILITIES =====
+
+    @staticmethod
+    def extract_log_path(command: str) -> Optional[str]:
+        """Return the --log directory from a snippet command string, or None.
+
+        Works whether the command is a plain pype invocation or wrapped inside
+        an overlay sh -c '...' — the regex searches the full string.
+        """
+        m = re.search(r"--log\s+(\S+)", command)
+        return m.group(1) if m else None
 
     # ===== ABSTRACT METHODS - Queue-Specific Operations =====
     # Subclasses MUST implement these methods

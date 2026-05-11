@@ -20,12 +20,14 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.progress import ProgressDisplay
+from pype.utils.storage_backend import get_backend
 from pype.utils.queues import (
     JobStatus,
     ResourceManager,
@@ -401,6 +403,13 @@ class BaseQueue(ABC):
         if self.handler:
             command = job_data.get("command")
             requirements = job_data.get("requirements", {})
+            dependencies = job_data.get("dependencies", [])
+            lower_dirs = [
+                Path(self.scheduler.runtime[dep]["overlay_upper"])
+                for dep in dependencies
+                if self.scheduler.runtime.get(dep, {}).get("overlay_upper")
+            ]
+            command = get_backend().wrap_command(run_id, command, lower_dirs)
             return self.handler.submit_job(command, requirements, run_id=run_id)
         # Subclasses must override if no handler provided
         raise NotImplementedError(
@@ -668,6 +677,11 @@ class BaseQueue(ABC):
                 if status == "completed":
                     update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
                     self.log.log.debug(f"[COMPLETED] {run_id}")
+                    upper_path = get_backend().record_completion(run_id)
+                    if upper_path:
+                        update_job_status(self.runtime_file, run_id, None, overlay_upper=upper_path)
+                        if run_id in self.scheduler.runtime:
+                            self.scheduler.runtime[run_id]["overlay_upper"] = upper_path
                     self._on_job_terminal(run_id, "completed")
 
                 elif status == "cancelled":

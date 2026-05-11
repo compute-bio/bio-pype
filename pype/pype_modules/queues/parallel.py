@@ -395,10 +395,8 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
         command_list = shlex.split(command_str)
 
         # Extract log directory from command
-        try:
-            log_index = command_list.index("--log")
-            log_path = command_list[log_index + 1]
-        except (ValueError, IndexError):
+        log_path = ParallelCommandHandler.extract_log_path(command_str)
+        if not log_path:
             log_parent.log.error(
                 f"Could not extract log path from command: {command_str}"
             )
