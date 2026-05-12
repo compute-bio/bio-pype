@@ -441,19 +441,6 @@ class Command:
                         continue
                     except ValueError:
                         pass
-                    # Skip volumes on the same filesystem as scratch — redirecting them
-                    # would write results to the wrong NFS path then delete on cleanup.
-                    if scratch_dev is not None:
-                        try:
-                            if os.stat(volume.to_bind).st_dev == scratch_dev:
-                                self.log.warning(
-                                    f"Overlay: {volume.to_bind} is on the same filesystem as "
-                                    f"PYPE_OVERLAY_SCRATCH — skipping redirect. "
-                                    f"Set PYPE_OVERLAY_SCRATCH to a local scratch filesystem."
-                                )
-                                continue
-                        except OSError:
-                            pass
                     nfs_dir = volume.to_bind
                     if nfs_dir not in nfs_to_scratch:
                         idx = len(nfs_to_scratch)
@@ -480,19 +467,25 @@ class Command:
                         nfs_to_scratch[nfs_dir] = scratch_dir
                     volume.to_bind = nfs_to_scratch[nfs_dir]
             if nfs_to_scratch:
-                # Only harvest dirs that are parents of declared outputs. Same-device
-                # volumes were already excluded from redirect above, so everything here
-                # is a genuine cross-device NFS→scratch pair that needs rsyncing back.
+                # Harvest only declared output dirs that are on a different filesystem
+                # from scratch. Same-device dirs (tmp, local scratch) are redirected for
+                # cleanup containment but never rsynced back — they're already local.
                 result_dirs: set = set()
                 for out in self.outputs:
                     p = Path(out)
                     parent = str(p.parent)
                     result_dirs.add(str(p) if parent in ("/", "") else parent)
-                self._overlay_harvest = [
-                    (nfs_dir, scratch_dir)
-                    for nfs_dir, scratch_dir in nfs_to_scratch.items()
-                    if nfs_dir in result_dirs
-                ]
+                self._overlay_harvest = []
+                for nfs_dir, scratch_dir in nfs_to_scratch.items():
+                    if nfs_dir not in result_dirs:
+                        continue
+                    if scratch_dev is not None:
+                        try:
+                            if os.stat(nfs_dir).st_dev == scratch_dev:
+                                continue
+                        except OSError:
+                            pass
+                    self._overlay_harvest.append((nfs_dir, scratch_dir))
                 self._overlay_scratch = str(scratch_base)
                 self.log.info(
                     f"Container overlay: {len(nfs_to_scratch)} dir(s) redirected to scratch"
