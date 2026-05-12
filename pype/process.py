@@ -418,18 +418,34 @@ class Command:
         if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
             scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
             nfs_to_scratch: Dict[str, str] = {}
+            overlay_scratch = Path(PYPE_OVERLAY_SCRATCH)
             for volume in self.volumes:
                 if volume.output:
+                    bind = Path(volume.to_bind)
+                    # Skip volumes whose to_bind is inside the overlay scratch — those
+                    # are stale scratch paths, not real output dirs.
+                    try:
+                        bind.relative_to(overlay_scratch)
+                        continue
+                    except ValueError:
+                        pass
                     nfs_dir = volume.to_bind
                     if nfs_dir not in nfs_to_scratch:
                         idx = len(nfs_to_scratch)
                         scratch_dir = str(scratch_base / f"upper_{idx}")
                         Path(scratch_dir).mkdir(parents=True, exist_ok=True)
                         # Mirror subdirectory tree so container scripts can write
-                        # into pre-existing subdirs (no files copied, dirs only)
+                        # into pre-existing subdirs (no files copied, dirs only).
+                        # Prune both scratch_base and overlay_scratch from the walk so
+                        # we never recurse into our own scratch or previous run dirs.
                         def _walk_warn(err):
                             self.log.warning(f"Overlay dir mirror: cannot read {err.filename}: {err.strerror}")
                         for root, dirs, _ in os.walk(nfs_dir, onerror=_walk_warn):
+                            dirs[:] = [
+                                d for d in dirs
+                                if not Path(root, d).is_relative_to(scratch_base)
+                                and not Path(root, d).is_relative_to(overlay_scratch)
+                            ]
                             rel = os.path.relpath(root, nfs_dir)
                             for d in dirs:
                                 Path(scratch_dir, rel, d).mkdir(parents=True, exist_ok=True)
