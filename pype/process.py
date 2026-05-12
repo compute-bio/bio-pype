@@ -1,3 +1,4 @@
+import errno
 import os
 import shlex
 import shutil
@@ -419,6 +420,17 @@ class Command:
             scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
             nfs_to_scratch: Dict[str, str] = {}
             overlay_scratch = Path(PYPE_OVERLAY_SCRATCH)
+            # Resolve scratch device once so we can skip same-filesystem output dirs.
+            # Walk up to the nearest existing ancestor if PYPE_OVERLAY_SCRATCH doesn't
+            # exist yet — the device is the same regardless of subdirectory depth.
+            scratch_dev: Optional[int] = None
+            _p = overlay_scratch
+            while _p != _p.parent:
+                try:
+                    scratch_dev = os.stat(str(_p)).st_dev
+                    break
+                except OSError:
+                    _p = _p.parent
             for volume in self.volumes:
                 if volume.output:
                     bind = Path(volume.to_bind)
@@ -429,6 +441,19 @@ class Command:
                         continue
                     except ValueError:
                         pass
+                    # Skip volumes on the same filesystem as scratch — redirecting them
+                    # would write results to the wrong NFS path then delete on cleanup.
+                    if scratch_dev is not None:
+                        try:
+                            if os.stat(volume.to_bind).st_dev == scratch_dev:
+                                self.log.warning(
+                                    f"Overlay: {volume.to_bind} is on the same filesystem as "
+                                    f"PYPE_OVERLAY_SCRATCH — skipping redirect. "
+                                    f"Set PYPE_OVERLAY_SCRATCH to a local scratch filesystem."
+                                )
+                                continue
+                        except OSError:
+                            pass
                     nfs_dir = volume.to_bind
                     if nfs_dir not in nfs_to_scratch:
                         idx = len(nfs_to_scratch)
@@ -439,7 +464,10 @@ class Command:
                         # Prune both scratch_base and overlay_scratch from the walk so
                         # we never recurse into our own scratch or previous run dirs.
                         def _walk_warn(err):
-                            self.log.warning(f"Overlay dir mirror: cannot read {err.filename}: {err.strerror}")
+                            if err.errno in (errno.EACCES, errno.EPERM):
+                                self.log.debug(f"Overlay dir mirror: skipping {err.filename} (permission denied)")
+                            else:
+                                self.log.warning(f"Overlay dir mirror: cannot read {err.filename}: {err.strerror}")
                         for root, dirs, _ in os.walk(nfs_dir, onerror=_walk_warn):
                             dirs[:] = [
                                 d for d in dirs
@@ -452,8 +480,9 @@ class Command:
                         nfs_to_scratch[nfs_dir] = scratch_dir
                     volume.to_bind = nfs_to_scratch[nfs_dir]
             if nfs_to_scratch:
-                # Only harvest dirs that are parents of declared outputs — tmp/scratch
-                # dirs are redirected (for cleanup) but never rsynced back to NFS.
+                # Only harvest dirs that are parents of declared outputs. Same-device
+                # volumes were already excluded from redirect above, so everything here
+                # is a genuine cross-device NFS→scratch pair that needs rsyncing back.
                 result_dirs: set = set()
                 for out in self.outputs:
                     p = Path(out)
