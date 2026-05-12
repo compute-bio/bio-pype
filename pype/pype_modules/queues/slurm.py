@@ -144,7 +144,6 @@ class SlurmQuotaManager(ResourceManager):
         """
         self.max_jobs = max_jobs
         self.username = username
-        self.submitted_jobs = {}  # run_id -> slurm_job_id mapping
 
     def get_current_queue_count(self) -> int:
         """Query squeue for current job count.
@@ -180,23 +179,11 @@ class SlurmQuotaManager(ResourceManager):
         available_slots = self.max_jobs - current
         return available_slots >= job_count
 
-    def allocate(self, run_id: str, slurm_job_id: str) -> None:
-        """Record a submitted job for quota tracking.
+    def allocate(self, *args, **kwargs) -> None:
+        pass
 
-        Args:
-            run_id: Pipeline job ID
-            slurm_job_id: SLURM job ID returned by sbatch
-        """
-        self.submitted_jobs[run_id] = slurm_job_id
-
-    def release(self, run_id: str) -> None:
-        """Free a job from quota tracking (when it completes).
-
-        Args:
-            run_id: Pipeline job ID
-        """
-        if run_id in self.submitted_jobs:
-            del self.submitted_jobs[run_id]
+    def release(self, *args, **kwargs) -> None:
+        pass
 
     def get_stats(self) -> Dict[str, Any]:
         """Get current queue statistics.
@@ -261,11 +248,7 @@ class SlurmCommandHandler(QueueCommandHandler):
         Returns:
             SLURM job ID (e.g., "12345") or None if failed
         """
-        # Build sbatch command with dependencies
         sbatch_cmd = self._build_sbatch_command(command, requirements, queue_deps)
-        ### TODO debug job cmd here
-        print(sbatch_cmd)
-        # Submit to SLURM
         slurm_job_id = self._submit_to_slurm(sbatch_cmd)
         return slurm_job_id
 
@@ -501,12 +484,16 @@ class SlurmCommandHandler(QueueCommandHandler):
                     else:
                         return ("running", reason)
 
-            # Not in squeue - check sacct for completed/failed jobs
+            # Not in squeue - check sacct for the allocation's terminal state.
+            # -X restricts output to the allocation record only (no batch/extern
+            # steps), ensuring we read the job's final state and not a substep
+            # that may still show RUNNING after the allocation has already failed.
             result = subprocess.run(
                 [
                     "sacct",
                     "-j",
                     slurm_job_id,
+                    "-X",
                     "--format=State,ExitCode",
                     "--noheader",
                     "--parsable",
@@ -519,43 +506,41 @@ class SlurmCommandHandler(QueueCommandHandler):
             if result.returncode != 0:
                 return ("unknown", None)
 
-            # Get the first main job line (skip subordinate tasks with + suffix)
             for line in result.stdout.strip().split("\n"):
                 line = line.strip()
                 if not line or line.startswith("-"):
                     continue
 
                 parts = line.split("|") if "|" in line else line.split()
-                if len(parts) >= 1:
-                    state_raw = parts[0].lower()
-                    # Remove the + suffix (indicates subordinate tasks)
-                    state = state_raw.rstrip("+")
-                    exit_code = parts[1] if len(parts) > 1 else "0:0"
+                if not parts:
+                    continue
 
-                    # Check for explicit failure states
-                    if any(
-                        x in state
-                        for x in ["failed", "timeout", "node_fail", "out_of_memory"]
-                    ):
-                        return ("failed", state)
+                # Strip trailing + that sacct appends for still-active sub-steps
+                state = parts[0].lower().rstrip("+")
+                exit_code = parts[1] if len(parts) > 1 else "0:0"
 
-                    # Check for cancelled state
-                    if "cancelled" in state:
-                        return ("cancelled", None)
+                if any(x in state for x in ["failed", "timeout", "node_fail", "out_of_memory"]):
+                    return ("failed", state)
 
-                    # For COMPLETED state, check exit code
-                    if "completed" in state:
-                        try:
-                            main_exit_code = int(exit_code.split(":")[0])
-                            if main_exit_code != 0:
-                                return ("failed", f"Exit code: {main_exit_code}")
-                            else:
-                                return ("completed", None)
-                        except (ValueError, IndexError):
+                if "cancelled" in state:
+                    return ("cancelled", None)
+
+                # Preempted jobs are permanently terminated (--no-requeue is set)
+                if "preempted" in state:
+                    return ("cancelled", "Preempted")
+
+                if "completed" in state:
+                    try:
+                        main_exit_code = int(exit_code.split(":")[0])
+                        if main_exit_code != 0:
+                            return ("failed", f"Exit code: {main_exit_code}")
+                        else:
                             return ("completed", None)
+                    except (ValueError, IndexError):
+                        return ("completed", None)
 
-                    elif "running" in state:
-                        return ("running", None)
+                if "running" in state:
+                    return ("running", None)
 
             return ("unknown", None)
 
@@ -644,26 +629,6 @@ class SlurmQueue(BaseQueue):
     def _cleanup_queue(self) -> None:
         """Stop API watchers and cleanup."""
         self._cleanup_api_watchers()
-
-    def _monitor_job_completion(self) -> None:
-        """Monitor submitted jobs for completion and release quota when done.
-
-        Extends BaseQueue's implementation to also release quota from the
-        quota manager when jobs complete or fail.
-        """
-        # Call parent implementation to update job status
-        # (resource_consumption.json is read automatically by update_job_status)
-        super()._monitor_job_completion()
-
-        # Release quota for all completed/failed/cancelled jobs
-        for run_id, job_data in self.scheduler.runtime.items():
-            if run_id.startswith("__"):
-                continue
-
-            status = job_data.get("status")
-            if status in ("completed", "failed", "cancelled"):
-                if run_id in self.handler.quota_mgr.submitted_jobs:
-                    self.handler.quota_mgr.release(run_id)
 
     def _submit_job(self, run_id: str, job_data: Dict[str, Any]) -> Optional[str]:
         """Submit a SLURM job with dependency handling.
@@ -768,11 +733,8 @@ class SlurmQueue(BaseQueue):
                 )
                 break
 
-            # Submit the job
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
-                # Record submission in metadata
-                self.handler.quota_mgr.allocate(run_id, queue_id)
                 update_job_status(
                     self.runtime_file,
                     run_id,

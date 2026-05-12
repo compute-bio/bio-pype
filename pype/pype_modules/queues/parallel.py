@@ -188,11 +188,7 @@ class ParallelCommandHandler(QueueCommandHandler):
         self.task_queue = task_queue
         self.log = log
         self.runtime_file = runtime_file
-        # Use provided resource manager or create a new one
-        self.resource_manager = resource_manager or LocalResourceManager(
-            max_cpus, max_mem
-        )
-        self.running_jobs = {}  # job_id -> command mapping
+        self.resource_manager = resource_manager or LocalResourceManager(max_cpus, max_mem)
 
     def submit_job(
         self,
@@ -221,13 +217,7 @@ class ParallelCommandHandler(QueueCommandHandler):
 
         self.resource_manager.allocate(run_id, cpus, mem, gpus, npus)
 
-        # Queue the task for execution
-        task_data = {"command": command}
-        self.task_queue.put((run_id, task_data))
-
-        # Track running job
-        self.running_jobs[run_id] = command
-
+        self.task_queue.put((run_id, {"command": command}))
         return run_id
 
     def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
@@ -253,22 +243,15 @@ class ParallelCommandHandler(QueueCommandHandler):
                 job_data = runtime_data.get(queue_id, {})
                 yaml_status = job_data.get("status")
                 if yaml_status == "completed":
-                    self.running_jobs.pop(queue_id, None)
                     return ("completed", None)
                 elif yaml_status == "failed":
-                    self.running_jobs.pop(queue_id, None)
                     return ("failed", job_data.get("error_msg", ""))
                 elif yaml_status == "cancelled":
-                    self.running_jobs.pop(queue_id, None)
                     return ("cancelled", None)
             except Exception:
                 pass
 
-        # Fall back to in-memory check
         if queue_id in self.resource_manager.allocated:
-            return ("running", None)
-
-        if queue_id in self.running_jobs:
             return ("running", None)
 
         return ("unknown", None)
@@ -276,8 +259,10 @@ class ParallelCommandHandler(QueueCommandHandler):
     def _cancel_job_impl(self, queue_id: str) -> bool:
         """Cancel a local job by killing its subprocess.
 
-        Reads the PID from the runtime YAML (stored by worker when job started)
-        and sends SIGTERM to terminate the process.
+        Writes "cancelled" to YAML immediately so the monitor can detect the
+        cancellation even if the worker hasn't written its own status yet (e.g.
+        job is still queued and no PID exists).  Then sends SIGTERM to the
+        subprocess if a PID is available.
 
         Args:
             queue_id: Job ID (run_id)
@@ -285,48 +270,44 @@ class ParallelCommandHandler(QueueCommandHandler):
         Returns:
             True if successful (or job not found/already finished)
         """
-        # Release resource tracking
         if queue_id in self.resource_manager.allocated:
             self.resource_manager.release(queue_id)
 
-        if queue_id in self.running_jobs:
-            del self.running_jobs[queue_id]
+        if not self.runtime_file:
+            return True
 
-        # Try to kill the subprocess by PID (stored in runtime YAML by worker)
-        if self.runtime_file:
-            try:
-                with open(self.runtime_file, "r") as f:
-                    runtime_data = yaml.safe_load(f) or {}
+        try:
+            with open(self.runtime_file, "r") as f:
+                runtime_data = yaml.safe_load(f) or {}
 
-                job_data = runtime_data.get(queue_id, {})
-                pid = job_data.get("pid")
+            job_data = runtime_data.get(queue_id, {})
+            current_status = job_data.get("status", "")
 
-                if pid:
-                    try:
-                        # First try SIGTERM for graceful shutdown
-                        os.kill(pid, signal.SIGTERM)
-                        if self.log:
-                            self.log.log.info(
-                                f"Sent SIGTERM to process {pid} for job {queue_id}"
-                            )
-                        return True
-                    except ProcessLookupError:
-                        # Process already exited - that's fine
-                        if self.log:
-                            self.log.log.debug(
-                                f"Process {pid} for job {queue_id} already exited"
-                            )
-                        return True
-                    except PermissionError:
-                        if self.log:
-                            self.log.log.error(
-                                f"Permission denied killing process {pid}"
-                            )
-                        return False
-            except Exception as e:
-                if self.log:
-                    self.log.log.error(f"Error cancelling job {queue_id}: {e}")
-                return False
+            # Don't overwrite an already-terminal state
+            if current_status not in ("completed", "failed", "cancelled"):
+                update_job_status(
+                    self.runtime_file, queue_id, "cancelled",
+                    pid=None, error_msg="Cancelled",
+                )
+
+            pid = job_data.get("pid")
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    if self.log:
+                        self.log.log.info(f"Sent SIGTERM to process {pid} for job {queue_id}")
+                except ProcessLookupError:
+                    if self.log:
+                        self.log.log.debug(f"Process {pid} for job {queue_id} already exited")
+                except PermissionError:
+                    if self.log:
+                        self.log.log.error(f"Permission denied killing process {pid}")
+                    return False
+
+        except Exception as e:
+            if self.log:
+                self.log.log.error(f"Error cancelling job {queue_id}: {e}")
+            return False
 
         return True
 
@@ -387,6 +368,15 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
             log_parent.log.error("KeyboardInterrupt intercepted")
             break
 
+        # Skip jobs that were cancelled while waiting in the queue
+        try:
+            with open(runtime_file, "r") as f:
+                rt = yaml.safe_load(f) or {}
+            if rt.get(task_id, {}).get("status") == "cancelled":
+                continue
+        except Exception:
+            pass
+
         # Mark as running
         update_job_status(runtime_file, task_id, "running")
 
@@ -419,11 +409,20 @@ def _worker_process(queue: Queue, runtime_file: str, log_parent: Any) -> None:
 
                 exit_code = proc.wait()
 
+            # Don't overwrite a "cancelled" status written by _cancel_job_impl
+            # (handles the race where cancel arrived while the subprocess was running)
+            try:
+                with open(runtime_file, "r") as f:
+                    rt = yaml.safe_load(f) or {}
+                if rt.get(task_id, {}).get("status") == "cancelled":
+                    continue
+            except Exception:
+                pass
+
             # Clear PID and update status based on exit code
             if exit_code == 0:
                 update_job_status(runtime_file, task_id, "completed", pid=None)
             elif exit_code == -signal.SIGTERM or exit_code == -signal.SIGKILL:
-                # Process was killed by signal - mark as cancelled
                 update_job_status(
                     runtime_file,
                     task_id,
@@ -532,9 +531,7 @@ class ParallelQueue(BaseQueue):
 
     def _on_job_terminal(self, run_id: str, status: str) -> None:
         """Release local CPU/memory resources when a job finishes."""
-        if run_id in self.resource_manager.allocated:
-            self.resource_manager.release(run_id)
-        self.handler.running_jobs.pop(run_id, None)
+        self.resource_manager.release(run_id)
 
     def _get_ready_jobs_queue_specific(self) -> List[Tuple[str, Dict[str, Any]]]:
         """Get jobs ready for local parallel execution.

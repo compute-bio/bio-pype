@@ -40,6 +40,22 @@ from pype.utils.queues import (
 )
 
 
+class NoOpResourceManager(ResourceManager):
+    """ResourceManager that applies no constraints (used when quota tracking is not needed)."""
+
+    def can_allocate(self, *args, **kwargs) -> bool:
+        return True
+
+    def allocate(self, *args, **kwargs) -> None:
+        pass
+
+    def release(self, *args, **kwargs) -> None:
+        pass
+
+    def get_stats(self) -> Dict[str, Any]:
+        return {}
+
+
 class BaseQueue(ABC):
     """Abstract base class for queue implementations.
 
@@ -460,27 +476,9 @@ class BaseQueue(ABC):
     def _get_resource_manager(self) -> ResourceManager:
         """Get ResourceManager implementation (override for custom managers).
 
-        Default: No-op manager (returns True for all allocation checks).
-        Override: Return LocalResourceManager (for parallel), SlurmQuotaManager (for SLURM).
-
-        Returns:
-            ResourceManager instance
+        Default: NoOpResourceManager (no constraints, used when quota tracking is not needed).
+        Override to return LocalResourceManager (parallel) or SlurmQuotaManager (SLURM).
         """
-
-        # Default no-op resource manager
-        class NoOpResourceManager(ResourceManager):
-            def can_allocate(self, *args, **kwargs) -> bool:
-                return True
-
-            def allocate(self, *args, **kwargs) -> None:
-                pass
-
-            def release(self, *args, **kwargs) -> None:
-                pass
-
-            def get_stats(self) -> Dict[str, Any]:
-                return {}
-
         return NoOpResourceManager()
 
     def _count_jobs(self) -> int:
