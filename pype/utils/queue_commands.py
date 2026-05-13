@@ -25,7 +25,6 @@ Example:
     handler.cancel_job(queue_id)
 """
 
-import fcntl
 import json
 import os
 import re
@@ -34,6 +33,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
+
+from pype.utils.runtime import Runtime, _archive_job_attempt
 
 
 def parse_command_data(
@@ -497,13 +498,6 @@ class QueueCommandHandler(ABC):
         Returns:
             Dict with success status and reset_dependents count
         """
-        from pype.utils.queues import (
-            _archive_job_attempt,
-            _read_runtime_file_locked,
-            _try_acquire_lock,
-            is_metadata_key,
-        )
-
         runtime_file = data.get("runtime_file")
         run_id = data.get("run_id")
         resources = data.get("resources")
@@ -511,8 +505,10 @@ class QueueCommandHandler(ABC):
         if not runtime_file or not run_id:
             return {"success": False, "error": "Missing runtime_file or run_id"}
 
+        rt = Runtime(runtime_file)
+
         # Phase 1: validate and map dependents (shared-lock read)
-        runtime_data = _read_runtime_file_locked(runtime_file)
+        runtime_data = rt.read()
 
         if run_id not in runtime_data:
             return {"success": False, "error": f"Job '{run_id}' not found"}
@@ -539,7 +535,7 @@ class QueueCommandHandler(ABC):
         # upstream dependencies are still cancelled/failed.
         reverse_deps: Dict[str, List[str]] = {}
         for rid, jdata in runtime_data.items():
-            if is_metadata_key(rid) or not isinstance(jdata, dict):
+            if rid.startswith("__") or not isinstance(jdata, dict):
                 continue
             for dep_id in jdata.get("dependencies", []):
                 reverse_deps.setdefault(dep_id, []).append(rid)
@@ -583,45 +579,26 @@ class QueueCommandHandler(ABC):
             self.cancel_jobs(to_cancel_in_queue)
 
         # Phase 3: single exclusive-lock read-modify-write for all YAML changes
-        lock_file = runtime_file + ".lock"
         reset_count = 0
+
+        def _do_reset(data: dict) -> None:
+            nonlocal reset_count
+            target = data.get(run_id, {})
+            if resources:
+                target.setdefault("requirements", {}).update(resources)
+            _archive_job_attempt(target)
+            target["status"] = "pending"
+            data[run_id] = target
+            for dep_run_id in dependent_ids:
+                dep = data.get(dep_run_id, {})
+                if dep.get("status") in ("cancelled", "failed", "submitted", "running"):
+                    _archive_job_attempt(dep)
+                    dep["status"] = "pending"
+                    data[dep_run_id] = dep
+                    reset_count += 1
+
         try:
-            with open(lock_file, "a") as lockf:
-                lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
-                try:
-                    if os.path.isfile(runtime_file):
-                        with open(runtime_file, "rt") as f:
-                            runtime = yaml.safe_load(f) or {}
-                    else:
-                        runtime = {}
-
-                    target = runtime.get(run_id, {})
-                    if resources:
-                        target.setdefault("requirements", {}).update(resources)
-                    _archive_job_attempt(target)
-                    target["status"] = "pending"
-                    runtime[run_id] = target
-
-                    for dep_run_id in dependent_ids:
-                        dep = runtime.get(dep_run_id, {})
-                        if dep.get("status") in (
-                            "cancelled", "failed", "submitted", "running"
-                        ):
-                            _archive_job_attempt(dep)
-                            dep["status"] = "pending"
-                            runtime[dep_run_id] = dep
-                            reset_count += 1
-
-                    temp_file = runtime_file + ".tmp"
-                    with open(temp_file, "wt") as f:
-                        yaml.dump(runtime, f, default_flow_style=False)
-                    os.replace(temp_file, runtime_file)
-                finally:
-                    if lock_acquired:
-                        try:
-                            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
-                        except (OSError, ValueError):
-                            pass
+            rt._locked_update(_do_reset)
         except Exception as e:
             return {"success": False, "error": f"Failed to update runtime: {e}"}
 
@@ -657,8 +634,6 @@ class QueueCommandHandler(ABC):
         Returns:
             Dict with success status
         """
-        from pype.utils.queues import _read_runtime_file_locked, _try_acquire_lock
-
         runtime_file = data.get("runtime_file")
         run_id = data.get("run_id")
         resources = data.get("resources")
@@ -668,36 +643,21 @@ class QueueCommandHandler(ABC):
         if not resources or not isinstance(resources, dict):
             return {"success": False, "error": "Missing or invalid resources dict"}
 
-        runtime_data = _read_runtime_file_locked(runtime_file)
-        if run_id not in runtime_data:
+        rt = Runtime(runtime_file)
+
+        if run_id not in rt.read():
             return {"success": False, "error": f"Job '{run_id}' not found"}
 
-        lock_file = runtime_file + ".lock"
+        def _do_edit(data: dict) -> Optional[Dict[str, Any]]:
+            if run_id not in data:
+                return {"success": False, "error": f"Job '{run_id}' not found"}
+            data[run_id].setdefault("requirements", {}).update(resources)
+            return None
+
         try:
-            with open(lock_file, "a") as lockf:
-                lock_acquired = _try_acquire_lock(lockf, fcntl.LOCK_EX)
-                try:
-                    if os.path.isfile(runtime_file):
-                        with open(runtime_file, "rt") as f:
-                            runtime = yaml.safe_load(f) or {}
-                    else:
-                        runtime = {}
-
-                    if run_id not in runtime:
-                        return {"success": False, "error": f"Job '{run_id}' not found"}
-
-                    runtime[run_id].setdefault("requirements", {}).update(resources)
-
-                    temp_file = runtime_file + ".tmp"
-                    with open(temp_file, "wt") as f:
-                        yaml.dump(runtime, f, default_flow_style=False)
-                    os.replace(temp_file, runtime_file)
-                finally:
-                    if lock_acquired:
-                        try:
-                            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
-                        except (OSError, ValueError):
-                            pass
+            err = rt._locked_update(_do_edit)
+            if err:
+                return err
         except Exception as e:
             return {"success": False, "error": f"Failed to update runtime: {e}"}
 
