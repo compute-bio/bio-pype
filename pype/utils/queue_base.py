@@ -125,13 +125,15 @@ class BaseQueue(ABC):
         self.api_client = None
         self.progress_watcher = None
         self.command_watcher = None
-        # Per-job index tracking for incremental resource_timeline updates
-        # Maps run_id -> index of last processed sample in resource_samples.json
-        self._last_resource_sample_idx: Dict[str, int] = {}
-        # Jobs whose terminal state has already been handled (prevents re-processing)
+        # File-offset cache for incremental resource_timeline updates.
+        # Keyed by (run_id, queue_id) so a resubmission (new queue_id) starts
+        # from offset 0 without any explicit reset logic.
+        self._last_resource_sample_idx: Dict[Tuple[str, Optional[str]], int] = {}
+        # Tracks (run_id, queue_id) pairs whose terminal transition has been
+        # processed by this monitor session (update_job_status written +
+        # _on_job_terminal called). This is monitor bookkeeping, not job state.
+        # Keyed by queue_id so resubmission (new queue_id) is naturally re-tracked.
         self._terminal_jobs_handled: set = set()
-        # Jobs for which cascade cancellation has already been triggered
-        self._cascade_processed: set = set()
 
     # ===== API Watcher Lifecycle Helpers =====
 
@@ -290,29 +292,27 @@ class BaseQueue(ABC):
                 # Reload runtime to pick up job completions
                 self.scheduler.reload()
 
-                # Check for blocked jobs only if:
-                # 1. We've observed jobs being submitted, AND
-                # 2. Now either no ready jobs remain OR no submitted jobs are running
                 if not self.shutdown_pending:
                     ready_jobs = self._get_ready_jobs_queue_specific()
                     submitted_jobs = self.scheduler.get_submitted_jobs()
 
-                    # Mark when we first observe jobs being submitted
                     if len(submitted_jobs) > 0:
                         self.initial_jobs_observed = True
 
-                    # Count how many jobs have failed or completed
                     stats = self.scheduler.get_stats()
-                    has_completed_or_failed = (stats["completed"] + stats["failed"]) > 0
+                    # Include cancelled: an externally-cancelled job with pending
+                    # dependents should trigger the blocking check even if no job
+                    # has failed or completed yet.
+                    has_any_terminal = (
+                        stats["completed"] + stats["failed"] + stats["cancelled"]
+                    ) > 0
 
-                    # Only trigger blocking check if:
-                    # - We have no ready jobs (all pending blocked by dependencies), AND
-                    # - We have no submitted jobs (nothing running to unblock them), AND
-                    # - Some jobs have failed (indicating a problem)
+                    # Blocking check: idle queue (nothing running or ready) with
+                    # at least one terminal job (so we're past the initial state).
                     should_check_blocking = (
                         len(ready_jobs) == 0
                         and len(submitted_jobs) == 0
-                        and has_completed_or_failed
+                        and has_any_terminal
                     )
 
                     if should_check_blocking:
@@ -323,14 +323,16 @@ class BaseQueue(ABC):
                             self._log_block_message(block_msg)
                             self.shutdown_pending = True
 
-                # Handle graceful shutdown if pending
+                    if not self.shutdown_pending:
+                        self._submit_ready_jobs()
+
+                # Always monitor completions — even during shutdown we need to
+                # drain running jobs so _handle_shutdown sees an empty queue.
+                self._monitor_job_completion()
+
                 if self.shutdown_pending:
                     if self._handle_shutdown(has_blocked, blocked_ids):
-                        break  # Exit main loop
-                else:
-                    # Normal operation: submit ready jobs and monitor completion
-                    self._submit_ready_jobs()
-                    self._monitor_job_completion()
+                        break
 
                 # Show progress
                 self._show_progress(total_jobs)
@@ -609,7 +611,9 @@ class BaseQueue(ABC):
             if not samples or not isinstance(samples, list):
                 return
 
-            last_idx = self._last_resource_sample_idx.get(run_id, 0)
+            queue_id = job_data.get("queue_id")
+            cache_key = (run_id, queue_id)
+            last_idx = self._last_resource_sample_idx.get(cache_key, 0)
             new_samples = samples[last_idx:]
             if not new_samples:
                 return
@@ -637,7 +641,7 @@ class BaseQueue(ABC):
                 point["gpu"] = round(sum(gpu_values) / len(gpu_values), 1)
 
             update_job_resources(self.runtime_file, run_id, point)
-            self._last_resource_sample_idx[run_id] = last_idx + len(new_samples)
+            self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
 
         except (ValueError, IndexError, KeyError, TypeError):
             pass
@@ -649,14 +653,13 @@ class BaseQueue(ABC):
         subclasses can change the iteration scope without reimplementing the
         full reaction logic.
 
-        Status write logic:
-        - "running": only writes the submitted→running transition. Checks the
-          scheduler's in-memory status first to avoid racing with authoritative
-          writers (e.g. parallel workers) that may have already written "running"
-          or even "completed" to YAML between the reload and this check.
-        - Terminal states: written once (guarded by _terminal_jobs_handled).
-
-        Resource polling runs for running jobs and once on terminal transition.
+        _terminal_jobs_handled is keyed by (run_id, queue_id). This is monitor
+        bookkeeping — it records which specific job instances have had their
+        terminal transition processed (_on_job_terminal called). It is necessary
+        because parallel-queue workers write status directly to the YAML, so the
+        YAML status alone cannot distinguish "worker wrote it, monitor hasn't
+        processed it yet" from "monitor already processed it". After resubmission
+        the new queue_id produces a new key, so tracking resumes naturally.
         """
         jobs = self._get_jobs_to_monitor()
         if not jobs:
@@ -666,12 +669,13 @@ class BaseQueue(ABC):
         for run_id, job_data in jobs:
             status, reason = statuses.get(run_id, ("unknown", None))
             queue_id = job_data.get("queue_id")
+            terminal_key = (run_id, queue_id)
 
             if status == "running":
                 # Only write the submitted→running transition; guard against stale
                 # queue_id so a mid-cycle resubmission is not overwritten.
-                current = self.scheduler.runtime.get(run_id, {}).get("status")
-                if current == JobStatus.SUBMITTED.value:
+                yaml_status = self.scheduler.runtime.get(run_id, {}).get("status")
+                if yaml_status == JobStatus.SUBMITTED.value:
                     if update_job_status(
                         self.runtime_file, run_id, JobStatus.RUNNING.value,
                         queue_id_guard=queue_id,
@@ -679,10 +683,10 @@ class BaseQueue(ABC):
                         self.log.log.debug(f"[RUNNING] {run_id}")
                 self._poll_running_job_resources(run_id, job_data)
 
-            elif run_id not in self._terminal_jobs_handled:
+            elif terminal_key not in self._terminal_jobs_handled:
                 if status not in ("completed", "failed", "cancelled"):
-                    continue  # Pending/unknown — not terminal yet; revisit next cycle
-                # Capture final resource samples before writing terminal status
+                    continue  # pending / unknown — not terminal yet
+
                 self._poll_running_job_resources(run_id, job_data)
 
                 if status == "completed":
@@ -690,7 +694,7 @@ class BaseQueue(ABC):
                         self.runtime_file, run_id, JobStatus.COMPLETED.value,
                         queue_id_guard=queue_id,
                     ):
-                        self._terminal_jobs_handled.add(run_id)
+                        self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.debug(f"[COMPLETED] {run_id}")
                         self._on_job_terminal(run_id, "completed")
 
@@ -699,26 +703,23 @@ class BaseQueue(ABC):
                         self.runtime_file, run_id, JobStatus.CANCELLED.value,
                         queue_id_guard=queue_id,
                     ):
-                        self._terminal_jobs_handled.add(run_id)
+                        self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.info(f"[CANCELLED] {run_id}")
                         self._on_job_terminal(run_id, "cancelled")
-                        if run_id not in self._cascade_processed:
-                            self._cascade_processed.add(run_id)
-                            self._cascade_cancel_on_failure(run_id)
+                        self._cascade_cancel_on_failure(run_id)
 
                 elif status == "failed":
+                    self._poll_running_job_resources(run_id, job_data)
                     error_msg = f"Job failed: {reason}" if reason else "Job failed"
                     if update_job_status(
                         self.runtime_file, run_id, JobStatus.FAILED.value,
                         queue_id_guard=queue_id,
                         error_msg=error_msg,
                     ):
-                        self._terminal_jobs_handled.add(run_id)
+                        self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
                         self._on_job_terminal(run_id, "failed")
-                        if run_id not in self._cascade_processed:
-                            self._cascade_processed.add(run_id)
-                            self._cascade_cancel_on_failure(run_id)
+                        self._cascade_cancel_on_failure(run_id)
 
     def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
         """Cancel all jobs that depend on a failed job (cascade cancellation).

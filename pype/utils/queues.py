@@ -492,7 +492,12 @@ def update_job_status(
                         status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
                         and "completed_at" not in runtime[run_id]
                     ):
-                        runtime[run_id]["completed_at"] = datetime.now().isoformat()
+                        now = datetime.now().isoformat()
+                        runtime[run_id]["completed_at"] = now
+                        # Job completed before the monitor ever saw it running
+                        # (finished within one poll interval); backfill started_at.
+                        if "started_at" not in runtime[run_id]:
+                            runtime[run_id]["started_at"] = now
 
                         # Read data_sizes.json and resource_consumption.json
                         try:
