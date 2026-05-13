@@ -116,7 +116,7 @@ def _execute_post_pipeline(
     profile_name: str,
     pipeline_obj: Optional[Any] = None,
 ) -> None:
-    """Execute post-pipeline tasks: metadata, environment, post_run.
+    """Execute post-pipeline tasks: metadata, environment, execute.
 
     Args:
         log: PypeLogger instance
@@ -140,10 +140,10 @@ def _execute_post_pipeline(
     )
     _write_pipeline_environment(log)
 
-    log.log.info("Execute post run processes of queue %s, if any" % queue)
-    post_run = get_module_method(PYPE_QUEUES, queue, "post_run")
-    if post_run is not None:
-        post_run(log)
+    log.log.info("Execute queue %s" % queue)
+    execute = get_module_method(PYPE_QUEUES, queue, "execute")
+    if execute is not None:
+        execute(log)
 
 
 def _write_pipeline_environment(log: Any) -> None:

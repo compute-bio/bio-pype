@@ -537,7 +537,7 @@ class ParallelQueue(BaseQueue):
         return self.scheduler.get_ready_jobs()
 
 
-def submit(
+def register(
     command: str,
     snippet_name: str,
     requirements: Dict[str, Any],
@@ -546,7 +546,7 @@ def submit(
     profile: str,
     batch_id: Optional[str] = None,
 ) -> str:
-    """Queue a job for local execution.
+    """Register a job in the execution plan (pipeline_runtime.yaml).
 
     Args:
         command: Bare snippet command
@@ -613,8 +613,8 @@ def get_handler(
     )
 
 
-def post_run(log: Any) -> None:
-    """Execute all queued jobs with resource management.
+def execute(log: Any) -> None:
+    """Execute all registered jobs with resource management.
 
     Args:
         log: Logger object
@@ -627,4 +627,4 @@ def post_run(log: Any) -> None:
     queuelog.log.info("=" * 80)
 
     queue = ParallelQueue(queuelog)
-    queue.post_run()
+    queue.execute()

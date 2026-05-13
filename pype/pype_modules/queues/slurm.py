@@ -503,7 +503,7 @@ class SlurmQueue(BaseQueue):
             self.log.log.info(f"Submitted {submitted_count} job(s) to SLURM")
 
 
-def submit(
+def register(
     command: str,
     snippet_name: str,
     requirements: Dict[str, Any],
@@ -512,6 +512,7 @@ def submit(
     profile: str,
     batch_id: Optional[str] = None,
 ) -> str:
+    """Register a job in the execution plan (pipeline_runtime.yaml)."""
     return yaml_dump(
         command, snippet_name, requirements, dependencies,
         log, profile, batch_id, PYPE_SNIPPETS_MODULES,
@@ -536,10 +537,11 @@ def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> SlurmCommandHa
     )
 
 
-def post_run(log: Any) -> None:
+def execute(log: Any) -> None:
+    """Execute all registered jobs via SLURM."""
     log.add_log("slurm_submission")
     queuelog = log.programs_logs["slurm_submission"]
     queuelog.log.info("=" * 80)
     queuelog.log.info("SLURM Queue with Quota Management")
     queuelog.log.info("=" * 80)
-    SlurmQueue(queuelog).post_run()
+    SlurmQueue(queuelog).execute()

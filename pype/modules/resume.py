@@ -186,17 +186,17 @@ def _execute_resume(
 
         _apply_force_mode(runtime_yaml, force_errors, force_all, log)
 
-        # Execute post_run to process remaining jobs
-        log.log.info(f"Execute post run processes of queue {queue}")
+        # Execute queue to process remaining jobs
+        log.log.info(f"Execute queue {queue}")
         log.log.info(f"queue {PYPE_QUEUES}")
 
-        post_run = get_module_method(PYPE_QUEUES, queue, "post_run")
-        if post_run is not None:
-            post_run(log)
+        execute = get_module_method(PYPE_QUEUES, queue, "execute")
+        if execute is not None:
+            execute(log)
             log.log.info("Pipeline resume completed")
             return True
         else:
-            log.log.error(f"Queue module {queue} does not have post_run method")
+            log.log.error(f"Queue module {queue} does not have execute method")
             return False
 
     except Exception as e:

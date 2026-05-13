@@ -1094,7 +1094,7 @@ def exec_snippet_unit(
         % (item.name, ", ".join(results), queuelog.__path__)
     )
     queuelog.log.info("Execute snippet %s with queue %s" % (item.name, queue))
-    queue_exec = get_module_method(PYPE_QUEUES, queue, "submit")
+    queue_exec = get_module_method(PYPE_QUEUES, queue, "register")
     if item.jobs:
         log.log.info(
             "Snippets %s on queue %s depends on jobs: %s"

@@ -602,7 +602,7 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                     lastparsers, full_argv, args.queue, profile_obj.__name__, log
                 )
 
-                # Execute post-pipeline tasks (metadata, environment, post_run)
+                # Execute post-pipeline tasks (metadata, environment, execute)
                 _execute_post_pipeline(
                     log,
                     used_pipeline,

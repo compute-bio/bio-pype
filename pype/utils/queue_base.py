@@ -60,7 +60,7 @@ class BaseQueue(ABC):
     """Abstract base class for queue implementations.
 
     Implements template method pattern with:
-    - Concrete post_run() orchestrating main execution loop
+    - Concrete execute() orchestrating main execution loop
     - Abstract methods for queue-specific operations
     - Helper methods using shared utilities
 
@@ -95,7 +95,7 @@ class BaseQueue(ABC):
                 return status, reason
 
         queue = MyQueue(log)
-        queue.post_run()
+        queue.execute()
     """
 
     def __init__(
@@ -246,7 +246,7 @@ class BaseQueue(ABC):
     # This is the core orchestration logic shared by all queue types.
     # Do not override this method - instead override the abstract methods.
 
-    def post_run(self) -> None:
+    def execute(self) -> None:
         """Main execution loop (template method).
 
         Orchestrates:
