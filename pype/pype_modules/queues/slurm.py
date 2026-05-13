@@ -17,10 +17,9 @@ from pype.__config__ import (
 )
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
+from pype.utils.runtime import JobStatus
 from pype.utils.queues import (
-    JobStatus,
     ResourceManager,
-    update_job_status,
     yaml_dump,
 )
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
@@ -494,10 +493,7 @@ class SlurmQueue(BaseQueue):
                 break
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
-                update_job_status(
-                    self.runtime_file, run_id, JobStatus.SUBMITTED.value,
-                    queue_id=queue_id,
-                )
+                self.runtime.update(run_id, JobStatus.SUBMITTED.value, queue_id=queue_id)
                 submitted_count += 1
         if submitted_count:
             self.log.log.info(f"Submitted {submitted_count} job(s) to SLURM")

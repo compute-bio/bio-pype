@@ -26,17 +26,14 @@ import yaml
 
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.progress import ProgressDisplay
+from pype.utils.runtime import JobStatus, Runtime, read_json_from_log_subdirs
 from pype.utils.queues import (
-    JobStatus,
     ResourceManager,
     TaskScheduler,
     cascade_cancel_dependents,
     check_for_blocked_jobs,
     handle_graceful_shutdown,
-    read_json_from_log_subdirs,
     show_final_summary,
-    update_job_resources,
-    update_job_status,
 )
 
 
@@ -116,6 +113,7 @@ class BaseQueue(ABC):
         """
         self.log = log
         self.runtime_file = runtime_file
+        self.runtime = Runtime(runtime_file)
         self.handler = handler
         self.poll_interval = poll_interval
         self.scheduler = None
@@ -554,12 +552,7 @@ class BaseQueue(ABC):
         for run_id, job_data in ready_jobs:
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
-                update_job_status(
-                    self.runtime_file,
-                    run_id,
-                    JobStatus.SUBMITTED.value,
-                    queue_id=queue_id,
-                )
+                self.runtime.update(run_id, JobStatus.SUBMITTED.value, queue_id=queue_id)
                 submitted_count += 1
 
         if submitted_count > 0:
@@ -640,7 +633,7 @@ class BaseQueue(ABC):
             if gpu_values:
                 point["gpu"] = round(sum(gpu_values) / len(gpu_values), 1)
 
-            update_job_resources(self.runtime_file, run_id, point)
+            self.runtime.update_resources(run_id, point)
             self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
 
         except (ValueError, IndexError, KeyError, TypeError):
@@ -676,10 +669,7 @@ class BaseQueue(ABC):
                 # queue_id so a mid-cycle resubmission is not overwritten.
                 yaml_status = self.scheduler.runtime.get(run_id, {}).get("status")
                 if yaml_status == JobStatus.SUBMITTED.value:
-                    if update_job_status(
-                        self.runtime_file, run_id, JobStatus.RUNNING.value,
-                        queue_id_guard=queue_id,
-                    ):
+                    if self.runtime.update(run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id):
                         self.log.log.debug(f"[RUNNING] {run_id}")
                 self._poll_running_job_resources(run_id, job_data)
 
@@ -690,19 +680,13 @@ class BaseQueue(ABC):
                 self._poll_running_job_resources(run_id, job_data)
 
                 if status == "completed":
-                    if update_job_status(
-                        self.runtime_file, run_id, JobStatus.COMPLETED.value,
-                        queue_id_guard=queue_id,
-                    ):
+                    if self.runtime.update(run_id, JobStatus.COMPLETED.value, queue_id_guard=queue_id):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.debug(f"[COMPLETED] {run_id}")
                         self._on_job_terminal(run_id, "completed")
 
                 elif status == "cancelled":
-                    if update_job_status(
-                        self.runtime_file, run_id, JobStatus.CANCELLED.value,
-                        queue_id_guard=queue_id,
-                    ):
+                    if self.runtime.update(run_id, JobStatus.CANCELLED.value, queue_id_guard=queue_id):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.info(f"[CANCELLED] {run_id}")
                         self._on_job_terminal(run_id, "cancelled")
@@ -711,11 +695,7 @@ class BaseQueue(ABC):
                 elif status == "failed":
                     self._poll_running_job_resources(run_id, job_data)
                     error_msg = f"Job failed: {reason}" if reason else "Job failed"
-                    if update_job_status(
-                        self.runtime_file, run_id, JobStatus.FAILED.value,
-                        queue_id_guard=queue_id,
-                        error_msg=error_msg,
-                    ):
+                    if self.runtime.update(run_id, JobStatus.FAILED.value, queue_id_guard=queue_id, error_msg=error_msg):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
                         self._on_job_terminal(run_id, "failed")
@@ -772,12 +752,7 @@ class BaseQueue(ABC):
                 f"due to failed dependency {failed_job_id}"
             )
             for run_id, name in pending_jobs:
-                update_job_status(
-                    self.runtime_file,
-                    run_id,
-                    JobStatus.CANCELLED.value,
-                    error_msg=f"Dependency failed: {failed_job_id}",
-                )
+                self.runtime.update(run_id, JobStatus.CANCELLED.value, error_msg=f"Dependency failed: {failed_job_id}")
                 self.log.log.info(f"[CASCADE CANCEL] {name} ({run_id})")
 
     def _show_progress(self, total_jobs: int) -> None:

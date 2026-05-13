@@ -16,7 +16,6 @@ Functions:
 """
 
 import fcntl
-import json
 import os
 import shlex
 import shutil
@@ -24,7 +23,6 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-from enum import Enum
 from time import sleep
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -33,17 +31,12 @@ import yaml
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
 from pype.misc import bases_format, generate_uid, get_module_method
-
-
-class JobStatus(str, Enum):
-    """Job status enumeration."""
-
-    PENDING = "pending"
-    SUBMITTED = "submitted"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
+from pype.utils.runtime import (  # noqa: F401 — re-exported for backward compat
+    EXECUTION_FIELDS,
+    JobStatus,
+    _archive_job_attempt,
+    read_json_from_log_subdirs,
+)
 
 
 def yaml_dump(
@@ -366,41 +359,6 @@ def should_skip_job(runtime_file: str, run_id: str) -> Tuple[bool, str]:
     return False, ""
 
 
-EXECUTION_FIELDS = [
-    "submitted_at",
-    "started_at",
-    "completed_at",
-    "error_msg",
-    "queue_id",
-    "resource_consumption",
-    "data_sizes",
-    "pid",
-    "resource_timeline",
-]
-
-
-def _archive_job_attempt(job_data: dict) -> None:
-    """Archive current execution data to previous_attempts before resetting.
-
-    Called before resetting a job to 'pending' so that timestamps, error
-    messages, resource data, and queue IDs from the previous run are not lost.
-    Does nothing if the job never started (no submitted_at or queue_id present).
-
-    Args:
-        job_data: In-memory job dict (mutated in place).
-    """
-    if "submitted_at" not in job_data and "queue_id" not in job_data:
-        return
-    attempt_entry = {"status": job_data.get("status")}
-    for field in EXECUTION_FIELDS:
-        if field in job_data:
-            attempt_entry[field] = job_data[field]
-    existing = job_data.get("previous_attempts", [])
-    attempt_entry["attempt"] = len(existing) + 1
-    job_data.setdefault("previous_attempts", []).append(attempt_entry)
-    for field in EXECUTION_FIELDS:
-        job_data.pop(field, None)
-
 
 def update_job_status(
     runtime_file: str,
@@ -603,35 +561,6 @@ def update_job_status(
             return False
     return False
 
-
-def read_json_from_log_subdirs(
-    log_base_dir: str, filename: str
-) -> Optional[Dict[str, Any]]:
-    """Read a JSON file from subdirectories of a log directory.
-
-    This is a helper function to locate and read JSON files that are written
-    to snippet-specific subdirectories within a log directory.
-
-    Args:
-        log_base_dir: Base log directory path (from --log argument)
-        filename: Name of JSON file to find (e.g., "data_sizes.json")
-
-    Returns:
-        Parsed JSON dict, or None if file not found or unreadable
-    """
-    if not os.path.isdir(log_base_dir):
-        return None
-
-    try:
-        for item in os.listdir(log_base_dir):
-            potential_file = os.path.join(log_base_dir, item, filename)
-            if os.path.isfile(potential_file):
-                with open(potential_file, "r") as f:
-                    return json.load(f)
-    except (IOError, json.JSONDecodeError, OSError):
-        pass
-
-    return None
 
 
 def update_job_resources(runtime_file: str, run_id: str, resource_point: dict) -> None:
