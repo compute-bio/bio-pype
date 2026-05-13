@@ -403,24 +403,29 @@ def _archive_job_attempt(job_data: dict) -> None:
 
 
 def update_job_status(
-    runtime_file: str, run_id: str, status: Optional[str], **kwargs
-) -> None:
+    runtime_file: str,
+    run_id: str,
+    status: Optional[str],
+    queue_id_guard: Optional[str] = None,
+    **kwargs,
+) -> bool:
     """Update job status in runtime YAML with file locking.
 
     Uses fcntl file locking to ensure safe concurrent access from multiple
     processes (e.g., worker processes updating status simultaneously).
-
-    This prevents:
-    - Data corruption from concurrent writes
-    - Lost updates when multiple processes write at same time
-    - Reads of partial/corrupted YAML files
 
     Args:
         runtime_file: Path to pipeline_runtime.yaml
         run_id: Job run ID to update
         status: New status ('pending', 'submitted', 'running', 'completed', 'failed')
                 If None, only kwargs are updated (status is not modified)
-        **kwargs: Additional fields to update (queue_id, error_msg, resource_consumption, etc.)
+        queue_id_guard: If set, aborts the write if the job's current queue_id in YAML
+                        does not match. Prevents stale query results from overwriting
+                        a resubmitted job's status.
+        **kwargs: Additional fields to update (queue_id, error_msg, etc.)
+
+    Returns:
+        True if the status was written, False if aborted by queue_id_guard.
     """
     # Ensure directory exists
     runtime_dir = os.path.dirname(runtime_file)
@@ -457,6 +462,13 @@ def update_job_status(
 
                 if run_id not in runtime:
                     runtime[run_id] = {}
+
+                # Guard: abort if the job was resubmitted since we queried it.
+                # The new queue_id in YAML means our status result is stale.
+                if queue_id_guard is not None:
+                    current_qid = runtime[run_id].get("queue_id")
+                    if current_qid != queue_id_guard:
+                        return False
 
                 # Only update status if provided (allows adding kwargs without changing status)
                 if status is not None:
@@ -518,6 +530,7 @@ def update_job_status(
 
                 # Atomic rename (POSIX)
                 os.replace(temp_file, runtime_file)
+                return True
 
             finally:
                 # Release lock if acquired
@@ -538,6 +551,11 @@ def update_job_status(
             if run_id not in runtime:
                 runtime[run_id] = {}
 
+            if queue_id_guard is not None:
+                current_qid = runtime[run_id].get("queue_id")
+                if current_qid != queue_id_guard:
+                    return False
+
             # Only update status if provided
             if status is not None:
                 runtime[run_id]["status"] = status
@@ -549,9 +567,11 @@ def update_job_status(
             with open(temp_file, "wt") as f:
                 yaml.dump(runtime, f, default_flow_style=False)
             os.replace(temp_file, runtime_file)
+            return True
         except Exception:
             # Best-effort - don't crash on lock failure
-            pass
+            return False
+    return False
 
 
 def read_json_from_log_subdirs(
@@ -934,21 +954,6 @@ class SnippetRuntime:
             self.log.log.error(error_msg)
             raise CommandError(error_msg, command=self.command)
         self.log.log.info("Command result with job ID: %s" % out)
-
-    def queue_depends(self) -> List[str]:
-        """Get the list of queue job IDs this job depends on.
-
-        Converts the internal runtime dependency IDs to queue system job IDs
-        for proper dependency specification in queue submission.
-
-        Returns:
-            List of queue system job IDs that this job depends on.
-        """
-
-        dependencies = []
-        for dep in self.runtime[self.run_id]["dependencies"]:
-            dependencies.append(self.runtime[dep]["queue_id"])
-        return dependencies
 
     def commit_runtime(self) -> None:
         """Persist the runtime configuration to file.

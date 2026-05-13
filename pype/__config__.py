@@ -77,6 +77,8 @@ env_vars = {
     "PYPE_MONITOR_INTERVAL": {"default": 1.0, "type": float},
     "PYPE_MONITOR_FLUSH_INTERVAL": {"default": 5.0, "type": float},
     "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
+    "PYPE_SLURM_ACCOUNT": {"default": None, "type": str},
+    "PYPE_SLURM_PARTITION": {"default": None, "type": str},
     "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
     "PYPE_EDITOR": {"default": os.environ.get("EDITOR", "vi"), "type": str},
     "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
@@ -232,6 +234,8 @@ PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
 PYPE_MONITOR_INTERVAL = env_dict["PYPE_MONITOR_INTERVAL"]
 PYPE_MONITOR_FLUSH_INTERVAL = env_dict["PYPE_MONITOR_FLUSH_INTERVAL"]
 PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
+PYPE_SLURM_ACCOUNT = env_dict["PYPE_SLURM_ACCOUNT"]
+PYPE_SLURM_PARTITION = env_dict["PYPE_SLURM_PARTITION"]
 PYPE_EDITOR = env_dict["PYPE_EDITOR"]
 
 # compute.bio API integration (optional)
@@ -282,7 +286,10 @@ def reload_pype_queues():
     """
     global PYPE_QUEUES
 
-    reload_env_config("PYPE_QUEUE_PARTITIONS_CONFIG", "PYPE_MAX_JOBS_IN_QUEUE", "PYPE_QUEUE_POLL_INTERVAL")
+    reload_env_config(
+        "PYPE_QUEUE_PARTITIONS_CONFIG", "PYPE_MAX_JOBS_IN_QUEUE",
+        "PYPE_QUEUE_POLL_INTERVAL", "PYPE_SLURM_ACCOUNT", "PYPE_SLURM_PARTITION",
+    )
 
     pype_modules = os.environ.get("PYPE_MODULES")
 

@@ -534,14 +534,6 @@ class ParallelQueue(BaseQueue):
         self.resource_manager.release(run_id)
 
     def _get_ready_jobs_queue_specific(self) -> List[Tuple[str, Dict[str, Any]]]:
-        """Get jobs ready for local parallel execution.
-
-        For local execution: Must wait for all dependencies to COMPLETE.
-        Unlike SLURM, we cannot submit jobs with pending dependencies.
-
-        Returns:
-            List of (run_id, job_data) tuples ready to submit
-        """
         return self.scheduler.get_ready_jobs()
 
 

@@ -372,21 +372,35 @@ class BaseQueue(ABC):
         """
         pass
 
-    @abstractmethod
     def _get_ready_jobs_queue_specific(
         self,
     ) -> List[Tuple[str, Dict[str, Any]]]:
-        """Get jobs ready to submit (queue-specific logic).
+        """Get jobs ready to submit.
 
-        Different queue systems have different dependency models:
-        - Local execution: Must wait for all dependencies to COMPLETE
-        - SLURM: Can submit jobs with SUBMITTED dependencies (native --dependency)
-        - PBS: Similar to SLURM, native dependencies available
+        Default: a job is ready when all its dependencies are completed.
+        Override only if your queue system has additional constraints.
 
         Returns:
             List of (run_id, job_data) tuples for jobs ready to submit
         """
-        pass
+        return self.scheduler.get_ready_jobs()
+
+    def _get_all_job_statuses(
+        self,
+        jobs: List[Tuple[str, Dict[str, Any]]],
+    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        """Get status for all monitored jobs.
+
+        Default: per-job calls to _check_job_status.
+        Override for bulk queries (e.g. SLURM squeue/sacct in one call).
+
+        Returns:
+            {run_id: (status, reason)}
+        """
+        return {
+            run_id: self._check_job_status(run_id, job_data)
+            for run_id, job_data in jobs
+        }
 
     def _submit_job(
         self,
@@ -644,51 +658,67 @@ class BaseQueue(ABC):
 
         Resource polling runs for running jobs and once on terminal transition.
         """
-        for run_id, job_data in self._get_jobs_to_monitor():
-            status, reason = self._check_job_status(run_id, job_data)
+        jobs = self._get_jobs_to_monitor()
+        if not jobs:
+            return
+        statuses = self._get_all_job_statuses(jobs)
+
+        for run_id, job_data in jobs:
+            status, reason = statuses.get(run_id, ("unknown", None))
+            queue_id = job_data.get("queue_id")
 
             if status == "running":
-                # Only write the submitted→running transition to avoid racing
-                # with authoritative writers (parallel workers).
+                # Only write the submitted→running transition; guard against stale
+                # queue_id so a mid-cycle resubmission is not overwritten.
                 current = self.scheduler.runtime.get(run_id, {}).get("status")
                 if current == JobStatus.SUBMITTED.value:
-                    update_job_status(self.runtime_file, run_id, JobStatus.RUNNING.value)
-                    self.log.log.debug(f"[RUNNING] {run_id}")
+                    if update_job_status(
+                        self.runtime_file, run_id, JobStatus.RUNNING.value,
+                        queue_id_guard=queue_id,
+                    ):
+                        self.log.log.debug(f"[RUNNING] {run_id}")
                 self._poll_running_job_resources(run_id, job_data)
 
             elif run_id not in self._terminal_jobs_handled:
                 if status not in ("completed", "failed", "cancelled"):
-                    continue  # Pending/unknown - not terminal yet; revisit next cycle
-                self._terminal_jobs_handled.add(run_id)
+                    continue  # Pending/unknown — not terminal yet; revisit next cycle
                 # Capture final resource samples before writing terminal status
                 self._poll_running_job_resources(run_id, job_data)
 
                 if status == "completed":
-                    update_job_status(self.runtime_file, run_id, JobStatus.COMPLETED.value)
-                    self.log.log.debug(f"[COMPLETED] {run_id}")
-                    self._on_job_terminal(run_id, "completed")
+                    if update_job_status(
+                        self.runtime_file, run_id, JobStatus.COMPLETED.value,
+                        queue_id_guard=queue_id,
+                    ):
+                        self._terminal_jobs_handled.add(run_id)
+                        self.log.log.debug(f"[COMPLETED] {run_id}")
+                        self._on_job_terminal(run_id, "completed")
 
                 elif status == "cancelled":
-                    update_job_status(self.runtime_file, run_id, JobStatus.CANCELLED.value)
-                    self.log.log.info(f"[CANCELLED] {run_id}")
-                    self._on_job_terminal(run_id, "cancelled")
-                    if run_id not in self._cascade_processed:
-                        self._cascade_processed.add(run_id)
-                        self._cascade_cancel_on_failure(run_id)
+                    if update_job_status(
+                        self.runtime_file, run_id, JobStatus.CANCELLED.value,
+                        queue_id_guard=queue_id,
+                    ):
+                        self._terminal_jobs_handled.add(run_id)
+                        self.log.log.info(f"[CANCELLED] {run_id}")
+                        self._on_job_terminal(run_id, "cancelled")
+                        if run_id not in self._cascade_processed:
+                            self._cascade_processed.add(run_id)
+                            self._cascade_cancel_on_failure(run_id)
 
                 elif status == "failed":
-                    error_msg = "Job failed"
-                    if reason:
-                        error_msg += f": {reason}"
-                    update_job_status(
+                    error_msg = f"Job failed: {reason}" if reason else "Job failed"
+                    if update_job_status(
                         self.runtime_file, run_id, JobStatus.FAILED.value,
+                        queue_id_guard=queue_id,
                         error_msg=error_msg,
-                    )
-                    self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
-                    self._on_job_terminal(run_id, "failed")
-                    if run_id not in self._cascade_processed:
-                        self._cascade_processed.add(run_id)
-                        self._cascade_cancel_on_failure(run_id)
+                    ):
+                        self._terminal_jobs_handled.add(run_id)
+                        self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
+                        self._on_job_terminal(run_id, "failed")
+                        if run_id not in self._cascade_processed:
+                            self._cascade_processed.add(run_id)
+                            self._cascade_cancel_on_failure(run_id)
 
     def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
         """Cancel all jobs that depend on a failed job (cascade cancellation).
