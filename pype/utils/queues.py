@@ -1523,8 +1523,7 @@ def check_for_blocked_jobs(
 
 
 def handle_graceful_shutdown(
-    scheduler: TaskScheduler,
-    runtime_file: str,
+    runtime: Any,
     log: Any,
     blocked_ids: Optional[List[str]] = None,
 ) -> None:
@@ -1533,8 +1532,7 @@ def handle_graceful_shutdown(
     Marks blocked jobs as CANCELLED and logs shutdown message.
 
     Args:
-        scheduler: TaskScheduler instance
-        runtime_file: Path to pipeline_runtime.yaml
+        runtime: Runtime instance (or path string for backward compat)
         log: Logger object
         blocked_ids: List of job IDs that are blocked (optional)
     """
@@ -1542,16 +1540,9 @@ def handle_graceful_shutdown(
     log.log.warning("GRACEFUL SHUTDOWN - NO MORE JOBS CAN RUN")
     log.log.warning("=" * 80)
 
-    # Mark blocked jobs as CANCELLED (if we have their IDs)
     if blocked_ids:
         log.log.info(f"Marking {len(blocked_ids)} blocked jobs as CANCELLED")
-        for job_id in blocked_ids:
-            update_job_status(
-                runtime_file,
-                job_id,
-                JobStatus.CANCELLED.value,
-                error_msg="Blocked by pipeline stall",
-            )
+        runtime.cancel_many(blocked_ids, "Blocked by pipeline stall")
 
 
 def cascade_cancel_dependents(
@@ -1835,29 +1826,37 @@ def _write_pipeline_carbon_summary(
 
 
 def show_final_summary(
-    scheduler: TaskScheduler,
+    scheduler: Any,
     progress_display: "ProgressDisplay",
     log: Any,
     total_jobs: int,
+    runtime: Any = None,
 ) -> None:
     """Display final pipeline summary and job status table.
 
     Args:
-        scheduler: TaskScheduler instance
+        scheduler: Scheduler or TaskScheduler instance
         progress_display: ProgressDisplay instance
         log: Logger object
         total_jobs: Total number of jobs in pipeline
+        runtime: Runtime instance (new path); if provided, refreshes from YAML
     """
-    # Reload runtime to get final statuses
-    scheduler.reload()
+    if runtime is not None:
+        from pype.utils.scheduler import Scheduler as _NewScheduler
+        full_snap = runtime.read()
+        scheduler = _NewScheduler(full_snap)
+        runtime_path = runtime._path
+    else:
+        # Legacy TaskScheduler path
+        scheduler.reload()
+        full_snap = scheduler.runtime
+        runtime_path = getattr(scheduler, "runtime_file", None)
 
-    # Show final job status table
     log.log.info("Final job statuses:")
-    jobs = [(k, v) for k, v in scheduler.runtime.items() if not k.startswith("__")]
+    jobs = scheduler.get_job_entries()
     stats = scheduler.get_stats()
     progress_display.show_pipeline_status(jobs, stats)
 
-    # Show final summary
     final_stats = scheduler.get_stats()
     progress_display.show_summary(
         total_jobs=total_jobs,
@@ -1866,12 +1865,10 @@ def show_final_summary(
         cancelled=final_stats.get("cancelled", 0),
     )
 
-    # Write pipeline-level carbon + stall summary into __pipeline_metadata__ and print it
-    carbon_summary = _write_pipeline_carbon_summary(scheduler.runtime_file, scheduler.runtime, log)
+    carbon_summary = _write_pipeline_carbon_summary(runtime_path, full_snap, log)
     if carbon_summary:
         progress_display.show_carbon_summary(carbon_summary)
 
-    # Report final pipeline status
     if final_stats["failed"] > 0 or final_stats.get("cancelled", 0) > 0:
         log.log.error(
             f"Pipeline completed with errors: "

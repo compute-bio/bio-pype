@@ -27,9 +27,9 @@ import yaml
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.progress import ProgressDisplay
 from pype.utils.runtime import JobStatus, Runtime, read_json_from_log_subdirs
+from pype.utils.scheduler import Scheduler
 from pype.utils.queues import (
     ResourceManager,
-    TaskScheduler,
     cascade_cancel_dependents,
     check_for_blocked_jobs,
     handle_graceful_shutdown,
@@ -287,8 +287,8 @@ class BaseQueue(ABC):
 
         try:
             while not self.scheduler.is_complete():
-                # Reload runtime to pick up job completions
-                self.scheduler.reload()
+                # Refresh scheduler from YAML each cycle — always current state
+                self.scheduler = Scheduler(self.runtime.read())
 
                 if not self.shutdown_pending:
                     ready_jobs = self._get_ready_jobs_queue_specific()
@@ -475,16 +475,8 @@ class BaseQueue(ABC):
     # ===== Concrete Helper Methods (Can override for customization) =====
 
     def _setup_scheduler(self) -> None:
-        """Set up TaskScheduler and ProgressDisplay.
-
-        Can be overridden to use custom ResourceManager implementations.
-        Default: Use output from _get_resource_manager().
-        """
-        self.scheduler = TaskScheduler(
-            self.runtime_file,
-            self._get_resource_manager(),
-            self.log,
-        )
+        """Set up Scheduler and ProgressDisplay."""
+        self.scheduler = Scheduler(self.runtime.read())
         self.progress_display = ProgressDisplay()
 
     def _get_resource_manager(self) -> ResourceManager:
@@ -497,7 +489,7 @@ class BaseQueue(ABC):
 
     def _count_jobs(self) -> int:
         """Count actual jobs (excluding metadata entries)."""
-        return len([k for k in self.scheduler.runtime.keys() if not k.startswith("__")])
+        return len(self.scheduler.snap)
 
     def _detect_blocked_jobs(self) -> Tuple[bool, Optional[str], Optional[List[str]]]:
         """Detect blocked jobs using common utility function."""
@@ -532,8 +524,7 @@ class BaseQueue(ABC):
         if len(submitted) == 0:
             # No jobs running - safe to shutdown
             handle_graceful_shutdown(
-                self.scheduler,
-                self.runtime_file,
+                self.runtime,
                 self.log,
                 blocked_ids,
             )
@@ -667,7 +658,7 @@ class BaseQueue(ABC):
             if status == "running":
                 # Only write the submitted→running transition; guard against stale
                 # queue_id so a mid-cycle resubmission is not overwritten.
-                yaml_status = self.scheduler.runtime.get(run_id, {}).get("status")
+                yaml_status = self.scheduler.snap.get(run_id, {}).get("status")
                 if yaml_status == JobStatus.SUBMITTED.value:
                     if self.runtime.update(run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id):
                         self.log.log.debug(f"[RUNNING] {run_id}")
@@ -792,6 +783,7 @@ class BaseQueue(ABC):
             self.progress_display,
             self.log,
             total_jobs,
+            runtime=self.runtime,
         )
         manifest_path = os.path.join(os.path.dirname(self.runtime_file), "pipeline_outputs.tsv")
         self._on_pipeline_complete(manifest_path)

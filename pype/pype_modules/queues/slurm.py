@@ -440,7 +440,7 @@ class SlurmQueue(BaseQueue):
 
         queue_deps = []
         for dep_id in job_data.get("dependencies", []):
-            dep = self.scheduler.runtime.get(dep_id, {})
+            dep = self.scheduler.snap.get(dep_id, {})
             if dep.get("status") in ("submitted", "running") and dep.get("queue_id"):
                 queue_deps.append(dep["queue_id"])
 
@@ -452,8 +452,8 @@ class SlurmQueue(BaseQueue):
         for run_id, job_data in self.scheduler.get_pending_jobs():
             deps = job_data.get("dependencies", [])
             if all(
-                dep_id in self.scheduler.runtime
-                and self.scheduler.runtime[dep_id].get("status", "pending")
+                dep_id in self.scheduler.snap
+                and self.scheduler.snap[dep_id].get("status", "pending")
                 in ("submitted", "completed", "running")
                 for dep_id in deps
             ):

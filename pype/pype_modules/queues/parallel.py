@@ -523,11 +523,7 @@ class ParallelQueue(BaseQueue):
 
     def _get_jobs_to_monitor(self) -> List[Tuple[str, Dict[str, Any]]]:
         """Include all jobs: workers write terminal states directly to YAML."""
-        return [
-            (run_id, job_data)
-            for run_id, job_data in self.scheduler.runtime.items()
-            if not run_id.startswith("__")
-        ]
+        return list(self.scheduler.snap.items())
 
     def _on_job_terminal(self, run_id: str, status: str) -> None:
         """Release local CPU/memory resources when a job finishes."""
