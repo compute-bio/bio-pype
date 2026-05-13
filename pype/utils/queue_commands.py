@@ -533,7 +533,10 @@ class QueueCommandHandler(ABC):
                     "error": f"Dependency '{dep_id}' is not completed (status: {dep_status})",
                 }
 
-        # Build reverse dependency graph, BFS to find all transitive dependents
+        # Build reverse dependency graph, BFS to find resettable transitive dependents.
+        # A dependent is only eligible for reset if ALL its direct deps are either
+        # completed or already in the reset set — prevents resetting jobs whose other
+        # upstream dependencies are still cancelled/failed.
         reverse_deps: Dict[str, List[str]] = {}
         for rid, jdata in runtime_data.items():
             if is_metadata_key(rid) or not isinstance(jdata, dict):
@@ -541,17 +544,32 @@ class QueueCommandHandler(ABC):
             for dep_id in jdata.get("dependencies", []):
                 reverse_deps.setdefault(dep_id, []).append(rid)
 
-        visited: set = set()
+        # Statuses that mean a dep will eventually complete (not permanently blocked).
+        # "failed"/"cancelled" are the only statuses that block a dependent from
+        # ever running — those are excluded so the dependent stays cancelled.
+        _WILL_COMPLETE = {"completed", "pending", "submitted", "running"}
+
+        reset_set: set = {run_id}
         frontier = [run_id]
+        processed: set = set()
         dependent_ids: List[str] = []
         while frontier:
             current = frontier.pop(0)
-            if current in visited:
+            if current in processed:
                 continue
-            visited.add(current)
+            processed.add(current)
             for dep_run_id in reverse_deps.get(current, []):
-                if dep_run_id not in visited:
+                if dep_run_id in reset_set:
+                    continue
+                dep_job = runtime_data.get(dep_run_id, {})
+                all_deps_ok = all(
+                    runtime_data.get(d, {}).get("status") in _WILL_COMPLETE
+                    or d in reset_set
+                    for d in dep_job.get("dependencies", [])
+                )
+                if all_deps_ok:
                     dependent_ids.append(dep_run_id)
+                    reset_set.add(dep_run_id)
                     frontier.append(dep_run_id)
 
         # Phase 2: cancel submitted/running dependents in queue system (outside lock)

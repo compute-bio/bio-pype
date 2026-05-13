@@ -470,6 +470,21 @@ def update_job_status(
                     if current_qid != queue_id_guard:
                         return False
 
+                # Don't overwrite a later-stage status with "submitted".
+                # Parallel workers pick up tasks immediately from the queue; a fast
+                # job can complete and write "running"/"completed" to YAML before the
+                # caller's "submitted" write arrives.  Preserve the actual status but
+                # still write any kwargs (e.g. queue_id) so the monitor can track it.
+                if status == JobStatus.SUBMITTED.value:
+                    current_status = runtime[run_id].get("status", "")
+                    if current_status in (
+                        JobStatus.RUNNING.value,
+                        JobStatus.COMPLETED.value,
+                        JobStatus.FAILED.value,
+                        JobStatus.CANCELLED.value,
+                    ):
+                        status = None  # skip status write; kwargs still applied below
+
                 # Only update status if provided (allows adding kwargs without changing status)
                 if status is not None:
                     runtime[run_id]["status"] = status
@@ -560,6 +575,16 @@ def update_job_status(
                 current_qid = runtime[run_id].get("queue_id")
                 if current_qid != queue_id_guard:
                     return False
+
+            if status == JobStatus.SUBMITTED.value:
+                current_status = runtime[run_id].get("status", "")
+                if current_status in (
+                    JobStatus.RUNNING.value,
+                    JobStatus.COMPLETED.value,
+                    JobStatus.FAILED.value,
+                    JobStatus.CANCELLED.value,
+                ):
+                    status = None
 
             # Only update status if provided
             if status is not None:
