@@ -1377,7 +1377,7 @@ class TaskScheduler:
                     continue
 
                 dep_status = self.runtime[dep_id].get("status", JobStatus.PENDING.value)
-                if dep_status == JobStatus.FAILED.value:
+                if dep_status in (JobStatus.FAILED.value, JobStatus.CANCELLED.value):
                     failed_deps.append(dep_id)
 
             if failed_deps:

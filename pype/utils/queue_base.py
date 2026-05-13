@@ -672,6 +672,9 @@ class BaseQueue(ABC):
                     update_job_status(self.runtime_file, run_id, JobStatus.CANCELLED.value)
                     self.log.log.info(f"[CANCELLED] {run_id}")
                     self._on_job_terminal(run_id, "cancelled")
+                    if run_id not in self._cascade_processed:
+                        self._cascade_processed.add(run_id)
+                        self._cascade_cancel_on_failure(run_id)
 
                 elif status == "failed":
                     error_msg = "Job failed"
