@@ -580,7 +580,7 @@ class Pipeline:
         Only jobs with status 'pending' in the YAML are cancelled; submitted or
         running jobs are left alone.
         """
-        from pype.utils.queues import JobStatus, update_job_status
+        from pype.utils.runtime import JobStatus, Runtime as _Runtime
 
         # Build finals status per step from the registry manifest
         step_finals_status: Dict[str, Dict] = {}
@@ -632,6 +632,7 @@ class Pipeline:
         if not prunable:
             return
 
+        rt = _Runtime(runtime_file)
         for sid in prunable:
             run_ids = step_results.get(sid)
             if not run_ids or not isinstance(run_ids, list):
@@ -643,8 +644,7 @@ class Pipeline:
                     "Pruning step '%s' (%s): not needed, downstream finals present"
                     % (sid, run_id[:8])
                 )
-                update_job_status(
-                    runtime_file,
+                rt.update(
                     run_id,
                     JobStatus.CANCELLED.value,
                     error_msg="Pruned: downstream finals already present",
