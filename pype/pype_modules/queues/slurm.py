@@ -5,30 +5,37 @@ All orchestration logic is in BaseQueue (queue_base.py).
 """
 
 import os
+import re
 import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
+import yaml
+
 from pype.__config__ import (
     PYPE_MAX_JOBS_IN_QUEUE,
+    PYPE_QUEUE_ACCOUNT,
+    PYPE_QUEUE_PARTITION,
     PYPE_QUEUE_PARTITIONS_CONFIG,
     PYPE_QUEUE_POLL_INTERVAL,
-    PYPE_SLURM_ACCOUNT,
-    PYPE_SLURM_PARTITION,
 )
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
-from pype.utils.runtime import JobStatus
 from pype.utils.queues import (
     ResourceManager,
     yaml_dump,
 )
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
+from pype.utils.runtime import JobStatus
 from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
-MAX_JOBS_IN_QUEUE: int = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 100
-POLL_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
+MAX_JOBS_IN_QUEUE: int = (
+    PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 100
+)
+POLL_INTERVAL: int = (
+    PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
+)
 
 USER = os.environ.get("USER", "unknown")
 
@@ -36,60 +43,173 @@ USER = os.environ.get("USER", "unknown")
 # Value: (pype_status, default_reason)
 SLURM_STATES: Dict[str, Tuple[str, Optional[str]]] = {
     # Short codes
-    "BF":  ("failed",    "Boot fail"),
-    "CA":  ("cancelled", None),
-    "CD":  ("completed", None),
-    "CF":  ("pending",   "Configuring"),
-    "CG":  ("running",   "Completing"),
-    "DL":  ("failed",    "Deadline"),
-    "F":   ("failed",    None),
-    "NF":  ("failed",    "Node fail"),
-    "OOM": ("failed",    "Out of memory"),
-    "PD":  ("pending",   None),
-    "PR":  ("cancelled", "Preempted"),
-    "R":   ("running",   None),
-    "RD":  ("pending",   None),
-    "RF":  ("pending",   None),
-    "RH":  ("pending",   None),
-    "RQ":  ("pending",   None),
-    "RS":  ("running",   None),
-    "RV":  ("pending",   None),
-    "SE":  ("pending",   None),
-    "SO":  ("pending",   None),
-    "ST":  ("running",   None),
-    "S":   ("running",   "Suspended"),
-    "TO":  ("failed",    "Timeout"),
+    "BF": ("failed", "Boot fail"),
+    "CA": ("cancelled", None),
+    "CD": ("completed", None),
+    "CF": ("pending", "Configuring"),
+    "CG": ("running", "Completing"),
+    "DL": ("failed", "Deadline"),
+    "F": ("failed", None),
+    "NF": ("failed", "Node fail"),
+    "OOM": ("failed", "Out of memory"),
+    "PD": ("pending", None),
+    "PR": ("cancelled", "Preempted"),
+    "R": ("running", None),
+    "RD": ("pending", None),
+    "RF": ("pending", None),
+    "RH": ("pending", None),
+    "RQ": ("pending", None),
+    "RS": ("running", None),
+    "RV": ("pending", None),
+    "SE": ("pending", None),
+    "SO": ("pending", None),
+    "ST": ("running", None),
+    "S": ("running", "Suspended"),
+    "TO": ("failed", "Timeout"),
     # Long names (sacct)
-    "BOOT_FAIL":     ("failed",    "Boot fail"),
-    "CANCELLED":     ("cancelled", None),
-    "COMPLETED":     ("completed", None),
-    "CONFIGURING":   ("pending",   "Configuring"),
-    "COMPLETING":    ("running",   "Completing"),
-    "DEADLINE":      ("failed",    "Deadline"),
-    "FAILED":        ("failed",    None),
-    "NODE_FAIL":     ("failed",    "Node fail"),
-    "OUT_OF_MEMORY": ("failed",    "Out of memory"),
-    "PENDING":       ("pending",   None),
-    "PREEMPTED":     ("cancelled", "Preempted"),
-    "RUNNING":       ("running",   None),
-    "REQUEUED":      ("pending",   None),
-    "RESIZING":      ("running",   None),
-    "REVOKED":       ("pending",   None),
-    "SUSPENDED":     ("running",   "Suspended"),
-    "TIMEOUT":       ("failed",    "Timeout"),
+    "BOOT_FAIL": ("failed", "Boot fail"),
+    "CANCELLED": ("cancelled", None),
+    "COMPLETED": ("completed", None),
+    "CONFIGURING": ("pending", "Configuring"),
+    "COMPLETING": ("running", "Completing"),
+    "DEADLINE": ("failed", "Deadline"),
+    "FAILED": ("failed", None),
+    "NODE_FAIL": ("failed", "Node fail"),
+    "OUT_OF_MEMORY": ("failed", "Out of memory"),
+    "PENDING": ("pending", None),
+    "PREEMPTED": ("cancelled", "Preempted"),
+    "RUNNING": ("running", None),
+    "REQUEUED": ("pending", None),
+    "RESIZING": ("running", None),
+    "REVOKED": ("pending", None),
+    "SUSPENDED": ("running", "Suspended"),
+    "TIMEOUT": ("failed", "Timeout"),
 }
 
 _RESOURCE_MATCHER: Optional["SlurmResourceMatcher"] = None
 
 
+# ===== Partition config auto-generation =====
+
+def _parse_scontrol_kv(line: str) -> Dict[str, str]:
+    result = {}
+    for m in re.finditer(r'(\w+)=(\S*)', line):
+        result[m.group(1)] = m.group(2)
+    return result
+
+
+def _gres_gpu_count(gres: str) -> int:
+    if not gres or gres in ('(null)', 'N/A'):
+        return 0
+    count = 0
+    for entry in gres.split(','):
+        if entry.startswith('gpu:'):
+            try:
+                count += int(entry.split(':')[-1])
+            except (ValueError, IndexError):
+                pass
+    return count
+
+
+def _generate_partition_config(log_dir: str) -> Optional[str]:
+    """Query scontrol, derive per-partition limits from node data, write slurm_partitions.yaml."""
+    try:
+        parts_raw = subprocess.check_output(
+            ["scontrol", "show", "partition", "--oneliner"],
+            text=True, timeout=15, stderr=subprocess.DEVNULL,
+        )
+        nodes_raw = subprocess.check_output(
+            ["scontrol", "show", "node", "--oneliner"],
+            text=True, timeout=15, stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return None
+
+    # Build node limits and partition membership from node records
+    node_limits: Dict[str, Dict] = {}
+    partition_nodes: Dict[str, List[str]] = {}
+    for line in nodes_raw.strip().splitlines():
+        kv = _parse_scontrol_kv(line)
+        name = kv.get("NodeName")
+        if not name:
+            continue
+        try:
+            cpus = int(kv.get("CPUTot", 0))
+        except ValueError:
+            cpus = 0
+        try:
+            mem_gb = int(kv.get("RealMemory", 0)) // 1024
+        except ValueError:
+            mem_gb = 0
+        node_limits[name] = {"cpus": cpus, "mem_gb": mem_gb, "gpus": _gres_gpu_count(kv.get("Gres", ""))}
+        for part in kv.get("Partitions", "").split(","):
+            if part:
+                partition_nodes.setdefault(part, []).append(name)
+
+    config: Dict[str, Any] = {}
+    for line in parts_raw.strip().splitlines():
+        kv = _parse_scontrol_kv(line)
+        part_name = kv.get("PartitionName")
+        if not part_name:
+            continue
+        nodes = partition_nodes.get(part_name, [])
+        nl = [node_limits[n] for n in nodes if n in node_limits]
+        if not nl:
+            continue
+
+        max_time = kv.get("MaxTime", "UNLIMITED")
+        if max_time in ("UNLIMITED", "NONE", "N/A", ""):
+            max_time = "30-00:00:00"
+
+        max_cpus = max(n["cpus"] for n in nl)
+        max_mem_gb = max(n["mem_gb"] for n in nl)
+        max_gpus = max(n["gpus"] for n in nl)
+
+        # Honour explicit partition memory ceiling when lower than node maximum
+        for key, scale in [("MaxMemPerNode", 1), ("MaxMemPerCPU", max_cpus)]:
+            val = kv.get(key, "UNLIMITED")
+            if val not in ("UNLIMITED", "N/A", ""):
+                try:
+                    max_mem_gb = min(max_mem_gb, int(val) * scale // 1024)
+                except ValueError:
+                    pass
+
+        config[part_name] = {
+            "nodes": nodes,
+            "max_cpus_per_node": max_cpus,
+            "max_gpus_per_node": max_gpus,
+            "max_mem_gb_per_node": max_mem_gb,
+            "max_time": max_time,
+            "notes": "Auto-generated — edit accounts and remove unwanted partitions before reusing",
+        }
+
+    if not config:
+        return None
+
+    out_path = os.path.join(log_dir, "slurm_partitions.yaml")
+    header = (
+        "# Auto-generated SLURM partition config\n"
+        "# Remove partitions you don't want used (e.g. low-priority/preemptible).\n"
+        "# Add 'accounts: [acc1, acc2]' per partition for fairshare-based selection.\n"
+        f"# To reuse: export PYPE_QUEUE_PARTITIONS_CONFIG={out_path}\n\n"
+    )
+    with open(out_path, "w") as f:
+        f.write(header)
+        yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+    return out_path
+
+
 # ===== Resource management =====
+
 
 def get_user_fairshare(username: str) -> Dict[str, float]:
     """Query sshare for per-account fairshare scores. Returns {} if unavailable."""
     try:
         result = subprocess.run(
             ["sshare", "-u", username, "--parsable2", "--noheader"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         scores = {}
         for line in result.stdout.strip().splitlines():
@@ -145,7 +265,9 @@ class SlurmQuotaManager(ResourceManager):
         try:
             result = subprocess.run(
                 ["squeue", "-u", self.username, "--noheader"],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             return len([l for l in result.stdout.split("\n") if l.strip()])
         except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -170,18 +292,23 @@ class SlurmQuotaManager(ResourceManager):
         }
 
 
-def get_resource_matcher(default_partition: Optional[str] = None) -> SlurmResourceMatcher:
+def get_resource_matcher(
+    default_partition: Optional[str] = None,
+) -> SlurmResourceMatcher:
     """Return (lazily initialised) global SlurmResourceMatcher."""
     global _RESOURCE_MATCHER
     if _RESOURCE_MATCHER is None:
         config = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
         _RESOURCE_MATCHER = SlurmResourceMatcher(
-            config, default_partition=default_partition, username=USER,
+            config,
+            default_partition=default_partition,
+            username=USER,
         )
     return _RESOURCE_MATCHER
 
 
 # ===== SLURM command handler =====
+
 
 class SlurmCommandHandler(QueueCommandHandler):
     """SLURM-specific queue operations: submit, status, cancel."""
@@ -233,12 +360,17 @@ class SlurmCommandHandler(QueueCommandHandler):
         try:
             result = subprocess.run(
                 [
-                    "sacct", "--noheader", "--parsable2",
+                    "sacct",
+                    "--noheader",
+                    "--parsable2",
                     "--format=JobID,State,ExitCode",
                     "--allocations",
-                    "--jobs", ",".join(queue_ids),
+                    "--jobs",
+                    ",".join(queue_ids),
                 ],
-                capture_output=True, text=True, timeout=15,
+                capture_output=True,
+                text=True,
+                timeout=15,
             )
             for line in result.stdout.strip().splitlines():
                 parts = line.split("|")
@@ -251,7 +383,9 @@ class SlurmCommandHandler(QueueCommandHandler):
                 raw_state = parts[1].strip().split()[0]
                 exit_code_str = parts[2].strip() if len(parts) > 2 else "0:0"
 
-                pype_status, reason = SLURM_STATES.get(raw_state, ("unknown", raw_state))
+                pype_status, reason = SLURM_STATES.get(
+                    raw_state, ("unknown", raw_state)
+                )
 
                 # COMPLETED with non-zero exit code is a failure
                 if pype_status == "completed":
@@ -270,10 +404,15 @@ class SlurmCommandHandler(QueueCommandHandler):
         try:
             result = subprocess.run(
                 [
-                    "squeue", "--user", self.username,
-                    "--noheader", "--format=%i;%t;%r",
+                    "squeue",
+                    "--user",
+                    self.username,
+                    "--noheader",
+                    "--format=%i;%t;%r",
                 ],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             for line in result.stdout.strip().splitlines():
                 parts = line.strip().split(";", 2)
@@ -288,7 +427,11 @@ class SlurmCommandHandler(QueueCommandHandler):
                 )
                 # DependencyNeverSatisfied: upstream dep was cancelled; fire scancel
                 # so SLURM cleans up the job and sacct reflects it next cycle.
-                if pype_status == "pending" and reason and "DependencyNeverSatisfied" in reason:
+                if (
+                    pype_status == "pending"
+                    and reason
+                    and "DependencyNeverSatisfied" in reason
+                ):
                     self._cancel_job_impl(job_id)
                 states[job_id] = (pype_status, reason or default_reason)
         except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -299,7 +442,9 @@ class SlurmCommandHandler(QueueCommandHandler):
     def _cancel_job_impl(self, queue_id: str) -> bool:
         try:
             result = subprocess.run(
-                ["scancel", queue_id], capture_output=True, timeout=5,
+                ["scancel", queue_id],
+                capture_output=True,
+                timeout=5,
             )
             return result.returncode == 0
         except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -310,7 +455,9 @@ class SlurmCommandHandler(QueueCommandHandler):
             return True
         try:
             result = subprocess.run(
-                ["scancel"] + queue_ids, capture_output=True, timeout=5,
+                ["scancel"] + queue_ids,
+                capture_output=True,
+                timeout=5,
             )
             return result.returncode == 0
         except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -328,10 +475,13 @@ class SlurmCommandHandler(QueueCommandHandler):
         queue_deps: Optional[List[str]] = None,
     ) -> List[str]:
         resource_matcher = get_resource_matcher(self.partition)
-        selected_partition, adjusted = resource_matcher.select_partition(requirements)
-
-        if selected_partition:
-            adjusted = resource_matcher.validate_for_partition(selected_partition, adjusted)
+        if self.partition:
+            selected_partition = self.partition
+            adjusted = resource_matcher.validate_for_partition(self.partition, requirements)
+        else:
+            selected_partition, adjusted = resource_matcher.select_partition(requirements)
+            if selected_partition:
+                adjusted = resource_matcher.validate_for_partition(selected_partition, adjusted)
 
         gpu_requested = int(adjusted.get("gpu", 0))
         if gpu_requested > 0 and selected_partition:
@@ -357,7 +507,7 @@ class SlurmCommandHandler(QueueCommandHandler):
         if queue_deps:
             args.extend(["--dependency", "afterok:" + ",".join(queue_deps)])
 
-        account = resource_matcher.get_best_account(selected_partition) or self.account
+        account = self.account or resource_matcher.get_best_account(selected_partition)
         if account:
             args.extend(["--account", account])
 
@@ -377,7 +527,10 @@ class SlurmCommandHandler(QueueCommandHandler):
     def _submit_to_slurm(self, sbatch_cmd: List[str]) -> Optional[str]:
         try:
             result = subprocess.run(
-                sbatch_cmd, capture_output=True, text=True, timeout=10,
+                sbatch_cmd,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             if result.returncode != 0:
                 return None
@@ -401,6 +554,7 @@ class SlurmCommandHandler(QueueCommandHandler):
 
 # ===== Queue orchestrator =====
 
+
 class SlurmQueue(BaseQueue):
     """SLURM queue: quota-managed submission, bulk status polling."""
 
@@ -409,23 +563,50 @@ class SlurmQueue(BaseQueue):
         runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
         handler = SlurmCommandHandler(
             username=USER,
-            account=PYPE_SLURM_ACCOUNT,
-            partition=PYPE_SLURM_PARTITION,
+            account=PYPE_QUEUE_ACCOUNT,
+            partition=PYPE_QUEUE_PARTITION,
             max_jobs=MAX_JOBS_IN_QUEUE,
         )
-        super().__init__(log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL)
+        super().__init__(
+            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
+        )
 
     def _initialize_queue(self) -> None:
         self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
         self.log.log.info(f"SLURM User: {USER}")
-        self.log.log.info(f"SLURM Account: {PYPE_SLURM_ACCOUNT}")
-        self.log.log.info(f"SLURM Partition: {PYPE_SLURM_PARTITION}")
-        self._save_queue_config_to_metadata({
-            "username": USER,
-            "account": PYPE_SLURM_ACCOUNT,
-            "partition": PYPE_SLURM_PARTITION,
-            "max_jobs": MAX_JOBS_IN_QUEUE,
-        })
+        self.log.log.info(f"SLURM Account: {PYPE_QUEUE_ACCOUNT}")
+        self.log.log.info(f"SLURM Partition: {PYPE_QUEUE_PARTITION}")
+        self._save_queue_config_to_metadata(
+            {
+                "username": USER,
+                "account": PYPE_QUEUE_ACCOUNT,
+                "partition": PYPE_QUEUE_PARTITION,
+                "max_jobs": MAX_JOBS_IN_QUEUE,
+            }
+        )
+        global _RESOURCE_MATCHER
+        config = None
+        if PYPE_QUEUE_PARTITIONS_CONFIG:
+            loaded = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
+            if not loaded.is_empty():
+                config = loaded
+            else:
+                self.log.log.warning(
+                    f"Partition config unreadable or empty: {PYPE_QUEUE_PARTITIONS_CONFIG}"
+                    " — falling back to auto-generation"
+                )
+        if config is None:
+            log_dir = os.path.dirname(self.runtime_file)
+            generated = _generate_partition_config(log_dir)
+            if generated:
+                config = PartitionConfig.from_file(generated)
+                self.log.log.info(f"Auto-generated partition config: {generated}")
+                if not PYPE_QUEUE_PARTITIONS_CONFIG:
+                    self.log.log.info(f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}")
+        if config is not None:
+            _RESOURCE_MATCHER = SlurmResourceMatcher(
+                config, default_partition=PYPE_QUEUE_PARTITION, username=USER,
+            )
         self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
@@ -493,7 +674,9 @@ class SlurmQueue(BaseQueue):
                 break
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
-                self.runtime.update(run_id, JobStatus.SUBMITTED.value, queue_id=queue_id)
+                self.runtime.update(
+                    run_id, JobStatus.SUBMITTED.value, queue_id=queue_id
+                )
                 submitted_count += 1
         if submitted_count:
             self.log.log.info(f"Submitted {submitted_count} job(s) to SLURM")
@@ -510,8 +693,14 @@ def register(
 ) -> str:
     """Register a job in the execution plan (pipeline_runtime.yaml)."""
     return yaml_dump(
-        command, snippet_name, requirements, dependencies,
-        log, profile, batch_id, PYPE_SNIPPETS_MODULES,
+        command,
+        snippet_name,
+        requirements,
+        dependencies,
+        log,
+        profile,
+        batch_id,
+        PYPE_SNIPPETS_MODULES,
     )
 
 
@@ -520,16 +709,21 @@ def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> SlurmCommandHa
     if runtime_data:
         config = runtime_data.get("__pipeline_metadata__", {}).get("queue_config", {})
         username = config.get("username", USER)
-        account = config.get("account", PYPE_SLURM_ACCOUNT)
-        partition = config.get("partition", PYPE_SLURM_PARTITION)
+        account = config.get("account", PYPE_QUEUE_ACCOUNT)
+        partition = config.get("partition", PYPE_QUEUE_PARTITION)
         max_jobs = config.get("max_jobs", MAX_JOBS_IN_QUEUE)
     else:
         username, account, partition, max_jobs = (
-            USER, PYPE_SLURM_ACCOUNT, PYPE_SLURM_PARTITION, MAX_JOBS_IN_QUEUE
+            USER,
+            PYPE_QUEUE_ACCOUNT,
+            PYPE_QUEUE_PARTITION,
+            MAX_JOBS_IN_QUEUE,
         )
     return SlurmCommandHandler(
-        username=username, account=account,
-        partition=partition, max_jobs=max_jobs,
+        username=username,
+        account=account,
+        partition=partition,
+        max_jobs=max_jobs,
     )
 
 

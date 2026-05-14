@@ -73,12 +73,12 @@ env_vars = {
     "PYPE_LOGDIR": {"default": None, "type": str},
     "PYPE_CONDA": {"default": "conda", "type": str},
     "PYPE_DOCKER": {"default": "docker", "type": str},
-    "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
     "PYPE_MONITOR_INTERVAL": {"default": 1.0, "type": float},
     "PYPE_MONITOR_FLUSH_INTERVAL": {"default": 5.0, "type": float},
+    "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
+    "PYPE_QUEUE_ACCOUNT": {"default": None, "type": str},
+    "PYPE_QUEUE_PARTITION": {"default": None, "type": str},
     "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
-    "PYPE_SLURM_ACCOUNT": {"default": None, "type": str},
-    "PYPE_SLURM_PARTITION": {"default": None, "type": str},
     "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
     "PYPE_EDITOR": {"default": os.environ.get("EDITOR", "vi"), "type": str},
     "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
@@ -230,12 +230,12 @@ PYPE_NCPU = env_dict["PYPE_NCPU"]
 PYPE_GPU = env_dict["PYPE_GPU"]
 PYPE_NPU = env_dict["PYPE_NPU"]
 PYPE_MAX_JOBS_IN_QUEUE = env_dict["PYPE_MAX_JOBS_IN_QUEUE"]
-PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
 PYPE_MONITOR_INTERVAL = env_dict["PYPE_MONITOR_INTERVAL"]
 PYPE_MONITOR_FLUSH_INTERVAL = env_dict["PYPE_MONITOR_FLUSH_INTERVAL"]
+PYPE_QUEUE_POLL_INTERVAL = env_dict["PYPE_QUEUE_POLL_INTERVAL"]
+PYPE_QUEUE_ACCOUNT = env_dict["PYPE_QUEUE_ACCOUNT"]
+PYPE_QUEUE_PARTITION = env_dict["PYPE_QUEUE_PARTITION"]
 PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
-PYPE_SLURM_ACCOUNT = env_dict["PYPE_SLURM_ACCOUNT"]
-PYPE_SLURM_PARTITION = env_dict["PYPE_SLURM_PARTITION"]
 PYPE_EDITOR = env_dict["PYPE_EDITOR"]
 
 # compute.bio API integration (optional)
@@ -272,7 +272,11 @@ def reload_env_config(*names):
         if name not in env_vars:
             continue
         val = os.environ.get(name)
-        g[name] = env_vars[name]["type"](val) if val is not None else env_vars[name]["default"]
+        g[name] = (
+            env_vars[name]["type"](val)
+            if val is not None
+            else env_vars[name]["default"]
+        )
 
 
 def reload_pype_queues():
@@ -287,8 +291,11 @@ def reload_pype_queues():
     global PYPE_QUEUES
 
     reload_env_config(
-        "PYPE_QUEUE_PARTITIONS_CONFIG", "PYPE_MAX_JOBS_IN_QUEUE",
-        "PYPE_QUEUE_POLL_INTERVAL", "PYPE_SLURM_ACCOUNT", "PYPE_SLURM_PARTITION",
+        "PYPE_QUEUE_POLL_INTERVAL",
+        "PYPE_QUEUE_ACCOUNT",
+        "PYPE_QUEUE_PARTITION",
+        "PYPE_QUEUE_PARTITIONS_CONFIG",
+        "PYPE_MAX_JOBS_IN_QUEUE",
     )
 
     pype_modules = os.environ.get("PYPE_MODULES")
