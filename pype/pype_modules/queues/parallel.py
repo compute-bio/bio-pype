@@ -12,7 +12,6 @@ Bug classes fixed vs. the old Pool+worker-writes-YAML approach:
    late "submitted"/"running" write from a different process.
 """
 
-import multiprocessing
 import os
 import shlex
 import signal
@@ -126,14 +125,22 @@ class ParallelCommandHandler(QueueCommandHandler):
         raise NotImplementedError("ParallelCommandHandler is for cancel only")
 
     def _cancel_job_impl(self, queue_id: str) -> bool:
-        """Kill a running job by PID stored in YAML. queue_id == run_id for parallel."""
+        """Kill a running job by PID stored in YAML.
+
+        YAML is keyed by run_id; queue_id is the submission_id stored as a field.
+        Scan for the entry whose queue_id field matches, then SIGTERM its pid.
+        """
         if not self.runtime_file:
             return True
         try:
             import yaml as _yaml
             with open(self.runtime_file, "r") as f:
                 runtime_data = _yaml.safe_load(f) or {}
-            pid = runtime_data.get(queue_id, {}).get("pid")
+            pid = None
+            for job_data in runtime_data.values():
+                if isinstance(job_data, dict) and job_data.get("queue_id") == queue_id:
+                    pid = job_data.get("pid")
+                    break
             if pid:
                 try:
                     os.kill(pid, signal.SIGTERM)
@@ -157,19 +164,24 @@ class ParallelCommandHandler(QueueCommandHandler):
 
 # ===== Worker function (module-level for pickling) =====
 
-def _run_command(run_id: str, command: str, log_dir: str, pid_q: Any) -> int:
+def _run_command(run_id: str, command: str, log_dir: str) -> int:
     """Execute command in a worker process, return exit code.
 
     Writes nothing to YAML — the parent reads the exit code from the future
-    and handles all YAML updates. PID is communicated to the parent via
-    pid_q so it can be stored for cancel support.
+    and handles all YAML updates. PID is written to log_dir/.pid so the
+    parent can read it without any cross-process queue (avoids pickling).
     """
     os.makedirs(log_dir, exist_ok=True)
+    pid_file = os.path.join(log_dir, ".pid")
     stdout = os.path.join(log_dir, "stdout")
     stderr = os.path.join(log_dir, "stderr")
     with open(stdout, "wt") as out, open(stderr, "wt") as err:
         proc = subprocess.Popen(shlex.split(command), stdout=out, stderr=err)
-        pid_q.put((run_id, proc.pid))
+        try:
+            with open(pid_file, "wt") as f:
+                f.write(str(proc.pid))
+        except Exception:
+            pass
         return proc.wait()
 
 
@@ -213,13 +225,13 @@ class ParallelQueue(BaseQueue):
 
         self.resource_manager = LocalResourceManager(MAX_CPU, MAX_MEM, MAX_GPU, MAX_NPU)
         self._executor = ProcessPoolExecutor(max_workers=MAX_CPU)
-        self._pid_q: multiprocessing.Queue = multiprocessing.Queue()
-        # future -> (run_id, submission_id, cpus, mem, gpus, npus)
+        # future -> (run_id, submission_id, cpus, mem, gpus, npus, log_dir)
         # submission_id serves as queue_id_guard — unique per submission attempt
-        self._futures: Dict[Any, Tuple[str, str, int, int, int, int]] = {}
+        self._futures: Dict[Any, Tuple[str, str, int, int, int, int, str]] = {}
         self._pids: Dict[str, int] = {}  # run_id -> pid (for cancel)
 
-        super().__init__(log, runtime_file, handler=None, poll_interval=POLL_INTERVAL)
+        handler = ParallelCommandHandler(runtime_file=runtime_file, log=log)
+        super().__init__(log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL)
 
     def _initialize_queue(self) -> None:
         max_mem_gb = MAX_MEM / (1024 ** 3)
@@ -237,7 +249,9 @@ class ParallelQueue(BaseQueue):
 
     def _cleanup_queue(self) -> None:
         self._cleanup_api_watchers()
-        self._executor.shutdown(wait=False, cancel_futures=True)
+        # All futures are done at this point; wait=True lets workers exit cleanly
+        # before the executor is GC'd (avoids the management thread blocking exit).
+        self._executor.shutdown(wait=True, cancel_futures=False)
 
     def _get_resource_manager(self) -> LocalResourceManager:
         return self.resource_manager
@@ -263,8 +277,8 @@ class ParallelQueue(BaseQueue):
         # submission_id is used as queue_id_guard: unique per attempt so a
         # resubmitted job's guard doesn't match a stale in-flight future.
         submission_id = generate_uid(8)[-8:]
-        future = self._executor.submit(_run_command, run_id, command, log_dir, self._pid_q)
-        self._futures[future] = (run_id, submission_id, cpus, mem, gpus, npus)
+        future = self._executor.submit(_run_command, run_id, command, log_dir)
+        self._futures[future] = (run_id, submission_id, cpus, mem, gpus, npus, log_dir)
         return submission_id
 
     def _on_job_terminal(self, run_id: str, status: str) -> None:
@@ -279,29 +293,47 @@ class ParallelQueue(BaseQueue):
         Draining pid_q before checking futures ensures we don't write RUNNING
         after a job has already been marked COMPLETED/FAILED.
         """
-        # Step 1: running transitions (worker just spawned its subprocess)
-        while True:
+        # Step 1: running transitions — check for .pid file appearance in log_dir.
+        # The worker writes the PID to disk right after spawning its subprocess.
+        # Polling a file avoids passing multiprocessing.Queue across pickle boundaries.
+        for future, (frun_id, _, _, _, _, _, flog_dir) in list(self._futures.items()):
+            if future.done() or frun_id in self._pids:
+                continue
+            pid_file = os.path.join(flog_dir, ".pid")
+            if not os.path.isfile(pid_file):
+                continue
             try:
-                run_id, pid = self._pid_q.get_nowait()
-                self._pids[run_id] = pid
-                # Guard against writing RUNNING after the job already finished
-                # (fast jobs can complete before the parent drains pid_q)
-                snap_status = self.scheduler.snap.get(run_id, {}).get("status")
+                with open(pid_file) as f:
+                    pid = int(f.read().strip())
+                # Only mark as seen after a successful RUNNING write.
+                # On the first cycle after submission, self.scheduler.snap is stale
+                # (still shows "pending") because _submit_ready_jobs wrote SUBMITTED
+                # to YAML after the snap was loaded. Setting _pids unconditionally
+                # here would cause all subsequent cycles to skip this block via the
+                # `frun_id in self._pids` guard, leaving the status as "submitted" forever.
+                snap_status = self.scheduler.snap.get(frun_id, {}).get("status")
                 if snap_status == JobStatus.SUBMITTED.value:
-                    self.runtime.update(
-                        run_id, JobStatus.RUNNING.value,
+                    if self.runtime.update(
+                        frun_id, JobStatus.RUNNING.value,
                         pid=pid,
-                        queue_id_guard=self.scheduler.snap.get(run_id, {}).get("queue_id"),
-                    )
-                    self.log.log.debug(f"[RUNNING] {run_id} (pid {pid})")
+                        queue_id_guard=self.scheduler.snap.get(frun_id, {}).get("queue_id"),
+                    ):
+                        self._pids[frun_id] = pid
+                        self.log.log.debug(f"[RUNNING] {frun_id} (pid {pid})")
             except Exception:
-                break
+                pass
+
+        # Step 1.5: resource polling for currently-running jobs
+        for future, (frun_id, _, _, _, _, _, _) in list(self._futures.items()):
+            if future.done() or frun_id not in self._pids:
+                continue
+            self._poll_running_job_resources(frun_id, self.scheduler.snap.get(frun_id, {}))
 
         # Step 2: terminal transitions (futures that finished)
         for future in list(self._futures):
             if not future.done():
                 continue
-            run_id, submission_id, cpus, mem, gpus, npus = self._futures.pop(future)
+            run_id, submission_id, cpus, mem, gpus, npus, log_dir = self._futures.pop(future)
 
             self._poll_running_job_resources(run_id, self.scheduler.snap.get(run_id, {}))
 
