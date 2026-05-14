@@ -3,7 +3,7 @@ import datetime
 from pype.utils.queues import SnippetRuntime
 
 
-def submit(command, snippet_name, requirements, dependencies, log, profile):
+def register(command, snippet_name, requirements, dependencies, log, profile):
     runtime = SnippetRuntime(command, log, profile)
     runtime.get_runtime(requirements, dependencies)
     queue_dependencies = runtime.queue_depends()
@@ -64,5 +64,5 @@ def submit(command, snippet_name, requirements, dependencies, log, profile):
     return(runtime.run_id)
 
 
-def post_run(log):
+def execute(log):
     log.log.info('Done')

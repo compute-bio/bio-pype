@@ -5,7 +5,7 @@ import subprocess
 from time import sleep
 
 
-def submit(command, snippet_name, requirements, dependencies, log, profile):
+def register(command, snippet_name, requirements, dependencies, log, profile):
     command = '%s -m pype.commands --profile %s snippets --log %s %s' % (
         sys.executable, profile, log.__path__, command)
     log.log.info('Command: %s' % command)

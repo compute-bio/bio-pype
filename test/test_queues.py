@@ -21,8 +21,12 @@ from pype.utils.queues import (
     get_job_status,
     get_ready_jobs,
     is_pipeline_complete,
-    update_job_status,
 )
+from pype.utils.runtime import Runtime as _Runtime
+
+
+def update_job_status(runtime_file, run_id, status, **kwargs):
+    _Runtime(runtime_file).update(run_id, status, **kwargs)
 
 
 class TestJobStatus(unittest.TestCase):

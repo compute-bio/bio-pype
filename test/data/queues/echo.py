@@ -4,7 +4,7 @@ import shlex
 import subprocess
 
 
-def submit(command, snippet_name, requirements, dependencies, log, profile):
+def register(command, snippet_name, requirements, dependencies, log, profile):
     command = 'python -m pype.commands --profile %s snippets --log %s %s' % (
         profile, log.__path__, command)
     log.log.info('Queue echo, command: %s' % command)

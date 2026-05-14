@@ -8,7 +8,9 @@ import logging
 from io import StringIO
 import yaml
 
-from pype.utils.queues import TaskScheduler, JobStatus, check_for_blocked_jobs
+from pype.utils.runtime import JobStatus, Runtime
+from pype.utils.scheduler import Scheduler
+from pype.utils.queues import check_for_blocked_jobs
 from pype.pype_modules.queues.parallel import LocalResourceManager
 
 
@@ -66,7 +68,7 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         ])
 
         # Load scheduler
-        scheduler = TaskScheduler(self.runtime_file, None, None)
+        scheduler = Scheduler(Runtime(self.runtime_file).read())
 
         # Check for blocked jobs
         blocked = scheduler.get_blocked_by_failed_deps()
@@ -114,7 +116,7 @@ class TestGracefulShutdownDetection(unittest.TestCase):
             },
         ])
 
-        scheduler = TaskScheduler(self.runtime_file, None, None)
+        scheduler = Scheduler(Runtime(self.runtime_file).read())
         resources = LocalResourceManager(4, 1024**3)
 
         # Check for blocked jobs using check_for_blocked_jobs
@@ -152,7 +154,7 @@ class TestGracefulShutdownDetection(unittest.TestCase):
             },
         ])
 
-        scheduler = TaskScheduler(self.runtime_file, None, None)
+        scheduler = Scheduler(Runtime(self.runtime_file).read())
         resources = LocalResourceManager(4, 1024**3)
 
         # Check for blocked jobs
@@ -183,7 +185,7 @@ class TestGracefulShutdownDetection(unittest.TestCase):
             },
         ])
 
-        scheduler = TaskScheduler(self.runtime_file, None, None)
+        scheduler = Scheduler(Runtime(self.runtime_file).read())
         resources = LocalResourceManager(4, 1024**3)  # 1GB max
 
         # Check for blocked jobs (dependency-based, not resource-based)
@@ -219,7 +221,7 @@ class TestGracefulShutdownDetection(unittest.TestCase):
             },
         ])
 
-        scheduler = TaskScheduler(self.runtime_file, None, None)
+        scheduler = Scheduler(Runtime(self.runtime_file).read())
 
         # Pipeline should be complete when all jobs are in terminal state
         self.assertTrue(scheduler.is_complete())
@@ -231,11 +233,9 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         self.assertEqual(stats['failed'], 1)
 
     def test_graceful_shutdown_updates_cancelled_status(self):
-        """Test that update_job_status can set jobs to CANCELLED."""
-        from pype.utils.queues import update_job_status
-
+        """Test that Runtime.update can set jobs to CANCELLED."""
         # Create initial runtime with pending job
-        runtime = self._create_runtime([
+        self._create_runtime([
             {
                 'run_id': 'job1',
                 'status': JobStatus.PENDING.value,
@@ -243,8 +243,7 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         ])
 
         # Update status to CANCELLED
-        update_job_status(
-            self.runtime_file,
+        Runtime(self.runtime_file).update(
             'job1',
             JobStatus.CANCELLED.value,
             error_msg='Blocked by pipeline stall'
