@@ -15,13 +15,11 @@ Functions:
     yaml_dump: Serialize job configuration
 """
 
-import fcntl
 import os
 import shlex
 import shutil
 import subprocess
 import sys
-import time
 from datetime import datetime
 from time import sleep
 from typing import Any, Dict, List, Optional, Tuple
@@ -34,6 +32,7 @@ from pype.misc import bases_format, generate_uid, get_module_method
 from pype.utils.runtime import (  # noqa: F401 — re-exported for backward compat
     EXECUTION_FIELDS,
     JobStatus,
+    Runtime,
     _archive_job_attempt,
     read_json_from_log_subdirs,
 )
@@ -107,89 +106,6 @@ def yaml_dump(
     sleep(1)
     return runtime.run_id
 
-
-# ========== YAML Runtime Status Tracking ==========
-# Minimal helpers for resume/skip logic and array job grouping
-# All functions use file locking to ensure thread-safe access
-# With retry logic and fallback for systems with lock limits (e.g., NFS)
-
-_LOCK_RETRY_ATTEMPTS = 5
-_LOCK_RETRY_DELAY = 0.1  # seconds
-
-
-def _try_acquire_lock(
-    lockf, lock_type: int, max_retries: int = _LOCK_RETRY_ATTEMPTS
-) -> bool:
-    """Try to acquire a lock with retries.
-
-    Handles "No locks available" error by retrying with backoff.
-
-    Args:
-        lockf: Open lock file
-        lock_type: fcntl.LOCK_EX or fcntl.LOCK_SH
-        max_retries: Number of retry attempts
-
-    Returns:
-        True if lock acquired, False if all retries exhausted
-    """
-
-    for attempt in range(max_retries):
-        try:
-            fcntl.flock(lockf.fileno(), lock_type)
-            return True
-        except OSError as e:
-            if e.errno == 37:  # "No locks available"
-                if attempt < max_retries - 1:
-                    time.sleep(_LOCK_RETRY_DELAY * (attempt + 1))
-                    continue
-            # On final attempt or other errors, re-raise
-            raise
-
-    return False
-
-
-def _read_runtime_file_locked(runtime_file: str) -> Dict[str, Any]:
-    """Read runtime YAML file with shared lock.
-
-    Helper to ensure consistent locking behavior across all read operations.
-    Uses retry logic for systems with lock limits (e.g., NFS).
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-
-    Returns:
-        Parsed YAML dict or empty dict if file not found
-    """
-    if not os.path.isfile(runtime_file):
-        return {}
-
-    lock_file = runtime_file + ".lock"
-
-    try:
-        with open(lock_file, "a") as lockf:
-            # Try to acquire shared lock with retries
-            if not _try_acquire_lock(lockf, fcntl.LOCK_SH):
-                # If retries exhausted, read without lock (less safe but better than failure)
-                pass
-
-            try:
-                with open(runtime_file, "rt") as f:
-                    runtime = yaml.safe_load(f)
-                return runtime or {}
-            finally:
-                try:
-                    fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
-                except (OSError, ValueError):
-                    pass  # Lock wasn't acquired or already released
-    except (OSError, IOError) as e:
-        # If lock file operations fail, try to read without locking
-        # This is less safe but better than crashing
-        try:
-            with open(runtime_file, "rt") as f:
-                runtime = yaml.safe_load(f)
-            return runtime or {}
-        except (OSError, IOError):
-            return {}
 
 
 def _restore_environment_from_yaml(yaml_file: str) -> int:
@@ -323,100 +239,7 @@ def get_snippet_description(command: str, snippet_modules: Any) -> str:
     return snippet_module_description(snippet_module)
 
 
-def get_job_status(runtime_file: str, run_id: str) -> Optional[str]:
-    """Get status of a job from runtime YAML with file locking.
 
-    Uses shared file lock to ensure we don't read while another process
-    is writing, which could give us corrupted/partial data.
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-        run_id: Job run ID
-
-    Returns:
-        Status string ('pending', 'submitted', 'running', 'completed', 'failed')
-        or None if job not found
-    """
-    runtime = _read_runtime_file_locked(runtime_file)
-    if run_id in runtime:
-        return runtime[run_id].get("status", JobStatus.PENDING.value)
-    return None
-
-
-def should_skip_job(runtime_file: str, run_id: str) -> Tuple[bool, str]:
-    """Check if job should be skipped (already completed).
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-        run_id: Job run ID
-
-    Returns:
-        Tuple of (should_skip: bool, reason: str)
-    """
-    status = get_job_status(runtime_file, run_id)
-    if status == JobStatus.COMPLETED.value:
-        return True, "Already completed in previous run"
-    return False, ""
-
-
-
-
-
-def get_ready_jobs(runtime_file: str) -> List[str]:
-    """Get pending jobs whose dependencies are all completed.
-
-    Uses file locking to ensure consistent reads during concurrent access.
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-
-    Returns:
-        List of run_ids ready for submission
-    """
-    runtime = _read_runtime_file_locked(runtime_file)
-
-    if not runtime:
-        return []
-
-    ready = []
-
-    for run_id, job_data in runtime.items():
-        job_status = job_data.get("status", JobStatus.PENDING.value)
-        if job_status != JobStatus.PENDING.value:
-            continue
-
-        # Check all dependencies are completed
-        deps = job_data.get("dependencies", [])
-        all_deps_done = all(
-            runtime.get(dep, {}).get("status") == JobStatus.COMPLETED.value
-            for dep in deps
-        )
-
-        if all_deps_done:
-            ready.append(run_id)
-
-    return ready
-
-
-def is_pipeline_complete(runtime_file: str) -> bool:
-    """Check if all jobs in pipeline are completed.
-
-    Uses file locking to ensure consistent reads during concurrent access.
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-
-    Returns:
-        True if all jobs have status 'completed'
-    """
-    runtime = _read_runtime_file_locked(runtime_file)
-
-    if not runtime:
-        return False
-
-    return all(
-        job.get("status") == JobStatus.COMPLETED.value for job in runtime.values()
-    )
 
 
 def is_metadata_key(key: str) -> bool:
@@ -450,14 +273,7 @@ def read_pipeline_runtime(yaml_file: str) -> Dict[str, Any]:
     """
     if not os.path.isfile(yaml_file):
         raise FileNotFoundError(f"Runtime YAML not found: {yaml_file}")
-
-    try:
-        with open(yaml_file, "rt") as f:
-            runtime_data = yaml.safe_load(f) or {}
-    except Exception as e:
-        raise ValueError(f"Failed to parse runtime YAML: {e}")
-
-    return runtime_data
+    return Runtime(yaml_file).read()
 
 
 def get_job_entries(runtime_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -1024,7 +840,7 @@ def cascade_cancel_dependents(
         Only includes jobs with queue_id (submitted/running jobs)
     """
     try:
-        runtime_data = _read_runtime_file_locked(runtime_file)
+        runtime_data = Runtime(runtime_file).read()
     except Exception as e:
         log.log.error(f"Failed to read runtime file for cascade cancel: {e}")
         return []
@@ -1075,99 +891,6 @@ def cascade_cancel_dependents(
 
     return to_cancel
 
-
-def setup_api_watchers(
-    runtime_file: str,
-    log_path: str,
-    log: Any,
-    queue_handler: Any = None,
-) -> Tuple[Any, Any, Any, bool]:
-    """Initialize compute.bio API watchers with metadata management.
-
-    Handles:
-    - Reading existing run_id/worker_id from metadata (for resume)
-    - Initializing API client and watchers
-    - Saving run_id and worker_id to metadata on first registration
-    - Passing queue handler to CommandWatcher for queue-specific operations
-
-    Args:
-        runtime_file: Path to pipeline_runtime.yaml
-        log_path: Path to log directory
-        log: Logger object
-        queue_handler: Optional QueueCommandHandler for queue-specific operations
-
-    Returns:
-        Tuple of (api_client, progress_watcher, command_watcher, success)
-    """
-    from pype.utils.compute_bio_api import initialize_api_watcher
-
-    # Check if there's an existing run_id and worker_id in metadata (for resume)
-    existing_run_id = None
-    existing_worker_id = None
-    try:
-        if os.path.isfile(runtime_file):
-            with open(runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-                metadata = runtime_data.get("__pipeline_metadata__", {})
-                existing_run_id = metadata.get("run_id")
-                existing_worker_id = metadata.get("worker_id")
-                if existing_run_id:
-                    log.log.info(
-                        f"Found existing run_id in metadata: {existing_run_id}"
-                    )
-                if existing_worker_id:
-                    log.log.info(
-                        f"Found existing worker_id in metadata: {existing_worker_id}"
-                    )
-    except Exception as e:
-        log.log.debug(f"Could not read existing run_id/worker_id: {e}")
-
-    api_client, progress_watcher, command_watcher, api_success = initialize_api_watcher(
-        runtime_file,
-        log,
-        existing_run_id=existing_run_id,
-        existing_worker_id=existing_worker_id,
-        queue_handler=queue_handler,
-    )
-    if api_success:
-        log.log.info("API watchers initialized and running")
-
-        # Save run_id, run_hash, and worker_id to metadata if this is a new registration
-        if api_client and api_client.pipeline_id and existing_run_id is None:
-            try:
-                # Update runtime YAML directly with run_id, run_hash, and worker_id
-                with open(runtime_file, "r") as f:
-                    runtime_data = yaml.safe_load(f) or {}
-
-                if "__pipeline_metadata__" in runtime_data:
-                    runtime_data["__pipeline_metadata__"]["run_id"] = (
-                        api_client.pipeline_id
-                    )
-                    runtime_data["__pipeline_metadata__"]["run_hash"] = (
-                        api_client.pipeline_hash
-                    )
-                    runtime_data["__pipeline_metadata__"]["worker_id"] = (
-                        api_client.worker_id
-                    )
-
-                    with open(runtime_file, "w") as f:
-                        yaml.dump(
-                            runtime_data, f, default_flow_style=False, sort_keys=False
-                        )
-
-                    log.log.info(
-                        f"Saved run_id {api_client.pipeline_id} and worker_id {api_client.worker_id} to metadata"
-                    )
-                else:
-                    log.log.warning(
-                        "No __pipeline_metadata__ section found in runtime YAML"
-                    )
-            except Exception as e:
-                log.log.warning(f"Failed to save run_id/worker_id to metadata: {e}")
-    else:
-        log.log.info("API integration not configured or failed to initialize")
-
-    return api_client, progress_watcher, command_watcher, api_success
 
 
 def _write_pipeline_carbon_summary(
@@ -1338,7 +1061,7 @@ def check_final_outputs(manifest_path: str, runtime_file: str, log: Any) -> None
     if not final_rows:
         return
 
-    runtime = _read_runtime_file_locked(runtime_file)
+    runtime = Runtime(runtime_file).read()
 
     # Map job friendly name -> terminal status from runtime YAML
     name_to_status: Dict[str, str] = {}

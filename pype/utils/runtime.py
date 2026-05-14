@@ -74,10 +74,10 @@ def _archive_job_attempt(job: dict) -> None:
 class Runtime:
     """Thread- and process-safe accessor for pipeline_runtime.yaml."""
 
-    def __init__(self, path: str):
-        self._path = path
+    def __init__(self, path):
+        self._path = str(path)
         self._lock = threading.Lock()
-        self._lock_file = path + ".lock"
+        self._lock_file = self._path + ".lock"
 
     def read(self) -> Dict[str, Any]:
         """Read current runtime state (shared lock)."""

@@ -32,8 +32,6 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-import yaml
-
 from pype.utils.runtime import Runtime, _archive_job_attempt
 
 
@@ -248,9 +246,7 @@ class QueueCommandHandler(ABC):
             Dict with stdout and stderr content, or None if not found
         """
         try:
-            # Load runtime to find job info
-            with open(runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
+            runtime_data = Runtime(runtime_file).read()
 
             if task_id not in runtime_data:
                 return None
@@ -413,8 +409,7 @@ class QueueCommandHandler(ABC):
         # If runtime_file provided, cancel all running/submitted jobs in pipeline
         if runtime_file:
             try:
-                with open(runtime_file, "r") as f:
-                    runtime_data = yaml.safe_load(f) or {}
+                runtime_data = Runtime(runtime_file).read()
 
                 # Collect all queue_ids for running/submitted jobs
                 queue_ids_to_cancel = []

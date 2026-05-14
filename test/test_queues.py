@@ -1,10 +1,8 @@
 """Unit tests for pype.utils.queues module.
 
 Tests for YAML-based pipeline runtime tracking and SnippetRuntime helper:
-- YAML runtime file management (get_job_status, update_job_status, etc.)
+- YAML runtime file management (update_job_status, etc.)
 - Job grouping for array submissions
-- Ready job selection
-- Pipeline completion detection
 - SnippetRuntime class for queue implementations
 """
 
@@ -18,9 +16,6 @@ import yaml
 from pype.utils.queues import (
     JobStatus,
     SnippetRuntime,
-    get_job_status,
-    get_ready_jobs,
-    is_pipeline_complete,
 )
 from pype.utils.runtime import Runtime as _Runtime
 
@@ -72,28 +67,6 @@ class TestYamlRuntimeTracking(unittest.TestCase):
         with open(self.runtime_file, "wt") as f:
             yaml.dump(runtime, f, default_flow_style=False)
         return runtime
-
-    def test_get_job_status(self):
-        """Test getting job status from YAML."""
-        self._create_runtime(
-            {
-                "job1": {"status": JobStatus.PENDING.value},
-                "job2": {"status": JobStatus.COMPLETED.value},
-            }
-        )
-
-        self.assertEqual(
-            get_job_status(self.runtime_file, "job1"), JobStatus.PENDING.value
-        )
-        self.assertEqual(
-            get_job_status(self.runtime_file, "job2"), JobStatus.COMPLETED.value
-        )
-        self.assertIsNone(get_job_status(self.runtime_file, "nonexistent"))
-
-    def test_get_job_status_nonexistent_file(self):
-        """Test getting status when runtime file doesn't exist."""
-        result = get_job_status("/nonexistent/file.yaml", "job1")
-        self.assertIsNone(result)
 
     def test_update_job_status(self):
         """Test updating job status in YAML."""
@@ -164,80 +137,6 @@ class TestYamlRuntimeTracking(unittest.TestCase):
         self.assertIn("job1", runtime)
         self.assertEqual(runtime["job1"]["status"], "submitted")
 
-    def test_get_ready_jobs(self):
-        """Test getting ready jobs (pending with completed dependencies)."""
-        self._create_runtime(
-            {
-                "job1": {"status": JobStatus.PENDING.value, "dependencies": []},
-                "job2": {"status": JobStatus.PENDING.value, "dependencies": ["job1"]},
-                "job3": {
-                    "status": JobStatus.PENDING.value,
-                    "dependencies": ["job1", "job2"],
-                },
-                "job4": {"status": JobStatus.COMPLETED.value, "dependencies": []},
-            }
-        )
-
-        # Initially only job1 is ready
-        ready = get_ready_jobs(self.runtime_file)
-        self.assertEqual(ready, ["job1"])
-
-        # Mark job1 as completed
-        update_job_status(self.runtime_file, "job1", JobStatus.COMPLETED.value)
-
-        # Now job2 is ready
-        ready = get_ready_jobs(self.runtime_file)
-        self.assertEqual(ready, ["job2"])
-
-        # Mark job2 as completed
-        update_job_status(self.runtime_file, "job2", JobStatus.COMPLETED.value)
-
-        # Now job3 is ready
-        ready = get_ready_jobs(self.runtime_file)
-        self.assertEqual(ready, ["job3"])
-
-    def test_get_ready_jobs_empty(self):
-        """Test getting ready jobs when none are ready."""
-        self._create_runtime(
-            {
-                "job1": {"status": JobStatus.RUNNING.value, "dependencies": []},
-                "job2": {"status": JobStatus.PENDING.value, "dependencies": ["job1"]},
-            }
-        )
-
-        ready = get_ready_jobs(self.runtime_file)
-        self.assertEqual(len(ready), 0)
-
-    def test_is_pipeline_complete(self):
-        """Test checking if pipeline is complete."""
-        self._create_runtime(
-            {
-                "job1": {"status": JobStatus.COMPLETED.value},
-                "job2": {"status": JobStatus.COMPLETED.value},
-            }
-        )
-
-        self.assertTrue(is_pipeline_complete(self.runtime_file))
-
-        # Update one job to pending
-        update_job_status(self.runtime_file, "job1", JobStatus.PENDING.value)
-        self.assertFalse(is_pipeline_complete(self.runtime_file))
-
-    def test_is_pipeline_complete_with_failures(self):
-        """Test that pipeline with failures is not complete."""
-        self._create_runtime(
-            {
-                "job1": {"status": JobStatus.COMPLETED.value},
-                "job2": {"status": JobStatus.FAILED.value},
-            }
-        )
-
-        self.assertFalse(is_pipeline_complete(self.runtime_file))
-
-    def test_is_pipeline_complete_nonexistent_file(self):
-        """Test pipeline complete check with non-existent file."""
-        result = is_pipeline_complete("/nonexistent/file.yaml")
-        self.assertFalse(result)
 
 
 class TestSnippetRuntime(unittest.TestCase):
