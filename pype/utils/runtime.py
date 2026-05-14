@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import threading
+import time
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
@@ -79,12 +80,25 @@ class Runtime:
         self._lock = threading.Lock()
         self._lock_file = self._path + ".lock"
 
+    @staticmethod
+    def _flock(lf, lock_type: int, retries: int = 5, delay: float = 0.1) -> None:
+        """Acquire an fcntl lock with retry for ENOLCK (NFS lock quota exceeded)."""
+        for attempt in range(retries):
+            try:
+                fcntl.flock(lf, lock_type)
+                return
+            except OSError as e:
+                if e.errno == 37 and attempt < retries - 1:  # ENOLCK
+                    time.sleep(delay * (attempt + 1))
+                    continue
+                raise
+
     def read(self) -> Dict[str, Any]:
         """Read current runtime state (shared lock)."""
         if not os.path.isfile(self._path):
             return {}
         with open(self._lock_file, "a") as lf:
-            fcntl.flock(lf, fcntl.LOCK_SH)
+            self._flock(lf, fcntl.LOCK_SH)
             try:
                 with open(self._path, "rt") as f:
                     return yaml.safe_load(f) or {}
@@ -96,7 +110,7 @@ class Runtime:
         with self._lock:
             os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
             with open(self._lock_file, "a") as lf:
-                fcntl.flock(lf, fcntl.LOCK_EX)
+                self._flock(lf, fcntl.LOCK_EX)
                 try:
                     data: Dict[str, Any] = {}
                     if os.path.isfile(self._path):
