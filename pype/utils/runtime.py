@@ -97,7 +97,7 @@ class Runtime:
         """Read current runtime state (shared lock)."""
         if not os.path.isfile(self._path):
             return {}
-        with open(self._lock_file, "a") as lf:
+        with open(self._lock_file, "a+") as lf:
             self._flock(lf, fcntl.LOCK_SH)
             try:
                 with open(self._path, "rt") as f:
@@ -109,7 +109,7 @@ class Runtime:
         """Atomic read-modify-write with thread + process locking."""
         with self._lock:
             os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
-            with open(self._lock_file, "a") as lf:
+            with open(self._lock_file, "a+") as lf:
                 self._flock(lf, fcntl.LOCK_EX)
                 try:
                     data: Dict[str, Any] = {}
