@@ -405,6 +405,10 @@ class Command:
             scratch_dir = dir_to_scratch[odir]
             rel = out[len(odir):]
             bind_file = scratch_dir + rel if rel else scratch_dir
+            if rel:
+                out_path = Path(out)
+                if out_path.is_dir() or not out_path.suffix:
+                    Path(bind_file).mkdir(parents=True, exist_ok=True)
             self.overlay_volumes.append(
                 OverlayVolume(
                     path=out,
