@@ -1,8 +1,8 @@
-"""Provider-agnostic overlayfs utilities for bio-pype snippet execution.
+"""Provider-agnostic overlayfs primitives for bio-pype cloud execution.
 
-Two execution modes:
-  unprivileged  — uses unshare --map-root-user; no root needed (HPC)
-  privileged    — uses plain mount/umount; caller must have root (cloud worker)
+HPC overlay mode uses path substitution (process.py / OverlayVolume) and does
+not require kernel overlayfs.  run_in_overlay is reserved for cloud backends
+that run as root and compose input snapshot volumes as overlayfs lower layers.
 """
 
 import logging
@@ -10,28 +10,9 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 _log = logging.getLogger(__name__)
-
-
-def check_unprivileged_overlay() -> Tuple[bool, str]:
-    """Return (available: bool, reason: str) for unprivileged overlayfs support."""
-    max_ns = Path("/proc/sys/user/max_user_namespaces")
-    if max_ns.exists():
-        try:
-            if int(max_ns.read_text().strip()) == 0:
-                return False, "user namespaces disabled (max_user_namespaces=0)"
-        except ValueError as e:
-            _log.warning("Could not parse %s: %s", max_ns, e)
-    result = subprocess.run(
-        ["unshare", "--map-root-user", "--mount", "true"],
-        capture_output=True,
-    )
-    if result.returncode != 0:
-        return False, f"unshare failed: {result.stderr.decode().strip()}"
-    return True, "ok"
-
 
 
 def run_in_overlay(
@@ -94,5 +75,3 @@ def cleanup(job_scratch: Path) -> None:
         shutil.rmtree(job_scratch)
     except OSError as e:
         _log.warning("Could not clean overlay scratch %s: %s", job_scratch, e)
-
-

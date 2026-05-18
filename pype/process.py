@@ -78,6 +78,27 @@ def program_string(program_dict: Dict[str, str]) -> str:
 
 
 @dataclass
+class OverlayVolume:
+    """Overlay path mapping for an output registered via add_output().
+
+    Mirrors the role of Volume for docker (path → bind_file substitution and
+    harvest tracking), but lives in self.overlay_volumes rather than
+    self.volumes so it never interferes with container-specific logic.
+
+    Attributes:
+        path:         original declared output path
+        original_dir: parent dir of path (same root-level logic as Volume.to_bind)
+        scratch_dir:  scratch dir that maps to original_dir (harvest source)
+        bind_file:    scratch equivalent of path (substitution target in scripts/cmd)
+    """
+
+    path: str
+    original_dir: str
+    scratch_dir: str
+    bind_file: str
+
+
+@dataclass
 class Volume:
     """Volume binding configuration for containerized environments.
 
@@ -191,12 +212,6 @@ class Volume:
         }
 
 
-@dataclass
-class _OverlaySetup:
-    scratch_base: Path
-    nfs_entries: List[Tuple[str, str, str]]  # (odir, upper, ovwork) — cross-device, rsynced back
-    local_entries: List[Tuple[str, str]]      # (odir, work) — same device as scratch, no rsync
-
 
 class Command:
     """High-level interface for executing commands with container support.
@@ -254,6 +269,7 @@ class Command:
         self.inputs: List[str] = []
         self.outputs: List[str] = []
         self.volumes: List[Volume] = []
+        self.overlay_volumes: List[OverlayVolume] = []
 
         # Runtime configuration
         self.uid = os.geteuid
@@ -281,6 +297,27 @@ class Command:
         """Add volume to track."""
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
+
+        # If an overlay volume covers this output's parent dir, redirect the
+        # docker host-side path to scratch so container writes land there.
+        if output and self.overlay_volumes:
+            ov = next(
+                (ov for ov in self.overlay_volumes if ov.original_dir == volume.to_bind),
+                None,
+            )
+            if ov is not None:
+                random_str = generate_uid(12, False)
+                bind_base = (
+                    Path(volume.bind_prefix) / random_str / Path(ov.scratch_dir).name
+                )
+                volume.to_bind = ov.scratch_dir
+                volume.bind_volume = str(bind_base)
+                volume.bind_file = (
+                    str(bind_base / Path(path).name)
+                    if volume.to_bind != str(Path(path))
+                    else str(bind_base)
+                )
+
         new_to_bind = volume.to_bind  # effective mount root (parent dir for outputs)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
@@ -333,101 +370,52 @@ class Command:
         )
         self.stdout = self.proc.stdout
 
-    def _collect_overlay_dirs(self) -> List[str]:
-        """Resolve self.outputs to a deduplicated list of directories to overlay."""
-        seen: set = set()
-        dirs: List[str] = []
+    def _setup_overlay_volumes(self) -> None:
+        """Populate self.overlay_volumes from self.outputs.
+
+        One scratch dir is created per unique output parent dir (same root-level
+        logic as Volume.to_bind).  Each declared output gets an OverlayVolume
+        that maps original path → scratch equivalent.
+
+        For local/conda runs replace_values_in_code and the cmd loop in local_run
+        use these entries directly.  For docker runs, add_volume detects them and
+        redirects the docker Volume's host-side path to scratch transparently.
+        """
+        dir_to_scratch: Dict[str, str] = {}
         for out in self.outputs:
             p = Path(out)
             parent = str(p.parent)
-            d = str(p) if parent in ("/", "") else parent
-            if d and d not in seen:
-                dirs.append(d)
-                seen.add(d)
-        return dirs
+            odir = str(p) if parent in ("/", "") else parent
+            if odir not in dir_to_scratch:
+                dir_to_scratch[odir] = None  # placeholder
 
-    def _build_overlay_setup(self, output_dirs: List[str]) -> Optional[_OverlaySetup]:
-        """Create per-run scratch dirs and classify output_dirs as NFS vs same-device.
-
-        No directory tree mirroring — overlayfs lower layer covers existing content
-        for local mode; docker outputs are written fresh so pre-existing content is
-        irrelevant.
-        """
-        if not output_dirs:
-            return None
+        if not dir_to_scratch:
+            return
 
         scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
-        try:
-            scratch_dev: Optional[int] = os.stat(PYPE_OVERLAY_SCRATCH).st_dev
-        except OSError as e:
-            self.log.warning(f"Cannot stat overlay scratch {PYPE_OVERLAY_SCRATCH}: {e} — treating all output dirs as NFS")
-            scratch_dev = None
+        for i, odir in enumerate(dir_to_scratch):
+            scratch = scratch_base / f"upper_{i}"
+            scratch.mkdir(parents=True, exist_ok=True)
+            dir_to_scratch[odir] = str(scratch)
 
-        nfs_entries: List[Tuple[str, str, str]] = []
-        local_entries: List[Tuple[str, str]] = []
-        nfs_idx = 0
-        local_idx = 0
+        for out in self.outputs:
+            p = Path(out)
+            parent = str(p.parent)
+            odir = str(p) if parent in ("/", "") else parent
+            scratch_dir = dir_to_scratch[odir]
+            rel = out[len(odir):]
+            bind_file = scratch_dir + rel if rel else scratch_dir
+            self.overlay_volumes.append(
+                OverlayVolume(
+                    path=out,
+                    original_dir=odir,
+                    scratch_dir=scratch_dir,
+                    bind_file=bind_file,
+                )
+            )
 
-        for odir in output_dirs:
-            is_same_dev = False
-            if scratch_dev is not None:
-                try:
-                    is_same_dev = os.stat(odir).st_dev == scratch_dev
-                except OSError as e:
-                    self.log.debug(f"Cannot stat output dir {odir}: {e} — treating as NFS")
-
-            if is_same_dev:
-                work = scratch_base / f"work_{local_idx}"
-                work.mkdir(parents=True, exist_ok=True)
-                local_entries.append((odir, str(work)))
-                local_idx += 1
-            else:
-                upper = scratch_base / f"upper_{nfs_idx}"
-                ovwork = scratch_base / f"ovwork_{nfs_idx}"
-                upper.mkdir(parents=True, exist_ok=True)
-                ovwork.mkdir(parents=True, exist_ok=True)
-                nfs_entries.append((odir, str(upper), str(ovwork)))
-                nfs_idx += 1
-
-        return _OverlaySetup(
-            scratch_base=scratch_base,
-            nfs_entries=nfs_entries,
-            local_entries=local_entries,
-        )
-
-    def _setup_docker_overlay(self) -> None:
-        """Redirect output bind-mounts to scratch; populate self._overlay_harvest.
-
-        Called after volume path substitution but before normalize_volumes, so
-        the host-side of each output bind mount is silently swapped to scratch.
-        """
-        if PYPE_OVERLAY_MODE != "overlay" or not self.outputs:
-            return
-
-        seen: set = set()
-        vol_output_dirs: List[str] = []
-        for vol in self.volumes:
-            if vol.output and vol.to_bind not in seen:
-                vol_output_dirs.append(vol.to_bind)
-                seen.add(vol.to_bind)
-
-        if not vol_output_dirs:
-            return
-
-        setup = self._build_overlay_setup(vol_output_dirs)
-        scratch_map = {odir: upper for odir, upper, _ in setup.nfs_entries}
-        scratch_map.update({odir: work for odir, work in setup.local_entries})
-
-        for vol in self.volumes:
-            if vol.output and vol.to_bind in scratch_map:
-                vol.to_bind = scratch_map[vol.to_bind]
-
-        self._overlay_harvest = [(odir, upper) for odir, upper, _ in setup.nfs_entries]
-        self._overlay_scratch = str(setup.scratch_base)
-        self.log.info(
-            f"Container overlay: {len(scratch_map)} dir(s) redirected to scratch"
-            f", {len(setup.nfs_entries)} will be harvested"
-        )
+        self._overlay_scratch = str(scratch_base)
+        self.log.info(f"Overlay: {len(dir_to_scratch)} output dir(s) redirected to scratch")
 
     def run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
         """Execute the command.
@@ -436,14 +424,17 @@ class Command:
             local_script: If True, execute as local script
             capture_stderr: If True, capture stderr output (default False to maintain current behavior)
         """
+        if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
+            self._setup_overlay_volumes()
+
         if hasattr(self, "namespace") and self.namespace.type == "docker":
             self.docker_run(local_script)
         elif hasattr(self, "namespace") and self.namespace.type == "env_module":
-            self.module_run(capture_stderr=capture_stderr)
+            self.module_run(local_script=local_script, capture_stderr=capture_stderr)
         elif hasattr(self, "namespace") and self.namespace.type == "conda":
-            self.conda_run(capture_stderr=capture_stderr)
+            self.conda_run(local_script=local_script, capture_stderr=capture_stderr)
         else:
-            self.local_run(capture_stderr=capture_stderr)
+            self.local_run(local_script=local_script, capture_stderr=capture_stderr)
 
     def docker_run(self, local_script: bool) -> None:
         """Execute command within a container environment.
@@ -518,11 +509,6 @@ class Command:
                 if self.cmd[i] == volume.path or self.cmd[i] == volume.to_bind:
                     cmd[i] = volume.bind_file
 
-        # Redirect output bind mounts to scratch if overlay mode is active.
-        # Done after cmd substitution (container paths already resolved) so only
-        # the host-side of the bind mount changes.
-        self._setup_docker_overlay()
-
         # Then get deduplicated volumes for bind mounts
         unique_volumes = self.normalize_volumes()
 
@@ -552,58 +538,23 @@ class Command:
         self.cmd = docker_cmd
         self._spawn()
 
-    def _overlay_execute(self, capture_stderr: bool = False) -> None:
-        """Execute self.cmd inside a user namespace with per-output-dir mounts.
-
-        NFS output dirs get overlayfs (lower=odir, upper=scratch) so existing
-        content is readable and writes land in scratch. Same-device dirs get a
-        plain bind mount to a scratch subdir for containment. Both tiers live
-        inside a single unshare namespace; only NFS entries are rsynced at close.
-        """
-        output_dirs = self._collect_overlay_dirs()
-        if not output_dirs:
-            self._spawn(capture_stderr)
-            return
-
-        setup = self._build_overlay_setup(output_dirs)
-        shell_parts: List[str] = []
-        for odir, upper, ovwork in setup.nfs_entries:
-            shell_parts.append(f"mkdir -p '{odir}' '{upper}' '{ovwork}'")
-            opts = f"lowerdir={odir},upperdir={upper},workdir={ovwork}"
-            shell_parts.append(f"mount -t overlay overlay -o '{opts}' '{odir}'")
-        for odir, work in setup.local_entries:
-            shell_parts.append(f"mkdir -p '{odir}' '{work}'")
-            shell_parts.append(f"mount --bind '{work}/' '{odir}'")
-
-        cmd_str = " ".join(shlex.quote(str(c)) for c in self.cmd)
-        inner = " && ".join(shell_parts + [f"exec {cmd_str}"])
-        wrapped = ["unshare", "--mount", "--map-root-user", "sh", "-c", inner]
-
-        self.log.info(
-            f"Overlay execute {self.name}: {len(output_dirs)} output dir(s) intercepted"
-            f" ({len(setup.nfs_entries)} NFS, {len(setup.local_entries)} local)"
-        )
-        self.log.info(" ".join(shlex.quote(str(c)) for c in wrapped))
-
-        self._overlay_harvest = [(odir, upper) for odir, upper, _ in setup.nfs_entries]
-        self._overlay_scratch = str(setup.scratch_base)
-
-        stderr_pipe = subprocess.PIPE if capture_stderr else None
-        self.proc = subprocess.Popen(
-            wrapped, stdin=self.stdin, stdout=self.stdout, stderr=stderr_pipe
-        )
-        self.stdout = self.proc.stdout
-
-    def local_run(self, capture_stderr: bool = False) -> None:
+    def local_run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
         """Execute command locally.
 
         Args:
+            local_script: If True, the last element of self.cmd is a script file
+                          whose content is rewritten for overlay path substitution.
             capture_stderr: If True, capture stderr output (default False to maintain current behavior)
         """
-        if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
-            self._overlay_execute(capture_stderr)
-            return
-
+        if self.overlay_volumes:
+            if local_script:
+                self.replace_values_in_code(self.cmd[-1])
+            for ov in self.overlay_volumes:
+                for i in range(len(self.cmd)):
+                    if self.cmd[i] == ov.path:
+                        self.cmd[i] = ov.bind_file
+                    elif self.cmd[i] == ov.original_dir:
+                        self.cmd[i] = ov.scratch_dir
         self.log.info(f"Prepare {self.name} command line")
         self.log.info(" ".join(map(str, self.cmd)))
         self.log.info(f"Execute {self.name} with python subprocess.Popen")
@@ -626,16 +577,17 @@ class Command:
                 self.log.info(f"Add env_module {nm}")
                 module("add", nm)
 
-    def module_run(self, capture_stderr: bool = False) -> None:
+    def module_run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
         """Execute command with environment modules.
 
         Args:
+            local_script: Passed through to local_run for overlay script rewriting.
             capture_stderr: If True, capture stderr output
         """
         self.module_load()
-        self.local_run(capture_stderr=capture_stderr)
+        self.local_run(local_script=local_script, capture_stderr=capture_stderr)
 
-    def conda_run(self, capture_stderr: bool = False) -> None:
+    def conda_run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
         """Execute command in conda environment.
 
         Supports both name-based and path-based conda environments:
@@ -643,6 +595,7 @@ class Command:
         - Otherwise: uses -n <name>
 
         Args:
+            local_script: Passed through to local_run for overlay script rewriting.
             capture_stderr: If True, capture stderr output
         """
         # Determine if path-based or name-based environment
@@ -667,7 +620,7 @@ class Command:
 
         self.cmd = shlex.split(conda_cmd) + self.cmd
         self.module_load()
-        self.local_run(capture_stderr=capture_stderr)
+        self.local_run(local_script=local_script, capture_stderr=capture_stderr)
 
     def pipe_in(self, command: "Command", local_script: bool = False) -> None:
         """Pipe input from another command."""
@@ -717,11 +670,13 @@ class Command:
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
 
         try:
-            if hasattr(self, "_overlay_harvest") and returncode == 0:
-                for odir, upper in self._overlay_harvest:
-                    if Path(upper).exists():
-                        self.log.info(f"Harvest overlay {upper} → {odir}")
-                        overlay.harvest(Path(upper), Path(odir))
+            if self.overlay_volumes and returncode == 0:
+                seen_scratch: set = set()
+                for ov in self.overlay_volumes:
+                    if ov.scratch_dir not in seen_scratch and Path(ov.scratch_dir).exists():
+                        self.log.info(f"Harvest overlay {ov.scratch_dir} → {ov.original_dir}")
+                        overlay.harvest(Path(ov.scratch_dir), Path(ov.original_dir))
+                        seen_scratch.add(ov.scratch_dir)
         finally:
             if hasattr(self, "_overlay_scratch"):
                 overlay.cleanup(Path(self._overlay_scratch))
@@ -737,7 +692,13 @@ class Command:
         return res, returncode
 
     def replace_values_in_code(self, code_file: str) -> None:
-        """Replace values in code file with bind volumes."""
+        """Replace path mappings in a script file.
+
+        Processes self.volumes (docker container paths) first, then
+        self.overlay_volumes (scratch paths).  seen_paths ensures a path
+        is only substituted once — for docker runs this means docker volumes
+        take precedence and overlay entries for the same path are skipped.
+        """
         code_lines = ""
         with open(code_file, "rt") as code:
             for line in code:
@@ -746,6 +707,10 @@ class Command:
                     if volume.path not in seen_paths:
                         line = line.replace(volume.path, volume.bind_file)
                         seen_paths.add(volume.path)
+                for ov in self.overlay_volumes:
+                    if ov.path not in seen_paths:
+                        line = line.replace(ov.path, ov.bind_file)
+                        seen_paths.add(ov.path)
                 code_lines += line
         with open(code_file, "wt") as code:
             code.write(code_lines)
