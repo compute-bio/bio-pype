@@ -298,6 +298,12 @@ class Command:
         n_volumes = len(self.volumes)
         volume = Volume(path, output=output)
 
+        for existing in self.volumes:
+            if existing.path == volume.path:
+                if volume.mode == "rw" and existing.mode == "ro":
+                    existing.mode = "rw"
+                return
+
         # If an overlay volume covers this output's parent dir, redirect the
         # docker host-side path to scratch so container writes land there.
         if output and self.overlay_volumes:
@@ -381,11 +387,19 @@ class Command:
         use these entries directly.  For docker runs, add_volume detects them and
         redirects the docker Volume's host-side path to scratch transparently.
         """
+        input_dirs: set = set()
+        for inp in self.inputs:
+            p = Path(inp)
+            parent = str(p.parent)
+            input_dirs.add(str(p) if parent in ("/", "") else parent)
+
         dir_to_scratch: Dict[str, str] = {}
         for out in self.outputs:
             p = Path(out)
             parent = str(p.parent)
             odir = str(p) if parent in ("/", "") else parent
+            if odir in input_dirs:
+                continue  # shared read/write dir: skip overlay, let tool use real path
             if odir not in dir_to_scratch:
                 dir_to_scratch[odir] = None  # placeholder
 
