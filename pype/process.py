@@ -425,6 +425,8 @@ class Command:
             p = Path(out)
             parent = str(p.parent)
             odir = str(p) if parent in ("/", "") else parent
+            if odir not in dir_to_scratch:
+                continue  # skipped due to input/output overlap
             scratch_dir = dir_to_scratch[odir]
             rel = out[len(odir):]
             bind_file = scratch_dir + rel if rel else scratch_dir
