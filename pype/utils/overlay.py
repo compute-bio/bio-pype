@@ -66,7 +66,7 @@ def run_in_overlay(
 
 def harvest(upper: Path, output: Path) -> None:
     """Rsync the overlay diff (upper/) back to the output path."""
-    subprocess.run(["rsync", "-a", f"{upper}/", f"{output}/"], check=True)
+    subprocess.run(["rsync", "-a", "-O", f"{upper}/", f"{output}/"], check=True)
 
 
 def cleanup(job_scratch: Path) -> None:
