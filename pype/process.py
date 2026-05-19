@@ -96,6 +96,7 @@ class OverlayVolume:
     original_dir: str
     scratch_dir: str
     bind_file: str
+    harvest: bool = True
 
 
 @dataclass
@@ -268,6 +269,7 @@ class Command:
         # File tracking
         self.inputs: List[str] = []
         self.outputs: List[str] = []
+        self._output_harvest: Dict[str, bool] = {}
         self.volumes: List[Volume] = []
         self.overlay_volumes: List[OverlayVolume] = []
 
@@ -280,10 +282,11 @@ class Command:
         if not name:
             self.log.warning("Proceeding with unnamed Command")
 
-    def add_output(self, out_file: str) -> None:
+    def add_output(self, out_file: str, harvest: bool = True) -> None:
         """Add output file to track."""
         if out_file not in self.outputs:
             self.outputs.append(out_file)
+        self._output_harvest[out_file] = harvest
 
     def add_input(self, in_file: str, match: str = "exact") -> None:
         """Add input file(s) to track."""
@@ -429,6 +432,7 @@ class Command:
                     original_dir=odir,
                     scratch_dir=scratch_dir,
                     bind_file=bind_file,
+                    harvest=self._output_harvest.get(out, True),
                 )
             )
 
@@ -691,7 +695,7 @@ class Command:
             if self.overlay_volumes and returncode == 0:
                 seen_scratch: set = set()
                 for ov in self.overlay_volumes:
-                    if ov.scratch_dir not in seen_scratch and Path(ov.scratch_dir).exists():
+                    if ov.harvest and ov.scratch_dir not in seen_scratch and Path(ov.scratch_dir).exists():
                         self.log.info(f"Harvest overlay {ov.scratch_dir} → {ov.original_dir}")
                         overlay.harvest(Path(ov.scratch_dir), Path(ov.original_dir))
                         seen_scratch.add(ov.scratch_dir)

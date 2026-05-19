@@ -17,6 +17,7 @@ import importlib
 import json
 import os
 import re
+from pathlib import Path
 from subprocess import PIPE, Popen
 from typing import Any, Dict, List, Optional
 
@@ -719,6 +720,12 @@ class ChunksCommands:
         """
         profile_dict = self.profile.to_dict()
         results_dict = {"results_%s" % key: val for key, val in results.items()}
+        result_paths: set = set()
+        for val in results.values():
+            if isinstance(val, list):
+                result_paths.update(v for v in val if isinstance(v, str))
+            elif isinstance(val, str):
+                result_paths.add(val)
         requirements_dict = {
             "requirements_%s" % key: val for key, val in requirements.items()
         }
@@ -789,7 +796,8 @@ class ChunksCommands:
             for output in chunk.output:
                 if output == "None":
                     continue
-                self.commands[chunk.id].add_output(output)
+                harvest = any(Path(r).is_relative_to(output) for r in result_paths)
+                self.commands[chunk.id].add_output(output, harvest=harvest)
             try:
                 self.commands[chunk.id].add_namespace(
                     self.profile.programs[chunk.attr["namespace"]]
