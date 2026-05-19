@@ -401,7 +401,13 @@ class Command:
             p = Path(out)
             parent = str(p.parent)
             odir = str(p) if parent in ("/", "") else parent
-            if odir in input_dirs:
+            odir_path = Path(odir)
+            if any(
+                Path(idir) == odir_path
+                or Path(idir).is_relative_to(odir_path)
+                or odir_path.is_relative_to(idir)
+                for idir in input_dirs
+            ):
                 continue  # shared read/write dir: skip overlay, let tool use real path
             if odir not in dir_to_scratch:
                 dir_to_scratch[odir] = None  # placeholder
