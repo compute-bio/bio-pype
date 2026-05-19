@@ -236,13 +236,13 @@ class TestCommand(unittest.TestCase):
 
         cmd.add_volume("/data/file1.txt")
         cmd.add_volume("/data/file2.txt")
-        cmd.add_volume("/data/file1.txt")  # Duplicate
+        cmd.add_volume("/data/file1.txt")  # Duplicate — deduplicated at insertion
 
         unique_volumes = cmd.normalize_volumes()
 
-        # Should keep all volumes for path substitution
-        self.assertEqual(len(cmd.volumes), 3)
-        # But return at most 2 unique volumes for bind mounts
+        # Duplicate is dropped at insertion; 2 distinct paths remain
+        self.assertEqual(len(cmd.volumes), 2)
+        # Both share the same parent dir → 1 unique bind mount
         self.assertLessEqual(len(unique_volumes), 2)
 
     def test_multiple_outputs_same_directory(self):
@@ -854,27 +854,24 @@ class TestVolumeComprehensive(unittest.TestCase):
         self.assertNotIn("/scratch/scratch", translated)
 
     def test_output_dir_at_root_duplicate_volume_buggy_loop_documents_corruption(self):
-        """Documents that the naive str.replace loop corrupts the path when /scratch is
-        added twice (PYPE_TMP + --tmp_dir).  After the first replacement the result
-        contains /scratch as a suffix, and the second replacement fires on that suffix
-        producing /var/lib/pype/UID/var/lib/pype/UID/scratch."""
+        """add_volume deduplicates at insertion, so /scratch added twice produces a
+        single volume — the double-substitution corruption is prevented before it
+        can happen."""
         cmd = self._cmd()
         cmd.add_volume("/scratch", output=True)
         cmd.add_volume("/scratch", output=True)
-        self.assertEqual(len(cmd.volumes), 2)
+        self.assertEqual(len(cmd.volumes), 1)
 
-        # Simulate the OLD (unfixed) loop — must produce corruption
+        # Only one substitution occurs; no double /var/lib/pype/ nesting possible
         line = "tmp=/scratch"
         for volume in cmd.volumes:
             line = line.replace(volume.path, volume.bind_file)
 
-        # The buggy loop results in a nested pype path
         pype_prefix = "/var/lib/pype/"
         first = line.find(pype_prefix)
-        self.assertNotEqual(first, -1, "Expected at least one /var/lib/pype/ segment")
-        self.assertIn(pype_prefix, line[first + 1:],
-            "Expected buggy loop to produce a second /var/lib/pype/ segment "
-            f"(test validity check), got: {line!r}")
+        self.assertNotEqual(first, -1, f"Expected a container path in: {line!r}")
+        self.assertNotIn(pype_prefix, line[first + 1:],
+            f"Unexpected double substitution in: {line!r}")
 
     def test_output_dir_at_root_duplicate_volume_script_substitution(self):
         """Regression: /scratch added twice (PYPE_TMP + --tmp_dir) must not produce
@@ -941,13 +938,12 @@ class TestVolumeComprehensive(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_mixed_same_path_input_and_output(self):
-        """Same path registered as both input and output: must produce separate binds."""
+        """Same path registered as input then output: ro is upgraded to rw, one volume."""
         cmd = self._cmd()
         cmd.add_volume("/a/b/f.txt", output=False)
         cmd.add_volume("/a/b/f.txt", output=True)
-        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
-        self.assertEqual(cmd.volumes[0].mode, "ro")
-        self.assertEqual(cmd.volumes[1].mode, "rw")
+        self.assertEqual(len(cmd.volumes), 1)
+        self.assertEqual(cmd.volumes[0].mode, "rw")
 
     def test_mixed_input_file_inside_output_dir(self):
         """Input file inside an output directory: different modes → separate binds."""
@@ -992,19 +988,19 @@ class TestVolumeComprehensive(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_normalize_same_input_twice(self):
-        """Same input path added twice: 2 volumes for substitution, 1 unique bind."""
+        """Same input path added twice: second insertion is a no-op, 1 volume."""
         cmd = self._cmd()
         cmd.add_volume("/a/f.txt", output=False)
         cmd.add_volume("/a/f.txt", output=False)
-        self.assertEqual(len(cmd.volumes), 2)
+        self.assertEqual(len(cmd.volumes), 1)
         self.assertEqual(len(cmd.normalize_volumes()), 1)
 
     def test_normalize_same_output_twice(self):
-        """Same output path added twice: 2 volumes for substitution, 1 unique bind."""
+        """Same output path added twice: second insertion is a no-op, 1 volume."""
         cmd = self._cmd()
         cmd.add_volume("/a/f.txt", output=True)
         cmd.add_volume("/a/f.txt", output=True)
-        self.assertEqual(len(cmd.volumes), 2)
+        self.assertEqual(len(cmd.volumes), 1)
         self.assertEqual(len(cmd.normalize_volumes()), 1)
 
     def test_normalize_sibling_outputs_one_mount(self):
