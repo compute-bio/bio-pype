@@ -314,7 +314,7 @@ class Command:
                 volume.bind_volume = str(bind_base)
                 volume.bind_file = (
                     str(bind_base / Path(path).name)
-                    if volume.to_bind != str(Path(path))
+                    if ov.original_dir != str(Path(path))
                     else str(bind_base)
                 )
 
