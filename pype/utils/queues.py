@@ -102,10 +102,7 @@ def yaml_dump(
 
     # Commit to YAML file with complete structure
     runtime.commit_runtime()
-
-    sleep(1)
     return runtime.run_id
-
 
 
 def _restore_environment_from_yaml(yaml_file: str) -> int:
@@ -237,9 +234,6 @@ def get_snippet_description(command: str, snippet_modules: Any) -> str:
     snippet_name = extract_snippet_name(command)
     snippet_module = snippet_modules[snippet_name]
     return snippet_module_description(snippet_module)
-
-
-
 
 
 def is_metadata_key(key: str) -> bool:
@@ -892,7 +886,6 @@ def cascade_cancel_dependents(
     return to_cancel
 
 
-
 def _write_pipeline_carbon_summary(
     runtime_file: str, runtime: Dict[str, Any], log: Any
 ) -> Optional[Dict[str, Any]]:
@@ -964,7 +957,9 @@ def _write_pipeline_carbon_summary(
 
     if jobs_with_stall > 0:
         overall_stall_ratio = (
-            total_stall_seconds / total_duration_seconds if total_duration_seconds > 0 else 0.0
+            total_stall_seconds / total_duration_seconds
+            if total_duration_seconds > 0
+            else 0.0
         )
         summary["stall_ratio"] = round(overall_stall_ratio, 4)
         summary["stall_seconds"] = round(total_stall_seconds, 1)
@@ -1006,6 +1001,7 @@ def show_final_summary(
     """
     if runtime is not None:
         from pype.utils.scheduler import Scheduler as _NewScheduler
+
         full_snap = runtime.read()
         scheduler = _NewScheduler(full_snap)
         runtime_path = runtime._path
