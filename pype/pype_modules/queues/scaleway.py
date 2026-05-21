@@ -324,8 +324,13 @@ class ScalewayComputeAPI:
 
 
 # ===========================================================================
-# Volume staging helpers  (root-only — no sudo needed on instance)
+# Volume staging helpers
 # ===========================================================================
+
+def _sudo(cmd: List[str]) -> List[str]:
+    """Prepend sudo when not running as root."""
+    return cmd if os.getuid() == 0 else ["sudo"] + cmd
+
 
 def _volume_size(data_bytes: int, buffer: float = 0.15) -> int:
     """Volume size: data + buffer%, rounded up to nearest 100 MB, min 1 GB (Scaleway floor)."""
@@ -370,7 +375,7 @@ def _restore_and_mount(
     api.attach_volume(server_id, vol_id)
     device = _wait_new_device(before_devices)
     mountpoint.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["mount", "-o", "ro", device, str(mountpoint)], check=True)
+    subprocess.run(_sudo(["mount", "-o", "ro", device, str(mountpoint)]), check=True)
     return vol_id, device
 
 
@@ -388,9 +393,9 @@ def _provision_and_mount(
     api.wait_volume(vol_id)
     api.attach_volume(server_id, vol_id)
     device = _wait_new_device(before_devices)
-    subprocess.run(["mkfs.ext4", "-F", device], check=True, capture_output=True)
+    subprocess.run(_sudo(["mkfs.ext4", "-F", device]), check=True, capture_output=True)
     mountpoint.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["mount", device, str(mountpoint)], check=True)
+    subprocess.run(_sudo(["mount", device, str(mountpoint)]), check=True)
     return vol_id, device
 
 
@@ -525,11 +530,11 @@ class StorageBackend:
         # leftmost lower dir = highest priority; program is already at index 0 if present
         lower_str = ":".join(self._lower_dirs)
         subprocess.run(
-            [
+            _sudo([
                 "mount", "-t", "overlay", "overlay",
                 "-o", f"lowerdir={lower_str},upperdir={self._upper_dir},workdir={self._work_dir}",
                 str(CLOUD_MERGED),
-            ],
+            ]),
             check=True,
         )
         self._mounts.append(str(CLOUD_MERGED))
@@ -568,7 +573,7 @@ class StorageBackend:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(f), str(dest))
 
-        subprocess.run(["umount", str(mount)], check=True)
+        subprocess.run(_sudo(["umount", str(mount)]), check=True)
         snap_id = _snapshot_and_detach(
             self._storage_api, self._server_id, vol_id, f"output-{job_id}"
         )
@@ -602,7 +607,7 @@ class StorageBackend:
         """
         for mnt in reversed(self._mounts):
             try:
-                subprocess.run(["umount", mnt], capture_output=True)
+                subprocess.run(_sudo(["umount", mnt]), capture_output=True)
             except Exception:
                 pass
         for vol_id in self._vol_ids:
@@ -645,7 +650,7 @@ class StorageBackend:
         else:
             shutil.copytree(str(artifact_path), str(dest))
 
-        subprocess.run(["umount", str(mount)], check=True)
+        subprocess.run(_sudo(["umount", str(mount)]), check=True)
         snap_id = _snapshot_and_detach(
             self._storage_api, self._server_id, vol_id,
             f"prog-{profile_name}-{program_key[:16]}",

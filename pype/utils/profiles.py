@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
 
-from pype.__config__ import PYPE_CONDA, PYPE_OVERLAY_MODE, PYPE_PROFILES, PYPE_QUEUES
+from pype.__config__ import PYPE_CONDA, PYPE_OVERLAY_MODE, PYPE_PROFILES, PYPE_PULL_TIMEOUT, PYPE_QUEUES
 from pype.exceptions import ProfileError
 from pype.misc import get_module_method, package_files
 from pype.process import Command, DockerConfig, Namespace
@@ -635,7 +635,7 @@ def pull_singularity_image(
         if not os.environ.get("SINGULARITY_TMPDIR"):
             os.environ["SINGULARITY_TMPDIR"] = tmp
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=PYPE_PULL_TIMEOUT)
 
         if result.returncode == 0:
             if log:
@@ -665,7 +665,7 @@ def pull_singularity_image(
         return {
             "success": False,
             "sif_path": str(sif_path) if "sif_path" in locals() else None,
-            "message": "Pull timed out (10 minutes)",
+            "message": f"Pull timed out ({PYPE_PULL_TIMEOUT}s)",
         }
     except Exception as e:
         return {
@@ -744,7 +744,7 @@ def pull_docker_image(
         # Run docker pull
         cmd = [str(docker.exec_path), "pull", image_name]
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=PYPE_PULL_TIMEOUT)
 
         if result.returncode == 0:
             if log:
@@ -776,7 +776,7 @@ def pull_docker_image(
             "image_name": f"{registry}/{image_path}:{version}"
             if "registry" in locals()
             else None,
-            "message": "Pull timed out (10 minutes)",
+            "message": f"Pull timed out ({PYPE_PULL_TIMEOUT}s)",
         }
     except Exception as e:
         return {

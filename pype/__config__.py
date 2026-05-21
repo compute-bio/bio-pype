@@ -73,6 +73,7 @@ env_vars = {
     "PYPE_LOGDIR": {"default": None, "type": str},
     "PYPE_CONDA": {"default": "conda", "type": str},
     "PYPE_DOCKER": {"default": "docker", "type": str},
+    "PYPE_PULL_TIMEOUT": {"default": 3600, "type": int},
     "PYPE_MONITOR_INTERVAL": {"default": 1.0, "type": float},
     "PYPE_MONITOR_FLUSH_INTERVAL": {"default": 5.0, "type": float},
     "PYPE_QUEUE_POLL_INTERVAL": {"default": 10, "type": int},
@@ -224,6 +225,7 @@ PYPE_LOGDIR = env_dict["PYPE_LOGDIR"] or os.path.join(PYPE_HOME, "logs")
 PYPE_REGISTRY = env_dict["PYPE_REGISTRY"]
 PYPE_CONDA = env_dict["PYPE_CONDA"]
 PYPE_DOCKER = env_dict["PYPE_DOCKER"]
+PYPE_PULL_TIMEOUT = env_dict["PYPE_PULL_TIMEOUT"]
 PYPE_SINGULARITY_CACHE = env_dict["PYPE_SINGULARITY_CACHE"]
 PYPE_MEM = env_dict["PYPE_MEM"]
 PYPE_NCPU = env_dict["PYPE_NCPU"]
