@@ -13,11 +13,12 @@ from pype.__config__ import (
     PYPE_DOCKER,
     PYPE_OVERLAY_MODE,
     PYPE_OVERLAY_SCRATCH,
+    PYPE_QUEUES,
     PYPE_SINGULARITY_CACHE,
     PYPE_TMP,
 )
 from pype.exceptions import CommandError, CommandNamespaceError, EnvModulesError
-from pype.misc import generate_uid
+from pype.misc import generate_uid, get_module_method
 from pype.utils import overlay
 from pype.utils.containers import get_singularity_image_path, parse_container_reference
 
@@ -248,6 +249,7 @@ class Command:
         self.cmd = shlex.split(cmd)
         self.name = name
         self.profile = profile
+        self._log_provider = log
         self.log = log.log
 
         # Initialize container configuration
@@ -456,6 +458,14 @@ class Command:
         """
         if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
             self._setup_overlay_volumes()
+        elif PYPE_OVERLAY_MODE not in (None, "direct", "overlay") and (self.inputs or self.outputs):
+            BackendCls = get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")
+            self._cloud_backend = BackendCls(log=self._log_provider)
+            self._setup_overlay_volumes()
+            self._cloud_backend.prepare_inputs(self.inputs, self.overlay_volumes)
+            if hasattr(self, "namespace") and self.namespace.str:
+                self._cloud_backend.restore_program(self.profile.__name__, self.namespace.str)
+            self._cloud_backend.prepare_outputs(self.overlay_volumes)
 
         if hasattr(self, "namespace") and self.namespace.type == "docker":
             self.docker_run(local_script)
@@ -699,16 +709,18 @@ class Command:
 
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
 
+        harvest_fn = self._cloud_backend.harvest if hasattr(self, "_cloud_backend") else overlay.harvest
+
         try:
             if self.overlay_volumes and returncode == 0:
                 seen_scratch: set = set()
                 for ov in self.overlay_volumes:
                     if ov.harvest and ov.scratch_dir not in seen_scratch and Path(ov.scratch_dir).exists():
                         self.log.info(f"Harvest overlay {ov.scratch_dir} → {ov.original_dir}")
-                        overlay.harvest(Path(ov.scratch_dir), Path(ov.original_dir))
+                        harvest_fn(Path(ov.scratch_dir), Path(ov.original_dir))
                         seen_scratch.add(ov.scratch_dir)
         finally:
-            if hasattr(self, "_overlay_scratch"):
+            if hasattr(self, "_overlay_scratch") and not hasattr(self, "_cloud_backend"):
                 overlay.cleanup(Path(self._overlay_scratch))
 
         if not ignore_returncode and returncode != 0:

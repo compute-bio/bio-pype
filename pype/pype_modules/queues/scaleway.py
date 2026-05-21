@@ -1,0 +1,1125 @@
+"""Scaleway cloud queue implementation.
+
+All Scaleway-specific logic is self-contained here.
+All orchestration logic is in BaseQueue (queue_base.py).
+
+Credentials are read from standard Scaleway CLI env vars:
+  SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID, SCW_DEFAULT_ZONE
+
+Additional env vars (instance-side):
+  PYPE_REGISTRY  — path to the snapshot registry JSON (default /var/lib/pype/registry.json)
+
+Queue sizing:
+  SCW_SERVER_TYPE   — Scaleway instance type (default DEV1-S)
+  SCW_IMAGE_LABEL   — base OS image label (default ubuntu_jammy)
+"""
+
+import collections
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from pype.__config__ import PYPE_MAX_JOBS_IN_QUEUE, PYPE_QUEUE_POLL_INTERVAL
+from pype.process import OverlayVolume
+from pype.utils.queue_base import BaseQueue
+from pype.utils.queue_commands import QueueCommandHandler
+from pype.utils.queues import ResourceManager, yaml_dump
+from pype.utils.runtime import JobStatus, read_json_from_log_subdirs
+from pype.utils.snippets import snippets_modules_list
+
+SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
+SCW_BLOCK_BASE = "https://api.scaleway.com/block/v1/zones"
+SCW_MARKETPLACE_BASE = "https://api.scaleway.com/marketplace/v2"
+SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
+CLOUD_MERGED = Path("/mnt/merged")
+
+PYPE_SNIPPETS_MODULES = snippets_modules_list({})
+
+MAX_JOBS_IN_QUEUE: int = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 10
+POLL_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 15
+
+
+# ===========================================================================
+# Snapshot registry
+# ===========================================================================
+
+class SnapshotRegistry:
+    """Local JSON registry mapping paths and program keys to Scaleway snapshot IDs.
+
+    Two key spaces:
+      data entries    keyed by file path: "/data/sample.bam"
+      program entries keyed by "{profile_name}/programs/{program_key}"
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._data: Dict[str, Dict] = self._load()
+
+    def _load(self) -> Dict:
+        if self.path.exists():
+            try:
+                return json.loads(self.path.read_text())
+            except (json.JSONDecodeError, OSError):
+                return {}
+        return {}
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self._data, indent=2))
+
+    def get(self, key: str) -> Optional[Dict]:
+        return self._data.get(key)
+
+    def put(self, key: str, snapshot_id: str, in_snapshot_path: str) -> None:
+        self._data[key] = {"snapshot_id": snapshot_id, "in_snapshot_path": in_snapshot_path}
+        self.save()
+
+    def merge(self, other: Dict) -> None:
+        self._data.update(other)
+        self.save()
+
+    def data(self) -> Dict:
+        return dict(self._data)
+
+
+# ===========================================================================
+# Scaleway API clients  (ported from POC, sudo removed — instance runs as root)
+# ===========================================================================
+
+class ScalewayStorageAPI:
+    """Volumes and snapshots via the SBS block API (block/v1alpha1)."""
+
+    def __init__(self, secret_key: str, zone: str, project_id: Optional[str] = None):
+        self.secret_key = secret_key
+        self.zone = zone
+        self.project_id = project_id
+
+    def _headers(self) -> Dict:
+        return {"X-Auth-Token": self.secret_key, "Content-Type": "application/json"}
+
+    def _block_request(self, method: str, path: str, body: Optional[Dict] = None) -> Dict:
+        url = f"{SCW_BLOCK_BASE}/{self.zone}/{path}"
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        try:
+            with urllib.request.urlopen(req) as resp:
+                raw = resp.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"Scaleway Block API {method} {url}: HTTP {exc.code}: "
+                f"{exc.read().decode(errors='replace')}"
+            ) from exc
+
+    def _instance_request(self, method: str, path: str, body: Optional[Dict] = None) -> Dict:
+        url = f"{SCW_INSTANCE_BASE}/{self.zone}/{path}"
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        try:
+            with urllib.request.urlopen(req) as resp:
+                return {} if resp.status == 204 else json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"Scaleway Instance API {method} {url}: HTTP {exc.code}: "
+                f"{exc.read().decode(errors='replace')}"
+            ) from exc
+
+    def create_volume_from_snapshot(
+        self, name: str, snapshot_id: str, retries: int = 5, retry_delay: float = 10.0
+    ) -> Dict:
+        body: Dict = {
+            "name": name,
+            "perf_iops": 5000,
+            "from_snapshot": {"snapshot_id": snapshot_id},
+        }
+        if self.project_id:
+            body["project_id"] = self.project_id
+        for attempt in range(retries):
+            try:
+                return self._block_request("POST", "volumes", body)
+            except RuntimeError as exc:
+                if "precondition_failed" in str(exc) and attempt < retries - 1:
+                    time.sleep(min(retry_delay * (1.5 ** attempt), 60.0))
+                else:
+                    raise
+
+    def create_empty_volume(self, name: str, size_bytes: int) -> Dict:
+        body: Dict = {"name": name, "perf_iops": 5000, "from_empty": {"size": size_bytes}}
+        if self.project_id:
+            body["project_id"] = self.project_id
+        return self._block_request("POST", "volumes", body)
+
+    def get_volume(self, volume_id: str) -> Dict:
+        return self._block_request("GET", f"volumes/{volume_id}")
+
+    def delete_volume(self, volume_id: str) -> None:
+        self._block_request("DELETE", f"volumes/{volume_id}")
+
+    def _get_server_volumes(self, server_id: str) -> Dict:
+        server = self._instance_request("GET", f"servers/{server_id}")["server"]
+        return server.get("volumes", {})
+
+    def attach_volume(self, server_id: str, volume_id: str) -> None:
+        current = self._get_server_volumes(server_id)
+        next_idx = str(max((int(k) for k in current), default=-1) + 1)
+        updated = {k: {"id": v["id"]} for k, v in current.items()}
+        updated[next_idx] = {"id": volume_id, "volume_type": "sbs_volume"}
+        self._instance_request("PATCH", f"servers/{server_id}", {"volumes": updated})
+
+    def detach_volume(self, server_id: str, volume_id: str) -> None:
+        current = self._get_server_volumes(server_id)
+        updated = {k: {"id": v["id"]} for k, v in current.items() if v["id"] != volume_id}
+        self._instance_request("PATCH", f"servers/{server_id}", {"volumes": updated})
+
+    def wait_volume(self, volume_id: str, target: str = "available", timeout: int = 300) -> Dict:
+        deadline = time.time() + timeout
+        vol: Dict = {}
+        while time.time() < deadline:
+            vol = self.get_volume(volume_id)
+            status = vol.get("status", "")
+            if status == target:
+                return vol
+            if status == "error":
+                raise RuntimeError(f"Volume {volume_id} entered error state")
+            time.sleep(2)
+        raise TimeoutError(
+            f"Volume {volume_id}: status={vol.get('status')!r}, waited {timeout}s for {target!r}"
+        )
+
+    def create_snapshot(self, volume_id: str, name: str) -> Dict:
+        body: Dict = {"name": name, "volume_id": volume_id}
+        if self.project_id:
+            body["project_id"] = self.project_id
+        return self._block_request("POST", "snapshots", body)
+
+    def get_snapshot(self, snapshot_id: str) -> Dict:
+        return self._block_request("GET", f"snapshots/{snapshot_id}")
+
+    def delete_snapshot(self, snapshot_id: str) -> None:
+        self._block_request("DELETE", f"snapshots/{snapshot_id}")
+
+    def wait_snapshot(self, snapshot_id: str, timeout: int = 600) -> Dict:
+        deadline = time.time() + timeout
+        snap: Dict = {}
+        while time.time() < deadline:
+            snap = self.get_snapshot(snapshot_id)
+            status = snap.get("status", "")
+            if status == "available":
+                return snap
+            if status == "error":
+                raise RuntimeError(f"Snapshot {snapshot_id} entered error state")
+            time.sleep(5)
+        raise TimeoutError(
+            f"Snapshot {snapshot_id}: status={snap.get('status')!r}, waited {timeout}s"
+        )
+
+
+class ScalewayComputeAPI:
+    """Scaleway instance lifecycle operations."""
+
+    def __init__(self, secret_key: str, zone: str, project_id: Optional[str] = None):
+        self.secret_key = secret_key
+        self.zone = zone
+        self.project_id = project_id
+
+    def _request(self, method: str, path: str, body: Optional[Dict] = None) -> Dict:
+        url = f"{SCW_INSTANCE_BASE}/{self.zone}/{path}"
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            url, data=data,
+            headers={"X-Auth-Token": self.secret_key, "Content-Type": "application/json"},
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(req) as resp:
+                return {} if resp.status == 204 else json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"Scaleway API {method} {url}: HTTP {exc.code}: "
+                f"{exc.read().decode(errors='replace')}"
+            ) from exc
+
+    def _marketplace_request(self, path: str, params: Optional[Dict] = None) -> Dict:
+        from urllib.parse import urlencode
+        qs = ("?" + urlencode(params)) if params else ""
+        url = f"{SCW_MARKETPLACE_BASE}/{path}{qs}"
+        req = urllib.request.Request(
+            url, headers={"X-Auth-Token": self.secret_key}, method="GET"
+        )
+        try:
+            with urllib.request.urlopen(req) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"Scaleway Marketplace GET {url}: HTTP {exc.code}: "
+                f"{exc.read().decode(errors='replace')}"
+            ) from exc
+
+    def find_image(self, label: str, arch: str = "x86_64") -> Dict:
+        data = self._marketplace_request(
+            "local-images",
+            params={"image_label": label, "zone": self.zone, "arch": arch, "page_size": 100},
+        )
+        images = data.get("local_images", [])
+        if images:
+            return images[0]
+        raise LookupError(f"No marketplace image matching {label!r} in zone {self.zone}.")
+
+    def create_server(
+        self,
+        name: str,
+        server_type: str,
+        image_id: str,
+        user_data: Optional[str] = None,
+    ) -> Dict:
+        body: Dict = {"name": name, "commercial_type": server_type, "image": image_id}
+        if self.project_id:
+            body["project"] = self.project_id
+        server = self._request("POST", "servers", body)["server"]
+        if user_data:
+            ud_url = (
+                f"{SCW_INSTANCE_BASE}/{self.zone}/servers/{server['id']}/user_data/cloud-init"
+            )
+            req = urllib.request.Request(
+                ud_url,
+                data=user_data.encode(),
+                headers={"X-Auth-Token": self.secret_key, "Content-Type": "text/plain"},
+                method="PATCH",
+            )
+            with urllib.request.urlopen(req):
+                pass
+        return server
+
+    def server_action(self, server_id: str, action: str) -> None:
+        self._request("POST", f"servers/{server_id}/action", {"action": action})
+
+    def get_server(self, server_id: str) -> Dict:
+        return self._request("GET", f"servers/{server_id}")["server"]
+
+    def delete_server(self, server_id: str) -> None:
+        self._request("DELETE", f"servers/{server_id}")
+
+    def wait_server(self, server_id: str, target: str = "running", timeout: int = 300) -> Dict:
+        deadline = time.time() + timeout
+        server: Dict = {}
+        while time.time() < deadline:
+            server = self.get_server(server_id)
+            if server["state"] == target:
+                return server
+            if server["state"] == "error":
+                raise RuntimeError(f"Server {server_id} entered error state")
+            time.sleep(5)
+        raise TimeoutError(
+            f"Server {server_id}: state={server.get('state')!r}, waited {timeout}s for {target!r}"
+        )
+
+
+# ===========================================================================
+# Volume staging helpers  (root-only — no sudo needed on instance)
+# ===========================================================================
+
+def _volume_size(data_bytes: int, buffer: float = 0.15) -> int:
+    """Volume size: data + buffer%, rounded up to nearest 100 MB, min 1 GB (Scaleway floor)."""
+    _100mb = 100 * 1024 * 1024
+    _scw_min = 1_000_000_000
+    return max(_scw_min, math.ceil(data_bytes * (1 + buffer) / _100mb) * _100mb)
+
+
+def _get_disk_devices() -> Set[str]:
+    result = subprocess.run(
+        ["lsblk", "-J", "-d", "-o", "NAME,TYPE"], capture_output=True, text=True, check=True
+    )
+    return {
+        bd["name"]
+        for bd in json.loads(result.stdout).get("blockdevices", [])
+        if bd["type"] == "disk"
+    }
+
+
+def _wait_new_device(before: Set[str], timeout: int = 60) -> str:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        new = _get_disk_devices() - before
+        if new:
+            return f"/dev/{new.pop()}"
+        time.sleep(1)
+    raise TimeoutError(f"No new block device appeared after {timeout}s")
+
+
+def _restore_and_mount(
+    api: ScalewayStorageAPI,
+    server_id: str,
+    snapshot_id: str,
+    vol_name: str,
+    before_devices: Set[str],
+    mountpoint: Path,
+) -> Tuple[str, str]:
+    """CoW-restore snapshot → volume → attach → mount read-only. Returns (volume_id, device)."""
+    vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
+    vol_id = vol["id"]
+    api.wait_volume(vol_id)
+    api.attach_volume(server_id, vol_id)
+    device = _wait_new_device(before_devices)
+    mountpoint.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["mount", "-o", "ro", device, str(mountpoint)], check=True)
+    return vol_id, device
+
+
+def _provision_and_mount(
+    api: ScalewayStorageAPI,
+    server_id: str,
+    vol_name: str,
+    size_bytes: int,
+    before_devices: Set[str],
+    mountpoint: Path,
+) -> Tuple[str, str]:
+    """Create empty volume → attach → format ext4 → mount rw. Returns (volume_id, device)."""
+    vol = api.create_empty_volume(vol_name, size_bytes)
+    vol_id = vol["id"]
+    api.wait_volume(vol_id)
+    api.attach_volume(server_id, vol_id)
+    device = _wait_new_device(before_devices)
+    subprocess.run(["mkfs.ext4", "-F", device], check=True, capture_output=True)
+    mountpoint.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["mount", device, str(mountpoint)], check=True)
+    return vol_id, device
+
+
+def _snapshot_and_detach(
+    api: ScalewayStorageAPI, server_id: str, vol_id: str, snap_name: str
+) -> str:
+    """Detach volume, snapshot it, delete volume. Returns snapshot_id."""
+    api.detach_volume(server_id, vol_id)
+    api.wait_volume(vol_id)
+    snap = api.create_snapshot(vol_id, snap_name)
+    api.wait_snapshot(snap["id"])
+    api.delete_volume(vol_id)
+    return snap["id"]
+
+
+def _get_instance_id() -> str:
+    try:
+        with urllib.request.urlopen(SCW_METADATA_URL, timeout=5) as resp:
+            return json.loads(resp.read())["id"]
+    except Exception as exc:
+        raise RuntimeError(f"Cannot reach Scaleway metadata endpoint: {exc}") from exc
+
+
+# ===========================================================================
+# StorageBackend  (runs on the worker instance)
+# ===========================================================================
+
+class StorageBackend:
+    """Cloud storage backend for Scaleway block volume snapshots.
+
+    Instantiated by Command.run() on the worker instance when
+    PYPE_OVERLAY_MODE is a cloud backend name.  The log parameter is the
+    ExtLog provider (has .__path__ attribute) passed from Command.
+
+    Call sequence:
+        prepare_inputs(inputs, overlay_volumes)   — restore data snapshots, collect lower dirs
+        restore_program(profile_name, key)         — restore program snapshot, append lower dir
+        prepare_outputs(overlay_volumes)           — mount overlayfs, update OverlayVolumes
+
+    Then after execution:
+        harvest(upper, original_dir)               — snapshot upper layer, write registry entry
+        cleanup(job_scratch)                       — umount, detach volumes, rmtree (not called in
+                                                     cloud mode — coordinator terminates instance)
+    """
+
+    def __init__(self, log: Any) -> None:
+        self.log = log  # ExtLog provider with .__path__
+
+        self._secret_key = os.environ["SCW_SECRET_KEY"]
+        self._project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
+        self._zone = os.environ["SCW_DEFAULT_ZONE"]
+
+        self._storage_api = ScalewayStorageAPI(self._secret_key, self._zone, self._project_id)
+        self._server_id = _get_instance_id()
+
+        registry_path = Path(os.environ.get("PYPE_REGISTRY", "/var/lib/pype/registry.json"))
+        self._registry = SnapshotRegistry(registry_path)
+
+        self._lower_dirs: List[str] = []   # accumulated across prepare_inputs + restore_program
+        self._mounts: List[str] = []       # dirs to umount in cleanup
+        self._vol_ids: List[str] = []      # volumes to detach+delete in cleanup
+        self._upper_dir: Optional[str] = None
+        self._work_dir: Optional[str] = None
+
+    def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
+        """Restore input snapshots as read-only lower dirs; add input OverlayVolumes."""
+        snap_to_inputs: Dict[str, List[str]] = {}
+        for inp in inputs:
+            entry = self._registry.get(inp)
+            if entry is None:
+                self.log.log.warning(f"Input not in registry, using real path: {inp}")
+                continue
+            snap_to_inputs.setdefault(entry["snapshot_id"], []).append(inp)
+
+        for snap_id, paths in snap_to_inputs.items():
+            before = _get_disk_devices()
+            lower = Path(tempfile.mkdtemp(prefix="cow-lower-"))
+            vol_id, _ = _restore_and_mount(
+                self._storage_api, self._server_id, snap_id,
+                f"input-{snap_id[:8]}-{int(time.time())}", before, lower,
+            )
+            self._vol_ids.append(vol_id)
+            self._mounts.append(str(lower))
+            self._lower_dirs.append(str(lower))
+
+            for inp in paths:
+                p = Path(inp)
+                parent = str(p.parent)
+                odir = str(p) if parent in ("/", "") else parent
+                overlay_volumes.append(OverlayVolume(
+                    path=inp,
+                    original_dir=odir,
+                    scratch_dir="",   # filled in by prepare_outputs
+                    bind_file=str(CLOUD_MERGED / inp.lstrip("/")),
+                    harvest=False,
+                ))
+
+    def restore_program(self, profile_name: str, program_key: str) -> None:
+        """Restore program snapshot as an additional lower dir for the overlayfs."""
+        reg_key = f"{profile_name}/programs/{program_key}"
+        entry = self._registry.get(reg_key)
+        if entry is None:
+            self.log.log.debug(f"No registry entry for {reg_key}, skipping restore")
+            return
+
+        before = _get_disk_devices()
+        lower = Path(tempfile.mkdtemp(prefix="cow-prog-lower-"))
+        vol_id, _ = _restore_and_mount(
+            self._storage_api, self._server_id, entry["snapshot_id"],
+            f"prog-{program_key[:16]}-{int(time.time())}", before, lower,
+        )
+        self._vol_ids.append(vol_id)
+        self._mounts.append(str(lower))
+        self._lower_dirs.insert(0, str(lower))  # highest priority
+        self.log.log.info(f"Restored program {reg_key} as lower dir")
+
+    def prepare_outputs(self, overlay_volumes: List[OverlayVolume]) -> None:
+        """Mount overlayfs with all accumulated lower dirs; update output OverlayVolumes."""
+        output_ovs = [ov for ov in overlay_volumes if ov.harvest]
+        if not output_ovs:
+            return
+
+        # Need at least one lower dir for a valid overlayfs
+        if not self._lower_dirs:
+            empty = Path(tempfile.mkdtemp(prefix="cow-empty-lower-"))
+            self._lower_dirs.append(str(empty))
+
+        self._upper_dir = tempfile.mkdtemp(prefix="cow-upper-")
+        self._work_dir = tempfile.mkdtemp(prefix="cow-work-")
+        CLOUD_MERGED.mkdir(parents=True, exist_ok=True)
+
+        # leftmost lower dir = highest priority; program is already at index 0 if present
+        lower_str = ":".join(self._lower_dirs)
+        subprocess.run(
+            [
+                "mount", "-t", "overlay", "overlay",
+                "-o", f"lowerdir={lower_str},upperdir={self._upper_dir},workdir={self._work_dir}",
+                str(CLOUD_MERGED),
+            ],
+            check=True,
+        )
+        self._mounts.append(str(CLOUD_MERGED))
+
+        # Update output OverlayVolumes: bind_file → /mnt/merged path, scratch_dir → upper
+        for ov in output_ovs:
+            ov.bind_file = str(CLOUD_MERGED / ov.path.lstrip("/"))
+            ov.scratch_dir = self._upper_dir
+            Path(self._upper_dir, ov.original_dir.lstrip("/")).mkdir(parents=True, exist_ok=True)
+
+        # Backfill scratch_dir on input OverlayVolumes (was left empty)
+        for ov in overlay_volumes:
+            if not ov.harvest and not ov.scratch_dir:
+                ov.scratch_dir = self._upper_dir
+
+    def harvest(self, upper: Path, original_dir: Path) -> None:
+        """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir."""
+        output_files = [f for f in upper.rglob("*") if f.is_file()]
+        if not output_files:
+            self.log.log.info("Nothing in upper layer to harvest")
+            return
+
+        total_bytes = sum(f.stat().st_size for f in output_files)
+        job_id = str(int(time.time()))
+
+        before = _get_disk_devices()
+        mount = Path(tempfile.mkdtemp(prefix="cow-harvest-"))
+        vol_id, _ = _provision_and_mount(
+            self._storage_api, self._server_id,
+            f"harvest-{job_id}", _volume_size(total_bytes), before, mount,
+        )
+
+        for f in output_files:
+            rel = f.relative_to(upper)
+            dest = mount / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(f), str(dest))
+
+        subprocess.run(["umount", str(mount)], check=True)
+        snap_id = _snapshot_and_detach(
+            self._storage_api, self._server_id, vol_id, f"output-{job_id}"
+        )
+
+        # Build registry entries keyed by original output path
+        entries: Dict[str, Dict] = {}
+        for f in output_files:
+            rel = f.relative_to(upper)
+            original_path = "/" + str(rel)
+            entries[original_path] = {"snapshot_id": snap_id, "in_snapshot_path": original_path}
+
+        # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
+        if hasattr(self.log, "__path__"):
+            snap_reg_path = Path(self.log.__path__) / "snapshot_registry.json"
+            existing: Dict = {}
+            if snap_reg_path.exists():
+                try:
+                    existing = json.loads(snap_reg_path.read_text())
+                except json.JSONDecodeError:
+                    pass
+            existing.update(entries)
+            snap_reg_path.write_text(json.dumps(existing, indent=2))
+
+        self.log.log.info(f"Harvested {len(entries)} output file(s) → snapshot {snap_id}")
+
+    def cleanup(self, job_scratch: Path) -> None:
+        """Umount all mounts; detach and delete volumes; remove scratch.
+
+        Not called in normal cloud execution — the coordinator terminates the
+        instance which destroys everything.  Available for explicit teardown.
+        """
+        for mnt in reversed(self._mounts):
+            try:
+                subprocess.run(["umount", mnt], capture_output=True)
+            except Exception:
+                pass
+        for vol_id in self._vol_ids:
+            try:
+                self._storage_api.detach_volume(self._server_id, vol_id)
+                self._storage_api.delete_volume(vol_id)
+            except Exception:
+                pass
+        if job_scratch.exists():
+            shutil.rmtree(str(job_scratch), ignore_errors=True)
+
+    def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
+        """Bootstrap: snapshot a SIF file or conda env prefix; record in registry.
+
+        Called from pull_profile_images() after each successful singularity pull
+        or conda env create when storage_backend is provided.
+        """
+        if not artifact_path.exists():
+            self.log.log.warning(f"Artifact not found, skipping stage: {artifact_path}")
+            return
+
+        if artifact_path.is_file():
+            size_bytes = artifact_path.stat().st_size
+        else:
+            size_bytes = sum(f.stat().st_size for f in artifact_path.rglob("*") if f.is_file())
+
+        in_snap_path = "/" + artifact_path.name
+        job_id = str(int(time.time()))
+
+        before = _get_disk_devices()
+        mount = Path(tempfile.mkdtemp(prefix="cow-prog-"))
+        vol_id, _ = _provision_and_mount(
+            self._storage_api, self._server_id,
+            f"prog-{program_key[:16]}-{job_id}", _volume_size(size_bytes), before, mount,
+        )
+
+        dest = mount / artifact_path.name
+        if artifact_path.is_file():
+            shutil.copy2(str(artifact_path), str(dest))
+        else:
+            shutil.copytree(str(artifact_path), str(dest))
+
+        subprocess.run(["umount", str(mount)], check=True)
+        snap_id = _snapshot_and_detach(
+            self._storage_api, self._server_id, vol_id,
+            f"prog-{profile_name}-{program_key[:16]}",
+        )
+
+        reg_key = f"{profile_name}/programs/{program_key}"
+        self._registry.put(reg_key, snap_id, in_snap_path)
+        self.log.log.info(f"Staged {reg_key} → snapshot {snap_id}")
+
+
+# ===========================================================================
+# Live log streaming via SSH
+# ===========================================================================
+
+class InstanceLogStream:
+    """Tail a log file on a remote instance via SSH; buffer recent lines in memory."""
+
+    def __init__(self, ip: str, log_path: str, ssh_key: str):
+        self._ip = ip
+        self._log_path = log_path
+        self._ssh_key = ssh_key
+        self._lines: collections.deque = collections.deque(maxlen=2000)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._tail, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def recent(self, n: int = 200) -> List[str]:
+        return list(self._lines)[-n:]
+
+    def _tail(self) -> None:
+        cmd = [
+            "ssh", "-i", self._ssh_key,
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "ConnectTimeout=10",
+            f"root@{self._ip}",
+            f"tail -F {self._log_path}",
+        ]
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+            )
+            for line in proc.stdout:
+                if self._stop.is_set():
+                    break
+                self._lines.append(line.rstrip())
+            proc.terminate()
+        except Exception:
+            pass
+
+
+# ===========================================================================
+# Quota management
+# ===========================================================================
+
+class ScalewayQuotaManager(ResourceManager):
+    """Limit concurrent Scaleway instances to PYPE_MAX_JOBS_IN_QUEUE."""
+
+    def __init__(self, max_jobs: int):
+        self._max_jobs = max_jobs
+        self._current: int = 0
+        self._lock = threading.Lock()
+
+    def get_current_queue_count(self) -> int:
+        with self._lock:
+            return self._current
+
+    def can_allocate(self, job_count: int = 1) -> bool:
+        with self._lock:
+            return (self._max_jobs - self._current) >= job_count
+
+    def allocate(self, *args, **kwargs) -> None:
+        with self._lock:
+            self._current += 1
+
+    def release(self, *args, **kwargs) -> None:
+        with self._lock:
+            self._current = max(0, self._current - 1)
+
+    def get_stats(self) -> Dict[str, Any]:
+        current = self.get_current_queue_count()
+        return {
+            "current_jobs": current,
+            "max_jobs": self._max_jobs,
+            "available_slots": self._max_jobs - current,
+            "pct_full": 100.0 * current / self._max_jobs if self._max_jobs > 0 else 0,
+        }
+
+
+# ===========================================================================
+# Command handler  (cancel-only; submission is handled directly by ScalewayQueue)
+# ===========================================================================
+
+class ScalewayCommandHandler(QueueCommandHandler):
+    """Scaleway-specific handler: cancel via server terminate action."""
+
+    def __init__(self, compute_api: ScalewayComputeAPI, max_jobs: int):
+        self._compute_api = compute_api
+        self.quota_mgr = ScalewayQuotaManager(max_jobs)
+
+    def submit_job(
+        self,
+        command: str,
+        requirements: Dict[str, Any],
+        run_id: Optional[str] = None,
+        queue_deps: Optional[List[str]] = None,
+    ) -> Optional[str]:
+        raise NotImplementedError("Use ScalewayQueue._submit_job directly")
+
+    def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
+        return ("unknown", None)
+
+    def get_all_job_states(
+        self, queue_ids: List[str]
+    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        return {qid: ("unknown", None) for qid in queue_ids}
+
+    def _cancel_job_impl(self, queue_id: str) -> bool:
+        try:
+            self._compute_api.server_action(queue_id, "terminate")
+            return True
+        except Exception:
+            return False
+
+    def cancel_jobs(self, queue_ids: List[str]) -> bool:
+        return all(self._cancel_job_impl(qid) for qid in queue_ids)
+
+    def get_queue_load(self) -> int:
+        return self.quota_mgr.get_current_queue_count()
+
+
+# ===========================================================================
+# Queue orchestrator
+# ===========================================================================
+
+class ScalewayQueue(BaseQueue):
+    """Scaleway cloud queue: launches ephemeral instances, polls via SSH, harvests logs."""
+
+    def __init__(self, log: Any):
+        root_dir = os.path.dirname(log.__path__)
+        runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
+
+        self._secret_key = os.environ["SCW_SECRET_KEY"]
+        self._project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
+        self._zone = os.environ["SCW_DEFAULT_ZONE"]
+        self._server_type = os.environ.get("SCW_SERVER_TYPE", "DEV1-S")
+        self._image_label = os.environ.get("SCW_IMAGE_LABEL", "ubuntu_jammy")
+
+        self._compute_api = ScalewayComputeAPI(self._secret_key, self._zone, self._project_id)
+        handler = ScalewayCommandHandler(self._compute_api, MAX_JOBS_IN_QUEUE)
+        super().__init__(log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL)
+
+        # run_id → {server_id, ip, log_path, local_log_dir}
+        self._instance_info: Dict[str, Dict] = {}
+        self._log_streams: Dict[str, InstanceLogStream] = {}
+        # Working registry: reference registry + result snapshots from completed steps
+        self._working_registry: Dict = {}
+        self._ssh_key_path: Optional[str] = None
+        self._ssh_pub_key: Optional[str] = None
+        self._image_id: Optional[str] = None
+
+    def _initialize_queue(self) -> None:
+        # Generate ephemeral SSH keypair for this run
+        key_dir = tempfile.mkdtemp(prefix="scw-ssh-")
+        self._ssh_key_path = os.path.join(key_dir, "id_rsa")
+        subprocess.run(
+            ["ssh-keygen", "-t", "rsa", "-b", "4096", "-f", self._ssh_key_path, "-N", ""],
+            check=True, capture_output=True,
+        )
+        with open(self._ssh_key_path + ".pub") as f:
+            self._ssh_pub_key = f.read().strip()
+
+        self._image_id = self._compute_api.find_image(self._image_label)["id"]
+
+        self.log.log.info(
+            f"Scaleway Queue: zone={self._zone}, type={self._server_type}, "
+            f"max_instances={MAX_JOBS_IN_QUEUE}"
+        )
+        self._save_queue_config_to_metadata({
+            "zone": self._zone,
+            "server_type": self._server_type,
+            "max_jobs": MAX_JOBS_IN_QUEUE,
+        })
+        self._initialize_api_watchers()
+
+    def _cleanup_queue(self) -> None:
+        for run_id, info in list(self._instance_info.items()):
+            stream = self._log_streams.pop(run_id, None)
+            if stream:
+                stream.stop()
+            try:
+                self._compute_api.server_action(info["server_id"], "terminate")
+            except Exception:
+                pass
+        if self._ssh_key_path:
+            shutil.rmtree(os.path.dirname(self._ssh_key_path), ignore_errors=True)
+        self._cleanup_api_watchers()
+
+    def _submit_job(self, run_id: str, job_data: Dict[str, Any]) -> Optional[str]:
+        command = job_data.get("command", "")
+        local_log_dir = self.handler.extract_log_path(command)
+
+        user_data = self._build_cloud_init(command, local_log_dir)
+        server_name = f"pype-{run_id[:20]}-{int(time.time())}"
+
+        try:
+            server = self._compute_api.create_server(
+                server_name, self._server_type, self._image_id, user_data
+            )
+            server_id = server["id"]
+            self._compute_api.server_action(server_id, "poweron")
+            server = self._compute_api.wait_server(server_id, target="running", timeout=180)
+            ip = server.get("public_ip", {}).get("address")
+        except Exception as e:
+            self.log.log.error(f"Failed to launch instance for {run_id}: {e}")
+            return None
+
+        self._instance_info[run_id] = {
+            "server_id": server_id,
+            "ip": ip,
+            "log_path": local_log_dir,
+            "local_log_dir": local_log_dir,
+        }
+
+        if ip and local_log_dir and self._ssh_key_path:
+            log_file = os.path.join(local_log_dir, "stdout")
+            stream = InstanceLogStream(ip, log_file, self._ssh_key_path)
+            stream.start()
+            self._log_streams[run_id] = stream
+
+        self.handler.quota_mgr.allocate()
+        self.log.log.info(f"Launched instance {server_id} ({ip}) for {run_id}")
+        return server_id
+
+    def _build_cloud_init(self, command: str, log_dir: Optional[str]) -> str:
+        registry_json = json.dumps(self._working_registry, indent=2)
+
+        env_vars: Dict[str, str] = {
+            "PYPE_OVERLAY_MODE": "scaleway",
+            "SCW_SECRET_KEY": self._secret_key,
+            "SCW_DEFAULT_ZONE": self._zone,
+            "PYPE_REGISTRY": "/var/lib/pype/registry.json",
+            "PYPE_SINGULARITY_CACHE": f"{CLOUD_MERGED}/singularity_cache",
+        }
+        if self._project_id:
+            env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
+
+        env_block = "\n".join(f"export {k}='{v}'" for k, v in env_vars.items())
+        log_mkdir = f"mkdir -p {log_dir}" if log_dir else "mkdir -p /var/log/pype-jobs"
+
+        job_script_lines = [
+            "#!/bin/bash",
+            "set -o pipefail",
+            env_block,
+            log_mkdir,
+            command,
+            "echo $? > /tmp/pype_exit_code",
+            "while true; do sleep 60; done",
+        ]
+        job_script = "\n".join(job_script_lines)
+
+        def _indent(text: str, spaces: int = 6) -> str:
+            pad = " " * spaces
+            return "\n".join(pad + line for line in text.splitlines())
+
+        return "\n".join([
+            "#cloud-config",
+            "ssh_authorized_keys:",
+            f"  - {self._ssh_pub_key}",
+            "",
+            "write_files:",
+            "  - path: /var/lib/pype/registry.json",
+            "    content: |",
+            _indent(registry_json),
+            "    owner: root:root",
+            "    permissions: '0644'",
+            "  - path: /var/lib/pype/run_job.sh",
+            "    content: |",
+            _indent(job_script),
+            "    owner: root:root",
+            "    permissions: '0755'",
+            "",
+            "runcmd:",
+            "  - sh -c '/var/lib/pype/run_job.sh > /var/log/pype-job.log 2>&1 &'",
+            "",
+        ])
+
+    def _monitor_job_completion(self) -> None:
+        """SSH-poll each instance for /tmp/pype_exit_code; rsync logs before marking terminal."""
+        jobs = self._get_jobs_to_monitor()
+        if not jobs:
+            return
+
+        for run_id, job_data in jobs:
+            queue_id = job_data.get("queue_id")
+            if not queue_id:
+                continue
+
+            terminal_key = (run_id, queue_id)
+            if terminal_key in self._terminal_jobs_handled:
+                continue
+
+            info = self._instance_info.get(run_id)
+            if not info:
+                continue
+
+            status, reason = self._poll_instance_status(info)
+            yaml_status = self.scheduler.snap.get(run_id, {}).get("status")
+
+            if status == "running":
+                if yaml_status == JobStatus.SUBMITTED.value:
+                    self.runtime.update(run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id)
+                    self.log.log.debug(f"[RUNNING] {run_id}")
+                self._poll_running_job_resources(run_id, job_data)
+                continue
+
+            if status not in ("completed", "failed"):
+                continue
+
+            # Rsync logs BEFORE runtime.update so _attach_resource_data can read them locally
+            self._rsync_logs(info)
+
+            # Merge snapshot registry from the rsynced log copy
+            snap_reg = read_json_from_log_subdirs(
+                info["local_log_dir"], "snapshot_registry.json"
+            )
+            if snap_reg:
+                self._working_registry.update(snap_reg)
+
+            if status == "completed":
+                if self.runtime.update(
+                    run_id, JobStatus.COMPLETED.value, queue_id_guard=queue_id
+                ):
+                    self._terminal_jobs_handled.add(terminal_key)
+                    self.log.log.info(f"[COMPLETED] {run_id}")
+                    self._finalize_instance(run_id, info)
+                    self._on_job_terminal(run_id, "completed")
+            else:
+                error_msg = f"Job failed: {reason}" if reason else "Job failed"
+                if self.runtime.update(
+                    run_id, JobStatus.FAILED.value,
+                    queue_id_guard=queue_id, error_msg=error_msg,
+                ):
+                    self._terminal_jobs_handled.add(terminal_key)
+                    self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
+                    self._finalize_instance(run_id, info)
+                    self._on_job_terminal(run_id, "failed")
+                    self._cascade_cancel_on_failure(run_id)
+
+    def _poll_instance_status(self, info: Dict) -> Tuple[str, Optional[str]]:
+        """SSH-poll /tmp/pype_exit_code; fall back to Scaleway state for error/stop detection."""
+        ip = info.get("ip")
+        server_id = info["server_id"]
+
+        if ip and self._ssh_key_path:
+            try:
+                result = subprocess.run(
+                    [
+                        "ssh", "-i", self._ssh_key_path,
+                        "-o", "StrictHostKeyChecking=no",
+                        "-o", "ConnectTimeout=5",
+                        f"root@{ip}",
+                        "cat /tmp/pype_exit_code 2>/dev/null",
+                    ],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if result.returncode == 0 and result.stdout.strip():
+                    code = result.stdout.strip()
+                    return (
+                        "completed" if code == "0" else "failed",
+                        None if code == "0" else f"Exit code: {code}",
+                    )
+            except (subprocess.TimeoutExpired, subprocess.SubprocessError):
+                pass
+
+        # Scaleway state fallback
+        try:
+            server = self._compute_api.get_server(server_id)
+            state = server.get("state", "")
+            if state == "error":
+                return "failed", "Instance error state"
+            if state == "stopped":
+                return "failed", "Instance stopped unexpectedly"
+            if state == "running":
+                return "running", None
+        except Exception:
+            pass
+
+        return "pending", None
+
+    def _rsync_logs(self, info: Dict) -> None:
+        ip = info.get("ip")
+        log_path = info.get("log_path")
+        local_log_dir = info.get("local_log_dir")
+        if not all([ip, log_path, local_log_dir, self._ssh_key_path]):
+            return
+        try:
+            os.makedirs(local_log_dir, exist_ok=True)
+            subprocess.run(
+                [
+                    "rsync", "-a",
+                    "-e", f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
+                    f"root@{ip}:{log_path}/",
+                    f"{local_log_dir}/",
+                ],
+                timeout=120, capture_output=True,
+            )
+        except Exception as e:
+            self.log.log.warning(f"Log rsync failed for {ip}: {e}")
+
+    def _finalize_instance(self, run_id: str, info: Dict) -> None:
+        stream = self._log_streams.pop(run_id, None)
+        if stream:
+            stream.stop()
+        try:
+            self._compute_api.server_action(info["server_id"], "terminate")
+            self.log.log.info(f"Terminated instance {info['server_id']}")
+        except Exception as e:
+            self.log.log.warning(f"Failed to terminate {info['server_id']}: {e}")
+        self.handler.quota_mgr.release()
+        self._instance_info.pop(run_id, None)
+
+    def _get_all_job_statuses(self, jobs):
+        # Not used — _monitor_job_completion is fully overridden
+        return {}
+
+    def _get_resource_manager(self):
+        return self.handler.quota_mgr
+
+
+# ===========================================================================
+# Module entry points  (register / get_handler / execute)
+# ===========================================================================
+
+def register(
+    command: str,
+    snippet_name: str,
+    requirements: Dict[str, Any],
+    dependencies: list,
+    log: Any,
+    profile: str,
+    batch_id: Optional[str] = None,
+) -> str:
+    """Register a job in the execution plan (pipeline_runtime.yaml)."""
+    return yaml_dump(
+        command,
+        snippet_name,
+        requirements,
+        dependencies,
+        log,
+        profile,
+        batch_id,
+        PYPE_SNIPPETS_MODULES,
+    )
+
+
+def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> ScalewayCommandHandler:
+    """Return a configured ScalewayCommandHandler for cancel/resubmit operations."""
+    secret_key = os.environ["SCW_SECRET_KEY"]
+    project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
+    zone = os.environ["SCW_DEFAULT_ZONE"]
+    compute_api = ScalewayComputeAPI(secret_key, zone, project_id)
+    return ScalewayCommandHandler(compute_api, MAX_JOBS_IN_QUEUE)
+
+
+def execute(log: Any) -> None:
+    """Execute all registered jobs via Scaleway cloud instances."""
+    log.add_log("scaleway_queue")
+    queuelog = log.programs_logs["scaleway_queue"]
+    queuelog.log.info("=" * 80)
+    queuelog.log.info("Scaleway Cloud Queue")
+    queuelog.log.info("=" * 80)
+    ScalewayQueue(queuelog).execute()

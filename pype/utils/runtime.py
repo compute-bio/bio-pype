@@ -38,6 +38,7 @@ EXECUTION_FIELDS = [
     "data_sizes",
     "pid",
     "resource_timeline",
+    "snapshot_registry",
 ]
 
 
@@ -230,6 +231,7 @@ class Runtime:
             for field, filename in [
                 ("data_sizes", "data_sizes.json"),
                 ("resource_consumption", "resource_consumption.json"),
+                ("snapshot_registry", "snapshot_registry.json"),
             ]:
                 val = read_json_from_log_subdirs(log_dir, filename)
                 if val:

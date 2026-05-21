@@ -21,9 +21,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
 
-from pype.__config__ import PYPE_CONDA, PYPE_PROFILES
+from pype.__config__ import PYPE_CONDA, PYPE_OVERLAY_MODE, PYPE_PROFILES, PYPE_QUEUES
 from pype.exceptions import ProfileError
-from pype.misc import package_files
+from pype.misc import get_module_method, package_files
 from pype.process import Command, DockerConfig, Namespace
 from pype.utils.containers import (
     get_docker_uri,
@@ -1131,6 +1131,11 @@ def pull_profile_images(
     if conda_exec is None:
         conda_exec = PYPE_CONDA
 
+    storage_backend = None
+    if PYPE_OVERLAY_MODE not in (None, "direct", "overlay"):
+        BackendCls = get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")
+        storage_backend = BackendCls(log=log)
+
     results = {}
 
     docker = DockerConfig(
@@ -1151,6 +1156,10 @@ def pull_profile_images(
                 log.log.info(f"Pulling image for {program_name}...")
             if docker.is_singularity:
                 result = pull_singularity_image(namespace, docker, tmp, log)
+                if result["success"] and result.get("sif_path") and storage_backend:
+                    storage_backend.stage_program(
+                        profile.__name__, program_name, Path(result["sif_path"])
+                    )
             else:
                 result = pull_docker_image(namespace, docker, log)
 
@@ -1172,6 +1181,10 @@ def pull_profile_images(
                     namespace, program_obj, conda_exec, tmp, log
                 )
                 result = create_result
+                if result["success"] and result.get("env_path") and storage_backend:
+                    storage_backend.stage_program(
+                        profile.__name__, program_name, Path(result["env_path"])
+                    )
             else:
                 # Just report check result
                 result = check_result

@@ -183,6 +183,8 @@ class _SimpleLogger:
         @staticmethod
         def info(msg): print(f"  {msg}")
         @staticmethod
+        def warning(msg): print(f"  WARN  {msg}")
+        @staticmethod
         def error(msg): print(f"  ERROR: {msg}")
         @staticmethod
         def debug(msg): pass
