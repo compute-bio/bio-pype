@@ -676,7 +676,14 @@ class StorageBackend:
                     ov.bind_file = str(merged_dir / ov.path.lstrip("/"))
 
     def harvest(self, upper: Path, original_dir: Path) -> None:
-        """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir."""
+        """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir.
+
+        On coordinator instances (running as non-root, e.g. during profile build)
+        the files are also copied back to their original paths on the filesystem so
+        that the result checker and subsequent build steps can find them.
+        On worker instances (running as root via cloud-init) this copy is skipped —
+        subsequent pipeline steps restore their inputs from snapshots.
+        """
         output_files = [f for f in upper.rglob("*") if f.is_file()]
         if not output_files:
             self.log.log.info("Nothing in upper layer to harvest")
@@ -709,6 +716,16 @@ class StorageBackend:
             rel = f.relative_to(upper)
             original_path = "/" + str(rel)
             entries[original_path] = {"snapshot_id": snap_id, "in_snapshot_path": original_path}
+
+        # On coordinator instances (non-root) copy files to their original paths
+        # so the result checker and subsequent profile-build steps can find them.
+        if os.getuid() != 0:
+            for f in output_files:
+                rel = f.relative_to(upper)
+                orig = Path("/") / rel
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(f), str(orig))
+            self.log.log.info(f"Copied {len(output_files)} file(s) to original paths")
 
         # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
         if hasattr(self.log, "__path__"):
