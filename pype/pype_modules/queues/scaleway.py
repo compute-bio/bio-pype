@@ -40,7 +40,10 @@ SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
 SCW_BLOCK_BASE = "https://api.scaleway.com/block/v1/zones"
 SCW_MARKETPLACE_BASE = "https://api.scaleway.com/marketplace/v2"
 SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
-CLOUD_MERGED = Path("/tmp/pype-merged")
+
+# Default scratch volume size (GB).  Override with SCW_SCRATCH_SIZE_GB env var.
+# All snippet writes land on this block volume — never on the 20 GB root disk.
+_DEFAULT_SCRATCH_SIZE_GB: int = int(os.environ.get("SCW_SCRATCH_SIZE_GB", "500"))
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
@@ -445,14 +448,20 @@ class StorageBackend:
     ExtLog provider (has .__path__ attribute) passed from Command.
 
     Call sequence:
-        prepare_inputs(inputs, overlay_volumes)              — restore data snapshots, collect lower dirs
-        restore_program(profile_name, key)                   — restore program snapshot, append lower dir
-        prepare_outputs(outputs, output_harvest, overlay_volumes) — mount overlayfs, build output OverlayVolumes
+        prepare_inputs(inputs, overlay_volumes)
+            — restore data snapshots as read-only lower dirs; register inputs
+        restore_program(profile_name, key)
+            — restore program snapshot as lower dir; record bind_path
+        prepare_outputs(outputs, output_harvest, overlay_volumes)
+            — provision scratch block volume; mount overlayfs on it; bind-mount
+              programs at their original paths; build output OverlayVolumes;
+              backfill bind_file on input OverlayVolumes
 
     Then after execution:
-        harvest(upper, original_dir)               — snapshot upper layer, write registry entry
-        cleanup(job_scratch)                       — umount, detach volumes, rmtree (not called in
-                                                     cloud mode — coordinator terminates instance)
+        harvest(upper, original_dir)
+            — copy upper layer to a new block volume; snapshot it; write registry
+        cleanup()
+            — umount all mounts in reverse order; detach+delete all volumes
     """
 
     def __init__(self, log: Any) -> None:
@@ -471,12 +480,17 @@ class StorageBackend:
         self._registry = SnapshotRegistry(registry_path)
 
         self._lower_dirs: List[str] = []   # accumulated across prepare_inputs + restore_program
-        self._mounts: List[str] = []       # dirs to umount in cleanup
-        self._vol_ids: List[str] = []      # volumes to detach+delete in cleanup
+        self._mounts: List[str] = []       # dirs to umount in cleanup (reverse order)
+        self._vol_ids: List[str] = []      # CoW volumes to detach+delete in cleanup
         self._upper_dir: Optional[str] = None
         self._work_dir: Optional[str] = None
-        # orig_path → merged_path bind mounts created after overlayfs is up
-        self._bind_targets: Dict[str, str] = {}
+        # Original paths of snapshotted programs.  The merged-side path is computed
+        # in prepare_outputs once we know where the overlayfs is mounted.
+        self._bind_paths: List[str] = []
+        # Scratch block volume — holds upper/, work/, merged/ for the overlayfs.
+        self._scratch_vol_id: Optional[str] = None
+        self._scratch_mount: Optional[Path] = None
+        self._merged_dir: Optional[Path] = None
 
     def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
         """Restore input snapshots as read-only lower dirs; add input OverlayVolumes."""
@@ -506,8 +520,8 @@ class StorageBackend:
                 overlay_volumes.append(OverlayVolume(
                     path=inp,
                     original_dir=odir,
-                    scratch_dir="",   # filled in by prepare_outputs
-                    bind_file=str(CLOUD_MERGED / inp.lstrip("/")),
+                    scratch_dir="",  # backfilled by prepare_outputs
+                    bind_file="",    # backfilled by prepare_outputs once merged_dir is known
                     harvest=False,
                 ))
 
@@ -529,11 +543,11 @@ class StorageBackend:
         self._mounts.append(str(lower))
         self._lower_dirs.insert(0, str(lower))  # highest priority
 
-        # Collect bind target so prepare_outputs can expose the program at its
-        # original path (deduplication via dict key).
+        # Record original bind path; merged-side path is resolved in prepare_outputs
+        # once we know where the overlayfs is mounted (dedup via list membership).
         bind_path = entry.get("bind_path")
-        if bind_path:
-            self._bind_targets[bind_path] = str(CLOUD_MERGED / bind_path.lstrip("/"))
+        if bind_path and bind_path not in self._bind_paths:
+            self._bind_paths.append(bind_path)
 
         self.log.log.info(f"Restored program {reg_key} as lower dir")
 
@@ -543,11 +557,16 @@ class StorageBackend:
         output_harvest: Dict[str, bool],
         overlay_volumes: List[OverlayVolume],
     ) -> None:
-        """Mount overlayfs; build OverlayVolumes for outputs with /mnt/merged paths."""
-        # Identify dirs covered by input overlay volumes to avoid overlap
+        """Provision scratch volume; mount overlayfs; build OverlayVolumes.
+
+        All snippet writes land on a dedicated scratch block volume (sized by
+        SCW_SCRATCH_SIZE_GB, default 500 GB) — never on the 20 GB root disk.
+        The overlayfs is mounted at {scratch_mount}/merged/, which is NOT a
+        descendant of /tmp, so /tmp can be overlaid without string-replacement
+        conflicts (large tool temp files go to scratch too).
+        """
         input_dirs = {ov.original_dir for ov in overlay_volumes if not ov.harvest}
 
-        # Build per-dir output map, skipping dirs that overlap with input dirs
         dir_to_outputs: Dict[str, List[str]] = {}
         for out in outputs:
             if not output_harvest.get(out, True):
@@ -565,57 +584,94 @@ class StorageBackend:
             if not overlap:
                 dir_to_outputs.setdefault(odir, []).append(out)
 
-        # Mount overlayfs whenever there are lower dirs (inputs) or outputs to write
         needs_mount = bool(self._lower_dirs or dir_to_outputs)
         if not needs_mount:
             return
+
+        # Provision scratch block volume.  Upper, work, and merged dirs all live
+        # here so no snippet write ever touches the instance root volume.
+        scratch_size_bytes = _DEFAULT_SCRATCH_SIZE_GB * 1024 * 1024 * 1024
+        scratch_mount = Path(tempfile.mkdtemp(prefix="pype-scratch-"))
+        before = _get_disk_devices()
+        scratch_vol_id, _ = _provision_and_mount(
+            self._storage_api, self._server_id,
+            f"scratch-{int(time.time())}", scratch_size_bytes, before, scratch_mount,
+        )
+        self._scratch_vol_id = scratch_vol_id
+        self._scratch_mount = scratch_mount
+        self._mounts.append(str(scratch_mount))
+        self._vol_ids.append(scratch_vol_id)
+        self.log.log.info(
+            f"Scratch volume {scratch_vol_id} mounted at {scratch_mount} "
+            f"({_DEFAULT_SCRATCH_SIZE_GB} GB)"
+        )
+
+        upper_dir = scratch_mount / "upper"
+        work_dir = scratch_mount / "work"
+        merged_dir = scratch_mount / "merged"
+        for d in (upper_dir, work_dir, merged_dir):
+            d.mkdir()
+
+        self._upper_dir = str(upper_dir)
+        self._work_dir = str(work_dir)
+        self._merged_dir = merged_dir
 
         if not self._lower_dirs:
             empty = Path(tempfile.mkdtemp(prefix="cow-empty-lower-"))
             self._lower_dirs.append(str(empty))
 
-        self._upper_dir = tempfile.mkdtemp(prefix="cow-upper-")
-        self._work_dir = tempfile.mkdtemp(prefix="cow-work-")
-        CLOUD_MERGED.mkdir(parents=True, exist_ok=True)
-
-        # leftmost lower dir = highest priority; program is already at index 0 if present
         lower_str = ":".join(self._lower_dirs)
         subprocess.run(
             _sudo([
                 "mount", "-t", "overlay", "overlay",
-                "-o", f"lowerdir={lower_str},upperdir={self._upper_dir},workdir={self._work_dir}",
-                str(CLOUD_MERGED),
+                "-o", (
+                    f"lowerdir={lower_str},"
+                    f"upperdir={self._upper_dir},"
+                    f"workdir={self._work_dir}"
+                ),
+                str(merged_dir),
             ]),
             check=True,
         )
-        self._mounts.append(str(CLOUD_MERGED))
+        self._mounts.append(str(merged_dir))
 
-        # Bind-mount each snapshotted program path back to its original location so
-        # singularity, conda, and any other tool find their artifacts at the real path
-        # without any path substitution.  Deduplication is handled by _bind_targets dict.
-        for orig_path, merged_path in self._bind_targets.items():
-            if Path(merged_path).exists():
-                Path(orig_path).mkdir(parents=True, exist_ok=True)
-                subprocess.run(_sudo(["mount", "--bind", merged_path, orig_path]), check=True)
-                self._mounts.append(orig_path)
-                self.log.log.info(f"Bind-mounted {merged_path} → {orig_path}")
+        # Bind-mount snapshotted programs at their original paths.
+        # merged_dir is now known, so we can resolve the source path.
+        for bind_path in self._bind_paths:
+            merged_path = merged_dir / bind_path.lstrip("/")
+            if merged_path.exists():
+                Path(bind_path).mkdir(parents=True, exist_ok=True)
+                subprocess.run(_sudo(["mount", "--bind", str(merged_path), bind_path]), check=True)
+                self._mounts.append(bind_path)
+                self.log.log.info(f"Bind-mounted {merged_path} → {bind_path}")
 
-        # Create output OverlayVolumes with /mnt/merged paths from the start
+        # Create output OverlayVolumes.
         for odir, outs in dir_to_outputs.items():
-            Path(self._upper_dir, odir.lstrip("/")).mkdir(parents=True, exist_ok=True)
             for out in outs:
+                out_path = Path(out)
+                upper_out = upper_dir / str(out_path).lstrip("/")
+                # No file extension → directory output; create it directly.
+                # Has extension → file output; ensure its parent dir exists.
+                if not out_path.suffix or out_path.is_dir():
+                    upper_out.mkdir(parents=True, exist_ok=True)
+                else:
+                    upper_out.parent.mkdir(parents=True, exist_ok=True)
                 overlay_volumes.append(OverlayVolume(
                     path=out,
                     original_dir=odir,
                     scratch_dir=self._upper_dir,
-                    bind_file=str(CLOUD_MERGED / out.lstrip("/")),
+                    bind_file=str(merged_dir / str(out_path).lstrip("/")),
                     harvest=True,
                 ))
 
-        # Backfill scratch_dir on input OverlayVolumes (was left empty by prepare_inputs)
+        # Backfill input OverlayVolumes: scratch_dir and bind_file were left empty
+        # by prepare_inputs since merged_dir wasn't known at that point.
         for ov in overlay_volumes:
-            if not ov.harvest and not ov.scratch_dir:
-                ov.scratch_dir = self._upper_dir
+            if not ov.harvest:
+                if not ov.scratch_dir:
+                    ov.scratch_dir = self._upper_dir
+                if not ov.bind_file:
+                    ov.bind_file = str(merged_dir / ov.path.lstrip("/"))
 
     def harvest(self, upper: Path, original_dir: Path) -> None:
         """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir."""
@@ -666,11 +722,13 @@ class StorageBackend:
 
         self.log.log.info(f"Harvested {len(entries)} output file(s) → snapshot {snap_id}")
 
-    def cleanup(self, job_scratch: Path) -> None:
-        """Umount all mounts; detach and delete volumes; remove scratch.
+    def cleanup(self, job_scratch: Optional[Path] = None) -> None:
+        """Umount all mounts in reverse order; detach and delete all block volumes.
 
-        Not called in normal cloud execution — the coordinator terminates the
-        instance which destroys everything.  Available for explicit teardown.
+        Called from Command.close() after every snippet — on coordinator instances
+        (profile build) this releases the scratch volume so it doesn't accumulate.
+        On worker instances the call is harmless: the coordinator terminates the
+        instance shortly after, but explicit cleanup avoids dangling SBS volumes.
         """
         for mnt in reversed(self._mounts):
             try:
@@ -683,7 +741,7 @@ class StorageBackend:
                 self._storage_api.delete_volume(vol_id)
             except Exception:
                 pass
-        if job_scratch.exists():
+        if job_scratch and job_scratch.exists():
             shutil.rmtree(str(job_scratch), ignore_errors=True)
 
     def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:

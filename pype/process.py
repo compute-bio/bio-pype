@@ -721,6 +721,11 @@ class Command:
         finally:
             if hasattr(self, "_overlay_scratch") and not hasattr(self, "_cloud_backend"):
                 overlay.cleanup(Path(self._overlay_scratch))
+            if hasattr(self, "_cloud_backend"):
+                try:
+                    self._cloud_backend.cleanup()
+                except Exception as e:
+                    self.log.warning(f"Cloud backend cleanup failed: {e}")
 
         if not ignore_returncode and returncode != 0:
             self.log.error(f"{self.name} failed with exit code {returncode}")
