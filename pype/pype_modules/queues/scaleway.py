@@ -7,7 +7,7 @@ Credentials are read from standard Scaleway CLI env vars:
   SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID, SCW_DEFAULT_ZONE
 
 Additional env vars (instance-side):
-  PYPE_REGISTRY  — path to the snapshot registry JSON (default /var/lib/pype/registry.json)
+  PYPE_SNAPSHOT_REGISTRY — path to the snapshot registry JSON (default /var/lib/pype/snapshot_registry.json)
 
 Queue sizing:
   SCW_SERVER_TYPE   — Scaleway instance type (default DEV1-S)
@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from pype.__config__ import PYPE_MAX_JOBS_IN_QUEUE, PYPE_QUEUE_POLL_INTERVAL
+from pype.__config__ import PYPE_MAX_JOBS_IN_QUEUE, PYPE_QUEUE_POLL_INTERVAL, PYPE_SNAPSHOT_REGISTRY
 from pype.process import OverlayVolume
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
@@ -79,8 +79,17 @@ class SnapshotRegistry:
     def get(self, key: str) -> Optional[Dict]:
         return self._data.get(key)
 
-    def put(self, key: str, snapshot_id: str, in_snapshot_path: str) -> None:
-        self._data[key] = {"snapshot_id": snapshot_id, "in_snapshot_path": in_snapshot_path}
+    def put(
+        self,
+        key: str,
+        snapshot_id: str,
+        in_snapshot_path: str,
+        bind_path: Optional[str] = None,
+    ) -> None:
+        entry: Dict = {"snapshot_id": snapshot_id, "in_snapshot_path": in_snapshot_path}
+        if bind_path:
+            entry["bind_path"] = bind_path
+        self._data[key] = entry
         self.save()
 
     def merge(self, other: Dict) -> None:
@@ -431,9 +440,9 @@ class StorageBackend:
     ExtLog provider (has .__path__ attribute) passed from Command.
 
     Call sequence:
-        prepare_inputs(inputs, overlay_volumes)   — restore data snapshots, collect lower dirs
-        restore_program(profile_name, key)         — restore program snapshot, append lower dir
-        prepare_outputs(overlay_volumes)           — mount overlayfs, update OverlayVolumes
+        prepare_inputs(inputs, overlay_volumes)              — restore data snapshots, collect lower dirs
+        restore_program(profile_name, key)                   — restore program snapshot, append lower dir
+        prepare_outputs(outputs, output_harvest, overlay_volumes) — mount overlayfs, build output OverlayVolumes
 
     Then after execution:
         harvest(upper, original_dir)               — snapshot upper layer, write registry entry
@@ -451,7 +460,9 @@ class StorageBackend:
         self._storage_api = ScalewayStorageAPI(self._secret_key, self._zone, self._project_id)
         self._server_id = _get_instance_id()
 
-        registry_path = Path(os.environ.get("PYPE_REGISTRY", "/var/lib/pype/registry.json"))
+        registry_path = Path(
+            PYPE_SNAPSHOT_REGISTRY or "/var/lib/pype/snapshot_registry.json"
+        )
         self._registry = SnapshotRegistry(registry_path)
 
         self._lower_dirs: List[str] = []   # accumulated across prepare_inputs + restore_program
@@ -459,6 +470,8 @@ class StorageBackend:
         self._vol_ids: List[str] = []      # volumes to detach+delete in cleanup
         self._upper_dir: Optional[str] = None
         self._work_dir: Optional[str] = None
+        # orig_path → merged_path bind mounts created after overlayfs is up
+        self._bind_targets: Dict[str, str] = {}
 
     def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
         """Restore input snapshots as read-only lower dirs; add input OverlayVolumes."""
@@ -510,15 +523,48 @@ class StorageBackend:
         self._vol_ids.append(vol_id)
         self._mounts.append(str(lower))
         self._lower_dirs.insert(0, str(lower))  # highest priority
+
+        # Collect bind target so prepare_outputs can expose the program at its
+        # original path (deduplication via dict key).
+        bind_path = entry.get("bind_path")
+        if bind_path:
+            self._bind_targets[bind_path] = str(CLOUD_MERGED / bind_path.lstrip("/"))
+
         self.log.log.info(f"Restored program {reg_key} as lower dir")
 
-    def prepare_outputs(self, overlay_volumes: List[OverlayVolume]) -> None:
-        """Mount overlayfs with all accumulated lower dirs; update output OverlayVolumes."""
-        output_ovs = [ov for ov in overlay_volumes if ov.harvest]
-        if not output_ovs:
+    def prepare_outputs(
+        self,
+        outputs: List[str],
+        output_harvest: Dict[str, bool],
+        overlay_volumes: List[OverlayVolume],
+    ) -> None:
+        """Mount overlayfs; build OverlayVolumes for outputs with /mnt/merged paths."""
+        # Identify dirs covered by input overlay volumes to avoid overlap
+        input_dirs = {ov.original_dir for ov in overlay_volumes if not ov.harvest}
+
+        # Build per-dir output map, skipping dirs that overlap with input dirs
+        dir_to_outputs: Dict[str, List[str]] = {}
+        for out in outputs:
+            if not output_harvest.get(out, True):
+                continue
+            p = Path(out)
+            parent = str(p.parent)
+            odir = str(p) if parent in ("/", "") else parent
+            odir_path = Path(odir)
+            overlap = any(
+                Path(idir) == odir_path
+                or Path(idir).is_relative_to(odir_path)
+                or odir_path.is_relative_to(Path(idir))
+                for idir in input_dirs
+            )
+            if not overlap:
+                dir_to_outputs.setdefault(odir, []).append(out)
+
+        # Mount overlayfs whenever there are lower dirs (inputs) or outputs to write
+        needs_mount = bool(self._lower_dirs or dir_to_outputs)
+        if not needs_mount:
             return
 
-        # Need at least one lower dir for a valid overlayfs
         if not self._lower_dirs:
             empty = Path(tempfile.mkdtemp(prefix="cow-empty-lower-"))
             self._lower_dirs.append(str(empty))
@@ -539,13 +585,29 @@ class StorageBackend:
         )
         self._mounts.append(str(CLOUD_MERGED))
 
-        # Update output OverlayVolumes: bind_file → /mnt/merged path, scratch_dir → upper
-        for ov in output_ovs:
-            ov.bind_file = str(CLOUD_MERGED / ov.path.lstrip("/"))
-            ov.scratch_dir = self._upper_dir
-            Path(self._upper_dir, ov.original_dir.lstrip("/")).mkdir(parents=True, exist_ok=True)
+        # Bind-mount each snapshotted program path back to its original location so
+        # singularity, conda, and any other tool find their artifacts at the real path
+        # without any path substitution.  Deduplication is handled by _bind_targets dict.
+        for orig_path, merged_path in self._bind_targets.items():
+            if Path(merged_path).exists():
+                Path(orig_path).mkdir(parents=True, exist_ok=True)
+                subprocess.run(_sudo(["mount", "--bind", merged_path, orig_path]), check=True)
+                self._mounts.append(orig_path)
+                self.log.log.info(f"Bind-mounted {merged_path} → {orig_path}")
 
-        # Backfill scratch_dir on input OverlayVolumes (was left empty)
+        # Create output OverlayVolumes with /mnt/merged paths from the start
+        for odir, outs in dir_to_outputs.items():
+            Path(self._upper_dir, odir.lstrip("/")).mkdir(parents=True, exist_ok=True)
+            for out in outs:
+                overlay_volumes.append(OverlayVolume(
+                    path=out,
+                    original_dir=odir,
+                    scratch_dir=self._upper_dir,
+                    bind_file=str(CLOUD_MERGED / out.lstrip("/")),
+                    harvest=True,
+                ))
+
+        # Backfill scratch_dir on input OverlayVolumes (was left empty by prepare_inputs)
         for ov in overlay_volumes:
             if not ov.harvest and not ov.scratch_dir:
                 ov.scratch_dir = self._upper_dir
@@ -624,17 +686,33 @@ class StorageBackend:
 
         Called from pull_profile_images() after each successful singularity pull
         or conda env create when storage_backend is provided.
+
+        bind_path is computed automatically:
+          - file  → artifact_path.parent  (directory containing the file)
+          - dir   → artifact_path         (the directory itself)
+        restore_program later bind-mounts merged_path(bind_path) → bind_path so
+        the tool finds its artifact at the original path without any substitution.
         """
+        reg_key = f"{profile_name}/programs/{program_key}"
+        if self._registry.get(reg_key) is not None:
+            self.log.log.info(f"Already in registry, skipping stage: {reg_key}")
+            return
+
         if not artifact_path.exists():
             self.log.log.warning(f"Artifact not found, skipping stage: {artifact_path}")
             return
 
         if artifact_path.is_file():
             size_bytes = artifact_path.stat().st_size
+            bind_path = str(artifact_path.parent)
         else:
             size_bytes = sum(f.stat().st_size for f in artifact_path.rglob("*") if f.is_file())
+            bind_path = str(artifact_path)
 
-        in_snap_path = "/" + artifact_path.name
+        # Preserve full path relative to root so overlayfs exposes it at the
+        # original absolute path through /mnt/merged (e.g. opt/sif/docker/...).
+        rel = artifact_path.relative_to("/")
+        in_snap_path = str(artifact_path)
         job_id = str(int(time.time()))
 
         before = _get_disk_devices()
@@ -644,7 +722,8 @@ class StorageBackend:
             f"prog-{program_key[:16]}-{job_id}", _volume_size(size_bytes), before, mount,
         )
 
-        dest = mount / artifact_path.name
+        dest = mount / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
         if artifact_path.is_file():
             shutil.copy2(str(artifact_path), str(dest))
         else:
@@ -656,9 +735,8 @@ class StorageBackend:
             f"prog-{profile_name}-{program_key[:16]}",
         )
 
-        reg_key = f"{profile_name}/programs/{program_key}"
-        self._registry.put(reg_key, snap_id, in_snap_path)
-        self.log.log.info(f"Staged {reg_key} → snapshot {snap_id}")
+        self._registry.put(reg_key, snap_id, in_snap_path, bind_path)
+        self.log.log.info(f"Staged {reg_key} → snapshot {snap_id} (bind: {bind_path})")
 
 
 # ===========================================================================
@@ -810,11 +888,29 @@ class ScalewayQueue(BaseQueue):
         # run_id → {server_id, ip, log_path, local_log_dir}
         self._instance_info: Dict[str, Dict] = {}
         self._log_streams: Dict[str, InstanceLogStream] = {}
-        # Working registry: reference registry + result snapshots from completed steps
-        self._working_registry: Dict = {}
+        # Working registry: snapshot IDs accumulated from completed steps; persisted
+        # alongside pipeline_runtime.yaml so resume picks up where it left off.
+        self._working_registry_path = os.path.join(root_dir, "snapshot_registry.json")
+        self._working_registry: Dict = self._load_working_registry()
         self._ssh_key_path: Optional[str] = None
         self._ssh_pub_key: Optional[str] = None
         self._image_id: Optional[str] = None
+
+    def _load_working_registry(self) -> Dict:
+        if os.path.exists(self._working_registry_path):
+            try:
+                return json.loads(Path(self._working_registry_path).read_text())
+            except (json.JSONDecodeError, OSError):
+                pass
+        return {}
+
+    def _save_working_registry(self) -> None:
+        try:
+            Path(self._working_registry_path).write_text(
+                json.dumps(self._working_registry, indent=2)
+            )
+        except OSError as e:
+            self.log.log.warning(f"Failed to save working registry: {e}")
 
     def _initialize_queue(self) -> None:
         # Generate ephemeral SSH keypair for this run
@@ -889,6 +985,12 @@ class ScalewayQueue(BaseQueue):
         self.log.log.info(f"Launched instance {server_id} ({ip}) for {run_id}")
         return server_id
 
+    _WORKER_SNAPSHOT_REGISTRY = "/var/lib/pype/snapshot_registry.json"
+    # SIF cache path used during pype profiles build on the worker instance.
+    # restore_program bind-mounts it from /mnt/merged back to this real path,
+    # so singularity finds SIFs here without any path substitution.
+    _WORKER_SIF_CACHE = "/opt/sif"
+
     def _build_cloud_init(self, command: str, log_dir: Optional[str]) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
 
@@ -896,8 +998,8 @@ class ScalewayQueue(BaseQueue):
             "PYPE_OVERLAY_MODE": "scaleway",
             "SCW_SECRET_KEY": self._secret_key,
             "SCW_DEFAULT_ZONE": self._zone,
-            "PYPE_REGISTRY": "/var/lib/pype/registry.json",
-            "PYPE_SINGULARITY_CACHE": f"{CLOUD_MERGED}/singularity_cache",
+            "PYPE_SNAPSHOT_REGISTRY": self._WORKER_SNAPSHOT_REGISTRY,
+            "PYPE_SINGULARITY_CACHE": self._WORKER_SIF_CACHE,
         }
         if self._project_id:
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
@@ -926,7 +1028,7 @@ class ScalewayQueue(BaseQueue):
             f"  - {self._ssh_pub_key}",
             "",
             "write_files:",
-            "  - path: /var/lib/pype/registry.json",
+            f"  - path: {self._WORKER_SNAPSHOT_REGISTRY}",
             "    content: |",
             _indent(registry_json),
             "    owner: root:root",
@@ -983,6 +1085,7 @@ class ScalewayQueue(BaseQueue):
             )
             if snap_reg:
                 self._working_registry.update(snap_reg)
+                self._save_working_registry()
 
             if status == "completed":
                 if self.runtime.update(

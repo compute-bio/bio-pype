@@ -96,6 +96,8 @@ env_vars = {
     # Overlay execution mode
     "PYPE_OVERLAY_MODE": {"default": "direct", "type": str},
     "PYPE_OVERLAY_SCRATCH": {"default": "/tmp/pype-overlay", "type": str},
+    # Cloud snapshot registry (Scaleway block-volume snapshot → path mapping)
+    "PYPE_SNAPSHOT_REGISTRY": {"default": None, "type": str},
 }
 env_dict = {}
 
@@ -256,6 +258,7 @@ PYPE_CO2EQ_SRC = env_dict["PYPE_CO2EQ_SRC"]
 PYPE_CARBON_CACHE = os.path.join(PYPE_HOME, "carbon_cache.db")
 PYPE_OVERLAY_MODE = env_dict["PYPE_OVERLAY_MODE"]
 PYPE_OVERLAY_SCRATCH = env_dict["PYPE_OVERLAY_SCRATCH"]
+PYPE_SNAPSHOT_REGISTRY = env_dict["PYPE_SNAPSHOT_REGISTRY"]
 
 
 def reload_env_config(*names):

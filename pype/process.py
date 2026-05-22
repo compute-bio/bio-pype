@@ -461,11 +461,10 @@ class Command:
         elif PYPE_OVERLAY_MODE not in (None, "direct", "overlay") and (self.inputs or self.outputs):
             BackendCls = get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")
             self._cloud_backend = BackendCls(log=self._log_provider)
-            self._setup_overlay_volumes()
             self._cloud_backend.prepare_inputs(self.inputs, self.overlay_volumes)
             if hasattr(self, "namespace") and self.namespace.str:
                 self._cloud_backend.restore_program(self.profile.__name__, self.namespace.str)
-            self._cloud_backend.prepare_outputs(self.overlay_volumes)
+            self._cloud_backend.prepare_outputs(self.outputs, self._output_harvest, self.overlay_volumes)
 
         if hasattr(self, "namespace") and self.namespace.type == "docker":
             self.docker_run(local_script)
