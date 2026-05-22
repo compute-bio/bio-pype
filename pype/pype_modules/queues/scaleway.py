@@ -402,7 +402,12 @@ def _provision_and_mount(
     api.wait_volume(vol_id)
     api.attach_volume(server_id, vol_id)
     device = _wait_new_device(before_devices)
-    subprocess.run(_sudo(["mkfs.ext4", "-F", device]), check=True, capture_output=True)
+    # Set the ext4 root dir owner to the calling user so writes work without sudo.
+    uid, gid = os.getuid(), os.getgid()
+    subprocess.run(
+        _sudo(["mkfs.ext4", "-F", "-E", f"root_owner={uid}:{gid}", device]),
+        check=True, capture_output=True,
+    )
     mountpoint.mkdir(parents=True, exist_ok=True)
     subprocess.run(_sudo(["mount", device, str(mountpoint)]), check=True)
     return vol_id, device
