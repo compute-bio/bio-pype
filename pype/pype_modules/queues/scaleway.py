@@ -43,7 +43,9 @@ SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
 
 # Default scratch volume size (GB).  Override with SCW_SCRATCH_SIZE_GB env var.
 # All snippet writes land on this block volume — never on the 20 GB root disk.
-_DEFAULT_SCRATCH_SIZE_GB: int = int(os.environ.get("SCW_SCRATCH_SIZE_GB", "500"))
+# Kept at 100 GB by default to leave headroom within a typical 500 GB SBS quota;
+# raise SCW_SCRATCH_SIZE_GB for snippets that produce very large outputs.
+_DEFAULT_SCRATCH_SIZE_GB: int = int(os.environ.get("SCW_SCRATCH_SIZE_GB", "100"))
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
