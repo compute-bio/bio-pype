@@ -40,7 +40,7 @@ SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
 SCW_BLOCK_BASE = "https://api.scaleway.com/block/v1/zones"
 SCW_MARKETPLACE_BASE = "https://api.scaleway.com/marketplace/v2"
 SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
-CLOUD_MERGED = Path("/mnt/merged")
+CLOUD_MERGED = Path("/tmp/pype-merged")
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
