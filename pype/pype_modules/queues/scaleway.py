@@ -662,21 +662,29 @@ class StorageBackend:
                 self._mounts.append(bind_path)
                 self.log.log.info(f"Bind-mounted {merged_path} → {bind_path}")
 
-        # Create output OverlayVolumes.
+        # Create per-odir scratch subdirs so add_volume can derive the correct
+        # container bind path as /var/lib/pype/RANDOM/odir_{i}/{output_name}.
+        odir_to_scratch: Dict[str, str] = {}
+        for odir in dir_to_outputs:
+            idx = len(odir_to_scratch)
+            scratch_subdir = upper_dir / f"odir_{idx}"
+            scratch_subdir.mkdir()
+            odir_to_scratch[odir] = str(scratch_subdir)
+
         for odir, outs in dir_to_outputs.items():
+            scratch_dir = odir_to_scratch[odir]
+            scratch_dir_path = Path(scratch_dir)
             for out in outs:
                 out_path = Path(out)
-                upper_out = upper_dir / str(out_path).lstrip("/")
-                # No file extension → directory output; create it directly.
-                # Has extension → file output; ensure its parent dir exists.
+                # Directory output: create the named subdir within the per-odir scratch
+                # so the container can write to RANDOM/odir_i/<dirname>/.
+                # File output: the per-odir scratch itself is the bind root.
                 if not out_path.suffix or out_path.is_dir():
-                    upper_out.mkdir(parents=True, exist_ok=True)
-                else:
-                    upper_out.parent.mkdir(parents=True, exist_ok=True)
+                    (scratch_dir_path / out_path.name).mkdir(parents=True, exist_ok=True)
                 overlay_volumes.append(OverlayVolume(
                     path=out,
                     original_dir=odir,
-                    scratch_dir=self._upper_dir,
+                    scratch_dir=scratch_dir,
                     bind_file=str(merged_dir / str(out_path).lstrip("/")),
                     harvest=True,
                 ))
@@ -724,12 +732,14 @@ class StorageBackend:
             self._storage_api, self._server_id, vol_id, f"output-{job_id}"
         )
 
-        # Build registry entries keyed by original output path
+        # Build registry entries keyed by original output path.
+        # rel is the path within the per-odir scratch dir (e.g. "chromA.bed.gz"
+        # or "variants/chromA.bed.gz"), so original_path is original_dir / rel.
         entries: Dict[str, Dict] = {}
         for f in output_files:
             rel = f.relative_to(upper)
-            original_path = "/" + str(rel)
-            entries[original_path] = {"snapshot_id": snap_id, "in_snapshot_path": original_path}
+            original_path = str(original_dir / rel)
+            entries[original_path] = {"snapshot_id": snap_id, "in_snapshot_path": str(rel)}
 
         # Write directly to the local registry (coordinator and worker both need this).
         for original_path, entry in entries.items():
@@ -740,7 +750,7 @@ class StorageBackend:
         if os.getuid() != 0:
             for f in output_files:
                 rel = f.relative_to(upper)
-                orig = Path("/") / rel
+                orig = original_dir / rel
                 orig.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(f), str(orig))
             self.log.log.info(f"Copied {len(output_files)} file(s) to original paths")
@@ -784,19 +794,27 @@ class StorageBackend:
                     f"check-{snap_id[:8]}-{int(time.time())}", mount,
                 )
                 for path in snap_paths:
-                    local = mount / path.lstrip("/")
+                    entry = self._registry.get(path)
+                    in_snap = entry["in_snapshot_path"].lstrip("/") if entry else path.lstrip("/")
+                    local = mount / in_snap
                     result[path] = local.stat().st_size if local.is_file() else None
             finally:
-                try:
-                    subprocess.run(_sudo(["umount", str(mount)]), capture_output=True)
-                except Exception:
-                    pass
+                umount_r = subprocess.run(_sudo(["umount", str(mount)]), capture_output=True, text=True)
+                if umount_r.returncode != 0:
+                    self.log.log.warning(f"umount {mount} failed: {umount_r.stderr.strip()}")
                 if vol_id:
                     try:
                         self._storage_api.detach_volume(self._server_id, vol_id)
+                    except Exception as e:
+                        self.log.log.warning(f"check_outputs: detach {vol_id} failed: {e}")
+                    try:
+                        self._storage_api.wait_volume(vol_id, target="available", timeout=60)
+                    except Exception as e:
+                        self.log.log.warning(f"check_outputs: wait {vol_id} failed: {e}")
+                    try:
                         self._storage_api.delete_volume(vol_id)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        self.log.log.warning(f"check_outputs: delete {vol_id} failed: {e}")
                 shutil.rmtree(str(mount), ignore_errors=True)
 
         return result
@@ -807,16 +825,22 @@ class StorageBackend:
         Resets per-execution state so the instance can be reused across snippets.
         """
         for mnt in reversed(self._mounts):
-            try:
-                subprocess.run(_sudo(["umount", mnt]), capture_output=True)
-            except Exception:
-                pass
+            result = subprocess.run(_sudo(["umount", mnt]), capture_output=True, text=True)
+            if result.returncode != 0:
+                self.log.log.warning(f"umount {mnt} failed: {result.stderr.strip()}")
         for vol_id in self._vol_ids:
             try:
                 self._storage_api.detach_volume(self._server_id, vol_id)
+            except Exception as e:
+                self.log.log.warning(f"detach volume {vol_id} failed: {e}")
+            try:
+                self._storage_api.wait_volume(vol_id, target="available", timeout=60)
+            except Exception as e:
+                self.log.log.warning(f"wait volume {vol_id} available failed: {e}")
+            try:
                 self._storage_api.delete_volume(vol_id)
-            except Exception:
-                pass
+            except Exception as e:
+                self.log.log.warning(f"delete volume {vol_id} failed: {e}")
         self._mounts.clear()
         self._vol_ids.clear()
         self._lower_dirs.clear()
@@ -1133,8 +1157,8 @@ class ScalewayQueue(BaseQueue):
                 stream.stop()
             try:
                 self._compute_api.server_action(info["server_id"], "terminate")
-            except Exception:
-                pass
+            except Exception as e:
+                self.log.log.warning(f"Failed to terminate {info['server_id']} during cleanup: {e}")
         if self._ssh_key_path:
             shutil.rmtree(os.path.dirname(self._ssh_key_path), ignore_errors=True)
         self._cleanup_api_watchers()
@@ -1333,8 +1357,8 @@ class ScalewayQueue(BaseQueue):
                 return "failed", "Instance stopped unexpectedly"
             if state == "running":
                 return "running", None
-        except Exception:
-            pass
+        except Exception as e:
+            self.log.log.warning(f"Scaleway state fallback failed for {server_id}: {e}")
 
         return "pending", None
 
