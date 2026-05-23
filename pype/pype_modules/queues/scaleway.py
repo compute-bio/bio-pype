@@ -15,6 +15,8 @@ Queue sizing:
 """
 
 import collections
+import contextlib
+import fcntl
 import json
 import math
 import os
@@ -29,7 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pype.__config__ import PYPE_MAX_JOBS_IN_QUEUE, PYPE_QUEUE_POLL_INTERVAL, PYPE_SNAPSHOT_REGISTRY
-from pype.process import OverlayVolume
+from pype.utils.overlay import OverlayVolume
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import ResourceManager, yaml_dump
@@ -374,20 +376,36 @@ def _wait_new_device(before: Set[str], timeout: int = 60) -> str:
     raise TimeoutError(f"No new block device appeared after {timeout}s")
 
 
+_BLOCK_DEVICE_LOCK_FILE = Path("/tmp/pype-block-device.lock")
+
+
+@contextlib.contextmanager
+def _block_device_lock():
+    """Exclusive file lock so concurrent snippet processes don't race for new block devices."""
+    _BLOCK_DEVICE_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(_BLOCK_DEVICE_LOCK_FILE, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def _restore_and_mount(
     api: ScalewayStorageAPI,
     server_id: str,
     snapshot_id: str,
     vol_name: str,
-    before_devices: Set[str],
     mountpoint: Path,
 ) -> Tuple[str, str]:
     """CoW-restore snapshot → volume → attach → mount read-only. Returns (volume_id, device)."""
     vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
     vol_id = vol["id"]
     api.wait_volume(vol_id)
-    api.attach_volume(server_id, vol_id)
-    device = _wait_new_device(before_devices)
+    with _block_device_lock():
+        before = _get_disk_devices()
+        api.attach_volume(server_id, vol_id)
+        device = _wait_new_device(before)
     mountpoint.mkdir(parents=True, exist_ok=True)
     subprocess.run(_sudo(["mount", "-o", "ro", device, str(mountpoint)]), check=True)
     return vol_id, device
@@ -398,15 +416,16 @@ def _provision_and_mount(
     server_id: str,
     vol_name: str,
     size_bytes: int,
-    before_devices: Set[str],
     mountpoint: Path,
 ) -> Tuple[str, str]:
     """Create empty volume → attach → format ext4 → mount rw. Returns (volume_id, device)."""
     vol = api.create_empty_volume(vol_name, size_bytes)
     vol_id = vol["id"]
     api.wait_volume(vol_id)
-    api.attach_volume(server_id, vol_id)
-    device = _wait_new_device(before_devices)
+    with _block_device_lock():
+        before = _get_disk_devices()
+        api.attach_volume(server_id, vol_id)
+        device = _wait_new_device(before)
     # Set the ext4 root dir owner to the calling user so writes work without sudo.
     uid, gid = os.getuid(), os.getgid()
     subprocess.run(
@@ -505,11 +524,10 @@ class StorageBackend:
             snap_to_inputs.setdefault(entry["snapshot_id"], []).append(inp)
 
         for snap_id, paths in snap_to_inputs.items():
-            before = _get_disk_devices()
             lower = Path(tempfile.mkdtemp(prefix="cow-lower-"))
             vol_id, _ = _restore_and_mount(
                 self._storage_api, self._server_id, snap_id,
-                f"input-{snap_id[:8]}-{int(time.time())}", before, lower,
+                f"input-{snap_id[:8]}-{int(time.time())}", lower,
             )
             self._vol_ids.append(vol_id)
             self._mounts.append(str(lower))
@@ -535,11 +553,10 @@ class StorageBackend:
             self.log.log.debug(f"No registry entry for {reg_key}, skipping restore")
             return
 
-        before = _get_disk_devices()
         lower = Path(tempfile.mkdtemp(prefix="cow-prog-lower-"))
         vol_id, _ = _restore_and_mount(
             self._storage_api, self._server_id, entry["snapshot_id"],
-            f"prog-{program_key[:16]}-{int(time.time())}", before, lower,
+            f"prog-{program_key[:16]}-{int(time.time())}", lower,
         )
         self._vol_ids.append(vol_id)
         self._mounts.append(str(lower))
@@ -592,12 +609,12 @@ class StorageBackend:
 
         # Provision scratch block volume.  Upper, work, and merged dirs all live
         # here so no snippet write ever touches the instance root volume.
-        scratch_size_bytes = _DEFAULT_SCRATCH_SIZE_GB * 1024 * 1024 * 1024
+        # Use SI units (10^9) to match Scaleway's quota accounting.
+        scratch_size_bytes = _DEFAULT_SCRATCH_SIZE_GB * 1_000_000_000
         scratch_mount = Path(tempfile.mkdtemp(prefix="pype-scratch-"))
-        before = _get_disk_devices()
         scratch_vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"scratch-{int(time.time())}", scratch_size_bytes, before, scratch_mount,
+            f"scratch-{int(time.time())}", scratch_size_bytes, scratch_mount,
         )
         self._scratch_vol_id = scratch_vol_id
         self._scratch_mount = scratch_mount
@@ -692,11 +709,10 @@ class StorageBackend:
         total_bytes = sum(f.stat().st_size for f in output_files)
         job_id = str(int(time.time()))
 
-        before = _get_disk_devices()
         mount = Path(tempfile.mkdtemp(prefix="cow-harvest-"))
         vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"harvest-{job_id}", _volume_size(total_bytes), before, mount,
+            f"harvest-{job_id}", _volume_size(total_bytes), mount,
         )
 
         for f in output_files:
@@ -717,6 +733,10 @@ class StorageBackend:
             original_path = "/" + str(rel)
             entries[original_path] = {"snapshot_id": snap_id, "in_snapshot_path": original_path}
 
+        # Write directly to the local registry (coordinator and worker both need this).
+        for original_path, entry in entries.items():
+            self._registry.put(original_path, entry["snapshot_id"], entry["in_snapshot_path"])
+
         # On coordinator instances (non-root) copy files to their original paths
         # so the result checker and subsequent profile-build steps can find them.
         if os.getuid() != 0:
@@ -728,6 +748,7 @@ class StorageBackend:
             self.log.log.info(f"Copied {len(output_files)} file(s) to original paths")
 
         # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
+        # (worker instances: ScalewayQueue._monitor_job_completion merges this in).
         if hasattr(self.log, "__path__"):
             snap_reg_path = Path(self.log.__path__) / "snapshot_registry.json"
             existing: Dict = {}
@@ -741,13 +762,51 @@ class StorageBackend:
 
         self.log.log.info(f"Harvested {len(entries)} output file(s) → snapshot {snap_id}")
 
-    def cleanup(self, job_scratch: Optional[Path] = None) -> None:
+    def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
+        """Return {path: size_in_bytes} for files found in snapshots, {path: None} for missing.
+
+        Groups paths by snapshot_id so each snapshot is mounted at most once.
+        """
+        from collections import defaultdict
+        snap_to_paths: Dict[str, List[str]] = defaultdict(list)
+        result: Dict[str, Optional[int]] = {}
+        for path in paths:
+            entry = self._registry.get(path)
+            if entry is None:
+                result[path] = None
+            else:
+                snap_to_paths[entry["snapshot_id"]].append(path)
+
+        for snap_id, snap_paths in snap_to_paths.items():
+            mount = Path(tempfile.mkdtemp(prefix="cow-check-"))
+            vol_id = None
+            try:
+                vol_id, _ = _restore_and_mount(
+                    self._storage_api, self._server_id, snap_id,
+                    f"check-{snap_id[:8]}-{int(time.time())}", mount,
+                )
+                for path in snap_paths:
+                    local = mount / path.lstrip("/")
+                    result[path] = local.stat().st_size if local.is_file() else None
+            finally:
+                try:
+                    subprocess.run(_sudo(["umount", str(mount)]), capture_output=True)
+                except Exception:
+                    pass
+                if vol_id:
+                    try:
+                        self._storage_api.detach_volume(self._server_id, vol_id)
+                        self._storage_api.delete_volume(vol_id)
+                    except Exception:
+                        pass
+                shutil.rmtree(str(mount), ignore_errors=True)
+
+        return result
+
+    def cleanup(self) -> None:
         """Umount all mounts in reverse order; detach and delete all block volumes.
 
-        Called from Command.close() after every snippet — on coordinator instances
-        (profile build) this releases the scratch volume so it doesn't accumulate.
-        On worker instances the call is harmless: the coordinator terminates the
-        instance shortly after, but explicit cleanup avoids dangling SBS volumes.
+        Resets per-execution state so the instance can be reused across snippets.
         """
         for mnt in reversed(self._mounts):
             try:
@@ -760,8 +819,15 @@ class StorageBackend:
                 self._storage_api.delete_volume(vol_id)
             except Exception:
                 pass
-        if job_scratch and job_scratch.exists():
-            shutil.rmtree(str(job_scratch), ignore_errors=True)
+        self._mounts.clear()
+        self._vol_ids.clear()
+        self._lower_dirs.clear()
+        self._bind_paths.clear()
+        self._upper_dir = None
+        self._work_dir = None
+        self._merged_dir = None
+        self._scratch_vol_id = None
+        self._scratch_mount = None
 
     def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
         """Bootstrap: snapshot a SIF file or conda env prefix; record in registry.
@@ -797,11 +863,10 @@ class StorageBackend:
         in_snap_path = str(artifact_path)
         job_id = str(int(time.time()))
 
-        before = _get_disk_devices()
         mount = Path(tempfile.mkdtemp(prefix="cow-prog-"))
         vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"prog-{program_key[:16]}-{job_id}", _volume_size(size_bytes), before, mount,
+            f"prog-{program_key[:16]}-{job_id}", _volume_size(size_bytes), mount,
         )
 
         dest = mount / rel

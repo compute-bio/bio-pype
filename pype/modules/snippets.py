@@ -44,6 +44,7 @@ from pype.utils.carbon import (
     estimate_job_co2_from_samples,
 )
 from pype.utils.resource_monitor import ResourceMonitor
+from pype.utils.overlay import _resolve_backend
 from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
@@ -113,24 +114,6 @@ def calculate_input_size(args_list):
             i += 1
     return total_size
 
-
-def calculate_output_size(file_list):
-    """Calculate total size of output files.
-
-    Args:
-        file_list: List of output file paths
-
-    Returns:
-        Total size in bytes of all output files
-    """
-    total_size = 0
-    for filepath in file_list:
-        if os.path.isfile(filepath):
-            try:
-                total_size += os.path.getsize(filepath)
-            except OSError:
-                pass  # Skip files we can't access
-    return total_size
 
 
 def format_bytes(size_bytes):
@@ -401,9 +384,8 @@ def snippets_args(parser, argv, profile):
                                     "Checking result file(s): %s"
                                     % ", ".join(result_files)
                                 )
-                                missing_files = [
-                                    f for f in result_files if not os.path.isfile(f)
-                                ]
+                                file_info = _resolve_backend(log).check_outputs(result_files)
+                                missing_files = [f for f, size in file_info.items() if size is None]
 
                                 if missing_files:
                                     error_msg = (
@@ -419,8 +401,7 @@ def snippets_args(parser, argv, profile):
                                     "All expected result files created successfully"
                                 )
 
-                                # Calculate and log output data size
-                                output_size = calculate_output_size(result_files)
+                                output_size = sum(s for s in file_info.values() if s)
                                 if output_size > 0:
                                     log.log.info(
                                         f"Output data size: {format_bytes(output_size)}"

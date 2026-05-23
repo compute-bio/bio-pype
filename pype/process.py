@@ -11,16 +11,13 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from pype.__config__ import (
     PYPE_CONDA,
     PYPE_DOCKER,
-    PYPE_OVERLAY_MODE,
-    PYPE_OVERLAY_SCRATCH,
-    PYPE_QUEUES,
     PYPE_SINGULARITY_CACHE,
     PYPE_TMP,
 )
 from pype.exceptions import CommandError, CommandNamespaceError, EnvModulesError
-from pype.misc import generate_uid, get_module_method
-from pype.utils import overlay
+from pype.misc import generate_uid
 from pype.utils.containers import get_singularity_image_path, parse_container_reference
+from pype.utils.overlay import OverlayVolume, _resolve_backend
 
 
 @dataclass
@@ -249,7 +246,7 @@ class Command:
         self.cmd = shlex.split(cmd)
         self.name = name
         self.profile = profile
-        self._log_provider = log
+        self.backend = _resolve_backend(log)
         self.log = log.log
 
         # Initialize container configuration
@@ -381,74 +378,6 @@ class Command:
         )
         self.stdout = self.proc.stdout
 
-    def _setup_overlay_volumes(self) -> None:
-        """Populate self.overlay_volumes from self.outputs.
-
-        One scratch dir is created per unique output parent dir (same root-level
-        logic as Volume.to_bind).  Each declared output gets an OverlayVolume
-        that maps original path → scratch equivalent.
-
-        For local/conda runs replace_values_in_code and the cmd loop in local_run
-        use these entries directly.  For docker runs, add_volume detects them and
-        redirects the docker Volume's host-side path to scratch transparently.
-        """
-        input_dirs: set = set()
-        for inp in self.inputs:
-            p = Path(inp)
-            parent = str(p.parent)
-            input_dirs.add(str(p) if parent in ("/", "") else parent)
-
-        dir_to_scratch: Dict[str, str] = {}
-        for out in self.outputs:
-            p = Path(out)
-            parent = str(p.parent)
-            odir = str(p) if parent in ("/", "") else parent
-            odir_path = Path(odir)
-            if any(
-                Path(idir) == odir_path
-                or Path(idir).is_relative_to(odir_path)
-                or odir_path.is_relative_to(idir)
-                for idir in input_dirs
-            ):
-                continue  # shared read/write dir: skip overlay, let tool use real path
-            if odir not in dir_to_scratch:
-                dir_to_scratch[odir] = None  # placeholder
-
-        if not dir_to_scratch:
-            return
-
-        scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
-        for i, odir in enumerate(dir_to_scratch):
-            scratch = scratch_base / f"upper_{i}"
-            scratch.mkdir(parents=True, exist_ok=True)
-            dir_to_scratch[odir] = str(scratch)
-
-        for out in self.outputs:
-            p = Path(out)
-            parent = str(p.parent)
-            odir = str(p) if parent in ("/", "") else parent
-            if odir not in dir_to_scratch:
-                continue  # skipped due to input/output overlap
-            scratch_dir = dir_to_scratch[odir]
-            rel = out[len(odir):]
-            bind_file = scratch_dir + rel if rel else scratch_dir
-            if rel:
-                out_path = Path(out)
-                if out_path.is_dir() or not out_path.suffix:
-                    Path(bind_file).mkdir(parents=True, exist_ok=True)
-            self.overlay_volumes.append(
-                OverlayVolume(
-                    path=out,
-                    original_dir=odir,
-                    scratch_dir=scratch_dir,
-                    bind_file=bind_file,
-                    harvest=self._output_harvest.get(out, True),
-                )
-            )
-
-        self._overlay_scratch = str(scratch_base)
-        self.log.info(f"Overlay: {len(dir_to_scratch)} output dir(s) redirected to scratch")
-
     def run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
         """Execute the command.
 
@@ -456,15 +385,10 @@ class Command:
             local_script: If True, execute as local script
             capture_stderr: If True, capture stderr output (default False to maintain current behavior)
         """
-        if PYPE_OVERLAY_MODE == "overlay" and self.outputs:
-            self._setup_overlay_volumes()
-        elif PYPE_OVERLAY_MODE not in (None, "direct", "overlay") and (self.inputs or self.outputs):
-            BackendCls = get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")
-            self._cloud_backend = BackendCls(log=self._log_provider)
-            self._cloud_backend.prepare_inputs(self.inputs, self.overlay_volumes)
-            if hasattr(self, "namespace") and self.namespace.str:
-                self._cloud_backend.restore_program(self.profile.__name__, self.namespace.str)
-            self._cloud_backend.prepare_outputs(self.outputs, self._output_harvest, self.overlay_volumes)
+        self.backend.prepare_inputs(self.inputs, self.overlay_volumes)
+        if hasattr(self, "namespace") and self.namespace.str:
+            self.backend.restore_program(self.profile.__name__, self.namespace.str)
+        self.backend.prepare_outputs(self.outputs, self._output_harvest, self.overlay_volumes)
 
         if hasattr(self, "namespace") and self.namespace.type == "docker":
             self.docker_run(local_script)
@@ -708,24 +632,19 @@ class Command:
 
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
 
-        harvest_fn = self._cloud_backend.harvest if hasattr(self, "_cloud_backend") else overlay.harvest
-
         try:
             if self.overlay_volumes and returncode == 0:
                 seen_scratch: set = set()
                 for ov in self.overlay_volumes:
                     if ov.harvest and ov.scratch_dir not in seen_scratch and Path(ov.scratch_dir).exists():
                         self.log.info(f"Harvest overlay {ov.scratch_dir} → {ov.original_dir}")
-                        harvest_fn(Path(ov.scratch_dir), Path(ov.original_dir))
+                        self.backend.harvest(Path(ov.scratch_dir), Path(ov.original_dir))
                         seen_scratch.add(ov.scratch_dir)
         finally:
-            if hasattr(self, "_overlay_scratch") and not hasattr(self, "_cloud_backend"):
-                overlay.cleanup(Path(self._overlay_scratch))
-            if hasattr(self, "_cloud_backend"):
-                try:
-                    self._cloud_backend.cleanup()
-                except Exception as e:
-                    self.log.warning(f"Cloud backend cleanup failed: {e}")
+            try:
+                self.backend.cleanup()
+            except Exception as e:
+                self.log.warning(f"Storage backend cleanup failed: {e}")
 
         if not ignore_returncode and returncode != 0:
             self.log.error(f"{self.name} failed with exit code {returncode}")

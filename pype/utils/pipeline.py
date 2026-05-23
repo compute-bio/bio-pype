@@ -40,6 +40,7 @@ from pype.exceptions import (
 )
 from pype.misc import generate_uid, get_module_method, package_files
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+from pype.utils.overlay import _resolve_backend
 from pype.utils.arguments import (
     PipelineItemArguments,
     compose_batch_description,
@@ -1067,7 +1068,10 @@ def exec_snippet_unit(
             if k in results_dict
             for p in (flat_list(results_dict[k]) if isinstance(results_dict[k], list) else [results_dict[k]])
         ]
-        if final_paths_flat and all(os.path.isfile(p) for p in final_paths_flat):
+        if final_paths_flat and all(
+            size is not None
+            for size in _resolve_backend(log).check_outputs(final_paths_flat).values()
+        ):
             registry.finalized_steps.add(item.step_id)
             log.log.info(
                 "Final outputs present for snippet %s: treating as complete, will prune upstream"
@@ -1076,7 +1080,10 @@ def exec_snippet_unit(
             return []
 
     # LAYER 2b: Check if all result files exist (standard skip)
-    files_exist = all(os.path.isfile(x) for x in results) if results else False
+    files_exist = (
+        bool(results) and
+        all(size is not None for size in _resolve_backend(log).check_outputs(list(results)).values())
+    )
     if files_exist:
         log.log.info(
             ("Found results file(s) %s: skipping execution of snippet %s")
