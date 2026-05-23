@@ -21,9 +21,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import yaml
 
-from pype.__config__ import PYPE_CONDA, PYPE_OVERLAY_MODE, PYPE_PROFILES, PYPE_PULL_TIMEOUT, PYPE_QUEUES
+from pype.__config__ import PYPE_CONDA, PYPE_PROFILES, PYPE_PULL_TIMEOUT
 from pype.exceptions import ProfileError
-from pype.misc import get_module_method, package_files
+from pype.misc import package_files
 from pype.process import Command, DockerConfig, Namespace
 from pype.utils.containers import (
     get_docker_uri,
@@ -1085,6 +1085,7 @@ def pull_profile_images(
     force: bool = False,
     conda_exec: str = None,
     create_conda_envs: bool = False,
+    storage_backend: Any = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Pull container images and check/create conda environments for a profile.
 
@@ -1130,11 +1131,6 @@ def pull_profile_images(
 
     if conda_exec is None:
         conda_exec = PYPE_CONDA
-
-    storage_backend = None
-    if PYPE_OVERLAY_MODE not in (None, "direct", "overlay"):
-        BackendCls = get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")
-        storage_backend = BackendCls(log=log)
 
     results = {}
 

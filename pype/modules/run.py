@@ -40,7 +40,7 @@ from pype.__config__ import PYPE_LOGDIR
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
-from pype.misc import generate_uid
+from pype.misc import create_template_directories, generate_uid, resolve_templates
 from pype.modules.pipelines import (
     _add_common_pipeline_args,
     _execute_post_pipeline,
@@ -74,78 +74,6 @@ def get_templated_pipelines(pipelines_dict: Dict[str, Any]) -> Dict[str, Any]:
             pass
 
     return templated
-
-
-def resolve_templates(pipeline: Any, vars_dict: Dict[str, str]) -> Dict[str, str]:
-    """Resolve template strings using provided variables.
-
-    Args:
-        pipeline: Pipeline object with template_paths in info
-        vars_dict: Dictionary of variable_name -> value for template substitution
-
-    Returns:
-        Dictionary of arg_name -> resolved_path
-
-    Raises:
-        KeyError: If template uses undefined variable
-        ValueError: If template substitution fails
-    """
-    resolved_args = {}
-
-    if not hasattr(pipeline, "info") or "template_paths" not in pipeline.info:
-        return resolved_args
-
-    template_paths = pipeline.info["template_paths"]
-
-    for arg_name, template_spec in template_paths.items():
-        template_str = template_spec.get("template", "")
-        try:
-            # Use Python string formatting with the variables dictionary
-            resolved_path = template_str % vars_dict
-            resolved_args[arg_name] = resolved_path
-        except KeyError as e:
-            raise KeyError(
-                f"Template for '{arg_name}' uses undefined variable: {e.args[0]}"
-            ) from e
-        except ValueError as e:
-            raise ValueError(
-                f"Template for '{arg_name}' has invalid format: {e}"
-            ) from e
-
-    return resolved_args
-
-
-def create_template_directories(
-    resolved_args: Dict[str, str], template_paths: Dict[str, Any]
-) -> None:
-    """Create directories for templated paths.
-
-    For 'directory' type, creates the path directly.
-    For 'file' type, creates parent directories.
-
-    Args:
-        resolved_args: Dictionary of arg_name -> resolved_path from resolve_templates()
-        template_paths: Original template_paths from pipeline.info
-
-    Raises:
-        OSError: If directory creation fails
-    """
-    for arg_name, resolved_path in resolved_args.items():
-        if arg_name not in template_paths:
-            continue
-
-        path_type = template_paths[arg_name].get("type", "file")
-
-        try:
-            if path_type == "directory":
-                # Create the directory itself
-                os.makedirs(resolved_path, exist_ok=True)
-            elif path_type == "file":
-                # Create parent directories for the file
-                parent_dir = Path(resolved_path).parent
-                os.makedirs(parent_dir, exist_ok=True)
-        except OSError as e:
-            raise OSError(f"Failed to create directory for '{arg_name}': {e}") from e
 
 
 def extract_user_args(

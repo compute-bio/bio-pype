@@ -27,7 +27,7 @@ from pype.__config__ import (
 )
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
-from pype.misc import generate_uid
+from pype.misc import create_template_directories, generate_uid, resolve_templates
 from pype.utils.overlay import _resolve_backend
 from pype.utils.profiles import (
     Profile,
@@ -201,7 +201,7 @@ class _SimpleLogger:
     log = Log()
 
 
-def _run_pull(profile, force, log):
+def _run_pull(profile, force, log, storage_backend=None):
     """Pull containers and create conda envs for a profile, print results."""
     results = pull_profile_images(
         profile,
@@ -212,6 +212,7 @@ def _run_pull(profile, force, log):
         force=force,
         conda_exec=None,  # falls back to PYPE_CONDA env var
         create_conda_envs=True,  # always create missing envs
+        storage_backend=storage_backend,
     )
     success = failed = skipped = 0
     for prog, result in results.items():
@@ -398,7 +399,6 @@ def build_profiles(parser, profiles_specs_list, argv):
     # Mirrors the run.py pattern: resolve_templates() expands template fields in
     # template_paths (e.g. variants_dir template "%(ref_dir)s/variants") against
     # user-supplied CLI args, producing derived paths without touching PipelineItem.
-    from pype.modules.run import create_template_directories, resolve_templates
 
     cli_vars = {arg_name: getattr(args, arg_name) for arg_name in spec.user_arguments()}
     spec_vars = {}
@@ -419,8 +419,6 @@ def build_profiles(parser, profiles_specs_list, argv):
     if isinstance(getattr(spec, "info", None), dict):
         template_paths = spec.info.get("template_paths", {}) or {}
     if template_paths:
-        from pype.modules.run import create_template_directories
-
         create_template_directories(template_vars, template_paths)
 
     # --- Step 1: Write partial profile (empty files, programs paths substituted) ---
@@ -435,128 +433,136 @@ def build_profiles(parser, profiles_specs_list, argv):
     )
     log.log.info(f"Building profile : {args.name}")
     log.log.info(f"Output           : {spec.output_profile_path()}")
+
+    backend = _resolve_backend(log)
+    build_paths = [p for p in [PYPE_SINGULARITY_CACHE] if p]
+    backend.prepare_build(build_paths)
+
     # --- Step 2: Pull containers / conda envs from the resolved profile ---
     log.log.info("Step 1: Pulling images and environments...")
 
-    if _run_pull(current_profile, args.force, log):
-        sys.exit(1)
+    try:
+        if _run_pull(current_profile, args.force, log, backend):
+            sys.exit(1)
 
-    log.log.info("\nStep 2: Building reference files...")
+        log.log.info("\nStep 2: Building reference files...")
 
-    built_files = {}
-    build_entries = spec._build_entries()
+        built_files = {}
+        build_entries = spec._build_entries()
 
-    for file_key in spec.build_order():
-        entry = build_entries[file_key]
-        build_def = entry.get("build", {})
-        snippet_name = build_def.get("snippet")
-        if not snippet_name:
-            continue
+        for file_key in spec.build_order():
+            entry = build_entries[file_key]
+            build_def = entry.get("build", {})
+            snippet_name = build_def.get("snippet")
+            if not snippet_name:
+                continue
 
-        # Merge global template vars with this entry's source.urls if present
-        step_vars = dict(template_vars)
-        source_urls = entry.get("source", {}).get("urls")
-        if source_urls:
-            step_vars["source_urls"] = " ".join(source_urls)
+            # Merge global template vars with this entry's source.urls if present
+            step_vars = dict(template_vars)
+            source_urls = entry.get("source", {}).get("urls")
+            if source_urls:
+                step_vars["source_urls"] = " ".join(source_urls)
 
-        # Construct PipelineItem from the spec entry (reuses PipelineItemArguments + Argument)
-        args_spec = build_def.get("args", {})
-        item_dict = {
-            "name": snippet_name,
-            "type": "snippet",
-            "arguments": [
-                {"prefix": flag, "pipeline_arg": val} for flag, val in args_spec.items()
-            ],
-            "depends_on": entry.get("depends_on", []),
-        }
-        item = PipelineItem(item_dict, PYPE_SNIPPETS_MODULES)
+            # Construct PipelineItem from the spec entry (reuses PipelineItemArguments + Argument)
+            args_spec = build_def.get("args", {})
+            item_dict = {
+                "name": snippet_name,
+                "type": "snippet",
+                "arguments": [
+                    {"prefix": flag, "pipeline_arg": val} for flag, val in args_spec.items()
+                ],
+                "depends_on": entry.get("depends_on", []),
+            }
+            item = PipelineItem(item_dict, PYPE_SNIPPETS_MODULES)
 
-        # Resolve %(key)s template variables → {--flag: value} arg dict
-        arg_dict = item.arguments.to_dict(step_vars)
+            # Resolve %(key)s template variables → {--flag: value} arg dict
+            arg_dict = item.arguments.to_dict(step_vars)
 
-        # SnippetMd uses return_args to map --flag → flag for results()
-        results_arg_dict = arg_dict
-        if hasattr(item.snippet, "return_args"):
-            results_arg_dict = item.snippet.return_args(arg_dict)
+            # SnippetMd uses return_args to map --flag → flag for results()
+            results_arg_dict = arg_dict
+            if hasattr(item.snippet, "return_args"):
+                results_arg_dict = item.snippet.return_args(arg_dict)
 
-        results_key = entry["target"]["results_key"]
+            results_key = entry["target"]["results_key"]
 
-        try:
-            results = item.snippet.results(results_arg_dict)
-        except Exception:
-            results = {}
+            try:
+                results = item.snippet.results(results_arg_dict)
+            except Exception:
+                results = {}
 
-        result_paths = (
-            list(results.values()) if isinstance(results, dict) else [results]
-        )
+            result_paths = (
+                list(results.values()) if isinstance(results, dict) else [results]
+            )
 
-        # Skip check: all result files already exist → resume without re-running
-        _skip_info = _resolve_backend(_SimpleLogger()).check_outputs(
-            [str(p) for p in result_paths if p]
-        )
-        if results and all(size is not None for size in _skip_info.values()):
+            # Skip check: all result files already exist → resume without re-running
+            _skip_info = _resolve_backend(_SimpleLogger()).check_outputs(
+                [str(p) for p in result_paths if p]
+            )
+            if results and all(size is not None for size in _skip_info.values()):
+                output_path = results[results_key]
+                log.log.info(f"  SKIP {file_key} (results exist): {output_path}")
+                built_files[file_key] = output_path
+                template_vars[file_key] = output_path
+                continue
+
+            log.log.info(f"  RUN  {file_key} ({snippet_name})...")
+
+            step_uid = "%s_%s" % (generate_uid(), snippet_name)
+            log.add_log(step_uid)
+            step_log = log.programs_logs[step_uid]
+            tmp_subparsers = ArgumentParser(prog="pype").add_subparsers(dest="snippet")
+            arg_str = arg_dict_to_str(arg_dict, [])
+            try:
+                item.snippet.snippet(tmp_subparsers, arg_str, current_profile, step_log)
+            except Exception as e:
+                log.log.error(f"{file_key}: {e}")
+                sys.exit(1)
+
+            if not results:
+                log.log.error(f"{file_key}: could not determine result paths")
+                sys.exit(1)
+
+            file_info = _resolve_backend(step_log).check_outputs(
+                [str(p) for p in result_paths if p]
+            )
+            missing = [f for f, size in file_info.items() if size is None]
+            empty = [f for f, size in file_info.items() if size == 0]
+            if missing:
+                log.log.error(f"{file_key}: missing result files: {', '.join(missing)}")
+                sys.exit(1)
+            if empty:
+                log.log.error(f"{file_key}: empty result files: {', '.join(empty)}")
+
             output_path = results[results_key]
-            log.log.info(f"  SKIP {file_key} (results exist): {output_path}")
+            log.log.info(f"  OK   {file_key}: {output_path}")
             built_files[file_key] = output_path
             template_vars[file_key] = output_path
-            continue
 
-        log.log.info(f"  RUN  {file_key} ({snippet_name})...")
+            # Write updated profile and reload so the next snippet sees the new file path
+            spec.write_profile(built_files, template_vars)
+            current_profile = Profile(out_path, spec.__name__)
 
-        step_uid = "%s_%s" % (generate_uid(), snippet_name)
-        log.add_log(step_uid)
-        step_log = log.programs_logs[step_uid]
-        tmp_subparsers = ArgumentParser(prog="pype").add_subparsers(dest="snippet")
-        arg_str = arg_dict_to_str(arg_dict, [])
-        try:
-            item.snippet.snippet(tmp_subparsers, arg_str, current_profile, step_log)
-        except Exception as e:
-            log.log.error(f"{file_key}: {e}")
+        # --- Step 3: Final profile write ---
+        log.log.info("Step 3: Writing profile...")
+        out_path = spec.write_profile(built_files, template_vars)
+        log.log.info(f"  OK: {out_path}")
+
+        # --- Step 4: Validate the written profile ---
+        log.log.info("Step 4: Checking profile...")
+        final_profile = Profile(out_path, spec.__name__)
+        check_log = PypeLogger(f"{spec.__name__}_profile_check", PYPE_LOGDIR, final_profile)
+        files_check = check_profile_files(final_profile)
+        print_checks(files_check, final_profile.files)
+        programs_check = validate_all_programs(final_profile, check_log)
+        print_checks(programs_check, final_profile.programs)
+
+        failed = [
+            k for k, v in {**files_check, **programs_check}.items() if not v.get("success")
+        ]
+        if failed:
+            log.log.info(f"Profile check failed: {', '.join(failed)}")
             sys.exit(1)
 
-        if not results:
-            log.log.error(f"{file_key}: could not determine result paths")
-            sys.exit(1)
-
-        file_info = _resolve_backend(step_log).check_outputs(
-            [str(p) for p in result_paths if p]
-        )
-        missing = [f for f, size in file_info.items() if size is None]
-        empty = [f for f, size in file_info.items() if size == 0]
-        if missing:
-            log.log.error(f"{file_key}: missing result files: {', '.join(missing)}")
-            sys.exit(1)
-        if empty:
-            log.log.error(f"{file_key}: empty result files: {', '.join(empty)}")
-
-        output_path = results[results_key]
-        log.log.info(f"  OK   {file_key}: {output_path}")
-        built_files[file_key] = output_path
-        template_vars[file_key] = output_path
-
-        # Write updated profile and reload so the next snippet sees the new file path
-        spec.write_profile(built_files, template_vars)
-        current_profile = Profile(out_path, spec.__name__)
-
-    # --- Step 3: Final profile write ---
-    log.log.info("Step 3: Writing profile...")
-    out_path = spec.write_profile(built_files, template_vars)
-    log.log.info(f"  OK: {out_path}")
-
-    # --- Step 4: Validate the written profile ---
-    log.log.info("Step 4: Checking profile...")
-    final_profile = Profile(out_path, spec.__name__)
-    check_log = PypeLogger(f"{spec.__name__}_profile_check", PYPE_LOGDIR, final_profile)
-    files_check = check_profile_files(final_profile)
-    print_checks(files_check, final_profile.files)
-    programs_check = validate_all_programs(final_profile, check_log)
-    print_checks(programs_check, final_profile.programs)
-
-    failed = [
-        k for k, v in {**files_check, **programs_check}.items() if not v.get("success")
-    ]
-    if failed:
-        log.log.info(f"Profile check failed: {', '.join(failed)}")
-        sys.exit(1)
-
-    log.log.info("Done.")
+        log.log.info("Done.")
+    finally:
+        backend.cleanup()

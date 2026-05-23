@@ -68,6 +68,12 @@ class DirectStorageBackend:
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
         return {p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}
 
+    def prepare_build(self, paths: List[str]) -> None:
+        pass
+
+    def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
+        pass
+
 
 class OverlayStorageBackend:
     """Local overlayfs scratch backend (PYPE_OVERLAY_MODE=overlay).
@@ -159,6 +165,12 @@ class OverlayStorageBackend:
 
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
         return {p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}
+
+    def prepare_build(self, paths: List[str]) -> None:
+        pass
+
+    def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
+        pass
 
 
 def _resolve_backend(log):

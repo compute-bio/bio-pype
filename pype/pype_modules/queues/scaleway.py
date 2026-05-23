@@ -428,12 +428,10 @@ def _provision_and_mount(
         device = _wait_new_device(before)
     # Set the ext4 root dir owner to the calling user so writes work without sudo.
     uid, gid = os.getuid(), os.getgid()
-    subprocess.run(
-        _sudo(["mkfs.ext4", "-F", "-E", f"root_owner={uid}:{gid}", device]),
-        check=True, capture_output=True,
-    )
+    subprocess.run(_sudo(["mkfs.ext4", "-F", device]), check=True, capture_output=True)
     mountpoint.mkdir(parents=True, exist_ok=True)
     subprocess.run(_sudo(["mount", device, str(mountpoint)]), check=True)
+    subprocess.run(_sudo(["chown", f"{uid}:{gid}", str(mountpoint)]), check=True)
     return vol_id, device
 
 
@@ -828,6 +826,51 @@ class StorageBackend:
         self._merged_dir = None
         self._scratch_vol_id = None
         self._scratch_mount = None
+
+    def prepare_build(self, paths: List[str]) -> None:
+        """Provision one scratch volume and mount overlayfs over each given path.
+
+        Called once at the start of a profile build so all program pulls land on
+        the scratch rather than on the instance root volume.  After each pull,
+        stage_program() copies the artifact to a properly-sized snapshot volume
+        and removes it from the scratch, reclaiming space for the next program.
+        The scratch is discarded by cleanup() at the end of the build.
+        """
+        if not paths:
+            return
+
+        scratch_size_bytes = _DEFAULT_SCRATCH_SIZE_GB * 1_000_000_000
+        scratch_mount = Path(tempfile.mkdtemp(prefix="pype-profile-scratch-"))
+        scratch_vol_id, _ = _provision_and_mount(
+            self._storage_api, self._server_id,
+            f"profile-scratch-{int(time.time())}", scratch_size_bytes, scratch_mount,
+        )
+        self._scratch_vol_id = scratch_vol_id
+        self._scratch_mount = scratch_mount
+        self._mounts.append(str(scratch_mount))
+        self._vol_ids.append(scratch_vol_id)
+
+        for i, path in enumerate(paths):
+            path_obj = Path(path)
+            path_obj.mkdir(parents=True, exist_ok=True)
+            upper = scratch_mount / f"upper_{i}"
+            work = scratch_mount / f"work_{i}"
+            upper.mkdir()
+            work.mkdir()
+            subprocess.run(
+                _sudo([
+                    "mount", "-t", "overlay", "overlay",
+                    "-o", f"lowerdir={path},upperdir={upper},workdir={work}",
+                    str(path_obj),
+                ]),
+                check=True,
+            )
+            self._mounts.append(str(path_obj))
+
+        self.log.log.info(
+            f"Profile scratch {scratch_vol_id} ({_DEFAULT_SCRATCH_SIZE_GB} GB) mounted; "
+            f"overlayfs over {len(paths)} path(s)"
+        )
 
     def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
         """Bootstrap: snapshot a SIF file or conda env prefix; record in registry.
