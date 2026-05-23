@@ -700,6 +700,29 @@ class StorageBackend:
                 if not ov.bind_file:
                     ov.bind_file = str(merged_dir / ov.path.lstrip("/"))
 
+        # Bind-mount input files/dirs from the overlayfs merged view onto their
+        # original paths so singularity --bind src:dst:ro finds them at the path
+        # the snippet declares.  The mount point must exist (as a file or dir)
+        # before mount --bind can attach.
+        for ov in overlay_volumes:
+            if ov.harvest:
+                continue
+            merged_p = Path(ov.bind_file)
+            original_p = Path(ov.path)
+            if not merged_p.exists() or original_p.exists():
+                continue
+            original_p.parent.mkdir(parents=True, exist_ok=True)
+            if merged_p.is_dir():
+                original_p.mkdir(exist_ok=True)
+            else:
+                original_p.touch()
+            subprocess.run(
+                _sudo(["mount", "--bind", str(merged_p), str(original_p)]),
+                check=True,
+            )
+            self._mounts.append(str(original_p))
+            self.log.log.info(f"Bind-mounted input {merged_p} → {original_p}")
+
     def harvest(self, upper: Path, original_dir: Path) -> None:
         """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir.
 

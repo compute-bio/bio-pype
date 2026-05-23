@@ -504,6 +504,8 @@ def build_profiles(parser, profiles_specs_list, argv):
                 log.log.info(f"  SKIP {file_key} (results exist): {output_path}")
                 built_files[file_key] = output_path
                 template_vars[file_key] = output_path
+                spec.write_profile(built_files, template_vars)
+                current_profile = Profile(out_path, spec.__name__)
                 continue
 
             log.log.info(f"  RUN  {file_key} ({snippet_name})...")
