@@ -843,18 +843,60 @@ class StorageBackend:
         self._scratch_vol_id = None
         self._scratch_mount = None
 
-    def prepare_build(self, paths: List[str]) -> None:
-        """Provision one scratch volume and mount overlayfs over each given path.
+    def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
+        """Provision scratch volume; restore known program snapshots as lower dirs.
 
-        Called once at the start of a profile build so all program pulls land on
-        the scratch rather than on the instance root volume.  After each pull,
-        stage_program() copies the artifact to a properly-sized snapshot volume
-        and removes it from the scratch, reclaiming space for the next program.
-        The scratch is discarded by cleanup() at the end of the build.
+        For each program key found in the registry a CoW read-only volume is
+        restored and mounted.  The overlayfs over each path in `paths` is then
+        mounted with those lower dirs stacked above the original directory, making
+        already-staged SIFs visible at their original paths.  pull_profile_images
+        therefore sees sif_path.exists() == True and skips re-pulling them.
+
+        All volumes and mounts are tracked and torn down by cleanup().
         """
         if not paths:
             return
 
+        # Restore already-staged program snapshots as read-only lower dirs.
+        # These are accumulated locally; they must not mix into self._lower_dirs
+        # which is reserved for snippet-execution input lower dirs.
+        prog_lower_dirs: List[str] = []
+        for prog_key in (program_keys or []):
+            entry = self._registry.get(prog_key)
+            if entry is None:
+                continue
+            in_snap_path = entry["in_snapshot_path"]
+            # Find which overlay path owns this program artifact.
+            matched_path = next(
+                (p for p in paths if in_snap_path.lstrip("/").startswith(p.lstrip("/"))),
+                None,
+            )
+            if matched_path is None:
+                self.log.log.debug(f"Program {prog_key} not under any build path, skipping")
+                continue
+            lower = Path(tempfile.mkdtemp(prefix="cow-prog-build-lower-"))
+            try:
+                vol_id, _ = _restore_and_mount(
+                    self._storage_api, self._server_id, entry["snapshot_id"],
+                    f"prog-build-{int(time.time())}", lower,
+                )
+            except Exception as e:
+                self.log.log.warning(f"Failed to restore {prog_key} for build: {e}")
+                shutil.rmtree(lower, ignore_errors=True)
+                continue
+            self._vol_ids.append(vol_id)
+            self._mounts.append(str(lower))
+            # The snapshot stores artifacts at their full path relative to root
+            # (e.g. opt/sif/docker/.../htslib.sif).  The overlayfs lowerdir for
+            # /opt/sif must point to lower/opt/sif so the SIF appears at the right path.
+            lower_sub = lower / matched_path.lstrip("/")
+            if lower_sub.exists():
+                prog_lower_dirs.append(str(lower_sub))
+                self.log.log.info(f"Restored {prog_key} as build lower dir")
+            else:
+                self.log.log.warning(f"Expected {lower_sub} missing in snapshot for {prog_key}")
+
+        # Provision scratch volume for upper/work dirs.
         scratch_size_bytes = _DEFAULT_SCRATCH_SIZE_GB * 1_000_000_000
         scratch_mount = Path(tempfile.mkdtemp(prefix="pype-profile-scratch-"))
         scratch_vol_id, _ = _provision_and_mount(
@@ -873,10 +915,12 @@ class StorageBackend:
             work = scratch_mount / f"work_{i}"
             upper.mkdir()
             work.mkdir()
+            # Lower dir stack: program snapshots (highest priority) + original path.
+            lower_str = ":".join(prog_lower_dirs + [path])
             subprocess.run(
                 _sudo([
                     "mount", "-t", "overlay", "overlay",
-                    "-o", f"lowerdir={path},upperdir={upper},workdir={work}",
+                    "-o", f"lowerdir={lower_str},upperdir={upper},workdir={work}",
                     str(path_obj),
                 ]),
                 check=True,
@@ -885,7 +929,7 @@ class StorageBackend:
 
         self.log.log.info(
             f"Profile scratch {scratch_vol_id} ({_DEFAULT_SCRATCH_SIZE_GB} GB) mounted; "
-            f"overlayfs over {len(paths)} path(s)"
+            f"overlayfs over {len(paths)} path(s) with {len(prog_lower_dirs)} program lower dir(s)"
         )
 
     def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:

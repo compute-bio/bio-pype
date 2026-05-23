@@ -436,7 +436,8 @@ def build_profiles(parser, profiles_specs_list, argv):
 
     backend = _resolve_backend(log)
     build_paths = [p for p in [PYPE_SINGULARITY_CACHE] if p]
-    backend.prepare_build(build_paths)
+    program_keys = [f"{current_profile.__name__}/programs/{k}" for k in current_profile.programs]
+    backend.prepare_build(build_paths, program_keys=program_keys)
 
     # --- Step 2: Pull containers / conda envs from the resolved profile ---
     log.log.info("Step 1: Pulling images and environments...")

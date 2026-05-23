@@ -68,7 +68,7 @@ class DirectStorageBackend:
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
         return {p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}
 
-    def prepare_build(self, paths: List[str]) -> None:
+    def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
         pass
 
     def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
@@ -166,7 +166,7 @@ class OverlayStorageBackend:
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
         return {p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}
 
-    def prepare_build(self, paths: List[str]) -> None:
+    def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
         pass
 
     def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
