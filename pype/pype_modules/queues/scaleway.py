@@ -681,11 +681,13 @@ class StorageBackend:
                 # File output: the per-odir scratch itself is the bind root.
                 if not out_path.suffix or out_path.is_dir():
                     (scratch_dir_path / out_path.name).mkdir(parents=True, exist_ok=True)
+                # bind_file mirrors what add_volume derives for container runs:
+                # scratch_dir/out_name — valid for both local_run and docker_run.
                 overlay_volumes.append(OverlayVolume(
                     path=out,
                     original_dir=odir,
                     scratch_dir=scratch_dir,
-                    bind_file=str(merged_dir / str(out_path).lstrip("/")),
+                    bind_file=str(scratch_dir_path / out_path.name),
                     harvest=True,
                 ))
 
@@ -744,16 +746,6 @@ class StorageBackend:
         # Write directly to the local registry (coordinator and worker both need this).
         for original_path, entry in entries.items():
             self._registry.put(original_path, entry["snapshot_id"], entry["in_snapshot_path"])
-
-        # On coordinator instances (non-root) copy files to their original paths
-        # so the result checker and subsequent profile-build steps can find them.
-        if os.getuid() != 0:
-            for f in output_files:
-                rel = f.relative_to(upper)
-                orig = original_dir / rel
-                orig.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(f), str(orig))
-            self.log.log.info(f"Copied {len(output_files)} file(s) to original paths")
 
         # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
         # (worker instances: ScalewayQueue._monitor_job_completion merges this in).
