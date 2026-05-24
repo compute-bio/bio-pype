@@ -700,28 +700,29 @@ class StorageBackend:
                 if not ov.bind_file:
                     ov.bind_file = str(merged_dir / ov.path.lstrip("/"))
 
-        # Bind-mount input files/dirs from the overlayfs merged view onto their
-        # original paths so singularity --bind src:dst:ro finds them at the path
-        # the snippet declares.  The mount point must exist (as a file or dir)
-        # before mount --bind can attach.
+        # Bind-mount input directories from the overlayfs merged view onto their
+        # original paths.  Binding at directory granularity (not per-file) exposes
+        # all companion files built in the same snippet (e.g. .fa + .fa.fai) without
+        # the backend needing to know which companion paths exist in the snapshot.
+        seen_input_dirs: set = set()
         for ov in overlay_volumes:
             if ov.harvest:
                 continue
-            merged_p = Path(ov.bind_file)
-            original_p = Path(ov.path)
-            if not merged_p.exists() or original_p.exists():
+            odir = ov.original_dir
+            if odir in seen_input_dirs:
                 continue
-            original_p.parent.mkdir(parents=True, exist_ok=True)
-            if merged_p.is_dir():
-                original_p.mkdir(exist_ok=True)
-            else:
-                original_p.touch()
+            seen_input_dirs.add(odir)
+            merged_p = merged_dir / odir.lstrip("/")
+            if not merged_p.is_dir():
+                continue
+            original_p = Path(odir)
+            original_p.mkdir(parents=True, exist_ok=True)
             subprocess.run(
                 _sudo(["mount", "--bind", str(merged_p), str(original_p)]),
                 check=True,
             )
-            self._mounts.append(str(original_p))
-            self.log.log.info(f"Bind-mounted input {merged_p} → {original_p}")
+            self._mounts.append(str(odir))
+            self.log.log.info(f"Bind-mounted input dir {merged_p} → {original_p}")
 
     def harvest(self, upper: Path, original_dir: Path) -> None:
         """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir.
