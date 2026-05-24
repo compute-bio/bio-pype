@@ -6,7 +6,7 @@ from copy import copy
 from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
 from pype.__config__ import (
     PYPE_CONDA,
@@ -362,13 +362,8 @@ class Command:
 
         return _unique_volumes_list_
 
-    def add_namespace(self, namespace: Union[Dict[str, Any], Any]) -> None:
-        """Add namespace to command.
-
-        Args:
-            namespace: Program configuration as dict or ProfileProgram object
-        """
-        self.namespace = Namespace(namespace, self.log, self.profile)
+    def add_namespace(self, program: "ProfileProgram") -> None:
+        self.namespace = Namespace(program, self.log, self.profile)
 
     def _spawn(self, capture_stderr: bool = False) -> None:
         """Bare Popen on self.cmd — no overlay logic, no logging."""
@@ -386,8 +381,8 @@ class Command:
             capture_stderr: If True, capture stderr output (default False to maintain current behavior)
         """
         self.backend.prepare_inputs(self.inputs, self.overlay_volumes)
-        if hasattr(self, "namespace") and self.namespace.str:
-            self.backend.restore_program(self.profile.__name__, self.namespace.str)
+        if hasattr(self, "namespace") and self.namespace.name:
+            self.backend.restore_program(self.profile.__name__, self.namespace.name)
         self.backend.prepare_outputs(self.outputs, self._output_harvest, self.overlay_volumes)
 
         if hasattr(self, "namespace") and self.namespace.type == "docker":
@@ -718,31 +713,25 @@ class Namespace:
 
     def __init__(
         self,
-        program_dict: Union[Dict[str, Any], Any],
+        program: "ProfileProgram",
         log: Any,
         profile: Any,
     ):
-        """Initialize namespace configuration.
-
-        Parses a program configuration and sets up namespace properties for command execution.
-        Supports both dict and ProfileProgram object inputs.
+        """Initialize namespace configuration from a ProfileProgram.
 
         Args:
-            program_dict: Program configuration as dict or ProfileProgram object with keys:
-                - namespace: String in format 'type@item' where type is one of:
-                  'docker', 'env_module', or 'path'
-                - version: Program version (optional for path type)
-                - dependencies: Optional list of dependent program names
-            log: Logger instance for namespace operations
+            program: ProfileProgram object (always — dict support removed)
+            log: Logger instance
             profile: Environment profile containing program configurations
 
         Attributes set:
-            type: Namespace type ('docker', 'env_module', or 'path')
-            namespace: Original namespace string (e.g., 'docker@ubuntu')
-            str: Parsed namespace item (e.g., 'ubuntu')
+            name: Profile dict key — unique identifier for this program
+            type: Namespace type ('docker', 'env_module', 'conda', or 'path')
+            namespace: Original namespace string (e.g., 'docker@sequenza/sequenza')
+            str: Parsed namespace item (e.g., 'sequenza/sequenza')
             version: Program version string
-            list: List of resolved namespace items (empty until processing)
-            docker_extra_args: Extra arguments for docker/singularity commands
+            list: List of resolved namespace items
+            docker_extra_args: Extra arguments for container runtimes
 
         Raises:
             CommandNamespaceError: For invalid namespace format or unsupported types
@@ -754,24 +743,13 @@ class Namespace:
         self.version = None
         self.namespace = None
         self.str = None
+        self.name: str = program.name  # profile dict key — unique per profile
         self.log = log
+        self.program = program
 
-        # Extract values from either ProfileProgram object or dict
-        # Use duck typing to avoid circular imports - check for namespace attribute
-        if hasattr(program_dict, "namespace") and not isinstance(program_dict, dict):
-            # It's a ProfileProgram object
-            namespace_str = program_dict.namespace
-            version_str = program_dict.version
-            deps_list = program_dict.dependencies or []
-        else:
-            # It's a dict
-            namespace_str = program_dict["namespace"]
-            version_str = program_dict["version"]
-            deps_list = program_dict.get("dependencies", [])
-
-        # Store reference to program object for accessing additional fields
-        # (like 'path' for conda environments, 'environment' for conda specs)
-        self.program = program_dict
+        namespace_str = program.namespace
+        version_str = program.version
+        deps_list = program.dependencies or []
 
         self.namespace = namespace_str
         self.version = version_str
@@ -794,8 +772,7 @@ class Namespace:
             self.log.error(f"Not supported namespace names {self.type}")
             raise CommandNamespaceError(f"Not supported namespace {self.type}")
         for dep in deps_list:
-            dep_dict = profile.programs[dep]
-            dep_nm = Namespace(dep_dict, self.log, profile)
+            dep_nm = Namespace(profile.programs[dep], self.log, profile)
             if dep_nm.type != "env_module":
                 self.log.error("All dependencies must be type env_module")
                 raise CommandNamespaceError(
@@ -807,46 +784,21 @@ class Namespace:
             self.list.append(
                 program_string({"namespace": namespace_item, "version": version_str})
             )
-            modulepath = getattr(self.program, "modulepath", None) or (
-                self.program.get("modulepath") if isinstance(self.program, dict) else None
-            )
-            if modulepath:
-                self.modulepaths.append(modulepath)
+            if program.modulepath:
+                self.modulepaths.append(program.modulepath)
         elif self.type == "docker":
-            docker_cmd = PYPE_DOCKER
-            docker_runtime = Path(docker_cmd).name
-            # Extract extra_args from either ProfileProgram object or dict
-            if hasattr(program_dict, "extra_args"):
-                # ProfileProgram object
-                extra_args = program_dict.extra_args
-            else:
-                # Dict
-                extra_args = program_dict.get("extra_args")
-            if extra_args:
-                self.docker_extra_args = extra_args
+            docker_runtime = Path(PYPE_DOCKER).name
+            if program.extra_args:
+                self.docker_extra_args = program.extra_args
             if docker_runtime == "singularity":
-                # Use shared container utilities for consistent path construction
-                # Extract version from either ProfileProgram object or dict
-                version = (
-                    program_dict.version
-                    if hasattr(program_dict, "version")
-                    else program_dict["version"]
-                )
                 nm = get_singularity_image_path(
                     namespace_item,
-                    version,
+                    program.version,
                     PYPE_SINGULARITY_CACHE,
                 )
             else:
-                # Docker/uDocker - use standard image:tag format with full registry
-                # Extract version from either ProfileProgram object or dict
-                version = (
-                    program_dict.version
-                    if hasattr(program_dict, "version")
-                    else program_dict["version"]
-                )
                 registry, image_path = parse_container_reference(namespace_item)
-                nm = f"{registry}/{image_path}:{version}"
+                nm = f"{registry}/{image_path}:{program.version}"
             self.list.append(str(nm))
         elif self.type == "path":
             self.list.append(namespace_item)

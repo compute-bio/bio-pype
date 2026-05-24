@@ -72,6 +72,7 @@ class ProfileProgram:
     """
 
     namespace: str
+    name: str = ""  # profile dict key — unique identifier across programs in a profile
     version: Optional[str] = None
     path: Optional[str] = None
     modulepath: Optional[str] = None
@@ -325,7 +326,7 @@ class Profile:
                 if isinstance(self.programs, dict):
                     for prog_name, prog_data in self.programs.items():
                         if isinstance(prog_data, dict):
-                            self.programs[prog_name] = ProfileProgram(**prog_data)
+                            self.programs[prog_name] = ProfileProgram(name=prog_name, **prog_data)
 
                 # 'name' is reserved — it is injected automatically as profile_name
                 for section, label in (

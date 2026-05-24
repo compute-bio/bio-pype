@@ -548,7 +548,7 @@ class StorageBackend:
         reg_key = f"{profile_name}/programs/{program_key}"
         entry = self._registry.get(reg_key)
         if entry is None:
-            self.log.log.debug(f"No registry entry for {reg_key}, skipping restore")
+            self.log.log.warning(f"No registry entry for {reg_key}, skipping restore")
             return
 
         lower = Path(tempfile.mkdtemp(prefix="cow-prog-lower-"))
