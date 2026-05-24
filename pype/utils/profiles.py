@@ -328,7 +328,7 @@ class Profile:
                         if isinstance(prog_data, dict):
                             self.programs[prog_name] = ProfileProgram(
                                 program_name=prog_name,
-                                **{k: v for k, v in prog_data.items() if k != "name"},
+                                **{k: v for k, v in prog_data.items() if k not in ("name", "program_name")},
                             )
 
                 # 'name' is reserved — it is injected automatically as profile_name
