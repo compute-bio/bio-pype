@@ -510,6 +510,18 @@ class StorageBackend:
         self._scratch_vol_id: Optional[str] = None
         self._scratch_mount: Optional[Path] = None
         self._merged_dir: Optional[Path] = None
+        self._cleaned_up: bool = False
+
+        import atexit
+        atexit.register(self._atexit_cleanup)
+
+    def _atexit_cleanup(self) -> None:
+        """Ensure volumes are released on process exit (handles Ctrl+C and crashes)."""
+        if not self._cleaned_up:
+            try:
+                self.cleanup()
+            except Exception:
+                pass
 
     def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
         """Restore input snapshots as read-only lower dirs; add input OverlayVolumes."""
@@ -834,6 +846,7 @@ class StorageBackend:
 
         Resets per-execution state so the instance can be reused across snippets.
         """
+        self._cleaned_up = True
         for mnt in reversed(self._mounts):
             result = subprocess.run(_sudo(["umount", mnt]), capture_output=True, text=True)
             if result.returncode != 0:
