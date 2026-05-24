@@ -16,6 +16,7 @@ from pype.logger import PypeLogger
 from pype.process import Namespace
 from pype.utils.profiles import (
     DockerConfig,
+    ProfileProgram,
     pull_profile_images,
     pull_singularity_image,
 )
@@ -56,12 +57,9 @@ class TestPullSingularityImage(unittest.TestCase):
 
     def test_pull_invalid_namespace(self):
         """Test pulling with non-docker namespace."""
-        program_dict = {
-            "namespace": "env_module@gcc/9.3.0",
-            "version": "9.3.0",
-        }
+        program = ProfileProgram(namespace="env_module@gcc/9.3.0", version="9.3.0", program_name="gcc")
 
-        namespace = Namespace(program_dict, self.log.log, self.profile)
+        namespace = Namespace(program, self.log.log, self.profile)
         result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
@@ -70,12 +68,9 @@ class TestPullSingularityImage(unittest.TestCase):
 
     def test_pull_missing_version(self):
         """Test pulling without version specified."""
-        program_dict = {
-            "namespace": "docker@biocontainers/samtools",
-            "version": None,
-        }
+        program = ProfileProgram(namespace="docker@biocontainers/samtools", version=None, program_name="samtools")
 
-        namespace = Namespace(program_dict, self.log.log, self.profile)
+        namespace = Namespace(program, self.log.log, self.profile)
         result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
@@ -88,12 +83,9 @@ class TestPullSingularityImage(unittest.TestCase):
         sif_path.parent.mkdir(parents=True, exist_ok=True)
         sif_path.touch()
 
-        program_dict = {
-            "namespace": "docker@ubuntu",
-            "version": "22.04",
-        }
+        program = ProfileProgram(namespace="docker@ubuntu", version="22.04", program_name="ubuntu")
 
-        namespace = Namespace(program_dict, self.log.log, self.profile)
+        namespace = Namespace(program, self.log.log, self.profile)
         result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertTrue(result["success"])
@@ -106,12 +98,9 @@ class TestPullSingularityImage(unittest.TestCase):
         # Mock successful singularity pull
         mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
 
-        program_dict = {
-            "namespace": "docker@biocontainers/samtools",
-            "version": "1.15",
-        }
+        program = ProfileProgram(namespace="docker@biocontainers/samtools", version="1.15", program_name="samtools")
 
-        namespace = Namespace(program_dict, self.log.log, self.profile)
+        namespace = Namespace(program, self.log.log, self.profile)
         result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertTrue(result["success"])
@@ -130,12 +119,9 @@ class TestPullSingularityImage(unittest.TestCase):
         # Mock failed singularity pull
         mock_run.return_value = Mock(returncode=1, stdout="", stderr="Image not found")
 
-        program_dict = {
-            "namespace": "docker@quay.io/biocontainers/samtools",
-            "version": "1.15",
-        }
+        program = ProfileProgram(namespace="docker@quay.io/biocontainers/samtools", version="1.15", program_name="samtools")
 
-        namespace = Namespace(program_dict, self.log.log, self.profile)
+        namespace = Namespace(program, self.log.log, self.profile)
         result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
@@ -150,12 +136,9 @@ class TestPullSingularityImage(unittest.TestCase):
         # Mock timeout
         mock_run.side_effect = subprocess.TimeoutExpired("cmd", 600)
 
-        program_dict = {
-            "namespace": "docker@ubuntu",
-            "version": "22.04",
-        }
+        program = ProfileProgram(namespace="docker@ubuntu", version="22.04", program_name="ubuntu")
 
-        namespace = Namespace(program_dict, self.log.log, self.profile)
+        namespace = Namespace(program, self.log.log, self.profile)
         result = pull_singularity_image(namespace, self.docker, self.tmp_dir, self.log)
 
         self.assertFalse(result["success"])
@@ -163,15 +146,12 @@ class TestPullSingularityImage(unittest.TestCase):
 
     def test_pull_singularity_not_found(self):
         """Test when singularity command is not available."""
-        program_dict = {
-            "namespace": "docker@ubuntu",
-            "version": "22.04",
-        }
+        program = ProfileProgram(namespace="docker@ubuntu", version="22.04", program_name="ubuntu")
 
         with patch("subprocess.run") as mock_run:
             mock_run.side_effect = FileNotFoundError("singularity not found")
 
-            namespace = Namespace(program_dict, self.log.log, self.profile)
+            namespace = Namespace(program, self.log.log, self.profile)
             result = pull_singularity_image(
                 namespace, self.docker, self.tmp_dir, self.log
             )
@@ -186,12 +166,9 @@ class TestPullSingularityImage(unittest.TestCase):
         mock_log = Mock()
         mock_log.log = Mock()
 
-        program_dict = {
-            "namespace": "docker@ubuntu",
-            "version": "22.04",
-        }
+        program = ProfileProgram(namespace="docker@ubuntu", version="22.04", program_name="ubuntu")
 
-        namespace = Namespace(program_dict, mock_log.log, self.profile)
+        namespace = Namespace(program, mock_log.log, self.profile)
         result = pull_singularity_image(
             namespace, self.docker, self.tmp_dir, log=mock_log
         )
@@ -242,14 +219,8 @@ class TestPullProfileImages(unittest.TestCase):
     def test_pull_profile_docker_only(self):
         """Test pulling profile with only docker programs."""
         self.mock_profile.programs = {
-            "samtools": {
-                "namespace": "docker@biocontainers/samtools",
-                "version": "1.15",
-            },
-            "ubuntu": {
-                "namespace": "docker@ubuntu",
-                "version": "22.04",
-            },
+            "samtools": ProfileProgram(namespace="docker@biocontainers/samtools", version="1.15", program_name="samtools"),
+            "ubuntu": ProfileProgram(namespace="docker@ubuntu", version="22.04", program_name="ubuntu"),
         }
 
         with patch("pype.utils.profiles.pull_singularity_image") as mock_pull:
@@ -276,18 +247,9 @@ class TestPullProfileImages(unittest.TestCase):
     def test_pull_profile_mixed_namespaces(self):
         """Test pulling profile with mixed namespace types."""
         self.mock_profile.programs = {
-            "samtools": {
-                "namespace": "docker@biocontainers/samtools",
-                "version": "1.15",
-            },
-            "gcc": {
-                "namespace": "env_module@gcc/9.3.0",
-                "version": "9.3.0",
-            },
-            "custom_tool": {
-                "namespace": "path@/usr/local/bin/custom",
-                "version": "1.0",
-            },
+            "samtools": ProfileProgram(namespace="docker@biocontainers/samtools", version="1.15", program_name="samtools"),
+            "gcc": ProfileProgram(namespace="env_module@gcc/9.3.0", version="9.3.0", program_name="gcc"),
+            "custom_tool": ProfileProgram(namespace="path@/usr/local/bin/custom", version="1.0", program_name="custom_tool"),
         }
 
         with patch("pype.utils.profiles.pull_singularity_image") as mock_pull:
@@ -323,14 +285,8 @@ class TestPullProfileImages(unittest.TestCase):
     def test_pull_profile_with_failures(self):
         """Test pulling profile where some images fail."""
         self.mock_profile.programs = {
-            "samtools": {
-                "namespace": "docker@biocontainers/samtools",
-                "version": "1.15",
-            },
-            "cuda": {
-                "namespace": "docker@nvcr.io/nvidia/cuda",
-                "version": "11.8",
-            },
+            "samtools": ProfileProgram(namespace="docker@biocontainers/samtools", version="1.15", program_name="samtools"),
+            "cuda": ProfileProgram(namespace="docker@nvcr.io/nvidia/cuda", version="11.8", program_name="cuda"),
         }
 
         def pull_side_effect(namespace, docker, tmp, log=None):
@@ -360,10 +316,7 @@ class TestPullProfileImages(unittest.TestCase):
     def test_pull_profile_with_logger(self):
         """Test pulling with logger."""
         self.mock_profile.programs = {
-            "ubuntu": {
-                "namespace": "docker@ubuntu",
-                "version": "22.04",
-            },
+            "ubuntu": ProfileProgram(namespace="docker@ubuntu", version="22.04", program_name="ubuntu"),
         }
 
         mock_log = Mock()
@@ -390,10 +343,7 @@ class TestPullProfileImages(unittest.TestCase):
     def test_pull_profile_returns_dict(self):
         """Test that function returns proper result dictionary."""
         self.mock_profile.programs = {
-            "samtools": {
-                "namespace": "docker@biocontainers/samtools",
-                "version": "1.15",
-            },
+            "samtools": ProfileProgram(namespace="docker@biocontainers/samtools", version="1.15", program_name="samtools"),
         }
 
         with patch("pype.utils.profiles.pull_singularity_image") as mock_pull:

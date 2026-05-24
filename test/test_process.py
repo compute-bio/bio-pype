@@ -26,6 +26,7 @@ from pype.process import (
     is_direct_child_of,
     program_string,
 )
+from pype.utils.profiles import ProfileProgram
 
 
 class TestDockerConfig(unittest.TestCase):
@@ -438,10 +439,10 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_docker(self):
         """Test Docker namespace initialization."""
-        program_dict = {"namespace": "docker@ubuntu:latest", "version": "20.04"}
+        program = ProfileProgram(namespace="docker@ubuntu:latest", version="20.04", program_name="ubuntu")
 
         with patch("pype.process.PYPE_DOCKER", "/usr/bin/docker"):
-            ns = Namespace(program_dict, self.mock_log, self.mock_profile)
+            ns = Namespace(program, self.mock_log, self.mock_profile)
 
             self.assertEqual(ns.type, "docker")
             self.assertEqual(len(ns.list), 1)
@@ -449,76 +450,70 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_path(self):
         """Test path-based namespace."""
-        program_dict = {"namespace": "path@/usr/bin/python3", "version": "3.9"}
+        program = ProfileProgram(namespace="path@/usr/bin/python3", version="3.9", program_name="python3")
 
-        ns = Namespace(program_dict, self.mock_log, self.mock_profile)
+        ns = Namespace(program, self.mock_log, self.mock_profile)
 
         self.assertEqual(ns.type, "path")
         self.assertIn("/usr/bin/python3", ns.list[0])
 
     def test_namespace_path_implicit(self):
         """Test implicit path namespace (no @)."""
-        program_dict = {"namespace": "/usr/bin/python3", "version": "3.9"}
+        program = ProfileProgram(namespace="/usr/bin/python3", version="3.9", program_name="python3")
 
-        ns = Namespace(program_dict, self.mock_log, self.mock_profile)
+        ns = Namespace(program, self.mock_log, self.mock_profile)
 
         self.assertEqual(ns.type, "path")
 
     def test_namespace_env_module(self):
         """Test environment module namespace."""
-        program_dict = {
-            "namespace": "env_module@gcc",
-            "version": "9.3.0",
-            "dependencies": [],
-        }
+        program = ProfileProgram(namespace="env_module@gcc", version="9.3.0", program_name="gcc")
 
-        ns = Namespace(program_dict, self.mock_log, self.mock_profile)
+        ns = Namespace(program, self.mock_log, self.mock_profile)
 
         self.assertEqual(ns.type, "env_module")
 
     def test_namespace_env_module_with_dependencies(self):
         """Test environment module with dependencies."""
-        program_dict = {
-            "namespace": "env_module@gcc",
-            "version": "9.3.0",
-            "dependencies": ["cuda"],
-        }
+        program = ProfileProgram(
+            namespace="env_module@gcc",
+            version="9.3.0",
+            program_name="gcc",
+            dependencies=["cuda"],
+        )
 
         self.mock_profile.programs = {
-            "cuda": {
-                "namespace": "env_module@cuda",
-                "version": "11.0",
-                "dependencies": [],
-            }
+            "cuda": ProfileProgram(
+                namespace="env_module@cuda",
+                version="11.0",
+                program_name="cuda",
+            )
         }
 
-        ns = Namespace(program_dict, self.mock_log, self.mock_profile)
+        ns = Namespace(program, self.mock_log, self.mock_profile)
 
         self.assertEqual(ns.type, "env_module")
         self.assertGreater(len(ns.list), 1)
 
     def test_namespace_invalid_format(self):
         """Test invalid namespace format raises error."""
-        program_dict = {
-            "namespace": "docker@ubuntu@extra",  # Too many @
-            "version": "20.04",
-        }
+        program = ProfileProgram(namespace="docker@ubuntu@extra", version="20.04", program_name="ubuntu")
 
         with self.assertRaises(CommandNamespaceError):
-            Namespace(program_dict, self.mock_log, self.mock_profile)
+            Namespace(program, self.mock_log, self.mock_profile)
 
     def test_namespace_unsupported_type(self):
         """Test unsupported namespace type raises error."""
-        program_dict = {"namespace": "invalid@something", "version": "1.0"}
+        program = ProfileProgram(namespace="invalid@something", version="1.0", program_name="something")
 
         with self.assertRaises(CommandNamespaceError):
-            Namespace(program_dict, self.mock_log, self.mock_profile)
+            Namespace(program, self.mock_log, self.mock_profile)
 
     def test_namespace_first(self):
         """Test first() method returns first item."""
-        program_dict = {"namespace": "path@/usr/bin/python3", "version": "3.9"}
+        program = ProfileProgram(namespace="path@/usr/bin/python3", version="3.9", program_name="python3")
 
-        ns = Namespace(program_dict, self.mock_log, self.mock_profile)
+        ns = Namespace(program, self.mock_log, self.mock_profile)
         first_item = ns.first()
 
         self.assertEqual(first_item, ns.list[0])

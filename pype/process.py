@@ -743,7 +743,7 @@ class Namespace:
         self.version = None
         self.namespace = None
         self.str = None
-        self.name: str = program.name  # profile dict key — unique per profile
+        self.name: str = program.program_name  # profile dict key — unique per profile
         self.log = log
         self.program = program
 
