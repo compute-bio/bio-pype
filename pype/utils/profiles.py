@@ -133,6 +133,7 @@ def validate_program(
     with open(stderr_path, "wt") as fd:
         os.dup2(fd.fileno(), 2)
 
+    cmd = None
     try:
         # Create command with minimal 'echo' script
         # The namespace setup/validation happens when run() is called
@@ -145,18 +146,13 @@ def validate_program(
         with open(stderr_path, "rt") as f:
             stderr_output = f.read()
 
-        # Log all stderr for debugging (helps identify validation issues)
-
         if return_code != 0 and log:
             log.log.error(f"[validate_program exited with] {return_code}")
             return (False, f"{namespace_str} failed with return code {return_code}")
-        # Check stderr for module loading errors
         if stderr_output:
-            # Parse stderr for error messages
             error_lines = []
             for line in stderr_output.split("\n"):
                 line = line.strip()
-                # Capture lines with ERROR or common error patterns
                 if line and (
                     "ERROR" in line
                     or "Unable to locate" in line
@@ -168,11 +164,9 @@ def validate_program(
                     error_lines.append(line)
 
             if error_lines:
-                # Return the first meaningful error message
                 error_msg = "\n".join(error_lines)
                 return (False, f"{namespace_str}: {error_msg}")
 
-        # If we get here, validation passed
         error_status = False
         return (True, f"{namespace_str}: Program validated successfully")
 
@@ -182,6 +176,12 @@ def validate_program(
             log.log.error(f"Exception during validation: {error_msg}")
         return (False, f"{namespace_str}: {error_msg}")
     finally:
+        if cmd is not None:
+            try:
+                cmd.backend.cleanup()
+            except Exception as e:
+                if log:
+                    log.log.warning(f"validate_program cleanup failed: {e}")
         os.dup2(original_stderr, 2)
         os.close(original_stderr)
         os.unlink(stderr_path)
