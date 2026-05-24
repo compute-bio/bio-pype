@@ -582,8 +582,6 @@ class StorageBackend:
         descendant of /tmp, so /tmp can be overlaid without string-replacement
         conflicts (large tool temp files go to scratch too).
         """
-        input_dirs = {ov.original_dir for ov in overlay_volumes if not ov.harvest}
-
         dir_to_outputs: Dict[str, List[str]] = {}
         for out in outputs:
             if not output_harvest.get(out, True):
@@ -591,15 +589,7 @@ class StorageBackend:
             p = Path(out)
             parent = str(p.parent)
             odir = str(p) if parent in ("/", "") else parent
-            odir_path = Path(odir)
-            overlap = any(
-                Path(idir) == odir_path
-                or Path(idir).is_relative_to(odir_path)
-                or odir_path.is_relative_to(Path(idir))
-                for idir in input_dirs
-            )
-            if not overlap:
-                dir_to_outputs.setdefault(odir, []).append(out)
+            dir_to_outputs.setdefault(odir, []).append(out)
 
         needs_mount = bool(self._lower_dirs or dir_to_outputs)
         if not needs_mount:
