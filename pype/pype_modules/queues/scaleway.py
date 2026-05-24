@@ -737,25 +737,29 @@ class StorageBackend:
             f"harvest-{job_id}", _volume_size(total_bytes), mount,
         )
 
+        # Store each file at its full original path within the snapshot volume so that
+        # when the snapshot is later restored as a lower dir the merged view exposes
+        # the file at merged_dir/home/ubuntu/data/ref/.../filename — exactly where
+        # the input bind-mount code looks for it.
+        path_map: Dict[str, str] = {}  # original_path → in_snap_path
         for f in output_files:
             rel = f.relative_to(upper)
-            dest = mount / rel
+            original_path = str(original_dir / rel)
+            in_snap = original_path.lstrip("/")
+            dest = mount / in_snap
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(f), str(dest))
+            path_map[original_path] = in_snap
 
         subprocess.run(_sudo(["umount", str(mount)]), check=True)
         snap_id = _snapshot_and_detach(
             self._storage_api, self._server_id, vol_id, f"output-{job_id}"
         )
 
-        # Build registry entries keyed by original output path.
-        # rel is the path within the per-odir scratch dir (e.g. "chromA.bed.gz"
-        # or "variants/chromA.bed.gz"), so original_path is original_dir / rel.
-        entries: Dict[str, Dict] = {}
-        for f in output_files:
-            rel = f.relative_to(upper)
-            original_path = str(original_dir / rel)
-            entries[original_path] = {"snapshot_id": snap_id, "in_snapshot_path": str(rel)}
+        entries: Dict[str, Dict] = {
+            original_path: {"snapshot_id": snap_id, "in_snapshot_path": in_snap}
+            for original_path, in_snap in path_map.items()
+        }
 
         # Write directly to the local registry (coordinator and worker both need this).
         for original_path, entry in entries.items():
