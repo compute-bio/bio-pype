@@ -531,7 +531,7 @@ class ProfileSpec(Profile):
                     prog_dict = {
                         f.name: getattr(v, f.name)
                         for f in dc_fields(v)
-                        if getattr(v, f.name) is not None
+                        if getattr(v, f.name) is not None and f.name != "program_name"
                     }
                     # path and modulepath may contain %(var)s placeholders
                     for field in ("path", "modulepath"):
