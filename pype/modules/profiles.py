@@ -496,7 +496,7 @@ def build_profiles(parser, profiles_specs_list, argv):
             )
 
             # Skip check: all result files already exist → resume without re-running
-            _skip_info = _resolve_backend(_SimpleLogger()).check_outputs(
+            _skip_info = backend.check_outputs(
                 [str(p) for p in result_paths if p]
             )
             if results and all(size is not None for size in _skip_info.values()):
@@ -525,7 +525,7 @@ def build_profiles(parser, profiles_specs_list, argv):
                 log.log.error(f"{file_key}: could not determine result paths")
                 sys.exit(1)
 
-            file_info = _resolve_backend(step_log).check_outputs(
+            file_info = backend.check_outputs(
                 [str(p) for p in result_paths if p]
             )
             missing = [f for f, size in file_info.items() if size is None]
