@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -654,24 +655,29 @@ class Command:
     def replace_values_in_code(self, code_file: str) -> None:
         """Replace path mappings in a script file.
 
-        Processes self.volumes (docker container paths) first, then
-        self.overlay_volumes (scratch paths).  seen_paths ensures a path
-        is only substituted once — for docker runs this means docker volumes
-        take precedence and overlay entries for the same path are skipped.
+        Uses a single-pass regex alternation so substituted text is never
+        re-matched (prevents double-substitution when a bind_file contains
+        another overlay path as a prefix).  Docker volumes take precedence
+        over overlay volumes when the same path appears in both.
         """
+        sub_map: Dict[str, str] = {}
+        for volume in self.volumes:
+            if volume.path not in sub_map:
+                sub_map[volume.path] = volume.bind_file
+        for ov in self.overlay_volumes:
+            if ov.path not in sub_map:
+                sub_map[ov.path] = ov.bind_file
+
+        if not sub_map:
+            return
+
+        sorted_paths = sorted(sub_map, key=len, reverse=True)
+        pattern = re.compile("|".join(re.escape(p) for p in sorted_paths))
+
         code_lines = ""
         with open(code_file, "rt") as code:
             for line in code:
-                seen_paths: set = set()
-                for volume in self.volumes:
-                    if volume.path not in seen_paths:
-                        line = line.replace(volume.path, volume.bind_file)
-                        seen_paths.add(volume.path)
-                for ov in self.overlay_volumes:
-                    if ov.path not in seen_paths:
-                        line = line.replace(ov.path, ov.bind_file)
-                        seen_paths.add(ov.path)
-                code_lines += line
+                code_lines += pattern.sub(lambda m: sub_map[m.group(0)], line)
         with open(code_file, "wt") as code:
             code.write(code_lines)
         os.chmod(code_file, 0o760)
