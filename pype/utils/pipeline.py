@@ -583,7 +583,16 @@ class Pipeline:
         """
         from pype.utils.runtime import JobStatus, Runtime as _Runtime
 
-        # Build finals status per step from the registry manifest
+        # Build finals status per step from the registry manifest.
+        # Collect all final paths first so check_outputs can group by snapshot
+        # (one mount per distinct snapshot rather than one per path).
+        final_paths = [
+            row.get("path", "")
+            for row in registry.manifest
+            if row.get("final", "").lower() == "true" and row.get("path", "")
+        ]
+        presence = _resolve_backend(log).check_outputs(final_paths) if final_paths else {}
+
         step_finals_status: Dict[str, Dict] = {}
         for row in registry.manifest:
             step_name = row.get("step_name", "")
@@ -591,7 +600,7 @@ class Pipeline:
                 entry = step_finals_status.setdefault(
                     step_name, {"has_finals": True, "all_present": True}
                 )
-                if not os.path.isfile(row.get("path", "")):
+                if presence.get(row.get("path", "")) is None:
                     entry["all_present"] = False
 
         # Collect all steps reachable backward from finalized_step_id
@@ -1061,6 +1070,7 @@ def exec_snippet_unit(
     # When finals are present, the step is treated as permanently complete even if non-final
     # (temporary) outputs were cleaned up.  Records step_id in registry.finalized_steps so
     # Pipeline.submit() can prune upstream pending jobs from the YAML.
+    storage = _resolve_backend(log)
     if registry is not None and item.step_id and item.final_outputs and results_dict:
         final_paths_flat = [
             str(p)
@@ -1070,7 +1080,7 @@ def exec_snippet_unit(
         ]
         if final_paths_flat and all(
             size is not None
-            for size in _resolve_backend(log).check_outputs(final_paths_flat).values()
+            for size in storage.check_outputs(final_paths_flat).values()
         ):
             registry.finalized_steps.add(item.step_id)
             log.log.info(
@@ -1082,7 +1092,7 @@ def exec_snippet_unit(
     # LAYER 2b: Check if all result files exist (standard skip)
     files_exist = (
         bool(results) and
-        all(size is not None for size in _resolve_backend(log).check_outputs(list(results)).values())
+        all(size is not None for size in storage.check_outputs(list(results)).values())
     )
     if files_exist:
         log.log.info(
