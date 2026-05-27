@@ -89,7 +89,7 @@ class OverlayStorageBackend:
         self._scratch_base: Optional[Path] = None
 
     def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
-        self._inputs = list(inputs)
+        self._inputs = [item for inp in inputs for item in (inp if isinstance(inp, list) else [inp])]
 
     def restore_program(self, profile_name: str, program_key: str) -> None:
         pass
