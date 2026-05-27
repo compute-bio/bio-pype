@@ -125,7 +125,7 @@ class OverlayStorageBackend:
         if not dir_to_scratch:
             return
 
-        scratch_base = Path(PYPE_OVERLAY_SCRATCH) / generate_uid(12, False)
+        scratch_base = Path(os.path.expandvars(PYPE_OVERLAY_SCRATCH)) / generate_uid(12, False)
         for i, odir in enumerate(dir_to_scratch):
             scratch = scratch_base / f"upper_{i}"
             scratch.mkdir(parents=True, exist_ok=True)
