@@ -15,8 +15,7 @@ Queue sizing:
 """
 
 import collections
-import contextlib
-import fcntl
+import hashlib
 import json
 import math
 import os
@@ -53,6 +52,80 @@ PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 MAX_JOBS_IN_QUEUE: int = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 10
 POLL_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 15
+# Mark a running instance as failed if SSH has been unreachable for this long.
+# Override with SCW_UNRESPONSIVE_TIMEOUT_MINUTES env var.
+_UNRESPONSIVE_TIMEOUT_S: int = int(os.environ.get("SCW_UNRESPONSIVE_TIMEOUT_MINUTES", "30")) * 60
+
+# ===========================================================================
+# Worker image versioning and provisioning
+#
+# Bump PYPE_SCW_WORKER_VERSION whenever the init script changes so that stale
+# pre-built images are not reused.  spawn_instance.py imports this directly.
+# ===========================================================================
+
+PYPE_SCW_WORKER_VERSION: str = "1.0.0"
+
+# Path the init script touches when provisioning is complete.
+# The job script polls for this file before running any pype command.
+WORKER_READY_MARKER: str = "/var/lib/cloud/pype-worker-ready"
+
+
+def worker_image_name(base_image_label: str) -> str:
+    """Canonical name for a pre-built worker snapshot.
+
+    Example: pype-worker-1.0.0-ubuntu_noble
+    """
+    return f"pype-worker-{PYPE_SCW_WORKER_VERSION}-{base_image_label}"
+
+
+# Plain bash — no Python format placeholders; keep ${VAR} as-is.
+# Bump PYPE_SCW_WORKER_VERSION above whenever this script changes.
+WORKER_INIT_SCRIPT: str = """\
+#!/bin/bash
+set -euo pipefail
+exec > /var/log/pype-init.log 2>&1
+echo "[pype-init] started $(date -u)"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y --no-install-recommends \
+    python3 python3-venv python3-pip \
+    wget curl ca-certificates \
+    util-linux e2fsprogs rsync git bzip2
+
+# SingularityCE
+SINGULARITY_VERSION="4.2.1"
+UBUNTU_CODENAME=$(lsb_release -cs)
+DEB="singularity-ce_${SINGULARITY_VERSION}-${UBUNTU_CODENAME}_amd64.deb"
+URL="https://github.com/sylabs/singularity/releases/download/v${SINGULARITY_VERSION}/${DEB}"
+echo "[pype-init] installing SingularityCE ${SINGULARITY_VERSION} ..."
+wget -q "${URL}" -O /tmp/singularity.deb
+apt-get install -y /tmp/singularity.deb
+rm /tmp/singularity.deb
+echo "[pype-init] singularity: $(singularity --version)"
+
+# Python venv with bio-pype
+python3 -m venv /opt/pype-venv
+/opt/pype-venv/bin/pip install --upgrade pip --quiet
+/opt/pype-venv/bin/pip install git+https://codeberg.org/bio-pype/bio-pype.git@scaleway
+
+# Runtime dirs (writable by ubuntu)
+mkdir -p /opt/sif /var/lib/pype
+chown ubuntu:ubuntu /opt/sif /var/lib/pype
+
+# sudoers: allow ubuntu to run mount/umount/mkfs without password
+cat > /etc/sudoers.d/pype-worker <<'EOF'
+ubuntu ALL=(ALL) NOPASSWD: /bin/mount, /bin/umount, /sbin/mkfs.ext4
+EOF
+chmod 440 /etc/sudoers.d/pype-worker
+
+# micromamba
+curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj bin/micromamba
+echo "[pype-init] micromamba: $(micromamba --version)"
+
+echo "[pype-init] done $(date -u)"
+touch /var/lib/cloud/pype-worker-ready
+"""
 
 
 # ===========================================================================
@@ -280,6 +353,28 @@ class ScalewayComputeAPI:
                 f"{exc.read().decode(errors='replace')}"
             ) from exc
 
+    def list_server_types(self) -> Dict[str, Dict]:
+        """Return dict of instance-type-name → specs (ncpus, ram, gpu, hourly_price, ...)."""
+        return self._request("GET", "products/servers").get("servers", {})
+
+    def get_server_availability(self) -> Dict[str, str]:
+        """Return dict of instance-type-name → availability string.
+
+        Possible values: 'available', 'scarce', 'shortage', 'unknown'.
+        """
+        data = self._request("GET", "products/servers/availability")
+        return {
+            name: info.get("availability", "unknown")
+            for name, info in data.get("servers", {}).items()
+        }
+
+    def find_worker_image(self, name: str) -> Optional[Dict]:
+        """Return the first private image with exactly this name, or None."""
+        from urllib.parse import quote
+        data = self._request("GET", f"images?name={quote(name)}&public=false")
+        images = [img for img in data.get("images", []) if img.get("name") == name]
+        return images[0] if images else None
+
     def find_image(self, label: str, arch: str = "x86_64") -> Dict:
         data = self._marketplace_request(
             "local-images",
@@ -343,6 +438,62 @@ class ScalewayComputeAPI:
 # Volume staging helpers
 # ===========================================================================
 
+def _slug(s: str, maxlen: int = 20) -> str:
+    """Lowercase hyphen-separated slug safe for cloud resource names."""
+    out: List[str] = []
+    prev_sep = True
+    for ch in s.lower():
+        if ch.isalnum():
+            out.append(ch)
+            prev_sep = False
+        elif not prev_sep:
+            out.append("-")
+            prev_sep = True
+    result = "".join(out).rstrip("-")
+    return (result or "x")[:maxlen]
+
+
+def _pype_ts() -> str:
+    """Last 8 digits of unix timestamp — unique suffix for ephemeral resource names."""
+    return str(int(time.time()))[-8:]
+
+
+def _select_instance_type(
+    server_types: Dict[str, Dict],
+    requirements: Dict[str, Any],
+    fallback: str,
+) -> str:
+    """Return the cheapest Scaleway instance type that satisfies requirements.
+
+    Parses ncpu/mem/gpu from requirements (same keys as SLURM/HPC queues).
+    Sorts candidates by hourly_price ascending; falls back to (ncpus, ram).
+    Returns fallback unchanged if no types are loaded or nothing fits.
+    """
+    from pype.utils.resource_matcher import parse_mem_to_gb
+
+    if not server_types:
+        return fallback
+
+    ncpu_req = int(requirements.get("ncpu", 1))
+    mem_gb_req = parse_mem_to_gb(str(requirements.get("mem", "1G")))
+    gpu_req = int(requirements.get("gpu", 0))
+
+    candidates: List[Tuple] = []
+    for type_name, specs in server_types.items():
+        ncpus = int(specs.get("ncpus", 0))
+        ram_gib = specs.get("ram", 0) / (1024 ** 3)
+        gpu = int(specs.get("gpu", 0))
+        hourly = float(specs.get("hourly_price", 0) or 0)
+        if ncpus >= ncpu_req and ram_gib >= mem_gb_req and gpu >= gpu_req:
+            candidates.append((hourly, ncpus, ram_gib, type_name))
+
+    if not candidates:
+        return fallback
+
+    candidates.sort()
+    return candidates[0][3]
+
+
 def _sudo(cmd: List[str]) -> List[str]:
     """Prepend sudo when not running as root."""
     return cmd if os.getuid() == 0 else ["sudo"] + cmd
@@ -376,21 +527,6 @@ def _wait_new_device(before: Set[str], timeout: int = 60) -> str:
     raise TimeoutError(f"No new block device appeared after {timeout}s")
 
 
-_BLOCK_DEVICE_LOCK_FILE = Path("/tmp/pype-block-device.lock")
-
-
-@contextlib.contextmanager
-def _block_device_lock():
-    """Exclusive file lock so concurrent snippet processes don't race for new block devices."""
-    _BLOCK_DEVICE_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(_BLOCK_DEVICE_LOCK_FILE, "w") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
-
-
 def _restore_and_mount(
     api: ScalewayStorageAPI,
     server_id: str,
@@ -402,10 +538,9 @@ def _restore_and_mount(
     vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
     vol_id = vol["id"]
     api.wait_volume(vol_id)
-    with _block_device_lock():
-        before = _get_disk_devices()
-        api.attach_volume(server_id, vol_id)
-        device = _wait_new_device(before)
+    before = _get_disk_devices()
+    api.attach_volume(server_id, vol_id)
+    device = _wait_new_device(before)
     mountpoint.mkdir(parents=True, exist_ok=True)
     subprocess.run(_sudo(["mount", "-o", "ro", device, str(mountpoint)]), check=True)
     return vol_id, device
@@ -422,10 +557,9 @@ def _provision_and_mount(
     vol = api.create_empty_volume(vol_name, size_bytes)
     vol_id = vol["id"]
     api.wait_volume(vol_id)
-    with _block_device_lock():
-        before = _get_disk_devices()
-        api.attach_volume(server_id, vol_id)
-        device = _wait_new_device(before)
+    before = _get_disk_devices()
+    api.attach_volume(server_id, vol_id)
+    device = _wait_new_device(before)
     # Set the ext4 root dir owner to the calling user so writes work without sudo.
     uid, gid = os.getuid(), os.getgid()
     subprocess.run(_sudo(["mkfs.ext4", "-F", device]), check=True, capture_output=True)
@@ -489,6 +623,11 @@ class StorageBackend:
         self._secret_key = os.environ["SCW_SECRET_KEY"]
         self._project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
         self._zone = os.environ["SCW_DEFAULT_ZONE"]
+        # Naming context — set by coordinator via cloud-init env vars.
+        self._workflow_slug = _slug(os.environ.get("PYPE_SCW_WORKFLOW_SLUG", "default"))
+        self._profile_slug = _slug(os.environ.get("PYPE_SCW_PROFILE_SLUG", "unknown"))
+        self._step_label = _slug(os.environ.get("PYPE_SCW_STEP_LABEL", "step"), 16)
+        self._run_fingerprint = os.environ.get("PYPE_SCW_RUN_FINGERPRINT", "000000")[:6]
 
         self._storage_api = ScalewayStorageAPI(self._secret_key, self._zone, self._project_id)
         self._server_id = _get_instance_id()
@@ -523,6 +662,44 @@ class StorageBackend:
             except Exception:
                 pass
 
+    # --- Volume manifest: coordinator reads this after rsync to delete stranded volumes ---
+
+    def _manifest_path(self) -> Optional[Path]:
+        if hasattr(self.log, "__path__"):
+            return Path(self.log.__path__) / "volume_manifest.json"
+        return None
+
+    def _manifest_add(self, vol_id: str, purpose: str) -> None:
+        path = self._manifest_path()
+        if path is None:
+            return
+        data = self._manifest_read()
+        data[vol_id] = {"purpose": purpose, "ts": time.time()}
+        try:
+            path.write_text(json.dumps(data, indent=2))
+        except OSError:
+            pass
+
+    def _manifest_remove(self, vol_id: str) -> None:
+        path = self._manifest_path()
+        if path is None:
+            return
+        data = self._manifest_read()
+        data.pop(vol_id, None)
+        try:
+            path.write_text(json.dumps(data, indent=2))
+        except OSError:
+            pass
+
+    def _manifest_read(self) -> Dict:
+        path = self._manifest_path()
+        if path is None or not path.exists():
+            return {}
+        try:
+            return json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError):
+            return {}
+
     def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
         """Restore input snapshots as read-only lower dirs; add input OverlayVolumes."""
         snap_to_inputs: Dict[str, List[str]] = {}
@@ -537,9 +714,10 @@ class StorageBackend:
             lower = Path(tempfile.mkdtemp(prefix="cow-lower-"))
             vol_id, _ = _restore_and_mount(
                 self._storage_api, self._server_id, snap_id,
-                f"input-{snap_id[:8]}-{int(time.time())}", lower,
+                f"pype-tmp-input-{_pype_ts()}", lower,
             )
             self._vol_ids.append(vol_id)
+            self._manifest_add(vol_id, "input")
             self._mounts.append(str(lower))
             self._lower_dirs.append(str(lower))
 
@@ -566,9 +744,10 @@ class StorageBackend:
         lower = Path(tempfile.mkdtemp(prefix="cow-prog-lower-"))
         vol_id, _ = _restore_and_mount(
             self._storage_api, self._server_id, entry["snapshot_id"],
-            f"prog-{program_key[:16]}-{int(time.time())}", lower,
+            f"pype-tmp-prog-{_pype_ts()}", lower,
         )
         self._vol_ids.append(vol_id)
+        self._manifest_add(vol_id, f"prog:{_slug(program_key, 16)}")
         self._mounts.append(str(lower))
         self._lower_dirs.insert(0, str(lower))  # highest priority
 
@@ -614,12 +793,13 @@ class StorageBackend:
         scratch_mount = Path(tempfile.mkdtemp(prefix="pype-scratch-"))
         scratch_vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"scratch-{int(time.time())}", scratch_size_bytes, scratch_mount,
+            f"pype-tmp-scratch-{_pype_ts()}", scratch_size_bytes, scratch_mount,
         )
         self._scratch_vol_id = scratch_vol_id
         self._scratch_mount = scratch_mount
         self._mounts.append(str(scratch_mount))
         self._vol_ids.append(scratch_vol_id)
+        self._manifest_add(scratch_vol_id, "scratch")
         self.log.log.info(
             f"Scratch volume {scratch_vol_id} mounted at {scratch_mount} "
             f"({_DEFAULT_SCRATCH_SIZE_GB} GB)"
@@ -741,13 +921,14 @@ class StorageBackend:
             return
 
         total_bytes = sum(f.stat().st_size for f in output_files)
-        job_id = str(int(time.time()))
+        ts = _pype_ts()
 
         mount = Path(tempfile.mkdtemp(prefix="cow-harvest-"))
         vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"harvest-{job_id}", _volume_size(total_bytes), mount,
+            f"pype-tmp-harvest-{ts}", _volume_size(total_bytes), mount,
         )
+        self._manifest_add(vol_id, "harvest")
 
         # Store each file at its full original path within the snapshot volume so that
         # when the snapshot is later restored as a lower dir the merged view exposes
@@ -764,9 +945,12 @@ class StorageBackend:
             path_map[original_path] = in_snap
 
         subprocess.run(_sudo(["umount", str(mount)]), check=True)
-        snap_id = _snapshot_and_detach(
-            self._storage_api, self._server_id, vol_id, f"output-{job_id}"
+        snap_name = (
+            f"pype-out-{self._profile_slug}-{self._run_fingerprint}"
+            f"-{self._step_label}-{ts}"
         )
+        snap_id = _snapshot_and_detach(self._storage_api, self._server_id, vol_id, snap_name)
+        self._manifest_remove(vol_id)
 
         entries: Dict[str, Dict] = {
             original_path: {"snapshot_id": snap_id, "in_snapshot_path": in_snap}
@@ -778,7 +962,7 @@ class StorageBackend:
             self._registry.put(original_path, entry["snapshot_id"], entry["in_snapshot_path"])
 
         # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
-        # (worker instances: ScalewayQueue._monitor_job_completion merges this in).
+        # (_on_job_terminal merges it into the working registry after each completed step).
         if hasattr(self.log, "__path__"):
             snap_reg_path = Path(self.log.__path__) / "snapshot_registry.json"
             existing: Dict = {}
@@ -813,7 +997,7 @@ class StorageBackend:
             try:
                 vol_id, _ = _restore_and_mount(
                     self._storage_api, self._server_id, snap_id,
-                    f"check-{snap_id[:8]}-{int(time.time())}", mount,
+                    f"pype-tmp-check-{_pype_ts()}", mount,
                 )
                 for path in snap_paths:
                     entry = self._registry.get(path)
@@ -862,6 +1046,7 @@ class StorageBackend:
                 self.log.log.warning(f"wait volume {vol_id} available failed: {e}")
             try:
                 self._storage_api.delete_volume(vol_id)
+                self._manifest_remove(vol_id)
             except Exception as e:
                 self.log.log.warning(f"delete volume {vol_id} failed: {e}")
         self._mounts.clear()
@@ -909,13 +1094,14 @@ class StorageBackend:
             try:
                 vol_id, _ = _restore_and_mount(
                     self._storage_api, self._server_id, entry["snapshot_id"],
-                    f"prog-build-{int(time.time())}", lower,
+                    f"pype-tmp-prog-build-{_pype_ts()}", lower,
                 )
             except Exception as e:
                 self.log.log.warning(f"Failed to restore {prog_key} for build: {e}")
                 shutil.rmtree(lower, ignore_errors=True)
                 continue
             self._vol_ids.append(vol_id)
+            self._manifest_add(vol_id, f"prog-build:{_slug(prog_key, 16)}")
             self._mounts.append(str(lower))
             # The snapshot stores artifacts at their full path relative to root
             # (e.g. opt/sif/docker/.../htslib.sif).  The overlayfs lowerdir for
@@ -932,12 +1118,13 @@ class StorageBackend:
         scratch_mount = Path(tempfile.mkdtemp(prefix="pype-profile-scratch-"))
         scratch_vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"profile-scratch-{int(time.time())}", scratch_size_bytes, scratch_mount,
+            f"pype-tmp-profile-scratch-{_pype_ts()}", scratch_size_bytes, scratch_mount,
         )
         self._scratch_vol_id = scratch_vol_id
         self._scratch_mount = scratch_mount
         self._mounts.append(str(scratch_mount))
         self._vol_ids.append(scratch_vol_id)
+        self._manifest_add(scratch_vol_id, "profile-scratch")
 
         for i, path in enumerate(paths):
             path_obj = Path(path)
@@ -995,13 +1182,14 @@ class StorageBackend:
         # original absolute path through /mnt/merged (e.g. opt/sif/docker/...).
         rel = artifact_path.relative_to("/")
         in_snap_path = str(artifact_path)
-        job_id = str(int(time.time()))
+        ts = _pype_ts()
 
         mount = Path(tempfile.mkdtemp(prefix="cow-prog-"))
         vol_id, _ = _provision_and_mount(
             self._storage_api, self._server_id,
-            f"prog-{program_key[:16]}-{job_id}", _volume_size(size_bytes), mount,
+            f"pype-tmp-stage-{ts}", _volume_size(size_bytes), mount,
         )
+        self._manifest_add(vol_id, f"stage:{_slug(program_key, 16)}")
 
         dest = mount / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1011,10 +1199,11 @@ class StorageBackend:
             shutil.copytree(str(artifact_path), str(dest))
 
         subprocess.run(_sudo(["umount", str(mount)]), check=True)
-        snap_id = _snapshot_and_detach(
-            self._storage_api, self._server_id, vol_id,
-            f"prog-{profile_name}-{program_key[:16]}",
+        snap_name = (
+            f"pype-prof-{self._workflow_slug}-{_slug(profile_name)}-{_slug(program_key)}"
         )
+        snap_id = _snapshot_and_detach(self._storage_api, self._server_id, vol_id, snap_name)
+        self._manifest_remove(vol_id)
 
         self._registry.put(reg_key, snap_id, in_snap_path, bind_path)
         self.log.log.info(f"Staged {reg_key} → snapshot {snap_id} (bind: {bind_path})")
@@ -1049,7 +1238,7 @@ class InstanceLogStream:
             "ssh", "-i", self._ssh_key,
             "-o", "StrictHostKeyChecking=no",
             "-o", "ConnectTimeout=10",
-            f"root@{self._ip}",
+            f"ubuntu@{self._ip}",
             f"tail -F {self._log_path}",
         ]
         try:
@@ -1163,10 +1352,11 @@ class ScalewayQueue(BaseQueue):
         self._image_label = os.environ.get("SCW_IMAGE_LABEL", "ubuntu_jammy")
 
         self._compute_api = ScalewayComputeAPI(self._secret_key, self._zone, self._project_id)
+        self._storage_api = ScalewayStorageAPI(self._secret_key, self._zone, self._project_id)
         handler = ScalewayCommandHandler(self._compute_api, MAX_JOBS_IN_QUEUE)
         super().__init__(log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL)
 
-        # run_id → {server_id, ip, log_path, local_log_dir}
+        # run_id → {server_id, ip, log_path, local_log_dir, last_ssh_ok_at}
         self._instance_info: Dict[str, Dict] = {}
         self._log_streams: Dict[str, InstanceLogStream] = {}
         # Working registry: snapshot IDs accumulated from completed steps; persisted
@@ -1176,6 +1366,12 @@ class ScalewayQueue(BaseQueue):
         self._ssh_key_path: Optional[str] = None
         self._ssh_pub_key: Optional[str] = None
         self._image_id: Optional[str] = None
+        self._using_prebuilt_image: bool = False
+        # Fetched at _initialize_queue time.
+        self._server_types: Dict[str, Dict] = {}
+        # Computed at _initialize_queue time.
+        self._workflow_slug: str = "default"
+        self._run_fingerprint: str = "000000"
 
     def _load_working_registry(self) -> Dict:
         if os.path.exists(self._working_registry_path):
@@ -1194,6 +1390,14 @@ class ScalewayQueue(BaseQueue):
             self.log.log.warning(f"Failed to save working registry: {e}")
 
     def _initialize_queue(self) -> None:
+        # Workflow slug: basename of PYPE_MODULES path (e.g. "somatic" from ~/pype_modules/somatic).
+        pype_modules = os.environ.get("PYPE_MODULES", "").rstrip("/")
+        self._workflow_slug = _slug(os.path.basename(pype_modules)) if pype_modules else "default"
+        # Run fingerprint: short hash of the log dir path — unique per pipeline invocation.
+        self._run_fingerprint = hashlib.md5(
+            os.path.dirname(self.log.__path__).encode()
+        ).hexdigest()[:6]
+
         # Generate ephemeral SSH keypair for this run
         key_dir = tempfile.mkdtemp(prefix="scw-ssh-")
         self._ssh_key_path = os.path.join(key_dir, "id_rsa")
@@ -1204,7 +1408,29 @@ class ScalewayQueue(BaseQueue):
         with open(self._ssh_key_path + ".pub") as f:
             self._ssh_pub_key = f.read().strip()
 
-        self._image_id = self._compute_api.find_image(self._image_label)["id"]
+        # Fetch the instance type catalogue (replaces PYPE_QUEUE_PARTITIONS_CONFIG).
+        try:
+            self._server_types = self._compute_api.list_server_types()
+            self.log.log.info(f"Loaded {len(self._server_types)} Scaleway instance types")
+        except Exception as e:
+            self.log.log.warning(f"Could not load server types, falling back to {self._server_type}: {e}")
+
+        # Use pre-built worker image when available (boots in ~30s vs ~10min init).
+        wimg_name = worker_image_name(self._image_label)
+        wimg = self._compute_api.find_worker_image(wimg_name)
+        if wimg:
+            self._image_id = wimg["id"]
+            self._using_prebuilt_image = True
+            self.log.log.info(f"Using pre-built worker image: {wimg_name} ({self._image_id})")
+        else:
+            self.log.log.warning(
+                f"Pre-built worker image '{wimg_name}' not found — "
+                f"workers will provision from base OS (~10 min first boot). "
+                f"Run: python spawn_instance.py --save-image <server-id> "
+                f"to snapshot a prepared instance for PYPE_SCW_WORKER_VERSION={PYPE_SCW_WORKER_VERSION}"
+            )
+            self._image_id = self._compute_api.find_image(self._image_label)["id"]
+            self._using_prebuilt_image = False
 
         self.log.log.info(
             f"Scaleway Queue: zone={self._zone}, type={self._server_type}, "
@@ -1234,18 +1460,53 @@ class ScalewayQueue(BaseQueue):
         command = job_data.get("command", "")
         local_log_dir = self.handler.extract_log_path(command)
 
-        user_data = self._build_cloud_init(command, local_log_dir)
-        server_name = f"pype-{run_id[:20]}-{int(time.time())}"
+        # Derive per-job naming context for the worker's StorageBackend.
+        step_label = _slug(job_data.get("name", run_id), 16)
+        profile_slug = "unknown"
+        if "--profile" in command:
+            parts = command.split()
+            try:
+                idx = parts.index("--profile")
+                profile_slug = _slug(Path(parts[idx + 1]).stem, 16)
+            except (ValueError, IndexError):
+                pass
+
+        # Select the cheapest instance type that satisfies this snippet's requirements.
+        requirements = job_data.get("requirements", {})
+        server_type = _select_instance_type(self._server_types, requirements, self._server_type)
+
+        # Check availability before requesting; bounce back if the type is out of stock.
+        try:
+            availability = self._compute_api.get_server_availability()
+            avail = availability.get(server_type, "available")
+            if avail in ("shortage", "unavailable"):
+                self.log.log.warning(
+                    f"{server_type} not available ({avail}) for {run_id}, "
+                    f"will retry next poll cycle"
+                )
+                return None
+        except Exception as e:
+            self.log.log.debug(f"Availability check failed (non-fatal): {e}")
+
+        user_data = self._build_cloud_init(command, local_log_dir, step_label, profile_slug)
+        server_name = f"pype-wkr-{self._run_fingerprint}-{_pype_ts()}"
 
         try:
             server = self._compute_api.create_server(
-                server_name, self._server_type, self._image_id, user_data
+                server_name, server_type, self._image_id, user_data
             )
             server_id = server["id"]
             self._compute_api.server_action(server_id, "poweron")
             server = self._compute_api.wait_server(server_id, target="running", timeout=180)
             ip = server.get("public_ip", {}).get("address")
         except Exception as e:
+            msg = str(e)
+            if any(tok in msg for tok in ("quota", "429", "403", "limit")):
+                self.log.log.warning(
+                    f"Quota or availability error for {server_type} ({run_id}): {msg} — "
+                    f"will retry next poll cycle"
+                )
+                return None
             self.log.log.error(f"Failed to launch instance for {run_id}: {e}")
             return None
 
@@ -1255,6 +1516,12 @@ class ScalewayQueue(BaseQueue):
             "log_path": local_log_dir,
             "local_log_dir": local_log_dir,
         }
+
+        if ip and self._ssh_key_path:
+            if self._wait_ssh(ip):
+                self._sync_pype_modules(ip)
+            else:
+                self.log.log.warning(f"SSH not reachable on {ip} after 180s; job will stall waiting for pype_modules_ready")
 
         if ip and local_log_dir and self._ssh_key_path:
             log_file = os.path.join(local_log_dir, "stdout")
@@ -1272,7 +1539,13 @@ class ScalewayQueue(BaseQueue):
     # so singularity finds SIFs here without any path substitution.
     _WORKER_SIF_CACHE = "/opt/sif"
 
-    def _build_cloud_init(self, command: str, log_dir: Optional[str]) -> str:
+    def _build_cloud_init(
+        self,
+        command: str,
+        log_dir: Optional[str],
+        step_label: str = "step",
+        profile_slug: str = "unknown",
+    ) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
 
         env_vars: Dict[str, str] = {
@@ -1281,6 +1554,11 @@ class ScalewayQueue(BaseQueue):
             "SCW_DEFAULT_ZONE": self._zone,
             "PYPE_SNAPSHOT_REGISTRY": self._WORKER_SNAPSHOT_REGISTRY,
             "PYPE_SINGULARITY_CACHE": self._WORKER_SIF_CACHE,
+            "PYPE_MODULES": "/home/ubuntu/pype_modules",
+            "PYPE_SCW_WORKFLOW_SLUG": self._workflow_slug,
+            "PYPE_SCW_PROFILE_SLUG": profile_slug,
+            "PYPE_SCW_STEP_LABEL": step_label,
+            "PYPE_SCW_RUN_FINGERPRINT": self._run_fingerprint,
         }
         if self._project_id:
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
@@ -1291,8 +1569,13 @@ class ScalewayQueue(BaseQueue):
         job_script_lines = [
             "#!/bin/bash",
             "set -o pipefail",
+            "export PATH=/opt/pype-venv/bin:$PATH",
             env_block,
             log_mkdir,
+            # Wait for worker provisioning (no-op on pre-built image, file already exists).
+            f"while [ ! -f {WORKER_READY_MARKER} ]; do sleep 10; done",
+            # Wait for PYPE_MODULES to be synced by the coordinator.
+            "while [ ! -f /tmp/pype_modules_ready ]; do sleep 2; done",
             command,
             "echo $? > /tmp/pype_exit_code",
             "while true; do sleep 60; done",
@@ -1303,7 +1586,7 @@ class ScalewayQueue(BaseQueue):
             pad = " " * spaces
             return "\n".join(pad + line for line in text.splitlines())
 
-        return "\n".join([
+        parts = [
             "#cloud-config",
             "ssh_authorized_keys:",
             f"  - {self._ssh_pub_key}",
@@ -1312,84 +1595,49 @@ class ScalewayQueue(BaseQueue):
             f"  - path: {self._WORKER_SNAPSHOT_REGISTRY}",
             "    content: |",
             _indent(registry_json),
-            "    owner: root:root",
+            "    owner: ubuntu:ubuntu",
             "    permissions: '0644'",
+        ]
+
+        if not self._using_prebuilt_image:
+            # Embed the init script so the base OS instance provisions itself.
+            parts += [
+                "  - path: /tmp/pype-init.sh",
+                "    content: |",
+                _indent(WORKER_INIT_SCRIPT),
+                "    owner: root:root",
+                "    permissions: '0755'",
+            ]
+
+        parts += [
             "  - path: /var/lib/pype/run_job.sh",
             "    content: |",
             _indent(job_script),
-            "    owner: root:root",
+            "    owner: ubuntu:ubuntu",
             "    permissions: '0755'",
             "",
             "runcmd:",
-            "  - sh -c '/var/lib/pype/run_job.sh > /var/log/pype-job.log 2>&1 &'",
+        ]
+
+        if not self._using_prebuilt_image:
+            # Run init synchronously first; it touches WORKER_READY_MARKER when done.
+            parts.append("  - bash /tmp/pype-init.sh")
+
+        parts += [
+            "  - su -s /bin/bash ubuntu -c 'nohup /var/lib/pype/run_job.sh >/var/lib/pype/job.log 2>&1 &'",
             "",
-        ])
+        ]
 
-    def _monitor_job_completion(self) -> None:
-        """SSH-poll each instance for /tmp/pype_exit_code; rsync logs before marking terminal."""
-        jobs = self._get_jobs_to_monitor()
-        if not jobs:
-            return
+        return "\n".join(parts)
 
-        for run_id, job_data in jobs:
-            queue_id = job_data.get("queue_id")
-            if not queue_id:
-                continue
+    def _check_job_status(
+        self, run_id: str, job_data: Dict[str, Any]
+    ) -> Tuple[JobStatus, Optional[str]]:
+        """SSH-poll /tmp/pype_exit_code; track responsiveness; fall back to Scaleway API."""
+        info = self._instance_info.get(run_id)
+        if not info:
+            return (JobStatus.FAILED, "No instance info")
 
-            terminal_key = (run_id, queue_id)
-            if terminal_key in self._terminal_jobs_handled:
-                continue
-
-            info = self._instance_info.get(run_id)
-            if not info:
-                continue
-
-            status, reason = self._poll_instance_status(info)
-            yaml_status = self.scheduler.snap.get(run_id, {}).get("status")
-
-            if status == "running":
-                if yaml_status == JobStatus.SUBMITTED.value:
-                    self.runtime.update(run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id)
-                    self.log.log.debug(f"[RUNNING] {run_id}")
-                self._poll_running_job_resources(run_id, job_data)
-                continue
-
-            if status not in ("completed", "failed"):
-                continue
-
-            # Rsync logs BEFORE runtime.update so _attach_resource_data can read them locally
-            self._rsync_logs(info)
-
-            # Merge snapshot registry from the rsynced log copy
-            snap_reg = read_json_from_log_subdirs(
-                info["local_log_dir"], "snapshot_registry.json"
-            )
-            if snap_reg:
-                self._working_registry.update(snap_reg)
-                self._save_working_registry()
-
-            if status == "completed":
-                if self.runtime.update(
-                    run_id, JobStatus.COMPLETED.value, queue_id_guard=queue_id
-                ):
-                    self._terminal_jobs_handled.add(terminal_key)
-                    self.log.log.info(f"[COMPLETED] {run_id}")
-                    self._finalize_instance(run_id, info)
-                    self._on_job_terminal(run_id, "completed")
-            else:
-                error_msg = f"Job failed: {reason}" if reason else "Job failed"
-                if self.runtime.update(
-                    run_id, JobStatus.FAILED.value,
-                    queue_id_guard=queue_id, error_msg=error_msg,
-                ):
-                    self._terminal_jobs_handled.add(terminal_key)
-                    self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
-                    self._finalize_instance(run_id, info)
-                    self._on_job_terminal(run_id, "failed")
-                    self._cascade_cancel_on_failure(run_id)
-
-    def _poll_instance_status(self, info: Dict) -> Tuple[str, Optional[str]]:
-        """SSH-poll /tmp/pype_exit_code; fall back to Scaleway state for error/stop detection."""
         ip = info.get("ip")
         server_id = info["server_id"]
 
@@ -1400,34 +1648,82 @@ class ScalewayQueue(BaseQueue):
                         "ssh", "-i", self._ssh_key_path,
                         "-o", "StrictHostKeyChecking=no",
                         "-o", "ConnectTimeout=5",
-                        f"root@{ip}",
+                        f"ubuntu@{ip}",
                         "cat /tmp/pype_exit_code 2>/dev/null",
                     ],
                     capture_output=True, text=True, timeout=10,
                 )
+                # SSH connection succeeded — record last-seen time regardless of exit code.
+                info["last_ssh_ok_at"] = time.time()
                 if result.returncode == 0 and result.stdout.strip():
                     code = result.stdout.strip()
                     return (
-                        "completed" if code == "0" else "failed",
+                        JobStatus.COMPLETED if code == "0" else JobStatus.FAILED,
                         None if code == "0" else f"Exit code: {code}",
                     )
+                # Connected but job still running (no exit code file yet).
+                return (JobStatus.RUNNING, None)
             except (subprocess.TimeoutExpired, subprocess.SubprocessError):
                 pass
 
-        # Scaleway state fallback
+        # Unresponsiveness timeout: only triggers after at least one successful SSH connection.
+        last_ok = info.get("last_ssh_ok_at")
+        if last_ok and (time.time() - last_ok) > _UNRESPONSIVE_TIMEOUT_S:
+            mins = _UNRESPONSIVE_TIMEOUT_S // 60
+            return (JobStatus.FAILED, f"Instance unresponsive for >{mins}min")
+
+        # Scaleway API fallback for early boot period or transient SSH failures.
         try:
             server = self._compute_api.get_server(server_id)
             state = server.get("state", "")
             if state == "error":
-                return "failed", "Instance error state"
+                return (JobStatus.FAILED, "Instance error state")
             if state == "stopped":
-                return "failed", "Instance stopped unexpectedly"
+                return (JobStatus.FAILED, "Instance stopped unexpectedly")
             if state == "running":
-                return "running", None
+                return (JobStatus.RUNNING, None)
         except Exception as e:
             self.log.log.warning(f"Scaleway state fallback failed for {server_id}: {e}")
 
-        return "pending", None
+        return (JobStatus.PENDING, None)
+
+    def _on_job_terminal(self, run_id: str, status: JobStatus) -> None:
+        """Rsync logs, merge registry, clean up stranded volumes, terminate instance."""
+        info = self._instance_info.get(run_id)
+        if not info:
+            return
+        self._rsync_logs(info)
+        snap_reg = read_json_from_log_subdirs(info["local_log_dir"], "snapshot_registry.json")
+        if snap_reg:
+            self._working_registry.update(snap_reg)
+            self._save_working_registry()
+        self._cleanup_stranded_volumes(info)
+        self._finalize_instance(run_id, info)
+
+    def _cleanup_stranded_volumes(self, info: Dict) -> None:
+        """Read the worker's volume manifest and delete any volumes left behind."""
+        local_log_dir = info.get("local_log_dir")
+        if not local_log_dir:
+            return
+        manifest_path = Path(local_log_dir) / "volume_manifest.json"
+        if not manifest_path.exists():
+            return
+        try:
+            manifest: Dict = json.loads(manifest_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            return
+        if not manifest:
+            return
+        for vol_id, meta in list(manifest.items()):
+            purpose = meta.get("purpose", "?") if isinstance(meta, dict) else str(meta)
+            try:
+                self._storage_api.wait_volume(vol_id, target="available", timeout=30)
+                self._storage_api.delete_volume(vol_id)
+                self.log.log.warning(
+                    f"Cleaned up stranded volume {vol_id} (purpose: {purpose})"
+                )
+            except Exception as e:
+                self.log.log.warning(f"Could not clean up stranded volume {vol_id}: {e}")
 
     def _rsync_logs(self, info: Dict) -> None:
         ip = info.get("ip")
@@ -1441,7 +1737,7 @@ class ScalewayQueue(BaseQueue):
                 [
                     "rsync", "-a",
                     "-e", f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
-                    f"root@{ip}:{log_path}/",
+                    f"ubuntu@{ip}:{log_path}/",
                     f"{local_log_dir}/",
                 ],
                 timeout=120, capture_output=True,
@@ -1461,9 +1757,56 @@ class ScalewayQueue(BaseQueue):
         self.handler.quota_mgr.release()
         self._instance_info.pop(run_id, None)
 
-    def _get_all_job_statuses(self, jobs):
-        # Not used — _monitor_job_completion is fully overridden
-        return {}
+    def _wait_ssh(self, ip: str, timeout: int = 180) -> bool:
+        """Poll until SSH accepts connections. Returns True if reachable within timeout."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                r = subprocess.run(
+                    [
+                        "ssh", "-i", self._ssh_key_path,
+                        "-o", "StrictHostKeyChecking=no",
+                        "-o", "ConnectTimeout=5",
+                        f"ubuntu@{ip}", "true",
+                    ],
+                    capture_output=True, timeout=10,
+                )
+                if r.returncode == 0:
+                    return True
+            except (subprocess.TimeoutExpired, subprocess.SubprocessError):
+                pass
+            time.sleep(5)
+        return False
+
+    def _sync_pype_modules(self, ip: str) -> None:
+        """Rsync PYPE_MODULES to the worker; always touch the ready marker so the job starts."""
+        pype_modules = os.environ.get("PYPE_MODULES", "").rstrip("/")
+        if pype_modules and os.path.isdir(pype_modules):
+            try:
+                subprocess.run(
+                    [
+                        "rsync", "-a", "--delete",
+                        "-e", f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
+                        f"{pype_modules}/",
+                        f"ubuntu@{ip}:/home/ubuntu/pype_modules/",
+                    ],
+                    timeout=120, check=True, capture_output=True,
+                )
+                self.log.log.info(f"PYPE_MODULES synced to {ip}:/home/ubuntu/pype_modules")
+            except Exception as e:
+                self.log.log.warning(f"PYPE_MODULES rsync to {ip} failed: {e}")
+        try:
+            subprocess.run(
+                [
+                    "ssh", "-i", self._ssh_key_path,
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "ConnectTimeout=5",
+                    f"ubuntu@{ip}", "touch /tmp/pype_modules_ready",
+                ],
+                timeout=10, capture_output=True,
+            )
+        except Exception as e:
+            self.log.log.warning(f"Could not signal pype_modules_ready on {ip}: {e}")
 
     def _get_resource_manager(self):
         return self.handler.quota_mgr
