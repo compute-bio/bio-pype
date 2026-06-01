@@ -654,9 +654,7 @@ class BaseQueue(ABC):
             if log_index + 1 >= len(command_parts):
                 return
             log_base_dir = command_parts[log_index + 1]
-            snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
-            samples = snippet_log.read_resource_samples()
-            # samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
+            samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
             if not samples or not isinstance(samples, list):
                 return
 
@@ -667,7 +665,32 @@ class BaseQueue(ABC):
             if not new_samples:
                 return
 
-            point = samples_to_point(new_samples)
+            # Compute compact summary over new samples
+            cpu_values = [s.get("cpu_percent", 0) for s in new_samples]
+            mem_values = [s.get("memory_rss_mb", 0) for s in new_samples]
+            io_r_values = [s.get("io_read_mb_s", 0) for s in new_samples]
+            io_w_values = [s.get("io_write_mb_s", 0) for s in new_samples]
+            gpu_values = []
+            for s in new_samples:
+                for dev in s.get("gpu_devices", []):
+                    gpu_values.append(dev.get("utilization_pct", 0))
+
+            point: Dict[str, Any] = {
+                "t": datetime.now().isoformat(),
+                "cpu": round(sum(cpu_values) / len(cpu_values), 1) if cpu_values else 0,
+                "mem_gb": round((sum(mem_values) / len(mem_values)) / 1024, 3)
+                if mem_values
+                else 0,
+                "io_r": round(sum(io_r_values) / len(io_r_values), 3)
+                if io_r_values
+                else 0,
+                "io_w": round(sum(io_w_values) / len(io_w_values), 3)
+                if io_w_values
+                else 0,
+            }
+            if gpu_values:
+                point["gpu"] = round(sum(gpu_values) / len(gpu_values), 1)
+
             self.runtime.update_resources(run_id, point)
             self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
 
