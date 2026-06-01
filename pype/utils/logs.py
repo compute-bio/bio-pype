@@ -28,7 +28,11 @@ Use SnippetLogDir.completed_successfully() to determine clean termination from t
 
 import json
 import os
+import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional
+
+_LOG_TS_RE = re.compile(r"^\w+\s*:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+)\s*:")
 
 # ---------------------------------------------------------------------------
 # Completion marker constants
@@ -99,6 +103,27 @@ class SnippetLogDir:
         except OSError:
             pass
         return False
+
+    def completion_time(self) -> Optional[str]:
+        """Return the ISO timestamp of the success log line, or None if not found.
+
+        Parses the PypeLogger asctime format: 'INFO : 2026-06-01 15:10:49,333 : ...'
+        Useful for setting completed_at to the actual job end time rather than
+        the resume/sync time.
+        """
+        if not os.path.isfile(self.pype_log):
+            return None
+        try:
+            with open(self.pype_log, "r", errors="replace") as f:
+                for line in f:
+                    if SNIPPET_SUCCESS_MARKER in line or SNIPPET_VALIDATION_SKIPPED_MARKER in line:
+                        m = _LOG_TS_RE.match(line)
+                        if m:
+                            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S,%f")
+                            return ts.isoformat()
+        except OSError:
+            pass
+        return None
 
     def read_resource_consumption(self) -> Optional[Dict[str, Any]]:
         return _read_json(self.resource_consumption)

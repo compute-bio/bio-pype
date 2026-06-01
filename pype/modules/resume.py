@@ -123,9 +123,10 @@ def _sync_runtime_with_queue(
         queue_status = queue_result[0] if queue_result else None
 
         if queue_status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
-            # Job finished — set status, add completed_at if missing
             job_data["status"] = queue_status
-            job_data.setdefault("completed_at", now)
+            if "completed_at" not in job_data:
+                snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name) if log_dir and snippet_name else None
+                job_data["completed_at"] = (snippet_log and snippet_log.completion_time()) or now
             log.log.info(f"Sync: {job_id} → {queue_status} (from queue)")
 
         elif queue_status == JobStatus.RUNNING.value:
@@ -149,7 +150,9 @@ def _sync_runtime_with_queue(
 
             if completed:
                 job_data["status"] = JobStatus.COMPLETED.value
-                job_data.setdefault("completed_at", now)
+                if "completed_at" not in job_data:
+                    snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name)
+                    job_data["completed_at"] = snippet_log.completion_time() or now
                 log.log.info(f"Sync: {job_id} → completed (from log)")
             elif queue_id:
                 # Had a queue_id but now untraceable — archive and resubmit
@@ -193,11 +196,14 @@ def _sync_runtime_with_queue(
                     job_data[field] = val
 
 
-def _print_pipeline_status(runtime_yaml: str) -> None:
+def _print_pipeline_status(runtime_yaml: str, log: Any) -> None:
     """Print pipeline status summary and exit.
+
+    Status table goes to stdout (for scripting); errors go through the logger.
 
     Args:
         runtime_yaml: Path to pipeline_runtime.yaml file
+        log: PypeLogger instance
     """
     try:
         runtime_data = read_pipeline_runtime(runtime_yaml)
@@ -252,13 +258,14 @@ def _print_pipeline_status(runtime_yaml: str) -> None:
         print("=" * 80)
 
     except Exception as e:
-        print(f"Error reading pipeline status: {e}", file=sys.stderr)
+        log.log.error(f"Error reading pipeline status: {e}")
         sys.exit(1)
 
 
 def _execute_resume(
     runtime_yaml: str,
     queue: Optional[str],
+    log: Any,
     force_errors: bool = False,
     force_all: bool = False,
     sync: bool = False,
@@ -268,35 +275,24 @@ def _execute_resume(
     Args:
         runtime_yaml: Path to pipeline_runtime.yaml file
         queue: Queue system to use (or None to use original from metadata)
+        log: PypeLogger instance (created in resume_args before env restoration)
         force_errors: Re-run failed jobs
         force_all: Re-run all jobs regardless of status
+        sync: Reconcile YAML with queue/log state without cancelling jobs
 
     Returns:
         True if resume completed successfully, False otherwise
-
-    Raises:
-        FileNotFoundError: If runtime YAML doesn't exist
-        ValueError: If runtime YAML is invalid
     """
-    # Reload PYPE_QUEUES after environment restoration
-    # (environment was restored in resume_args before calling this function)
-    # This import statement need to occur after the enviroment restoration,
-    # otherwise pype.__config__ will be initialised arbitrarily with the
-    # current working envoironment
-
+    # Reload PYPE_QUEUES after environment restoration — must happen after
+    # _restore_environment_from_yaml() so the correct queue module is loaded.
     from pype.__config__ import reload_pype_queues
 
     PYPE_QUEUES = reload_pype_queues()
 
     try:
-        # Validate runtime YAML exists
-        # Read runtime YAML to extract metadata
         runtime_data = read_pipeline_runtime(runtime_yaml)
-
         metadata = runtime_data.get("__pipeline_metadata__", {})
-        environment = runtime_data.get("__pipeline_environment__", {})
 
-        # Determine queue (user override or original)
         if not queue:
             queue = metadata.get("queue_system")
             if not queue:
@@ -304,22 +300,11 @@ def _execute_resume(
                     "Queue system not found in metadata and not specified with --queue"
                 )
 
-        # Get log directory name (used as logger name)
-        log_name = os.path.basename(os.path.dirname(runtime_yaml))
-        log_dir = os.path.dirname(os.path.dirname(runtime_yaml))
-
-        # Create minimal profile for PypeLogger
-        profile = create_minimal_profile("resume")
-
-        # Create PypeLogger pointing to existing log directory
-        log = PypeLogger(log_name, log_dir, profile)
         log.log.info("=" * 80)
         log.log.info("Pipeline Resume")
         log.log.info("=" * 80)
         log.log.info(f"Resuming from: {runtime_yaml}")
         log.log.info(f"Using queue: {queue}")
-        if environment:
-            log.log.info(f"Environment variables restored: {len(environment)}")
         if sync:
             log.log.info("Sync mode: reconciling YAML with queue/log state (no cancellations)")
         if force_errors:
@@ -369,7 +354,7 @@ def _execute_resume(
             return False
 
     except Exception as e:
-        print(f"Error resuming pipeline: {e}", file=sys.stderr)
+        log.log.error(f"Error resuming pipeline: {e}")
         return False
 
 
@@ -539,22 +524,26 @@ def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[An
 
     # Restore environment FIRST (before importing queue modules)
     try:
-        restored = _restore_environment_from_yaml(args.runtime_yaml)
-        if restored > 0:
-            print(f"Restored {restored} environment variable(s) from pipeline runtime")
+        _restore_environment_from_yaml(args.runtime_yaml)
     except Exception as e:
         print(f"Error restoring environment: {e}", file=sys.stderr)
         sys.exit(1)
 
+    # Create logger now — env is restored, log dir is known from the YAML path
+    log_name = os.path.basename(os.path.dirname(args.runtime_yaml))
+    log_dir = os.path.dirname(os.path.dirname(args.runtime_yaml))
+    log = PypeLogger(log_name, log_dir, create_minimal_profile("resume"))
+
     # Handle status-only mode
     if args.status:
-        _print_pipeline_status(args.runtime_yaml)
+        _print_pipeline_status(args.runtime_yaml, log)
         return None
 
     # Execute resume
     success = _execute_resume(
         args.runtime_yaml,
         args.queue,
+        log,
         force_errors=args.force_errors,
         force_all=args.force_all,
         sync=args.sync,
