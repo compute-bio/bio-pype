@@ -32,6 +32,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from pype.utils.logs import QueueLogDir
 from pype.utils.runtime import Runtime, _archive_job_attempt
 
 
@@ -206,6 +207,18 @@ class QueueCommandHandler(ABC):
             - Should include only jobs for this user/account
         """
 
+    def get_all_job_states(self, queue_ids: List[str]) -> Dict[str, Tuple[str, Optional[str]]]:
+        """Bulk-query the queue for the current state of the given job IDs.
+
+        Returns a dict mapping queue_id → (pype_status, reason). Jobs not found
+        in the queue are absent from the result (caller should treat as unknown).
+
+        Default returns {} (queue does not support bulk state queries). Override
+        in queue-specific handlers that have an efficient bulk API (e.g. Slurm
+        sacct + squeue).
+        """
+        return {}
+
     def cancel_jobs(self, queue_ids: list) -> bool:
         """Cancel multiple jobs (default: calls _cancel_job_impl for each).
 
@@ -277,10 +290,10 @@ class QueueCommandHandler(ABC):
             if not log_dir or not Path(log_dir).exists():
                 return None
 
-            # Read stdout and stderr
             if log_type not in ["stdout", "stderr"]:
                 return None
-            std_log_file = Path(log_dir) / log_type
+            qlog = QueueLogDir(log_dir)
+            std_log_file = Path(qlog.stdout if log_type == "stdout" else qlog.stderr)
             std_log_content = ""
 
             if std_log_file.exists():

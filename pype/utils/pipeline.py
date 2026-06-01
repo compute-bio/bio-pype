@@ -40,6 +40,7 @@ from pype.exceptions import (
 )
 from pype.misc import generate_uid, get_module_method, package_files
 from pype.modules.snippets import PYPE_SNIPPETS_MODULES
+from pype.utils.logs import PipelineLogDir
 from pype.utils.overlay import _resolve_backend
 from pype.utils.arguments import (
     PipelineItemArguments,
@@ -707,7 +708,7 @@ class Pipeline:
         for _item in self.pipelineitems:
             for _dep in getattr(_item, "depends_on", []):
                 step_to_downstream.setdefault(_dep, []).append(_item.step_id)
-        runtime_file = os.path.join(log.__path__, "pipeline_runtime.yaml")
+        runtime_file = PipelineLogDir(log.__path__).runtime_yaml
 
         for item in self.pipelineitems:
             # Collect job IDs from dependencies
@@ -752,7 +753,7 @@ class Pipeline:
                 self.__results__ += results if results else []
 
         if is_root:
-            manifest_path = os.path.join(log.__path__, "pipeline_outputs.tsv")
+            manifest_path = PipelineLogDir(log.__path__).pipeline_outputs_tsv
             registry.write_tsv(manifest_path)
             log.log.info("Pipeline manifest written to %s" % manifest_path)
 

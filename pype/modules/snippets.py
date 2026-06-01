@@ -43,7 +43,7 @@ from pype.utils.carbon import (
     estimate_job_co2,
     estimate_job_co2_from_samples,
 )
-from pype.utils.logs import SNIPPET_SUCCESS_MARKER, SNIPPET_VALIDATION_SKIPPED_MARKER
+from pype.utils.logs import SNIPPET_SUCCESS_MARKER, SNIPPET_VALIDATION_SKIPPED_MARKER, SnippetLogDir
 from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.overlay import _resolve_backend
 from pype.utils.snippets import snippets_modules_list
@@ -140,7 +140,7 @@ def write_data_sizes(log, input_size, output_size):
         input_size: Total input size in bytes
         output_size: Total output size in bytes
     """
-    data_sizes_file = os.path.join(log.__path__, "data_sizes.json")
+    data_sizes_file = SnippetLogDir(log.__path__).data_sizes
     data = {
         "input_size_bytes": input_size,
         "output_size_bytes": output_size,
@@ -163,7 +163,7 @@ def write_resource_stats(log, resource_stats):
         log: PypeLogger instance with __path__ attribute
         resource_stats: Dict with summary statistics (avg, max, etc.)
     """
-    resource_file = os.path.join(log.__path__, "resource_consumption.json")
+    resource_file = SnippetLogDir(log.__path__).resource_consumption
     try:
         with open(resource_file, "w") as f:
             json.dump(resource_stats, f, indent=2)
@@ -224,7 +224,7 @@ def write_co2_estimate(log, resource_stats, resource_samples):
             co2["provider"] = PYPE_CO2EQ_SRC or "fallback"
             co2["accounting"] = "consumption" if PYPE_CO2EQ_SRC == "electricitymaps" else "production"
             resource_stats["co2"] = co2
-            resource_file = os.path.join(log.__path__, "resource_consumption.json")
+            resource_file = SnippetLogDir(log.__path__).resource_consumption
             with open(resource_file, "w") as f:
                 json.dump(resource_stats, f, indent=2)
             log.log.debug(
@@ -243,7 +243,7 @@ def write_resource_samples(log, samples):
         log: PypeLogger instance with __path__ attribute
         samples: List of sample dicts with timestamp and metrics
     """
-    samples_file = os.path.join(log.__path__, "resource_samples.json")
+    samples_file = SnippetLogDir(log.__path__).resource_samples
     try:
         with open(samples_file, "w") as f:
             json.dump(samples, f, indent=2)
@@ -317,7 +317,7 @@ def snippets_args(parser, argv, profile):
                         compute_bio_token=COMPUTE_BIO_TOKEN,
                     )
 
-            flush_path = os.path.join(log.__path__, "resource_samples.json")
+            flush_path = SnippetLogDir(log.__path__).resource_samples
             monitor = ResourceMonitor(
                 enable_gpu=gpu_required,
                 log=log.log,

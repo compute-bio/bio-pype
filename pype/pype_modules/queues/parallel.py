@@ -23,6 +23,7 @@ from psutil import cpu_count, virtual_memory
 
 from pype.__config__ import PYPE_GPU, PYPE_MEM, PYPE_NCPU, PYPE_NPU
 from pype.misc import bases_format, generate_uid
+from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import ResourceManager, cascade_cancel_dependents, yaml_dump
@@ -182,9 +183,10 @@ def _run_command(run_id: str, command: str, log_dir: str) -> int:
         env[key] = val
 
     os.makedirs(log_dir, exist_ok=True)
-    pid_file = os.path.join(log_dir, ".pid")
-    stdout = os.path.join(log_dir, "stdout")
-    stderr = os.path.join(log_dir, "stderr")
+    qlog = QueueLogDir(log_dir)
+    pid_file = qlog.pid_file
+    stdout = qlog.stdout
+    stderr = qlog.stderr
     with open(stdout, "wt") as out, open(stderr, "wt") as err:
         proc = subprocess.Popen(parts, stdout=out, stderr=err, env=env)
         try:
@@ -231,7 +233,7 @@ class ParallelQueue(BaseQueue):
 
     def __init__(self, log: Any):
         root_dir = os.path.dirname(log.__path__)
-        runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
+        runtime_file = PipelineLogDir(root_dir).runtime_yaml
 
         self.resource_manager = LocalResourceManager(MAX_CPU, MAX_MEM, MAX_GPU, MAX_NPU)
         self._executor = ProcessPoolExecutor(max_workers=MAX_CPU)
@@ -309,7 +311,7 @@ class ParallelQueue(BaseQueue):
         for future, (frun_id, _, _, _, _, _, flog_dir) in list(self._futures.items()):
             if future.done() or frun_id in self._pids:
                 continue
-            pid_file = os.path.join(flog_dir, ".pid")
+            pid_file = QueueLogDir(flog_dir).pid_file
             if not os.path.isfile(pid_file):
                 continue
             try:

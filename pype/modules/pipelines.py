@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES, env_dict as PYPE_ENV_DICT, env_vars as PYPE_ENV_VARS
+from pype.utils.logs import PipelineLogDir
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
@@ -157,7 +158,7 @@ def _write_pipeline_environment(log: Any) -> None:
     Args:
         log: PypeLogger instance
     """
-    runtime_file = os.path.join(log.__path__, "pipeline_runtime.yaml")
+    runtime_file = PipelineLogDir(log.__path__).runtime_yaml
 
     try:
         # Read existing runtime YAML
@@ -215,7 +216,7 @@ def _write_pipeline_metadata(
         run_id: Optional compute.bio run ID (saved after API registration)
         run_hash: Optional compute.bio run hash (saved after API registration)
     """
-    runtime_file = os.path.join(log.__path__, "pipeline_runtime.yaml")
+    runtime_file = PipelineLogDir(log.__path__).runtime_yaml
 
     try:
         # Read existing runtime YAML

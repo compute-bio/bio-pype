@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from pype.__config__ import env_dict as PYPE_ENV_DICT, env_vars as PYPE_ENV_VARS
+from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
 from pype.misc import bases_format, generate_uid, get_module_method
@@ -363,7 +364,7 @@ class SnippetRuntime:
         )
         self.run_id = generate_uid(10)[-10:]
         self.runtime_dir = os.path.dirname(self.log.__path__)
-        self.runtime_file = os.path.join(self.runtime_dir, "pipeline_runtime.yaml")
+        self.runtime_file = PipelineLogDir(self.runtime_dir).runtime_yaml
         self.submit_attempts = 0
         self.sleep = 1
 
@@ -576,23 +577,15 @@ class SnippetRuntime:
                 if log_index + 1 < len(command_parts):
                     log_base_dir = command_parts[log_index + 1]
 
-                    # Read data_sizes.json
-                    data_sizes = read_json_from_log_subdirs(
-                        log_base_dir, "data_sizes.json"
-                    )
-                    if data_sizes:
-                        self.runtime[self.run_id]["data_sizes"] = data_sizes
-
-                    # Read resource_consumption.json
-                    resource_consumption = read_json_from_log_subdirs(
-                        log_base_dir, "resource_consumption.json"
-                    )
-                    if resource_consumption:
-                        self.runtime[self.run_id]["resource_consumption"] = (
-                            resource_consumption
-                        )
+                    snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
+                    if snippet_log:
+                        data_sizes = snippet_log.read_data_sizes()
+                        if data_sizes:
+                            self.runtime[self.run_id]["data_sizes"] = data_sizes
+                        resource_consumption = snippet_log.read_resource_consumption()
+                        if resource_consumption:
+                            self.runtime[self.run_id]["resource_consumption"] = resource_consumption
         except (ValueError, IndexError):
-            # If we can't parse the command, just skip it
             pass
 
     def mark_failed(self, error_msg: str) -> None:
@@ -614,19 +607,14 @@ class SnippetRuntime:
                 if log_index + 1 < len(command_parts):
                     log_base_dir = command_parts[log_index + 1]
 
-                    data_sizes = read_json_from_log_subdirs(
-                        log_base_dir, "data_sizes.json"
-                    )
-                    if data_sizes:
-                        self.runtime[self.run_id]["data_sizes"] = data_sizes
-
-                    resource_consumption = read_json_from_log_subdirs(
-                        log_base_dir, "resource_consumption.json"
-                    )
-                    if resource_consumption:
-                        self.runtime[self.run_id]["resource_consumption"] = (
-                            resource_consumption
-                        )
+                    snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
+                    if snippet_log:
+                        data_sizes = snippet_log.read_data_sizes()
+                        if data_sizes:
+                            self.runtime[self.run_id]["data_sizes"] = data_sizes
+                        resource_consumption = snippet_log.read_resource_consumption()
+                        if resource_consumption:
+                            self.runtime[self.run_id]["resource_consumption"] = resource_consumption
         except (ValueError, IndexError):
             pass
 

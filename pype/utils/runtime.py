@@ -18,6 +18,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import yaml
 
+from pype.utils.logs import QueueLogDir
+
 
 class JobStatus(str, Enum):
     PENDING = "pending"
@@ -221,19 +223,22 @@ class Runtime:
         return key.startswith("__")
 
     def _attach_resource_data(self, job: dict) -> None:
-        """Read data_sizes.json and resource_consumption.json from the job's log dir."""
+        """Read resource JSON files from the job's snippet log dir."""
         command = job.get("command", "")
         if "--log" not in command:
             return
         try:
             parts = command.split()
             log_dir = parts[parts.index("--log") + 1]
-            for field, filename in [
-                ("data_sizes", "data_sizes.json"),
-                ("resource_consumption", "resource_consumption.json"),
-                ("snapshot_registry", "snapshot_registry.json"),
+            snippet_log = QueueLogDir(log_dir).find_snippet_log()
+            if not snippet_log:
+                return
+            for field, reader in [
+                ("data_sizes", snippet_log.read_data_sizes),
+                ("resource_consumption", snippet_log.read_resource_consumption),
+                ("snapshot_registry", snippet_log.read_snapshot_registry),
             ]:
-                val = read_json_from_log_subdirs(log_dir, filename)
+                val = reader()
                 if val:
                     job[field] = val
         except (ValueError, IndexError):

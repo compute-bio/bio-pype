@@ -18,6 +18,7 @@ from pype.__config__ import (
     PYPE_QUEUE_PARTITIONS_CONFIG,
     PYPE_QUEUE_POLL_INTERVAL,
 )
+from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import (
@@ -518,8 +519,9 @@ class SlurmCommandHandler(QueueCommandHandler):
 
         log_dir = SlurmCommandHandler.extract_log_path(command)
         if log_dir:
-            args.extend(["--output", f"{log_dir}/stdout"])
-            args.extend(["--error", f"{log_dir}/stderr"])
+            qlog = QueueLogDir(log_dir)
+            args.extend(["--output", qlog.stdout])
+            args.extend(["--error", qlog.stderr])
 
         args.extend(["--wrap", command])
         return args
@@ -560,7 +562,7 @@ class SlurmQueue(BaseQueue):
 
     def __init__(self, log: Any):
         root_dir = os.path.dirname(log.__path__)
-        runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
+        runtime_file = PipelineLogDir(root_dir).runtime_yaml
         handler = SlurmCommandHandler(
             username=USER,
             account=PYPE_QUEUE_ACCOUNT,

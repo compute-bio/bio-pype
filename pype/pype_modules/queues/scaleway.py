@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pype.__config__ import PYPE_MAX_JOBS_IN_QUEUE, PYPE_QUEUE_POLL_INTERVAL, PYPE_SNAPSHOT_REGISTRY
 from pype.utils.overlay import OverlayVolume
+from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import ResourceManager, yaml_dump
@@ -964,7 +965,7 @@ class StorageBackend:
         # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
         # (_on_job_terminal merges it into the working registry after each completed step).
         if hasattr(self.log, "__path__"):
-            snap_reg_path = Path(self.log.__path__) / "snapshot_registry.json"
+            snap_reg_path = Path(SnippetLogDir(str(self.log.__path__)).snapshot_registry)
             existing: Dict = {}
             if snap_reg_path.exists():
                 try:
@@ -1343,7 +1344,7 @@ class ScalewayQueue(BaseQueue):
 
     def __init__(self, log: Any):
         root_dir = os.path.dirname(log.__path__)
-        runtime_file = os.path.join(root_dir, "pipeline_runtime.yaml")
+        runtime_file = PipelineLogDir(root_dir).runtime_yaml
 
         self._secret_key = os.environ["SCW_SECRET_KEY"]
         self._project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
@@ -1359,6 +1360,7 @@ class ScalewayQueue(BaseQueue):
         # run_id → {server_id, ip, log_path, local_log_dir, last_ssh_ok_at}
         self._instance_info: Dict[str, Dict] = {}
         self._log_streams: Dict[str, InstanceLogStream] = {}
+        self._stderr_log_streams: Dict[str, InstanceLogStream] = {}
         # Working registry: snapshot IDs accumulated from completed steps; persisted
         # alongside pipeline_runtime.yaml so resume picks up where it left off.
         self._working_registry_path = os.path.join(root_dir, "snapshot_registry.json")
@@ -1448,6 +1450,9 @@ class ScalewayQueue(BaseQueue):
             stream = self._log_streams.pop(run_id, None)
             if stream:
                 stream.stop()
+            stderr_stream = self._stderr_log_streams.pop(run_id, None)
+            if stderr_stream:
+                stderr_stream.stop()
             try:
                 self._compute_api.server_action(info["server_id"], "terminate")
             except Exception as e:
@@ -1524,10 +1529,13 @@ class ScalewayQueue(BaseQueue):
                 self.log.log.warning(f"SSH not reachable on {ip} after 180s; job will stall waiting for pype_modules_ready")
 
         if ip and local_log_dir and self._ssh_key_path:
-            log_file = os.path.join(local_log_dir, "stdout")
-            stream = InstanceLogStream(ip, log_file, self._ssh_key_path)
-            stream.start()
-            self._log_streams[run_id] = stream
+            qlog = QueueLogDir(local_log_dir)
+            stdout_stream = InstanceLogStream(ip, qlog.stdout, self._ssh_key_path)
+            stderr_stream = InstanceLogStream(ip, qlog.stderr, self._ssh_key_path)
+            stdout_stream.start()
+            stderr_stream.start()
+            self._log_streams[run_id] = stdout_stream
+            self._stderr_log_streams[run_id] = stderr_stream
 
         self.handler.quota_mgr.allocate()
         self.log.log.info(f"Launched instance {server_id} ({ip}) for {run_id}")
@@ -1693,7 +1701,8 @@ class ScalewayQueue(BaseQueue):
         if not info:
             return
         self._rsync_logs(info)
-        snap_reg = read_json_from_log_subdirs(info["local_log_dir"], "snapshot_registry.json")
+        snippet_log = QueueLogDir(info["local_log_dir"]).find_snippet_log()
+        snap_reg = snippet_log.read_snapshot_registry() if snippet_log else None
         if snap_reg:
             self._working_registry.update(snap_reg)
             self._save_working_registry()
@@ -1749,6 +1758,9 @@ class ScalewayQueue(BaseQueue):
         stream = self._log_streams.pop(run_id, None)
         if stream:
             stream.stop()
+        stderr_stream = self._stderr_log_streams.pop(run_id, None)
+        if stderr_stream:
+            stderr_stream.stop()
         try:
             self._compute_api.server_action(info["server_id"], "terminate")
             self.log.log.info(f"Terminated instance {info['server_id']}")

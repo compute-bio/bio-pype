@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
+from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.progress import ProgressDisplay
 from pype.utils.runtime import JobStatus, Runtime, read_json_from_log_subdirs
 from pype.utils.scheduler import Scheduler
@@ -591,13 +592,16 @@ class BaseQueue(ABC):
                 return
             log_base_dir = command_parts[log_index + 1]
 
-            samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
+            snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
+            samples = snippet_log.read_resource_samples() if snippet_log else None
             if not samples or not isinstance(samples, list):
                 return
 
             queue_id = job_data.get("queue_id")
             cache_key = (run_id, queue_id)
-            last_idx = self._last_resource_sample_idx.get(cache_key, 0)
+            last_idx = self._last_resource_sample_idx.get(
+                cache_key, job_data.get("resource_sample_idx", 0)
+            )
             new_samples = samples[last_idx:]
             if not new_samples:
                 return
@@ -785,5 +789,5 @@ class BaseQueue(ABC):
             total_jobs,
             runtime=self.runtime,
         )
-        manifest_path = os.path.join(os.path.dirname(self.runtime_file), "pipeline_outputs.tsv")
+        manifest_path = PipelineLogDir(os.path.dirname(self.runtime_file)).pipeline_outputs_tsv
         self._on_pipeline_complete(manifest_path)
