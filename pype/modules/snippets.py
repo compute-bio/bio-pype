@@ -43,6 +43,7 @@ from pype.utils.carbon import (
     estimate_job_co2,
     estimate_job_co2_from_samples,
 )
+from pype.utils.logs import SNIPPET_SUCCESS_MARKER, SNIPPET_VALIDATION_SKIPPED_MARKER
 from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.overlay import _resolve_backend
 from pype.utils.snippets import snippets_modules_list
@@ -332,7 +333,7 @@ def snippets_args(parser, argv, profile):
             try:
                 # Execute the snippet
                 snippet_obj.snippet(lastparsers, extra, profile, log)
-                log.log.info("Snippet %s executed successfully" % used_snippet)
+                log.log.info("Snippet %s %s" % (used_snippet, SNIPPET_SUCCESS_MARKER))
 
                 # Stop monitoring and get statistics
                 resource_stats, resource_samples = monitor.stop()
@@ -356,7 +357,7 @@ def snippets_args(parser, argv, profile):
                         and not snippet_obj.check_results_enabled()
                     ):
                         log.log.debug(
-                            f"Result file validation disabled for snippet {used_snippet}"
+                            f"{SNIPPET_VALIDATION_SKIPPED_MARKER} for snippet {used_snippet}"
                         )
                     else:
                         # Convert arguments to dict format for results() method

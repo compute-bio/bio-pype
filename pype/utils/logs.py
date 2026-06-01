@@ -1,0 +1,225 @@
+"""Formal definition of the pype log folder structure with parsing utilities.
+
+The hierarchy created by PypeLogger / ExtLog:
+
+  {pipeline_log_dir}/                      PipelineLogDir
+    {name}.log
+    pipeline_runtime.yaml
+    pipeline_outputs.tsv                   (optional)
+
+    {queue_log_dir}/                       QueueLogDir  — one per snippet submission
+      {name}.log
+      stdout
+      stderr
+      .pid                                 parallel queue only
+
+      {snippet_name}/                      SnippetLogDir  — created inside snippet process
+        {snippet_name}.log
+        profile.yaml
+        resource_consumption.json
+        resource_samples.json
+        data_sizes.json
+        snapshot_registry.json             optional (Scaleway)
+        {chunk_log_dirs}/                  one per code chunk
+
+Use QueueLogDir.from_command(command) to construct from a runtime YAML command string.
+Use SnippetLogDir.completed_successfully() to determine clean termination from the log.
+"""
+
+import json
+import os
+from typing import Any, Dict, List, Optional
+
+# ---------------------------------------------------------------------------
+# Completion marker constants
+#
+# Defined here so snippets.py imports and uses them — any future rename is a
+# single-point change and the parser never drifts from the writer.
+# ---------------------------------------------------------------------------
+
+SNIPPET_SUCCESS_MARKER = "executed successfully"
+SNIPPET_VALIDATION_SKIPPED_MARKER = "Result file validation disabled"
+
+
+class SnippetLogDir:
+    """Log directory created by PypeLogger inside the snippet subprocess.
+
+    Path: {queue_log_dir}/{snippet_name}/
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.name = os.path.basename(path)
+
+    # --- file paths ---
+
+    @property
+    def pype_log(self) -> str:
+        return os.path.join(self.path, f"{self.name}.log")
+
+    @property
+    def resource_consumption(self) -> str:
+        return os.path.join(self.path, "resource_consumption.json")
+
+    @property
+    def resource_samples(self) -> str:
+        return os.path.join(self.path, "resource_samples.json")
+
+    @property
+    def data_sizes(self) -> str:
+        return os.path.join(self.path, "data_sizes.json")
+
+    @property
+    def snapshot_registry(self) -> str:
+        return os.path.join(self.path, "snapshot_registry.json")
+
+    @property
+    def profile(self) -> str:
+        return os.path.join(self.path, "profile.yaml")
+
+    # --- parsing ---
+
+    def completed_successfully(self) -> bool:
+        """Return True if the pype log contains a clean-completion marker.
+
+        Checks for SNIPPET_SUCCESS_MARKER (snippet body returned cleanly) or
+        SNIPPET_VALIDATION_SKIPPED_MARKER (result validation explicitly disabled,
+        which is also a successful exit path).  These lines are written by pype
+        itself, not by the underlying tool, so they are reliable status signals.
+        """
+        if not os.path.isfile(self.pype_log):
+            return False
+        try:
+            with open(self.pype_log, "r", errors="replace") as f:
+                for line in f:
+                    if SNIPPET_SUCCESS_MARKER in line:
+                        return True
+                    if SNIPPET_VALIDATION_SKIPPED_MARKER in line:
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def read_resource_consumption(self) -> Optional[Dict[str, Any]]:
+        return _read_json(self.resource_consumption)
+
+    def read_resource_samples(self) -> Optional[List[Dict[str, Any]]]:
+        return _read_json(self.resource_samples)
+
+    def read_data_sizes(self) -> Optional[Dict[str, Any]]:
+        return _read_json(self.data_sizes)
+
+    def read_snapshot_registry(self) -> Optional[Dict[str, Any]]:
+        return _read_json(self.snapshot_registry)
+
+
+class QueueLogDir:
+    """Log directory created by log.add_log(queue_name) for a snippet submission.
+
+    Path: {pipeline_log_dir}/{queue_submission_name}/
+    Contains stdout/stderr from the queue subprocess and the snippet subdir.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    @classmethod
+    def from_command(cls, command: str) -> Optional["QueueLogDir"]:
+        """Construct from a runtime YAML command string (extracts --log path)."""
+        from pype.utils.queue_commands import QueueCommandHandler
+        log_path = QueueCommandHandler.extract_log_path(command)
+        return cls(log_path) if log_path else None
+
+    # --- file paths ---
+
+    @property
+    def stdout(self) -> str:
+        return os.path.join(self.path, "stdout")
+
+    @property
+    def stderr(self) -> str:
+        return os.path.join(self.path, "stderr")
+
+    @property
+    def pid_file(self) -> str:
+        return os.path.join(self.path, ".pid")
+
+    @property
+    def pipeline_log(self) -> "PipelineLogDir":
+        return PipelineLogDir(os.path.dirname(self.path))
+
+    # --- snippet subdir ---
+
+    def snippet_log(self, snippet_name: str) -> SnippetLogDir:
+        return SnippetLogDir(os.path.join(self.path, snippet_name))
+
+    def find_snippet_log(self) -> Optional[SnippetLogDir]:
+        """Return the single SnippetLogDir inside this queue dir, if exactly one exists."""
+        try:
+            subdirs = [
+                d for d in os.listdir(self.path)
+                if os.path.isdir(os.path.join(self.path, d))
+            ]
+        except OSError:
+            return None
+        if len(subdirs) == 1:
+            return SnippetLogDir(os.path.join(self.path, subdirs[0]))
+        return None
+
+    # --- reading ---
+
+    def read_stderr(self) -> str:
+        return _read_text(self.stderr)
+
+    def read_stdout(self) -> str:
+        return _read_text(self.stdout)
+
+
+class PipelineLogDir:
+    """Top-level log directory created by PypeLogger for the pipeline run.
+
+    Path: {logs_root}/{timestamp}_{uid}_{pipeline_name}/
+    Contains pipeline_runtime.yaml and all queue submission subdirs.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.name = os.path.basename(path)
+
+    # --- file paths ---
+
+    @property
+    def runtime_yaml(self) -> str:
+        return os.path.join(self.path, "pipeline_runtime.yaml")
+
+    @property
+    def pipeline_outputs_tsv(self) -> str:
+        return os.path.join(self.path, "pipeline_outputs.tsv")
+
+    @property
+    def pype_log(self) -> str:
+        return os.path.join(self.path, f"{self.name}.log")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _read_json(path: str) -> Optional[Any]:
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _read_text(path: str) -> str:
+    if not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
