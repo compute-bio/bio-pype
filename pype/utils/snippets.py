@@ -40,6 +40,24 @@ from pype.misc import (
 )
 from pype.process import Command
 
+_PYPE_SNIPPET_REQUIREMENTS_ENV = "PYPE_SNIPPET_REQUIREMENTS"
+
+
+def get_requirements(base: Dict[str, Any]) -> Dict[str, Any]:
+    """Return base requirements with any PYPE_SNIPPET_REQUIREMENTS overrides applied.
+
+    Set PYPE_SNIPPET_REQUIREMENTS to a JSON dict to override individual keys at
+    runtime (e.g. from a pipeline YAML step that raises mem from 8G to 16G).
+    Keys present in the env var take precedence; all other keys come from base.
+    """
+    override_str = os.environ.get(_PYPE_SNIPPET_REQUIREMENTS_ENV)
+    if not override_str:
+        return base
+    try:
+        return {**(base or {}), **json.loads(override_str)}
+    except (json.JSONDecodeError, TypeError):
+        return base
+
 
 def snippets_modules_list(
     snippets_dict: Dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
@@ -140,7 +158,7 @@ class Snippet:
 
     def requirements(self) -> Dict[str, Any]:
         """Get snippet requirements."""
-        return self.mod.requirements()
+        return get_requirements(self.mod.requirements())
 
     def friendly_name(self, args: Dict[str, Any]) -> str:
         """Get friendly name for the snippet."""
@@ -272,7 +290,7 @@ class SnippetMd:
         args = vars(args)
         commands = ChunksCommands(log, profile)
         commands.add_chunks(
-            self.snippet_chunks, args, self.results(args), self.requirements()
+            self.snippet_chunks, args, self.results(args), get_requirements(self.requirements())
         )
         commands.run_chunks()
 

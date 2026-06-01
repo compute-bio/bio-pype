@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
+from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES, env_dict as PYPE_ENV_DICT, env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
@@ -167,11 +167,14 @@ def _write_pipeline_environment(log: Any) -> None:
         else:
             runtime = {}
 
-        # Capture PYPE_* environment variables (following pattern from pbs_runtime.py)
-        pype_env = [x for x in os.environ.keys() if x.startswith("PYPE")]
-
-        # Create environment dictionary
-        environment = {k: os.environ[k] for k in pype_env}
+        # Capture PYPE_* vars that differ from their defaults (env or config file).
+        # Reading from env_dict rather than os.environ ensures config-file-set
+        # values are included even if they were never written to os.environ.
+        environment = {
+            k: str(v)
+            for k, v in PYPE_ENV_DICT.items()
+            if k.startswith("PYPE_") and v is not None and v != PYPE_ENV_VARS[k]["default"]
+        }
 
         runtime["__pipeline_environment__"] = environment
 

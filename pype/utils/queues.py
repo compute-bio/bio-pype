@@ -15,6 +15,7 @@ Functions:
     yaml_dump: Serialize job configuration
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -26,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from pype.__config__ import env_dict as PYPE_ENV_DICT, env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
 from pype.misc import bases_format, generate_uid, get_module_method
@@ -394,6 +396,20 @@ class SnippetRuntime:
             if existing_status == JobStatus.COMPLETED.value:
                 # Job already completed - don't reinitialize, keep existing entry
                 return
+
+        # Inject non-default PYPE_* config vars and per-job requirements into the
+        # command so workers receive the correct config regardless of how the queue
+        # spawns them (shell-wrapped queues consume VAR=val natively; Popen-based
+        # queues like parallel strip them into env= in _run_command).
+        pype_env = {
+            k: str(v)
+            for k, v in PYPE_ENV_DICT.items()
+            if k.startswith("PYPE_") and v is not None and v != PYPE_ENV_VARS[k]["default"]
+        }
+        pype_env["PYPE_SNIPPET_REQUIREMENTS"] = json.dumps(requirements)
+        env_prefix = " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(pype_env.items()))
+        if env_prefix:
+            self.command = f"{env_prefix} {self.command}"
 
         # Initialize or update job entry
         self.runtime[self.run_id] = {}

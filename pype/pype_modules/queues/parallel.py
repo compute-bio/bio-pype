@@ -170,13 +170,23 @@ def _run_command(run_id: str, command: str, log_dir: str) -> int:
     Writes nothing to YAML — the parent reads the exit code from the future
     and handles all YAML updates. PID is written to log_dir/.pid so the
     parent can read it without any cross-process queue (avoids pickling).
+
+    Leading KEY=value tokens are stripped from the command and injected into
+    the subprocess environment via env= so shell-style var assignments (e.g.
+    PYPE_SNIPPET_REQUIREMENTS=...) work the same as in shell-wrapped queues.
     """
+    parts = shlex.split(command)
+    env = dict(os.environ)
+    while parts and "=" in parts[0] and not parts[0].startswith(("-", "/")):
+        key, val = parts.pop(0).split("=", 1)
+        env[key] = val
+
     os.makedirs(log_dir, exist_ok=True)
     pid_file = os.path.join(log_dir, ".pid")
     stdout = os.path.join(log_dir, "stdout")
     stderr = os.path.join(log_dir, "stderr")
     with open(stdout, "wt") as out, open(stderr, "wt") as err:
-        proc = subprocess.Popen(shlex.split(command), stdout=out, stderr=err)
+        proc = subprocess.Popen(parts, stdout=out, stderr=err, env=env)
         try:
             with open(pid_file, "wt") as f:
                 f.write(str(proc.pid))
