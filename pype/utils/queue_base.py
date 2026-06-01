@@ -99,10 +99,12 @@ def resample_timeline(samples: List[Dict[str, Any]], poll_interval: int) -> List
     for s in samples:
         key = int(s.get("elapsed_seconds", 0) // poll_interval)
         buckets.setdefault(key, []).append(s)
-    return [
-        samples_to_point(bucket, t=bucket[-1].get("timestamp"))
-        for bucket in (buckets[k] for k in sorted(buckets))
-    ]
+    points = []
+    for bucket in (buckets[k] for k in sorted(buckets)):
+        ts = bucket[-1].get("timestamp")
+        t = datetime.fromtimestamp(ts).isoformat() if ts else None
+        points.append(samples_to_point(bucket, t=t))
+    return points
 
 
 class BaseQueue(ABC):
