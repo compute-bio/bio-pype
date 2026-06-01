@@ -54,6 +54,57 @@ class NoOpResourceManager(ResourceManager):
         return {}
 
 
+def samples_to_point(samples: List[Dict[str, Any]], t: Any = None) -> Dict[str, Any]:
+    """Average a list of raw resource samples into one compact timeline point.
+
+    Used both by the live coordinator (one point per poll interval) and by
+    resume --sync (one point per resampled time bucket). Keeping the logic
+    here ensures both paths produce identical point formats.
+
+    Args:
+        samples: List of resource sample dicts from resource_samples.json.
+        t: Timestamp for the point. Defaults to current time ISO string.
+    """
+    cpu = [s.get("cpu_percent", 0) for s in samples]
+    mem = [s.get("memory_rss_mb", 0) for s in samples]
+    io_r = [s.get("io_read_mb_s", 0) for s in samples]
+    io_w = [s.get("io_write_mb_s", 0) for s in samples]
+    gpu = [
+        dev.get("utilization_pct", 0)
+        for s in samples
+        for dev in s.get("gpu_devices", [])
+    ]
+    point: Dict[str, Any] = {
+        "t": t if t is not None else datetime.now().isoformat(),
+        "cpu": round(sum(cpu) / len(cpu), 1) if cpu else 0,
+        "mem_gb": round((sum(mem) / len(mem)) / 1024, 3) if mem else 0,
+        "io_r": round(sum(io_r) / len(io_r), 3) if io_r else 0,
+        "io_w": round(sum(io_w) / len(io_w), 3) if io_w else 0,
+    }
+    if gpu:
+        point["gpu"] = round(sum(gpu) / len(gpu), 1)
+    return point
+
+
+def resample_timeline(samples: List[Dict[str, Any]], poll_interval: int) -> List[Dict[str, Any]]:
+    """Resample raw resource_samples.json entries into compact timeline points.
+
+    Buckets samples by elapsed_seconds // poll_interval, averages each bucket
+    using samples_to_point(). Used by resume --sync to reconstruct the timeline
+    that the live coordinator would have produced incrementally.
+    """
+    if not samples:
+        return []
+    buckets: Dict[int, List[Dict[str, Any]]] = {}
+    for s in samples:
+        key = int(s.get("elapsed_seconds", 0) // poll_interval)
+        buckets.setdefault(key, []).append(s)
+    return [
+        samples_to_point(bucket, t=bucket[-1].get("timestamp"))
+        for bucket in (buckets[k] for k in sorted(buckets))
+    ]
+
+
 class BaseQueue(ABC):
     """Abstract base class for queue implementations.
 
@@ -606,28 +657,7 @@ class BaseQueue(ABC):
             if not new_samples:
                 return
 
-            # Compute compact summary over new samples
-            cpu_values = [s.get("cpu_percent", 0) for s in new_samples]
-            mem_values = [s.get("memory_rss_mb", 0) for s in new_samples]
-            io_r_values = [s.get("io_read_mb_s", 0) for s in new_samples]
-            io_w_values = [s.get("io_write_mb_s", 0) for s in new_samples]
-            gpu_values = []
-            for s in new_samples:
-                for dev in s.get("gpu_devices", []):
-                    gpu_values.append(dev.get("utilization_pct", 0))
-
-            point: Dict[str, Any] = {
-                "t": datetime.now().isoformat(),
-                "cpu": round(sum(cpu_values) / len(cpu_values), 1) if cpu_values else 0,
-                "mem_gb": round(
-                    (sum(mem_values) / len(mem_values)) / 1024, 3
-                ) if mem_values else 0,
-                "io_r": round(sum(io_r_values) / len(io_r_values), 3) if io_r_values else 0,
-                "io_w": round(sum(io_w_values) / len(io_w_values), 3) if io_w_values else 0,
-            }
-            if gpu_values:
-                point["gpu"] = round(sum(gpu_values) / len(gpu_values), 1)
-
+            point = samples_to_point(new_samples)
             self.runtime.update_resources(run_id, point)
             self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
 
