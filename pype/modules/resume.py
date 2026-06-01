@@ -41,7 +41,7 @@ from pype.utils.queues import (
 from pype.utils.runtime import JobStatus
 
 
-_POLL_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
+_RESAMPLE_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
 
 
 def _extract_log_dir(command: str) -> Optional[str]:
@@ -182,7 +182,7 @@ def _sync_runtime_with_queue(
             snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name)
             samples = snippet_log.read_resource_samples()
             if samples:
-                job_data["resource_timeline"] = resample_timeline(samples, _POLL_INTERVAL)
+                job_data["resource_timeline"] = resample_timeline(samples, _RESAMPLE_INTERVAL)
                 if job_data.get("status") == JobStatus.RUNNING.value:
                     job_data["resource_sample_idx"] = len(samples)
 

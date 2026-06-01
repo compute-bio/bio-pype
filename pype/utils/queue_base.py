@@ -27,8 +27,6 @@ import yaml
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.progress import ProgressDisplay
-from pype.utils.runtime import JobStatus, Runtime, read_json_from_log_subdirs
-from pype.utils.scheduler import Scheduler
 from pype.utils.queues import (
     ResourceManager,
     cascade_cancel_dependents,
@@ -36,6 +34,8 @@ from pype.utils.queues import (
     handle_graceful_shutdown,
     show_final_summary,
 )
+from pype.utils.runtime import JobStatus, Runtime, read_json_from_log_subdirs
+from pype.utils.scheduler import Scheduler
 
 
 class NoOpResourceManager(ResourceManager):
@@ -86,7 +86,9 @@ def samples_to_point(samples: List[Dict[str, Any]], t: Any = None) -> Dict[str, 
     return point
 
 
-def resample_timeline(samples: List[Dict[str, Any]], poll_interval: int) -> List[Dict[str, Any]]:
+def resample_timeline(
+    samples: List[Dict[str, Any]], poll_interval: int
+) -> List[Dict[str, Any]]:
     """Resample raw resource_samples.json entries into compact timeline points.
 
     Buckets samples by elapsed_seconds // poll_interval, averages each bucket
@@ -246,7 +248,11 @@ class BaseQueue(ABC):
             self.log.log.info("API watchers initialized and running")
 
             # Save run_id, run_hash, and worker_id if this is a new registration
-            if self.api_client and self.api_client.pipeline_id and existing_run_id is None:
+            if (
+                self.api_client
+                and self.api_client.pipeline_id
+                and existing_run_id is None
+            ):
                 try:
                     with open(self.runtime_file, "r") as f:
                         runtime_data = yaml.safe_load(f) or {}
@@ -597,7 +603,9 @@ class BaseQueue(ABC):
         for run_id, job_data in ready_jobs:
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
-                self.runtime.update(run_id, JobStatus.SUBMITTED.value, queue_id=queue_id)
+                self.runtime.update(
+                    run_id, JobStatus.SUBMITTED.value, queue_id=queue_id
+                )
                 submitted_count += 1
 
         if submitted_count > 0:
@@ -626,7 +634,9 @@ class BaseQueue(ABC):
         """
         pass
 
-    def _poll_running_job_resources(self, run_id: str, job_data: Dict[str, Any]) -> None:
+    def _poll_running_job_resources(
+        self, run_id: str, job_data: Dict[str, Any]
+    ) -> None:
         """Read resource_samples.json for a running job and append new points to timeline.
 
         Reads only samples beyond the last processed index to avoid reprocessing.
@@ -644,17 +654,15 @@ class BaseQueue(ABC):
             if log_index + 1 >= len(command_parts):
                 return
             log_base_dir = command_parts[log_index + 1]
-
             snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
-            samples = snippet_log.read_resource_samples() if snippet_log else None
+            samples = snippet_log.read_resource_samples()
+            # samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
             if not samples or not isinstance(samples, list):
                 return
 
             queue_id = job_data.get("queue_id")
             cache_key = (run_id, queue_id)
-            last_idx = self._last_resource_sample_idx.get(
-                cache_key, job_data.get("resource_sample_idx", 0)
-            )
+            last_idx = self._last_resource_sample_idx.get(cache_key, 0)
             new_samples = samples[last_idx:]
             if not new_samples:
                 return
@@ -696,7 +704,9 @@ class BaseQueue(ABC):
                 # queue_id so a mid-cycle resubmission is not overwritten.
                 yaml_status = self.scheduler.snap.get(run_id, {}).get("status")
                 if yaml_status == JobStatus.SUBMITTED.value:
-                    if self.runtime.update(run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id):
+                    if self.runtime.update(
+                        run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id
+                    ):
                         self.log.log.debug(f"[RUNNING] {run_id}")
                 self._poll_running_job_resources(run_id, job_data)
 
@@ -707,13 +717,17 @@ class BaseQueue(ABC):
                 self._poll_running_job_resources(run_id, job_data)
 
                 if status == "completed":
-                    if self.runtime.update(run_id, JobStatus.COMPLETED.value, queue_id_guard=queue_id):
+                    if self.runtime.update(
+                        run_id, JobStatus.COMPLETED.value, queue_id_guard=queue_id
+                    ):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.debug(f"[COMPLETED] {run_id}")
                         self._on_job_terminal(run_id, "completed")
 
                 elif status == "cancelled":
-                    if self.runtime.update(run_id, JobStatus.CANCELLED.value, queue_id_guard=queue_id):
+                    if self.runtime.update(
+                        run_id, JobStatus.CANCELLED.value, queue_id_guard=queue_id
+                    ):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.info(f"[CANCELLED] {run_id}")
                         self._on_job_terminal(run_id, "cancelled")
@@ -722,7 +736,12 @@ class BaseQueue(ABC):
                 elif status == "failed":
                     self._poll_running_job_resources(run_id, job_data)
                     error_msg = f"Job failed: {reason}" if reason else "Job failed"
-                    if self.runtime.update(run_id, JobStatus.FAILED.value, queue_id_guard=queue_id, error_msg=error_msg):
+                    if self.runtime.update(
+                        run_id,
+                        JobStatus.FAILED.value,
+                        queue_id_guard=queue_id,
+                        error_msg=error_msg,
+                    ):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
                         self._on_job_terminal(run_id, "failed")
@@ -779,7 +798,11 @@ class BaseQueue(ABC):
                 f"due to failed dependency {failed_job_id}"
             )
             for run_id, name in pending_jobs:
-                self.runtime.update(run_id, JobStatus.CANCELLED.value, error_msg=f"Dependency failed: {failed_job_id}")
+                self.runtime.update(
+                    run_id,
+                    JobStatus.CANCELLED.value,
+                    error_msg=f"Dependency failed: {failed_job_id}",
+                )
                 self.log.log.info(f"[CASCADE CANCEL] {name} ({run_id})")
 
     def _show_progress(self, total_jobs: int) -> None:
@@ -806,6 +829,7 @@ class BaseQueue(ABC):
             manifest_path: Path to pipeline_outputs.tsv written by Pipeline.submit()
         """
         from pype.utils.queues import check_final_outputs
+
         check_final_outputs(manifest_path, self.runtime_file, self.log)
 
     def _finalize(self, total_jobs: int) -> None:
@@ -821,5 +845,7 @@ class BaseQueue(ABC):
             total_jobs,
             runtime=self.runtime,
         )
-        manifest_path = PipelineLogDir(os.path.dirname(self.runtime_file)).pipeline_outputs_tsv
+        manifest_path = PipelineLogDir(
+            os.path.dirname(self.runtime_file)
+        ).pipeline_outputs_tsv
         self._on_pipeline_complete(manifest_path)
