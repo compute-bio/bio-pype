@@ -188,6 +188,20 @@ class Runtime:
                 data[run_id].setdefault("resource_timeline", []).append(point)
         self._locked_update(_do)
 
+    def batch_update_resources(self, points: Dict[str, dict]) -> None:
+        """Append resource timeline points for multiple jobs in a single write.
+
+        Replaces calling update_resources() in a per-job loop — reduces N
+        read-modify-write cycles to one regardless of pipeline size.
+        """
+        if not points:
+            return
+        def _do(data: dict) -> None:
+            for run_id, point in points.items():
+                if run_id in data:
+                    data[run_id].setdefault("resource_timeline", []).append(point)
+        self._locked_update(_do)
+
     def cancel_many(self, run_ids: List[str], error_msg: str = "Cancelled") -> None:
         """Mark multiple jobs as cancelled in one write."""
         def _do(data: dict) -> None:

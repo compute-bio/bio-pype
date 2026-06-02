@@ -636,45 +636,38 @@ class BaseQueue(ABC):
 
     def _poll_running_job_resources(
         self, run_id: str, job_data: Dict[str, Any]
-    ) -> None:
-        """Read resource_samples.json for a running job and append new points to timeline.
+    ) -> Optional[dict]:
+        """Read resource_samples.json and return a timeline point if new samples exist.
 
-        Reads only samples beyond the last processed index to avoid reprocessing.
-
-        Args:
-            run_id: Pipeline job ID
-            job_data: Job configuration dict (contains 'command' with --log path)
+        Returns the point dict, or None if there are no new samples or on error.
+        The caller batches all points and writes them in a single operation.
         """
         try:
             command = job_data.get("command", "")
             if "--log" not in command:
-                return
+                return None
             command_parts = command.split()
             log_index = command_parts.index("--log")
             if log_index + 1 >= len(command_parts):
-                return
+                return None
             log_base_dir = command_parts[log_index + 1]
 
-            snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
-            samples = snippet_log.read_resource_samples() if snippet_log else None
+            samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
             if not samples or not isinstance(samples, list):
-                return
+                return None
 
             queue_id = job_data.get("queue_id")
             cache_key = (run_id, queue_id)
-            last_idx = self._last_resource_sample_idx.get(
-                cache_key, job_data.get("resource_sample_idx", 0)
-            )
+            last_idx = self._last_resource_sample_idx.get(cache_key, 0)
             new_samples = samples[last_idx:]
             if not new_samples:
-                return
+                return None
 
-            point = samples_to_point(new_samples)
-            self.runtime.update_resources(run_id, point)
             self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
+            return samples_to_point(new_samples)
 
         except (ValueError, IndexError, KeyError, TypeError):
-            pass
+            return None
 
     def _monitor_job_completion(self) -> None:
         """Monitor jobs for completion and status transitions.
@@ -696,6 +689,10 @@ class BaseQueue(ABC):
             return
         statuses = self._get_all_job_statuses(jobs)
 
+        # Collect resource points for all jobs — written in one batch at the end
+        # instead of one write per job, reducing N read-modify-write cycles to one.
+        resource_points: Dict[str, dict] = {}
+
         for run_id, job_data in jobs:
             status, reason = statuses.get(run_id, ("unknown", None))
             queue_id = job_data.get("queue_id")
@@ -710,13 +707,17 @@ class BaseQueue(ABC):
                         run_id, JobStatus.RUNNING.value, queue_id_guard=queue_id
                     ):
                         self.log.log.debug(f"[RUNNING] {run_id}")
-                self._poll_running_job_resources(run_id, job_data)
+                point = self._poll_running_job_resources(run_id, job_data)
+                if point:
+                    resource_points[run_id] = point
 
             elif terminal_key not in self._terminal_jobs_handled:
                 if status not in ("completed", "failed", "cancelled"):
                     continue  # pending / unknown — not terminal yet
 
-                self._poll_running_job_resources(run_id, job_data)
+                point = self._poll_running_job_resources(run_id, job_data)
+                if point:
+                    resource_points[run_id] = point
 
                 if status == "completed":
                     if self.runtime.update(
@@ -736,7 +737,6 @@ class BaseQueue(ABC):
                         self._cascade_cancel_on_failure(run_id)
 
                 elif status == "failed":
-                    self._poll_running_job_resources(run_id, job_data)
                     error_msg = f"Job failed: {reason}" if reason else "Job failed"
                     if self.runtime.update(
                         run_id,
@@ -748,6 +748,9 @@ class BaseQueue(ABC):
                         self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
                         self._on_job_terminal(run_id, "failed")
                         self._cascade_cancel_on_failure(run_id)
+
+        # Single write for all resource points collected this cycle.
+        self.runtime.batch_update_resources(resource_points)
 
     def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
         """Cancel all jobs that depend on a failed job (cascade cancellation).
