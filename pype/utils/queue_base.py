@@ -349,6 +349,12 @@ class BaseQueue(ABC):
             while not self.scheduler.is_complete():
                 # Refresh scheduler from YAML each cycle — always current state
                 self.scheduler = Scheduler(self.runtime.read())
+                stats = self.scheduler.get_stats()
+                self.log.log.debug(
+                    f"Scheduler state: {stats['pending']} pending, {stats['submitted']} submitted, "
+                    f"{stats['running']} running, {stats['completed']} completed, "
+                    f"{stats['failed']} failed, {stats['cancelled']} cancelled (total: {stats['total']})"
+                )
 
                 if not self.shutdown_pending:
                     ready_jobs = self._get_ready_jobs_queue_specific()
@@ -357,7 +363,6 @@ class BaseQueue(ABC):
                     if len(submitted_jobs) > 0:
                         self.initial_jobs_observed = True
 
-                    stats = self.scheduler.get_stats()
                     # Include cancelled: an externally-cancelled job with pending
                     # dependents should trigger the blocking check even if no job
                     # has failed or completed yet.
@@ -652,7 +657,10 @@ class BaseQueue(ABC):
                 return None
             log_base_dir = command_parts[log_index + 1]
 
-            samples = read_json_from_log_subdirs(log_base_dir, "resource_samples.json")
+            snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
+            if not snippet_log:
+                return None
+            samples = snippet_log.read_resource_samples()
             if not samples or not isinstance(samples, list):
                 return None
 
@@ -666,7 +674,8 @@ class BaseQueue(ABC):
             self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
             return samples_to_point(new_samples)
 
-        except (ValueError, IndexError, KeyError, TypeError):
+        except Exception as e:
+            self.log.log.warning(f"Failed to poll resources for {run_id}: {e}")
             return None
 
     def _monitor_job_completion(self) -> None:
