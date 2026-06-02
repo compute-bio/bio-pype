@@ -10,6 +10,7 @@ Locking strategy:
 import fcntl
 import json
 import os
+import sys
 import threading
 import time
 from datetime import datetime
@@ -115,11 +116,13 @@ class Runtime:
             with open(self._lock_file, "a+") as lf:
                 self._flock(lf, fcntl.LOCK_EX)
                 try:
+                    print("[IO-READ] pipeline_runtime.yaml", file=sys.stderr)
                     data: Dict[str, Any] = {}
                     if os.path.isfile(self._path):
                         with open(self._path, "rt") as f:
                             data = yaml.safe_load(f) or {}
                     result = fn(data)
+                    print("[IO-WRITE] pipeline_runtime.yaml", file=sys.stderr)
                     tmp = self._path + ".tmp"
                     with open(tmp, "wt") as f:
                         yaml.dump(data, f, default_flow_style=False)
