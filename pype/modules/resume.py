@@ -350,6 +350,8 @@ def _execute_resume(
             log.log.error(f"Queue module {queue} does not have execute method")
             return False
 
+    except KeyboardInterrupt:
+        raise
     except Exception as e:
         log.log.error(f"Error resuming pipeline: {e}")
         return False
@@ -537,14 +539,18 @@ def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[An
         return None
 
     # Execute resume
-    success = _execute_resume(
-        args.runtime_yaml,
-        args.queue,
-        log,
-        force_errors=args.force_errors,
-        force_all=args.force_all,
-        sync=args.sync,
-    )
+    try:
+        success = _execute_resume(
+            args.runtime_yaml,
+            args.queue,
+            log,
+            force_errors=args.force_errors,
+            force_all=args.force_all,
+            sync=args.sync,
+        )
+    except KeyboardInterrupt:
+        log.log.info("Shutdown requested (Ctrl+C)")
+        sys.exit(0)
 
     if not success:
         sys.exit(1)
