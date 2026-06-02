@@ -90,22 +90,22 @@ def _sync_runtime_with_queue(
         and job_data.get("status") in (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
     }
 
-    # --- Layer 1: bulk queue query (opt-in) ---
+    # --- Layer 1: bulk queue query (handler.get_all_job_states returns {} if not implemented) ---
     queue_states: Dict[str, Tuple[str, Optional[str]]] = {}
-    if hasattr(handler, "get_all_job_states"):
-        queue_ids = [
-            job_data.get("queue_id")
-            for job_id, job_data in runtime_data.items()
-            if not is_metadata_key(job_id)
-            and job_data.get("status") != JobStatus.COMPLETED.value
-            and job_data.get("queue_id")
-        ]
-        if queue_ids:
-            try:
-                queue_states = handler.get_all_job_states(queue_ids)
+    queue_ids = [
+        job_data.get("queue_id")
+        for job_id, job_data in runtime_data.items()
+        if not is_metadata_key(job_id)
+        and job_data.get("status") != JobStatus.COMPLETED.value
+        and job_data.get("queue_id")
+    ]
+    if queue_ids and handler:
+        try:
+            queue_states = handler.get_all_job_states(queue_ids)
+            if queue_states:
                 log.log.info(f"Sync: queried {len(queue_ids)} queue IDs, got {len(queue_states)} responses")
-            except Exception as e:
-                log.log.warning(f"Sync: queue state query failed: {e}")
+        except Exception as e:
+            log.log.warning(f"Sync: queue state query failed: {e}")
 
     # --- Status resolution pass ---
     for job_id, job_data in runtime_data.items():
@@ -130,13 +130,10 @@ def _sync_runtime_with_queue(
             log.log.info(f"Sync: {job_id} → {queue_status} (from queue)")
 
         elif queue_status == JobStatus.RUNNING.value:
-            # Job is still live — archive old attempt so duration resets cleanly,
-            # then restore queue_id and set a fresh started_at.
-            _archive_job_attempt(job_data)
+            # Job is still running — preserve all existing state, just confirm status.
+            # Do NOT archive: this is not a previous attempt, the job is still executing.
             job_data["status"] = JobStatus.RUNNING.value
-            job_data["queue_id"] = queue_id
-            job_data["started_at"] = now
-            log.log.info(f"Sync: {job_id} → running (from queue, attempt archived)")
+            log.log.info(f"Sync: {job_id} → running (from queue)")
 
         elif queue_status in (JobStatus.PENDING.value, JobStatus.SUBMITTED.value):
             job_data["status"] = JobStatus.SUBMITTED.value
