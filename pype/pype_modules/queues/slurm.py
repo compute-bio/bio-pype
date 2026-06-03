@@ -570,10 +570,10 @@ class SlurmQueue(BaseQueue):
             username=USER,
             account=PYPE_QUEUE_ACCOUNT,
             partition=PYPE_QUEUE_PARTITION,
-            max_jobs=PYPE_MAX_JOBS_IN_QUEUE,
+            max_jobs=MAX_JOBS_IN_QUEUE,
         )
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
+            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
         )
 
     def _initialize_queue(self) -> None:
