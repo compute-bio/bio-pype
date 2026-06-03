@@ -577,7 +577,7 @@ class SlurmQueue(BaseQueue):
         )
 
     def _initialize_queue(self) -> None:
-        self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
+        self.log.log.info(f"Max jobs in queue: {PYPE_MAX_JOBS_IN_QUEUE}")
         self.log.log.info(f"SLURM User: {USER}")
         self.log.log.info(f"SLURM Account: {PYPE_QUEUE_ACCOUNT}")
         self.log.log.info(f"SLURM Partition: {PYPE_QUEUE_PARTITION}")
@@ -586,7 +586,7 @@ class SlurmQueue(BaseQueue):
                 "username": USER,
                 "account": PYPE_QUEUE_ACCOUNT,
                 "partition": PYPE_QUEUE_PARTITION,
-                "max_jobs": MAX_JOBS_IN_QUEUE,
+                "max_jobs": PYPE_MAX_JOBS_IN_QUEUE,
             }
         )
         global _RESOURCE_MATCHER
@@ -724,13 +724,13 @@ def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> SlurmCommandHa
         username = config.get("username", USER)
         account = config.get("account", PYPE_QUEUE_ACCOUNT)
         partition = config.get("partition", PYPE_QUEUE_PARTITION)
-        max_jobs = config.get("max_jobs", MAX_JOBS_IN_QUEUE)
+        max_jobs = config.get("max_jobs", PYPE_MAX_JOBS_IN_QUEUE)
     else:
         username, account, partition, max_jobs = (
             USER,
             PYPE_QUEUE_ACCOUNT,
             PYPE_QUEUE_PARTITION,
-            MAX_JOBS_IN_QUEUE,
+            PYPE_MAX_JOBS_IN_QUEUE,
         )
     return SlurmCommandHandler(
         username=username,
