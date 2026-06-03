@@ -18,7 +18,7 @@ Example:
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import yaml
 
@@ -40,8 +40,9 @@ from pype.utils.queues import (
 )
 from pype.utils.runtime import JobStatus
 
-
-_RESAMPLE_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
+_RESAMPLE_INTERVAL: int = (
+    PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
+)
 
 
 def _extract_log_dir(command: str) -> Optional[str]:
@@ -87,7 +88,8 @@ def _sync_runtime_with_queue(
         job_id
         for job_id, job_data in runtime_data.items()
         if not is_metadata_key(job_id)
-        and job_data.get("status") in (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
+        and job_data.get("status")
+        in (JobStatus.COMPLETED.value, JobStatus.FAILED.value)
     }
 
     # --- Layer 1: bulk queue query (handler.get_all_job_states returns {} if not implemented) ---
@@ -103,7 +105,9 @@ def _sync_runtime_with_queue(
         try:
             queue_states = handler.get_all_job_states(queue_ids)
             if queue_states:
-                log.log.info(f"Sync: queried {len(queue_ids)} queue IDs, got {len(queue_states)} responses")
+                log.log.info(
+                    f"Sync: queried {len(queue_ids)} queue IDs, got {len(queue_states)} responses"
+                )
         except Exception as e:
             log.log.warning(f"Sync: queue state query failed: {e}")
 
@@ -116,7 +120,9 @@ def _sync_runtime_with_queue(
 
         queue_id = job_data.get("queue_id")
         command = job_data.get("command", "")
-        log_dir = handler.extract_log_path(command) if handler else _extract_log_dir(command)
+        log_dir = (
+            handler.extract_log_path(command) if handler else _extract_log_dir(command)
+        )
         snippet_name = extract_snippet_name(command)
 
         queue_result = queue_states.get(queue_id) if queue_id else None
@@ -125,8 +131,14 @@ def _sync_runtime_with_queue(
         if queue_status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
             job_data["status"] = queue_status
             if "completed_at" not in job_data:
-                snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name) if log_dir and snippet_name else None
-                job_data["completed_at"] = (snippet_log and snippet_log.completion_time()) or now
+                snippet_log = (
+                    QueueLogDir(log_dir).snippet_log(snippet_name)
+                    if log_dir and snippet_name
+                    else None
+                )
+                job_data["completed_at"] = (
+                    snippet_log and snippet_log.completion_time()
+                ) or now
             log.log.info(f"Sync: {job_id} → {queue_status} (from queue)")
 
         elif queue_status == JobStatus.RUNNING.value:
@@ -143,7 +155,11 @@ def _sync_runtime_with_queue(
             # Not found in queue or Layer 1 not available — inspect logs
             completed = False
             if log_dir and snippet_name:
-                completed = QueueLogDir(log_dir).snippet_log(snippet_name).completed_successfully()
+                completed = (
+                    QueueLogDir(log_dir)
+                    .snippet_log(snippet_name)
+                    .completed_successfully()
+                )
 
             if completed:
                 job_data["status"] = JobStatus.COMPLETED.value
@@ -154,7 +170,9 @@ def _sync_runtime_with_queue(
             elif queue_id:
                 # Had a queue_id but now untraceable — archive and resubmit
                 _reset_to_pending(job_data)
-                log.log.info(f"Sync: {job_id} → pending (untraceable, attempt archived)")
+                log.log.info(
+                    f"Sync: {job_id} → pending (untraceable, attempt archived)"
+                )
             # else: no queue_id, never submitted — leave as pending
 
     # --- Timeline reconstruction: completed/failed first, running last ---
@@ -171,7 +189,11 @@ def _sync_runtime_with_queue(
                 continue
 
             command = job_data.get("command", "")
-            log_dir = handler.extract_log_path(command) if handler else _extract_log_dir(command)
+            log_dir = (
+                handler.extract_log_path(command)
+                if handler
+                else _extract_log_dir(command)
+            )
             snippet_name = extract_snippet_name(command)
             if not log_dir or not snippet_name:
                 continue
@@ -179,9 +201,9 @@ def _sync_runtime_with_queue(
             snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name)
             samples = snippet_log.read_resource_samples()
             if samples:
-                job_data["resource_timeline"] = resample_timeline(samples, _RESAMPLE_INTERVAL)
-                if job_data.get("status") == JobStatus.RUNNING.value:
-                    job_data["resource_sample_idx"] = len(samples)
+                job_data["resource_timeline"] = resample_timeline(
+                    samples, _RESAMPLE_INTERVAL
+                )
 
             for field, reader in [
                 ("resource_consumption", snippet_log.read_resource_consumption),
@@ -237,10 +259,17 @@ def _print_pipeline_status(runtime_yaml: str, log: Any) -> None:
         print(f"Total jobs: {total}")
         print()
 
-        known = [s.value for s in (
-            JobStatus.COMPLETED, JobStatus.RUNNING, JobStatus.SUBMITTED,
-            JobStatus.PENDING, JobStatus.FAILED, JobStatus.CANCELLED,
-        )]
+        known = [
+            s.value
+            for s in (
+                JobStatus.COMPLETED,
+                JobStatus.RUNNING,
+                JobStatus.SUBMITTED,
+                JobStatus.PENDING,
+                JobStatus.FAILED,
+                JobStatus.CANCELLED,
+            )
+        ]
         for status in known:
             count = status_counts.get(status, 0)
             if count > 0:
@@ -303,7 +332,9 @@ def _execute_resume(
         log.log.info(f"Resuming from: {runtime_yaml}")
         log.log.info(f"Using queue: {queue}")
         if sync:
-            log.log.info("Sync mode: reconciling YAML with queue/log state (no cancellations)")
+            log.log.info(
+                "Sync mode: reconciling YAML with queue/log state (no cancellations)"
+            )
         if force_errors:
             log.log.info("Force mode: Re-running failed jobs")
         if force_all:
@@ -312,9 +343,7 @@ def _execute_resume(
         # Try to get queue handler
         queue_handler = load_queue_handler(PYPE_QUEUES, queue, runtime_data)
         if queue_handler:
-            log.log.info(
-                f"Queue handler loaded: {queue_handler.__class__.__name__}"
-            )
+            log.log.info(f"Queue handler loaded: {queue_handler.__class__.__name__}")
 
         if sync:
             # Reconcile YAML with actual queue/log state — no cancellations
@@ -354,6 +383,7 @@ def _execute_resume(
         raise
     except Exception as e:
         import traceback
+
         log.log.error(f"Error resuming pipeline: {e}")
         log.log.error(traceback.format_exc())
         return False
@@ -385,9 +415,15 @@ def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> Non
             queue_id = job_data.get("queue_id")
 
             # Cancel jobs that are running, submitted, or pending (queued)
-            if status in (
-                JobStatus.RUNNING.value, JobStatus.SUBMITTED.value, JobStatus.PENDING.value
-            ) and queue_id:
+            if (
+                status
+                in (
+                    JobStatus.RUNNING.value,
+                    JobStatus.SUBMITTED.value,
+                    JobStatus.PENDING.value,
+                )
+                and queue_id
+            ):
                 try:
                     result = queue_handler.cancel({"queue_id": queue_id})
                     if result.get("success"):

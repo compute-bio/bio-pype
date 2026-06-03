@@ -60,6 +60,33 @@ def read_json_from_log_subdirs(
     return None
 
 
+def _compress_timeline(timeline: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Reduce a resource_timeline list to a single averaged summary.
+
+    Replaces thousands of per-poll-cycle points with one dict containing
+    averaged cpu/mem/io values and the start/end timestamps of the attempt.
+    """
+    if not timeline:
+        return None
+    cpu = [p.get("cpu", 0) for p in timeline]
+    mem = [p.get("mem_gb", 0) for p in timeline]
+    io_r = [p.get("io_r", 0) for p in timeline]
+    io_w = [p.get("io_w", 0) for p in timeline]
+    gpu = [p["gpu"] for p in timeline if "gpu" in p]
+    n = len(timeline)
+    summary: Dict[str, Any] = {
+        "t_start": timeline[0].get("t"),
+        "t_end": timeline[-1].get("t"),
+        "cpu": round(sum(cpu) / n, 1),
+        "mem_gb": round(sum(mem) / n, 3),
+        "io_r": round(sum(io_r) / n, 3),
+        "io_w": round(sum(io_w) / n, 3),
+    }
+    if gpu:
+        summary["gpu"] = round(sum(gpu) / len(gpu), 1)
+    return summary
+
+
 def _archive_job_attempt(job: dict) -> None:
     """Archive current execution fields to previous_attempts before resetting."""
     if "submitted_at" not in job and "queue_id" not in job:
@@ -69,7 +96,13 @@ def _archive_job_attempt(job: dict) -> None:
         "attempt": len(job.get("previous_attempts", [])) + 1,
     }
     for field in EXECUTION_FIELDS:
-        if field in job:
+        if field not in job:
+            continue
+        if field == "resource_timeline":
+            compressed = _compress_timeline(job[field])
+            if compressed:
+                attempt["resource_timeline"] = compressed
+        else:
             attempt[field] = job[field]
     job.setdefault("previous_attempts", []).append(attempt)
     for field in EXECUTION_FIELDS:
