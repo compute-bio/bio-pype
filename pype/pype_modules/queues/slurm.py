@@ -31,6 +31,7 @@ from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
+MAX_JOBS_IN_QUEUE = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE else 100
 
 USER = os.environ.get("USER", "unknown")
 
@@ -573,7 +574,7 @@ class SlurmQueue(BaseQueue):
             max_jobs=MAX_JOBS_IN_QUEUE,
         )
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
+            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
         )
 
     def _initialize_queue(self) -> None:
