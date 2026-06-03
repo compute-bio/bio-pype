@@ -77,28 +77,6 @@ def program_string(program_dict: Dict[str, str]) -> str:
 
 
 @dataclass
-class OverlayVolume:
-    """Overlay path mapping for an output registered via add_output().
-
-    Mirrors the role of Volume for docker (path → bind_file substitution and
-    harvest tracking), but lives in self.overlay_volumes rather than
-    self.volumes so it never interferes with container-specific logic.
-
-    Attributes:
-        path:         original declared output path
-        original_dir: parent dir of path (same root-level logic as Volume.to_bind)
-        scratch_dir:  scratch dir that maps to original_dir (harvest source)
-        bind_file:    scratch equivalent of path (substitution target in scripts/cmd)
-    """
-
-    path: str
-    original_dir: str
-    scratch_dir: str
-    bind_file: str
-    harvest: bool = True
-
-
-@dataclass
 class Volume:
     """Volume binding configuration for containerized environments.
 
