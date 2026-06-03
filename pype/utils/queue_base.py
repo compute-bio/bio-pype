@@ -600,13 +600,10 @@ class BaseQueue(ABC):
         """
         try:
             command = job_data.get("command", "")
-            if "--log" not in command:
+            log_base_dir = QueueLogDir.from_command(command)
+            if log_base_dir is None:
                 return None
-            command_parts = command.split()
-            log_index = command_parts.index("--log")
-            if log_index + 1 >= len(command_parts):
-                return None
-            log_base_dir = command_parts[log_index + 1]
+            log_base_dir = log_base_dir.path
 
             snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
             if not snippet_log:

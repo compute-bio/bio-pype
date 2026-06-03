@@ -21,7 +21,9 @@ from pype.utils.runtime import Runtime as _Runtime
 
 
 def update_job_status(runtime_file, run_id, status, **kwargs):
-    _Runtime(runtime_file).update(run_id, status, **kwargs)
+    rt = _Runtime(runtime_file)
+    rt.update(run_id, status, **kwargs)
+    rt.flush()
 
 
 class TestJobStatus(unittest.TestCase):

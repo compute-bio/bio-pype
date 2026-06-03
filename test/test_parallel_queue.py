@@ -243,11 +243,9 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         ])
 
         # Update status to CANCELLED
-        Runtime(self.runtime_file).update(
-            'job1',
-            JobStatus.CANCELLED.value,
-            error_msg='Blocked by pipeline stall'
-        )
+        rt = Runtime(self.runtime_file)
+        rt.update('job1', JobStatus.CANCELLED.value, error_msg='Blocked by pipeline stall')
+        rt.flush()
 
         # Verify status was updated
         with open(self.runtime_file, 'rt') as f:
