@@ -353,7 +353,9 @@ def _execute_resume(
     except KeyboardInterrupt:
         raise
     except Exception as e:
+        import traceback
         log.log.error(f"Error resuming pipeline: {e}")
+        log.log.error(traceback.format_exc())
         return False
 
 
