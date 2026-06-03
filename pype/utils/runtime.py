@@ -1,21 +1,23 @@
-"""Thread- and process-safe runtime state for pipeline execution.
+"""In-memory runtime state for pipeline execution with deferred disk writes.
 
-Single source of truth: pipeline_runtime.yaml.
-Locking strategy:
-  - threading.Lock  — in-process safety (main loop vs CommandWatcher thread)
-  - blocking fcntl.LOCK_EX — cross-process safety (e.g. accidental double-runner)
-  - atomic os.replace via temp file — crash safety
+State is loaded once at init and mutated in memory throughout execution.
+A single flush() call at the end of each poll cycle writes the current state
+to disk atomically — eliminating the O(N) read-modify-write churn that was
+happening once per job per loop iteration.
+
+Thread safety: threading.Lock protects _data against concurrent writes from
+the CommandWatcher thread. fcntl file locking is not needed since this process
+is the sole writer during execution.
 """
 
-import fcntl
+import copy
 import json
 import os
 import sys
 import threading
-import time
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import yaml
 
@@ -45,18 +47,17 @@ EXECUTION_FIELDS = [
 ]
 
 
-def read_json_from_log_subdirs(log_base_dir: str, filename: str) -> Optional[Dict[str, Any]]:
+def read_json_from_log_subdirs(
+    log_base_dir: str, filename: str
+) -> Optional[Dict[str, Any]]:
     """Read a JSON file from subdirectories of a log directory."""
     if not os.path.isdir(log_base_dir):
         return None
-    try:
-        for item in os.listdir(log_base_dir):
-            candidate = os.path.join(log_base_dir, item, filename)
-            if os.path.isfile(candidate):
-                with open(candidate) as f:
-                    return json.load(f)
-    except (IOError, json.JSONDecodeError, OSError):
-        pass
+    for item in os.listdir(log_base_dir):
+        candidate = os.path.join(log_base_dir, item, filename)
+        if os.path.isfile(candidate):
+            with open(candidate) as f:
+                return json.load(f)
     return None
 
 
@@ -77,59 +78,54 @@ def _archive_job_attempt(job: dict) -> None:
 
 
 class Runtime:
-    """Thread- and process-safe accessor for pipeline_runtime.yaml."""
+    """In-memory runtime state with deferred disk writes.
+
+    All mutations update _data in place under a threading.Lock. Call flush()
+    once per poll cycle to persist the current state to disk atomically.
+    """
 
     def __init__(self, path):
         self._path = str(path)
         self._lock = threading.Lock()
-        self._lock_file = self._path + ".lock"
-
-    @staticmethod
-    def _flock(lf, lock_type: int, retries: int = 5, delay: float = 0.1) -> None:
-        """Acquire an fcntl lock with retry for ENOLCK (NFS lock quota exceeded)."""
-        for attempt in range(retries):
-            try:
-                fcntl.flock(lf, lock_type)
-                return
-            except OSError as e:
-                if e.errno == 37 and attempt < retries - 1:  # ENOLCK
-                    time.sleep(delay * (attempt + 1))
-                    continue
-                raise
+        self._data: Dict[str, Any] = {}
+        if os.path.isfile(self._path):
+            with open(self._path, "rt") as f:
+                print("READ YAML INIT", file=sys.stderr)
+                self._data = yaml.safe_load(f) or {}
 
     def read(self) -> Dict[str, Any]:
-        """Read current runtime state (shared lock)."""
-        if not os.path.isfile(self._path):
-            return {}
-        with open(self._lock_file, "a+") as lf:
-            self._flock(lf, fcntl.LOCK_SH)
-            try:
-                with open(self._path, "rt") as f:
-                    return yaml.safe_load(f) or {}
-            finally:
-                fcntl.flock(lf, fcntl.LOCK_UN)
+        """Return a deep copy of current in-memory state.
 
-    def _locked_update(self, fn: Callable) -> Any:
-        """Atomic read-modify-write with thread + process locking."""
+        Used to build a Scheduler snapshot or pass to functions that need an
+        independent copy (e.g. cascade_cancel_dependents). No file I/O.
+        """
+        with self._lock:
+            return copy.deepcopy(self._data)
+
+    def flush(self) -> None:
+        """Write current state to disk atomically.
+
+        Call once per poll cycle. Uses a temp file + os.replace for crash safety.
+        Raises on I/O errors — callers should not swallow these silently.
+        """
         with self._lock:
             os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
-            with open(self._lock_file, "a+") as lf:
-                self._flock(lf, fcntl.LOCK_EX)
-                try:
-                    print("[IO-READ] pipeline_runtime.yaml", file=sys.stderr)
-                    data: Dict[str, Any] = {}
-                    if os.path.isfile(self._path):
-                        with open(self._path, "rt") as f:
-                            data = yaml.safe_load(f) or {}
-                    result = fn(data)
-                    print("[IO-WRITE] pipeline_runtime.yaml", file=sys.stderr)
-                    tmp = self._path + ".tmp"
-                    with open(tmp, "wt") as f:
-                        yaml.dump(data, f, default_flow_style=False)
-                    os.replace(tmp, self._path)
-                    return result
-                finally:
-                    fcntl.flock(lf, fcntl.LOCK_UN)
+            tmp = self._path + ".tmp"
+            with open(tmp, "wt") as f:
+                print("WRITE YAML FLUSH", file=sys.stderr)
+                yaml.dump(self._data, f, default_flow_style=False)
+            os.replace(tmp, self._path)
+
+    def update_metadata(self, **fields) -> None:
+        """Merge fields into __pipeline_metadata__ if the section exists."""
+        with self._lock:
+            if "__pipeline_metadata__" in self._data:
+                self._data["__pipeline_metadata__"].update(fields)
+
+    def read_metadata(self) -> Dict[str, Any]:
+        """Return a copy of __pipeline_metadata__."""
+        with self._lock:
+            return dict(self._data.get("__pipeline_metadata__", {}))
 
     def update(
         self,
@@ -138,14 +134,14 @@ class Runtime:
         queue_id_guard: Optional[str] = None,
         **kwargs: Any,
     ) -> bool:
-        """Update a job entry atomically.
+        """Update a job entry in memory.
 
         Returns False if aborted by queue_id_guard (job was resubmitted since last read).
         """
-        def _do(data: dict) -> bool:
-            if run_id not in data:
-                data[run_id] = {}
-            job = data[run_id]
+        with self._lock:
+            if run_id not in self._data:
+                self._data[run_id] = {}
+            job = self._data[run_id]
 
             if queue_id_guard is not None and job.get("queue_id") != queue_id_guard:
                 return False
@@ -182,37 +178,28 @@ class Runtime:
 
             return True
 
-        return self._locked_update(_do)
-
     def update_resources(self, run_id: str, point: dict) -> None:
         """Append a resource sample point to the job's timeline."""
-        def _do(data: dict) -> None:
-            if run_id in data:
-                data[run_id].setdefault("resource_timeline", []).append(point)
-        self._locked_update(_do)
+        with self._lock:
+            if run_id in self._data:
+                self._data[run_id].setdefault("resource_timeline", []).append(point)
 
     def batch_update_resources(self, points: Dict[str, dict]) -> None:
-        """Append resource timeline points for multiple jobs in a single write.
-
-        Replaces calling update_resources() in a per-job loop — reduces N
-        read-modify-write cycles to one regardless of pipeline size.
-        """
+        """Append resource timeline points for multiple jobs in a single lock acquisition."""
         if not points:
             return
-        def _do(data: dict) -> None:
+        with self._lock:
             for run_id, point in points.items():
-                if run_id in data:
-                    data[run_id].setdefault("resource_timeline", []).append(point)
-        self._locked_update(_do)
+                if run_id in self._data:
+                    self._data[run_id].setdefault("resource_timeline", []).append(point)
 
     def cancel_many(self, run_ids: List[str], error_msg: str = "Cancelled") -> None:
-        """Mark multiple jobs as cancelled in one write."""
-        def _do(data: dict) -> None:
+        """Mark multiple jobs as cancelled in one lock acquisition."""
+        with self._lock:
             for run_id in run_ids:
-                if run_id in data:
-                    data[run_id]["status"] = JobStatus.CANCELLED.value
-                    data[run_id]["error_msg"] = error_msg
-        self._locked_update(_do)
+                if run_id in self._data:
+                    self._data[run_id]["status"] = JobStatus.CANCELLED.value
+                    self._data[run_id]["error_msg"] = error_msg
 
     def reset_to_pending(
         self,
@@ -221,14 +208,15 @@ class Runtime:
         resources_override: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Reset jobs to pending, archiving their previous execution data."""
-        def _do(data: dict) -> None:
+        with self._lock:
             for run_id in run_ids:
-                if run_id in data:
-                    _archive_job_attempt(data[run_id])
-                    data[run_id]["status"] = JobStatus.PENDING.value
-            if resources_override and target_run_id and target_run_id in data:
-                data[target_run_id].setdefault("requirements", {}).update(resources_override)
-        self._locked_update(_do)
+                if run_id in self._data:
+                    _archive_job_attempt(self._data[run_id])
+                    self._data[run_id]["status"] = JobStatus.PENDING.value
+            if resources_override and target_run_id and target_run_id in self._data:
+                self._data[target_run_id].setdefault("requirements", {}).update(
+                    resources_override
+                )
 
     def job_entries(self, snap: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Return only job entries (excluding __ metadata keys)."""
@@ -244,20 +232,14 @@ class Runtime:
         command = job.get("command", "")
         if "--log" not in command:
             return
-        try:
-            parts = command.split()
-            log_dir = parts[parts.index("--log") + 1]
-            snippet_log = QueueLogDir(log_dir).find_snippet_log()
-            if not snippet_log:
-                return
-            for field, reader in [
-                ("data_sizes", snippet_log.read_data_sizes),
-                ("resource_consumption", snippet_log.read_resource_consumption),
-                ("snapshot_registry", snippet_log.read_snapshot_registry),
-            ]:
-                val = reader()
-                if val:
-                    job[field] = val
-        except (ValueError, IndexError) as e:
-            import logging
-            logging.getLogger(__name__).warning(f"_attach_resource_data failed for job: {e}")
+        parts = command.split()
+        log_dir = parts[parts.index("--log") + 1]
+        snippet_log = QueueLogDir(log_dir).find_snippet_log()
+        for field, reader in [
+            ("data_sizes", snippet_log.read_data_sizes),
+            ("resource_consumption", snippet_log.read_resource_consumption),
+            ("snapshot_registry", snippet_log.read_snapshot_registry),
+        ]:
+            val = reader()
+            if val:
+                job[field] = val

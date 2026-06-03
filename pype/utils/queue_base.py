@@ -16,13 +16,10 @@ To implement a new queue type, subclass BaseQueue and implement:
 """
 
 import os
-import sys
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
-
-import yaml
 
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.logs import PipelineLogDir, QueueLogDir
@@ -171,6 +168,8 @@ class BaseQueue(ABC):
         self.runtime_file = runtime_file
         self.runtime = Runtime(runtime_file)
         self.handler = handler
+        if handler is not None:
+            handler.runtime = self.runtime
         self.poll_interval = poll_interval
         self.scheduler = None
         self.progress_display = None
@@ -192,44 +191,19 @@ class BaseQueue(ABC):
     # ===== API Watcher Lifecycle Helpers =====
 
     def _save_queue_config_to_metadata(self, queue_config: dict) -> None:
-        """Write queue config into __pipeline_metadata__ for resume support.
-
-        Args:
-            queue_config: Dict of queue-specific settings to persist.
-        """
-        try:
-            with open(self.runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-            if "__pipeline_metadata__" in runtime_data:
-                runtime_data["__pipeline_metadata__"]["queue_config"] = queue_config
-                with open(self.runtime_file, "w") as f:
-                    yaml.dump(
-                        runtime_data, f, default_flow_style=False, sort_keys=False
-                    )
-                self.log.log.debug("Stored queue configuration in metadata for resume")
-        except Exception as e:
-            self.log.log.debug(f"Could not store queue config in metadata: {e}")
+        """Write queue config into __pipeline_metadata__ for resume support."""
+        self.runtime.update_metadata(queue_config=queue_config)
+        self.log.log.debug("Stored queue configuration in metadata for resume")
 
     def _initialize_api_watchers(self) -> None:
         """Start API watchers and register run_id/worker_id in metadata."""
-        existing_run_id = None
-        existing_worker_id = None
-        try:
-            with open(self.runtime_file, "r") as f:
-                runtime_data = yaml.safe_load(f) or {}
-            metadata = runtime_data.get("__pipeline_metadata__", {})
-            existing_run_id = metadata.get("run_id")
-            existing_worker_id = metadata.get("worker_id")
-            if existing_run_id:
-                self.log.log.info(
-                    f"Found existing run_id in metadata: {existing_run_id}"
-                )
-            if existing_worker_id:
-                self.log.log.info(
-                    f"Found existing worker_id in metadata: {existing_worker_id}"
-                )
-        except Exception as e:
-            self.log.log.debug(f"Could not read existing run_id/worker_id: {e}")
+        metadata = self.runtime.read_metadata()
+        existing_run_id = metadata.get("run_id")
+        existing_worker_id = metadata.get("worker_id")
+        if existing_run_id:
+            self.log.log.info(f"Found existing run_id in metadata: {existing_run_id}")
+        if existing_worker_id:
+            self.log.log.info(f"Found existing worker_id in metadata: {existing_worker_id}")
 
         (
             self.api_client,
@@ -246,41 +220,16 @@ class BaseQueue(ABC):
 
         if api_success:
             self.log.log.info("API watchers initialized and running")
-
-            # Save run_id, run_hash, and worker_id if this is a new registration
-            if (
-                self.api_client
-                and self.api_client.pipeline_id
-                and existing_run_id is None
-            ):
-                try:
-                    with open(self.runtime_file, "r") as f:
-                        runtime_data = yaml.safe_load(f) or {}
-                    if "__pipeline_metadata__" in runtime_data:
-                        runtime_data["__pipeline_metadata__"]["run_id"] = (
-                            self.api_client.pipeline_id
-                        )
-                        runtime_data["__pipeline_metadata__"]["run_hash"] = (
-                            self.api_client.pipeline_hash
-                        )
-                        runtime_data["__pipeline_metadata__"]["worker_id"] = (
-                            self.api_client.worker_id
-                        )
-                        with open(self.runtime_file, "w") as f:
-                            yaml.dump(
-                                runtime_data,
-                                f,
-                                default_flow_style=False,
-                                sort_keys=False,
-                            )
-                        self.log.log.info(
-                            f"Saved run_id {self.api_client.pipeline_id} and "
-                            f"worker_id {self.api_client.worker_id} to metadata"
-                        )
-                except Exception as e:
-                    self.log.log.warning(
-                        f"Failed to save run_id/worker_id to metadata: {e}"
-                    )
+            if self.api_client and self.api_client.pipeline_id and existing_run_id is None:
+                self.runtime.update_metadata(
+                    run_id=self.api_client.pipeline_id,
+                    run_hash=self.api_client.pipeline_hash,
+                    worker_id=self.api_client.worker_id,
+                )
+                self.log.log.info(
+                    f"Saved run_id {self.api_client.pipeline_id} and "
+                    f"worker_id {self.api_client.worker_id} to metadata"
+                )
         else:
             self.log.log.info("API integration not configured or failed to initialize")
 
@@ -329,6 +278,9 @@ class BaseQueue(ABC):
         self._initialize_queue()
         self._setup_scheduler()
 
+        # Persist queue config, API metadata, run_id written during init
+        self.runtime.flush()
+
         # Check if there are jobs to execute
         if self.scheduler.is_complete():
             self.log.log.info("No jobs to execute")
@@ -347,8 +299,7 @@ class BaseQueue(ABC):
 
         try:
             while not self.scheduler.is_complete():
-                # Refresh scheduler from YAML each cycle — always current state
-                self.scheduler = Scheduler(self.runtime.read())
+                # Scheduler reflects end-of-last-cycle state (rebuilt at loop bottom)
                 stats = self.scheduler.get_stats()
 
                 if not self.shutdown_pending:
@@ -392,14 +343,19 @@ class BaseQueue(ABC):
                     if self._handle_shutdown(has_blocked, blocked_ids):
                         break
 
-                # Show progress
+                # One write per cycle; then rebuild scheduler from updated state
+                self.runtime.flush()
+                self.scheduler = Scheduler(self.runtime.read())
+
+                # Show progress with fresh scheduler state
                 self._show_progress(total_jobs)
 
                 time.sleep(self.poll_interval)
 
         finally:
-            # Final summary and cleanup
             self._finalize(total_jobs)
+            # Flush after _finalize so carbon metadata (update_metadata) is included
+            self.runtime.flush()
             self._cleanup_queue()
 
     # ===== Abstract Methods - Must Implement in Subclass =====
@@ -762,14 +718,14 @@ class BaseQueue(ABC):
         Finds all jobs (transitively) that depend on the failed job and:
         - Cancels submitted/running jobs via handler.cancel_jobs()
           (monitoring will detect and update status)
-        - Marks pending jobs as cancelled in runtime YAML
+        - Marks pending jobs as cancelled in runtime state
 
         Args:
             failed_job_id: Run ID of the job that failed
         """
         # Find all jobs that need to be cancelled
         to_cancel = cascade_cancel_dependents(
-            self.runtime_file,
+            self.runtime.read(),
             failed_job_id,
             self.log,
         )
@@ -827,7 +783,7 @@ class BaseQueue(ABC):
 
         self.progress_display.show_pipeline_status(jobs, stats, resource_stats)
 
-    def _on_pipeline_complete(self, manifest_path: str) -> None:
+    def _on_pipeline_complete(self, manifest_path: str, runtime_data: Dict[str, Any]) -> None:
         """Post-pipeline hook: integrity check on declared final outputs.
 
         Override in cloud-specific queues to add behaviour (e.g. object storage
@@ -836,17 +792,14 @@ class BaseQueue(ABC):
 
         Args:
             manifest_path: Path to pipeline_outputs.tsv written by Pipeline.submit()
+            runtime_data: Current in-memory runtime snapshot
         """
         from pype.utils.queues import check_final_outputs
 
-        check_final_outputs(manifest_path, self.runtime_file, self.log)
+        check_final_outputs(manifest_path, runtime_data, self.log)
 
     def _finalize(self, total_jobs: int) -> None:
-        """Show final summary and cleanup.
-
-        Args:
-            total_jobs: Total number of jobs in pipeline
-        """
+        """Show final summary and update carbon metadata; caller flushes afterward."""
         show_final_summary(
             self.scheduler,
             self.progress_display,
@@ -854,7 +807,8 @@ class BaseQueue(ABC):
             total_jobs,
             runtime=self.runtime,
         )
+        runtime_data = self.runtime.read()
         manifest_path = PipelineLogDir(
             os.path.dirname(self.runtime_file)
         ).pipeline_outputs_tsv
-        self._on_pipeline_complete(manifest_path)
+        self._on_pipeline_complete(manifest_path, runtime_data)

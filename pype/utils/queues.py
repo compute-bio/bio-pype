@@ -28,11 +28,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-from pype.__config__ import env_dict as PYPE_ENV_DICT, env_vars as PYPE_ENV_VARS
-from pype.utils.logs import PipelineLogDir, QueueLogDir
+from pype.__config__ import env_dict as PYPE_ENV_DICT
+from pype.__config__ import env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
 from pype.misc import bases_format, generate_uid, get_module_method
+from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.runtime import (  # noqa: F401 — re-exported for backward compat
     EXECUTION_FIELDS,
     JobStatus,
@@ -189,7 +190,9 @@ def extract_snippet_name(command: str) -> Optional[str]:
                 if not parts[i].startswith("-"):
                     return parts[i]
     except (ValueError, IndexError) as e:
-        logging.getLogger(__name__).warning(f"extract_snippet_name failed on command: {e}")
+        logging.getLogger(__name__).warning(
+            f"extract_snippet_name failed on command: {e}"
+        )
 
     return None
 
@@ -255,23 +258,18 @@ def is_metadata_key(key: str) -> bool:
 
 
 def read_pipeline_runtime(yaml_file: str) -> Dict[str, Any]:
-    """Read pipeline runtime YAML file.
+    """Read pipeline_runtime.yaml from disk and return as a plain dict.
 
-    Uses file locking to ensure consistent reads during concurrent access.
+    For read-only callers (API progress reporting, resume). Does not construct
+    a Runtime object — just a direct YAML parse via PipelineLogDir.
 
     Args:
         yaml_file: Path to pipeline_runtime.yaml
 
-    Returns:
-        Dictionary of runtime data (jobs and metadata)
-
     Raises:
-        FileNotFoundError: If YAML file doesn't exist
-        ValueError: If YAML file is invalid
+        FileNotFoundError: If the file does not exist.
     """
-    if not os.path.isfile(yaml_file):
-        raise FileNotFoundError(f"Runtime YAML not found: {yaml_file}")
-    return Runtime(yaml_file).read()
+    return PipelineLogDir(os.path.dirname(yaml_file)).read_runtime()
 
 
 def get_job_entries(runtime_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -318,7 +316,9 @@ def load_queue_handler(
         # Instantiate the handler with runtime data
         return get_handler_func(runtime_data)
     except Exception as e:
-        logging.getLogger(__name__).warning(f"load_queue_handler failed for {queue_name!r}: {e}")
+        logging.getLogger(__name__).warning(
+            f"load_queue_handler failed for {queue_name!r}: {e}"
+        )
         return None
 
 
@@ -407,10 +407,14 @@ class SnippetRuntime:
         pype_env = {
             k: str(v)
             for k, v in PYPE_ENV_DICT.items()
-            if k.startswith("PYPE_") and v is not None and v != PYPE_ENV_VARS[k]["default"]
+            if k.startswith("PYPE_")
+            and v is not None
+            and v != PYPE_ENV_VARS[k]["default"]
         }
         pype_env["PYPE_SNIPPET_REQUIREMENTS"] = json.dumps(requirements)
-        env_prefix = " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(pype_env.items()))
+        env_prefix = " ".join(
+            f"{k}={shlex.quote(v)}" for k, v in sorted(pype_env.items())
+        )
         if env_prefix:
             self.command = f"{env_prefix} {self.command}"
 
@@ -586,9 +590,13 @@ class SnippetRuntime:
                             self.runtime[self.run_id]["data_sizes"] = data_sizes
                         resource_consumption = snippet_log.read_resource_consumption()
                         if resource_consumption:
-                            self.runtime[self.run_id]["resource_consumption"] = resource_consumption
+                            self.runtime[self.run_id]["resource_consumption"] = (
+                                resource_consumption
+                            )
         except (ValueError, IndexError) as e:
-            self.log.log.warning(f"mark_completed: failed to attach resource data for {self.run_id}: {e}")
+            self.log.log.warning(
+                f"mark_completed: failed to attach resource data for {self.run_id}: {e}"
+            )
 
     def mark_failed(self, error_msg: str) -> None:
         """Mark job as failed with error message and timestamp.
@@ -616,9 +624,13 @@ class SnippetRuntime:
                             self.runtime[self.run_id]["data_sizes"] = data_sizes
                         resource_consumption = snippet_log.read_resource_consumption()
                         if resource_consumption:
-                            self.runtime[self.run_id]["resource_consumption"] = resource_consumption
+                            self.runtime[self.run_id]["resource_consumption"] = (
+                                resource_consumption
+                            )
         except (ValueError, IndexError) as e:
-            self.log.log.warning(f"mark_failed: failed to attach resource data for {self.run_id}: {e}")
+            self.log.log.warning(
+                f"mark_failed: failed to attach resource data for {self.run_id}: {e}"
+            )
 
 
 # ========== Resource Management Abstraction ==========
@@ -821,7 +833,7 @@ def handle_graceful_shutdown(
 
 
 def cascade_cancel_dependents(
-    runtime_file: str,
+    runtime_data: Dict[str, Any],
     failed_job_id: str,
     log: Any,
 ) -> List[Tuple[str, str, str]]:
@@ -831,7 +843,7 @@ def cascade_cancel_dependents(
     depend on the failed job. Returns information needed to cancel them.
 
     Args:
-        runtime_file: Path to pipeline_runtime.yaml
+        runtime_data: In-memory runtime snapshot (from Runtime.read())
         failed_job_id: ID of the job that failed
         log: Logger object
 
@@ -839,12 +851,6 @@ def cascade_cancel_dependents(
         List of tuples: (run_id, queue_id, job_name) for jobs to cancel
         Only includes jobs with queue_id (submitted/running jobs)
     """
-    try:
-        runtime_data = Runtime(runtime_file).read()
-    except Exception as e:
-        log.log.error(f"Failed to read runtime file for cascade cancel: {e}")
-        return []
-
     # Build reverse dependency graph: run_id -> list of run_ids that depend on it
     reverse_deps = {}
     for run_id, job_data in runtime_data.items():
@@ -893,7 +899,10 @@ def cascade_cancel_dependents(
 
 
 def _write_pipeline_carbon_summary(
-    runtime_file: str, runtime: Dict[str, Any], log: Any
+    runtime_file: str,
+    runtime: Dict[str, Any],
+    log: Any,
+    runtime_obj: Any,
 ) -> Optional[Dict[str, Any]]:
     """Compute pipeline-level carbon and stall summary and write into __pipeline_metadata__.
 
@@ -902,9 +911,10 @@ def _write_pipeline_carbon_summary(
     data sizes are available.
 
     Args:
-        runtime_file: Path to pipeline_runtime.yaml (used for the locked write).
-        runtime: In-memory runtime dict (already reloaded before call).
+        runtime_file: Path to pipeline_runtime.yaml (fallback file write when runtime_obj absent).
+        runtime: In-memory runtime dict snapshot used for computation.
         log: Logger object.
+        runtime_obj: Runtime instance; when provided, uses update_metadata() (no file I/O).
 
     Returns:
         The summary dict written, or ``None`` if no data was available.
@@ -974,17 +984,8 @@ def _write_pipeline_carbon_summary(
     if not summary:
         return None
 
-    from pype.utils.runtime import Runtime as _Runtime
-
-    def _write(data: dict) -> None:
-        data.setdefault("__pipeline_metadata__", {})["carbon"] = summary
-
-    try:
-        _Runtime(runtime_file)._locked_update(_write)
-    except Exception as e:
-        if log:
-            log.log.warning(f"Failed to write pipeline carbon summary: {e}")
-        return None
+    runtime_obj.update_metadata(carbon=summary)
+    runtime_obj.flush()
 
     return summary
 
@@ -1030,7 +1031,9 @@ def show_final_summary(
         cancelled=final_stats.get("cancelled", 0),
     )
 
-    carbon_summary = _write_pipeline_carbon_summary(runtime_path, full_snap, log)
+    carbon_summary = _write_pipeline_carbon_summary(
+        runtime_path, full_snap, log, runtime_obj=runtime
+    )
     if carbon_summary:
         progress_display.show_carbon_summary(carbon_summary)
 
@@ -1041,8 +1044,10 @@ def show_final_summary(
         )
 
 
-def check_final_outputs(manifest_path: str, runtime_file: str, log: Any) -> None:
-    """Check existence of declared final outputs against runtime YAML status.
+def check_final_outputs(
+    manifest_path: str, runtime_data: Dict[str, Any], log: Any
+) -> None:
+    """Check existence of declared final outputs against runtime state.
 
     Logs warnings for:
     - completed step + missing file: integrity issue (deletion, failed scratch move)
@@ -1053,17 +1058,14 @@ def check_final_outputs(manifest_path: str, runtime_file: str, log: Any) -> None
     if not os.path.isfile(manifest_path):
         return
 
-    try:
-        with open(manifest_path, newline="") as f:
-            rows = list(_csv.DictReader(f, delimiter="\t"))
-    except (OSError, IOError):
-        return
+    with open(manifest_path, newline="") as f:
+        rows = list(_csv.DictReader(f, delimiter="\t"))
 
     final_rows = [r for r in rows if r.get("final", "").lower() == "true"]
     if not final_rows:
         return
 
-    runtime = Runtime(runtime_file).read()
+    runtime = runtime_data
 
     # Map job friendly name -> terminal status from runtime YAML
     name_to_status: Dict[str, str] = {}

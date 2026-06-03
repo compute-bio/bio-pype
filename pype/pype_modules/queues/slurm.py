@@ -31,12 +31,6 @@ from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
-MAX_JOBS_IN_QUEUE: int = (
-    PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 100
-)
-POLL_INTERVAL: int = (
-    PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 10
-)
 
 USER = os.environ.get("USER", "unknown")
 
@@ -92,20 +86,21 @@ _RESOURCE_MATCHER: Optional["SlurmResourceMatcher"] = None
 
 # ===== Partition config auto-generation =====
 
+
 def _parse_scontrol_kv(line: str) -> Dict[str, str]:
     result = {}
-    for m in re.finditer(r'(\w+)=(\S*)', line):
+    for m in re.finditer(r"(\w+)=(\S*)", line):
         result[m.group(1)] = m.group(2)
     return result
 
 
 def _gres_gpu_count(gres: str) -> int:
-    if not gres or gres in ('(null)', 'N/A'):
+    if not gres or gres in ("(null)", "N/A"):
         return 0
     count = 0
-    for entry in gres.split(','):
-        if entry.startswith('gpu:'):
-            count += int(entry.split(':')[-1])
+    for entry in gres.split(","):
+        if entry.startswith("gpu:"):
+            count += int(entry.split(":")[-1])
     return count
 
 
@@ -114,11 +109,15 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
     try:
         parts_raw = subprocess.check_output(
             ["scontrol", "show", "partition", "--oneliner"],
-            text=True, timeout=15, stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=15,
+            stderr=subprocess.DEVNULL,
         )
         nodes_raw = subprocess.check_output(
             ["scontrol", "show", "node", "--oneliner"],
-            text=True, timeout=15, stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=15,
+            stderr=subprocess.DEVNULL,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -139,7 +138,11 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
             mem_gb = int(kv.get("RealMemory", 0)) // 1024
         except ValueError:
             mem_gb = 0
-        node_limits[name] = {"cpus": cpus, "mem_gb": mem_gb, "gpus": _gres_gpu_count(kv.get("Gres", ""))}
+        node_limits[name] = {
+            "cpus": cpus,
+            "mem_gb": mem_gb,
+            "gpus": _gres_gpu_count(kv.get("Gres", "")),
+        }
         for part in kv.get("Partitions", "").split(","):
             if part:
                 partition_nodes.setdefault(part, []).append(name)
@@ -218,6 +221,7 @@ def get_user_fairshare(username: str) -> Dict[str, float]:
         return scores
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
         import logging
+
         logging.getLogger(__name__).warning(f"get_user_fairshare failed: {e}")
         return {}
 
@@ -471,11 +475,17 @@ class SlurmCommandHandler(QueueCommandHandler):
         resource_matcher = get_resource_matcher(self.partition)
         if self.partition:
             selected_partition = self.partition
-            adjusted = resource_matcher.validate_for_partition(self.partition, requirements)
+            adjusted = resource_matcher.validate_for_partition(
+                self.partition, requirements
+            )
         else:
-            selected_partition, adjusted = resource_matcher.select_partition(requirements)
+            selected_partition, adjusted = resource_matcher.select_partition(
+                requirements
+            )
             if selected_partition:
-                adjusted = resource_matcher.validate_for_partition(selected_partition, adjusted)
+                adjusted = resource_matcher.validate_for_partition(
+                    selected_partition, adjusted
+                )
 
         gpu_requested = int(adjusted.get("gpu", 0))
         if gpu_requested > 0 and selected_partition:
@@ -560,10 +570,10 @@ class SlurmQueue(BaseQueue):
             username=USER,
             account=PYPE_QUEUE_ACCOUNT,
             partition=PYPE_QUEUE_PARTITION,
-            max_jobs=MAX_JOBS_IN_QUEUE,
+            max_jobs=PYPE_MAX_JOBS_IN_QUEUE,
         )
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
+            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
         )
 
     def _initialize_queue(self) -> None:
@@ -601,10 +611,14 @@ class SlurmQueue(BaseQueue):
                 config = PartitionConfig.from_file(generated)
                 self.log.log.info(f"Auto-generated partition config: {generated}")
                 if not PYPE_QUEUE_PARTITIONS_CONFIG:
-                    self.log.log.info(f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}")
+                    self.log.log.info(
+                        f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
+                    )
         if config is not None:
             _RESOURCE_MATCHER = SlurmResourceMatcher(
-                config, default_partition=PYPE_QUEUE_PARTITION, username=USER,
+                config,
+                default_partition=PYPE_QUEUE_PARTITION,
+                username=USER,
             )
         self._initialize_api_watchers()
 

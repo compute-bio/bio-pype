@@ -21,7 +21,13 @@ from typing import Any, Dict, Optional, Tuple
 
 from psutil import cpu_count, virtual_memory
 
-from pype.__config__ import PYPE_GPU, PYPE_MEM, PYPE_NCPU, PYPE_NPU
+from pype.__config__ import (
+    PYPE_GPU,
+    PYPE_MEM,
+    PYPE_NCPU,
+    PYPE_NPU,
+    PYPE_QUEUE_POLL_INTERVAL,
+)
 from pype.exceptions import PypeError
 from pype.misc import bases_format, generate_uid
 from pype.utils.logs import PipelineLogDir, QueueLogDir
@@ -45,8 +51,6 @@ else:
 
 MAX_GPU = int(PYPE_GPU) if PYPE_GPU else None
 MAX_NPU = int(PYPE_NPU) if PYPE_NPU else None
-
-POLL_INTERVAL = 1
 
 
 # ===== Resource manager =====
@@ -258,7 +262,7 @@ class ParallelQueue(BaseQueue):
 
         handler = ParallelCommandHandler(runtime_file=runtime_file, log=log)
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
+            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
         )
 
     def _initialize_queue(self) -> None:
@@ -318,12 +322,14 @@ class ParallelQueue(BaseQueue):
         self._pids.pop(run_id, None)
 
     def _monitor_job_completion(self) -> None:
-        """Poll pid_q for running transitions, check futures for terminal transitions.
+        """Poll pid files for running transitions, check futures for terminal transitions.
 
         Workers never write to YAML. All status writes happen here in the parent.
-        Draining pid_q before checking futures ensures we don't write RUNNING
+        Draining pid files before checking futures ensures we don't write RUNNING
         after a job has already been marked COMPLETED/FAILED.
         """
+        resource_points: Dict[str, dict] = {}
+
         # Step 1: running transitions — check for .pid file appearance in log_dir.
         # The worker writes the PID to disk right after spawning its subprocess.
         # Polling a file avoids passing multiprocessing.Queue across pickle boundaries.
@@ -333,37 +339,34 @@ class ParallelQueue(BaseQueue):
             pid_file = QueueLogDir(flog_dir).pid_file
             if not os.path.isfile(pid_file):
                 continue
-            try:
-                with open(pid_file) as f:
-                    pid = int(f.read().strip())
-                # Only mark as seen after a successful RUNNING write.
-                # On the first cycle after submission, self.scheduler.snap is stale
-                # (still shows "pending") because _submit_ready_jobs wrote SUBMITTED
-                # to YAML after the snap was loaded. Setting _pids unconditionally
-                # here would cause all subsequent cycles to skip this block via the
-                # `frun_id in self._pids` guard, leaving the status as "submitted" forever.
-                snap_status = self.scheduler.snap.get(frun_id, {}).get("status")
-                if snap_status == JobStatus.SUBMITTED.value:
-                    if self.runtime.update(
-                        frun_id,
-                        JobStatus.RUNNING.value,
-                        pid=pid,
-                        queue_id_guard=self.scheduler.snap.get(frun_id, {}).get(
-                            "queue_id"
-                        ),
-                    ):
-                        self._pids[frun_id] = pid
-                        self.log.log.debug(f"[RUNNING] {frun_id} (pid {pid})")
-            except Exception as e:
-                raise PypeError(f"Error processing pid file for {frun_id}: {e}")
+            with open(pid_file) as f:
+                pid = int(f.read().strip())
+            # Only mark as seen after a successful RUNNING write.
+            # On the first cycle after submission, self.scheduler.snap is stale
+            # (still shows "pending") because _submit_ready_jobs wrote SUBMITTED
+            # to YAML after the snap was loaded. Setting _pids unconditionally
+            # here would cause all subsequent cycles to skip this block via the
+            # `frun_id in self._pids` guard, leaving the status as "submitted" forever.
+            snap_status = self.scheduler.snap.get(frun_id, {}).get("status")
+            if snap_status == JobStatus.SUBMITTED.value:
+                if self.runtime.update(
+                    frun_id,
+                    JobStatus.RUNNING.value,
+                    pid=pid,
+                    queue_id_guard=self.scheduler.snap.get(frun_id, {}).get("queue_id"),
+                ):
+                    self._pids[frun_id] = pid
+                    self.log.log.debug(f"[RUNNING] {frun_id} (pid {pid})")
 
         # Step 1.5: resource polling for currently-running jobs
         for future, (frun_id, _, _, _, _, _, _) in list(self._futures.items()):
             if future.done() or frun_id not in self._pids:
                 continue
-            self._poll_running_job_resources(
+            point = self._poll_running_job_resources(
                 frun_id, self.scheduler.snap.get(frun_id, {})
             )
+            if point:
+                resource_points[frun_id] = point
 
         # Step 2: terminal transitions (futures that finished)
         for future in list(self._futures):
@@ -373,9 +376,11 @@ class ParallelQueue(BaseQueue):
                 future
             )
 
-            self._poll_running_job_resources(
+            point = self._poll_running_job_resources(
                 run_id, self.scheduler.snap.get(run_id, {})
             )
+            if point:
+                resource_points[run_id] = point
 
             try:
                 exit_code = future.result()
@@ -425,10 +430,12 @@ class ParallelQueue(BaseQueue):
                     self._on_job_terminal(run_id, "failed")
                     self._cascade_cancel_on_failure(run_id)
 
+        self.runtime.batch_update_resources(resource_points)
+
     def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
-        """Cancel dependent jobs: cancel futures for queued/running, mark pending in YAML."""
+        """Cancel dependent jobs: cancel futures for queued/running, mark pending in state."""
         to_cancel = cascade_cancel_dependents(
-            self.runtime_file, failed_job_id, self.log
+            self.runtime.read(), failed_job_id, self.log
         )
         if not to_cancel:
             return

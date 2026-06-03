@@ -113,6 +113,10 @@ class QueueCommandHandler(ABC):
     - Test queue-specific behavior in isolation
     """
 
+    # Injected by BaseQueue.__init__ when the handler is attached to an execution loop.
+    # Declared here so the linter knows the attribute exists and its type.
+    runtime: "Runtime"
+
     # ===== SHARED UTILITIES =====
 
     @staticmethod
@@ -207,7 +211,9 @@ class QueueCommandHandler(ABC):
             - Should include only jobs for this user/account
         """
 
-    def get_all_job_states(self, queue_ids: List[str]) -> Dict[str, Tuple[str, Optional[str]]]:
+    def get_all_job_states(
+        self, queue_ids: List[str]
+    ) -> Dict[str, Tuple[str, Optional[str]]]:
         """Bulk-query the queue for the current state of the given job IDs.
 
         Returns a dict mapping queue_id → (pype_status, reason). Jobs not found
@@ -259,7 +265,7 @@ class QueueCommandHandler(ABC):
             Dict with stdout and stderr content, or None if not found
         """
         try:
-            runtime_data = Runtime(runtime_file).read()
+            runtime_data = self.runtime.read()
 
             if task_id not in runtime_data:
                 return None
@@ -419,60 +425,39 @@ class QueueCommandHandler(ABC):
             except Exception as e:
                 return {"success": False, "queue_id": queue_id, "error": str(e)}
 
-        # If runtime_file provided, cancel all running/submitted jobs in pipeline
-        if runtime_file:
-            try:
-                runtime_data = Runtime(runtime_file).read()
+        # No specific queue_id — cancel all running/submitted jobs in pipeline
+        try:
+            runtime_data = self.runtime.read()
 
-                # Collect all queue_ids for running/submitted jobs
-                queue_ids_to_cancel = []
-                cancelled_jobs = []
+            queue_ids_to_cancel = []
+            cancelled_jobs = []
 
-                for run_id, job_data in runtime_data.items():
-                    # Skip metadata entries
-                    if run_id.startswith("__"):
-                        continue
-                    if not isinstance(job_data, dict):
-                        continue
+            for run_id, job_data in runtime_data.items():
+                if run_id.startswith("__") or not isinstance(job_data, dict):
+                    continue
+                status = job_data.get("status", "")
+                job_queue_id = job_data.get("queue_id")
+                if status in ("running", "submitted") and job_queue_id:
+                    queue_ids_to_cancel.append(job_queue_id)
+                    cancelled_jobs.append({
+                        "run_id": run_id,
+                        "queue_id": job_queue_id,
+                        "name": job_data.get("name", run_id[:12]),
+                    })
 
-                    status = job_data.get("status", "")
-                    job_queue_id = job_data.get("queue_id")
+            if not queue_ids_to_cancel:
+                return {"success": True, "message": "No running jobs to cancel", "cancelled_count": 0}
 
-                    # Cancel running or submitted jobs
-                    if status in ("running", "submitted") and job_queue_id:
-                        queue_ids_to_cancel.append(job_queue_id)
-                        cancelled_jobs.append(
-                            {
-                                "run_id": run_id,
-                                "queue_id": job_queue_id,
-                                "name": job_data.get("name", run_id[:12]),
-                            }
-                        )
+            success = self.cancel_jobs(queue_ids_to_cancel)
+            return {
+                "success": success,
+                "message": f"Cancelled {len(queue_ids_to_cancel)} job(s)",
+                "cancelled_count": len(queue_ids_to_cancel),
+                "cancelled_jobs": cancelled_jobs,
+            }
 
-                if not queue_ids_to_cancel:
-                    return {
-                        "success": True,
-                        "message": "No running jobs to cancel",
-                        "cancelled_count": 0,
-                    }
-
-                # Cancel all jobs (uses batch cancellation if available)
-                success = self.cancel_jobs(queue_ids_to_cancel)
-
-                return {
-                    "success": success,
-                    "message": f"Cancelled {len(queue_ids_to_cancel)} job(s)",
-                    "cancelled_count": len(queue_ids_to_cancel),
-                    "cancelled_jobs": cancelled_jobs,
-                }
-
-            except Exception as e:
-                return {
-                    "success": False,
-                    "error": f"Failed to cancel pipeline: {str(e)}",
-                }
-
-        return {"success": False, "error": "Missing queue_id or runtime_file"}
+        except Exception as e:
+            return {"success": False, "error": f"Failed to cancel pipeline: {e}"}
 
     def resubmit_job(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Resubmit a failed/cancelled job, optionally with new resource requirements.
@@ -506,17 +491,14 @@ class QueueCommandHandler(ABC):
         Returns:
             Dict with success status and reset_dependents count
         """
-        runtime_file = data.get("runtime_file")
         run_id = data.get("run_id")
         resources = data.get("resources")
 
-        if not runtime_file or not run_id:
-            return {"success": False, "error": "Missing runtime_file or run_id"}
-
-        rt = Runtime(runtime_file)
+        if not run_id:
+            return {"success": False, "error": "Missing run_id"}
 
         # Phase 1: validate and map dependents (shared-lock read)
-        runtime_data = rt.read()
+        runtime_data = self.runtime.read()
 
         if run_id not in runtime_data:
             return {"success": False, "error": f"Job '{run_id}' not found"}
@@ -605,10 +587,7 @@ class QueueCommandHandler(ABC):
                     data[dep_run_id] = dep
                     reset_count += 1
 
-        try:
-            rt._locked_update(_do_reset)
-        except Exception as e:
-            return {"success": False, "error": f"Failed to update runtime: {e}"}
+        _do_reset(self.runtime._data)
 
         msg = f"Job '{run_id}' reset to pending"
         if reset_count:
@@ -642,32 +621,18 @@ class QueueCommandHandler(ABC):
         Returns:
             Dict with success status
         """
-        runtime_file = data.get("runtime_file")
         run_id = data.get("run_id")
         resources = data.get("resources")
 
-        if not runtime_file or not run_id:
-            return {"success": False, "error": "Missing runtime_file or run_id"}
+        if not run_id:
+            return {"success": False, "error": "Missing run_id"}
         if not resources or not isinstance(resources, dict):
             return {"success": False, "error": "Missing or invalid resources dict"}
 
-        rt = Runtime(runtime_file)
-
-        if run_id not in rt.read():
+        if run_id not in self.runtime.read():
             return {"success": False, "error": f"Job '{run_id}' not found"}
 
-        def _do_edit(data: dict) -> Optional[Dict[str, Any]]:
-            if run_id not in data:
-                return {"success": False, "error": f"Job '{run_id}' not found"}
-            data[run_id].setdefault("requirements", {}).update(resources)
-            return None
-
-        try:
-            err = rt._locked_update(_do_edit)
-            if err:
-                return err
-        except Exception as e:
-            return {"success": False, "error": f"Failed to update runtime: {e}"}
+        self.runtime._data[run_id].setdefault("requirements", {}).update(resources)
 
         return {
             "success": True,

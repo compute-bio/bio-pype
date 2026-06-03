@@ -32,6 +32,9 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+import yaml
+
+
 _LOG_TS_RE = re.compile(r"^\w+\s*:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+)\s*:")
 
 # ---------------------------------------------------------------------------
@@ -116,7 +119,10 @@ class SnippetLogDir:
         try:
             with open(self.pype_log, "r", errors="replace") as f:
                 for line in f:
-                    if SNIPPET_SUCCESS_MARKER in line or SNIPPET_VALIDATION_SKIPPED_MARKER in line:
+                    if (
+                        SNIPPET_SUCCESS_MARKER in line
+                        or SNIPPET_VALIDATION_SKIPPED_MARKER in line
+                    ):
                         m = _LOG_TS_RE.match(line)
                         if m:
                             ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S,%f")
@@ -151,9 +157,8 @@ class QueueLogDir:
     @classmethod
     def from_command(cls, command: str) -> Optional["QueueLogDir"]:
         """Construct from a runtime YAML command string (extracts --log path)."""
-        from pype.utils.queue_commands import QueueCommandHandler
-        log_path = QueueCommandHandler.extract_log_path(command)
-        return cls(log_path) if log_path else None
+        m = re.search(r"--log\s+(\S+)", command)
+        return cls(m.group(1)) if m else None
 
     # --- file paths ---
 
@@ -182,7 +187,8 @@ class QueueLogDir:
         """Return the single SnippetLogDir inside this queue dir, if exactly one exists."""
         try:
             subdirs = [
-                d for d in os.listdir(self.path)
+                d
+                for d in os.listdir(self.path)
                 if os.path.isdir(os.path.join(self.path, d))
             ]
         except OSError:
@@ -225,10 +231,26 @@ class PipelineLogDir:
     def pype_log(self) -> str:
         return os.path.join(self.path, f"{self.name}.log")
 
+    def read_runtime(self) -> Dict[str, Any]:
+        """Read and return pipeline_runtime.yaml as a plain dict.
+
+        For read-only callers that need current state from disk (e.g. API
+        progress reporting). Not a substitute for Runtime — use Runtime when
+        you need in-memory state management and deferred writes.
+
+        Raises FileNotFoundError if the file does not exist.
+        """
+        path = self.runtime_yaml
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Runtime YAML not found: {path}")
+        with open(path, "rt") as f:
+            return yaml.safe_load(f) or {}
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _read_json(path: str) -> Optional[Any]:
     if not os.path.isfile(path):
