@@ -13,7 +13,6 @@ is the sole writer during execution.
 import copy
 import json
 import os
-import sys
 import threading
 from datetime import datetime
 from enum import Enum
@@ -90,7 +89,6 @@ class Runtime:
         self._data: Dict[str, Any] = {}
         if os.path.isfile(self._path):
             with open(self._path, "rt") as f:
-                print("READ YAML INIT", file=sys.stderr)
                 self._data = yaml.safe_load(f) or {}
 
     def read(self) -> Dict[str, Any]:
@@ -112,7 +110,6 @@ class Runtime:
             os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
             tmp = self._path + ".tmp"
             with open(tmp, "wt") as f:
-                print("WRITE YAML FLUSH", file=sys.stderr)
                 yaml.dump(self._data, f, default_flow_style=False)
             os.replace(tmp, self._path)
 
