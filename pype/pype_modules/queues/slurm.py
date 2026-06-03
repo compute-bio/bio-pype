@@ -105,10 +105,7 @@ def _gres_gpu_count(gres: str) -> int:
     count = 0
     for entry in gres.split(','):
         if entry.startswith('gpu:'):
-            try:
-                count += int(entry.split(':')[-1])
-            except (ValueError, IndexError):
-                pass
+            count += int(entry.split(':')[-1])
     return count
 
 
@@ -170,10 +167,7 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
         for key, scale in [("MaxMemPerNode", 1), ("MaxMemPerCPU", max_cpus)]:
             val = kv.get(key, "UNLIMITED")
             if val not in ("UNLIMITED", "N/A", ""):
-                try:
-                    max_mem_gb = min(max_mem_gb, int(val) * scale // 1024)
-                except ValueError:
-                    pass
+                max_mem_gb = min(max_mem_gb, int(val) * scale // 1024)
 
         config[part_name] = {
             "nodes": nodes,
@@ -222,7 +216,9 @@ def get_user_fairshare(username: str) -> Dict[str, float]:
                 except ValueError:
                     pass
         return scores
-    except (subprocess.TimeoutExpired, FileNotFoundError):
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        import logging
+        logging.getLogger(__name__).warning(f"get_user_fairshare failed: {e}")
         return {}
 
 
@@ -390,16 +386,13 @@ class SlurmCommandHandler(QueueCommandHandler):
 
                 # COMPLETED with non-zero exit code is a failure
                 if pype_status == "completed":
-                    try:
-                        if int(exit_code_str.split(":")[0]) != 0:
-                            pype_status = "failed"
-                            reason = f"Exit code: {exit_code_str.split(':')[0]}"
-                    except (ValueError, IndexError):
-                        pass
+                    if int(exit_code_str.split(":")[0]) != 0:
+                        pype_status = "failed"
+                        reason = f"Exit code: {exit_code_str.split(':')[0]}"
 
                 states[job_id] = (pype_status, reason)
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            pass
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            self.log.log.warning(f"sacct query failed: {e}")
 
         # 2. squeue — live states overlay (wins over sacct for active jobs)
         try:
@@ -435,8 +428,8 @@ class SlurmCommandHandler(QueueCommandHandler):
                 ):
                     self._cancel_job_impl(job_id)
                 states[job_id] = (pype_status, reason or default_reason)
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            pass
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            self.log.log.warning(f"squeue query failed: {e}")
 
         return states
 
@@ -599,7 +592,11 @@ class SlurmQueue(BaseQueue):
                 )
         if config is None:
             log_dir = os.path.dirname(self.runtime_file)
-            generated = _generate_partition_config(log_dir)
+            try:
+                generated = _generate_partition_config(log_dir)
+            except Exception as e:
+                self.log.log.warning(f"Failed to auto-generate partition config: {e}")
+                generated = None
             if generated:
                 config = PartitionConfig.from_file(generated)
                 self.log.log.info(f"Auto-generated partition config: {generated}")

@@ -258,5 +258,6 @@ class Runtime:
                 val = reader()
                 if val:
                     job[field] = val
-        except (ValueError, IndexError):
-            pass
+        except (ValueError, IndexError) as e:
+            import logging
+            logging.getLogger(__name__).warning(f"_attach_resource_data failed for job: {e}")

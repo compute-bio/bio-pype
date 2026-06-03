@@ -16,6 +16,7 @@ Functions:
 """
 
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -187,8 +188,8 @@ def extract_snippet_name(command: str) -> Optional[str]:
             for i in range(snippets_idx + 1, len(parts)):
                 if not parts[i].startswith("-"):
                     return parts[i]
-    except (ValueError, IndexError):
-        pass
+    except (ValueError, IndexError) as e:
+        logging.getLogger(__name__).warning(f"extract_snippet_name failed on command: {e}")
 
     return None
 
@@ -316,7 +317,8 @@ def load_queue_handler(
 
         # Instantiate the handler with runtime data
         return get_handler_func(runtime_data)
-    except Exception:
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"load_queue_handler failed for {queue_name!r}: {e}")
         return None
 
 
@@ -585,8 +587,8 @@ class SnippetRuntime:
                         resource_consumption = snippet_log.read_resource_consumption()
                         if resource_consumption:
                             self.runtime[self.run_id]["resource_consumption"] = resource_consumption
-        except (ValueError, IndexError):
-            pass
+        except (ValueError, IndexError) as e:
+            self.log.log.warning(f"mark_completed: failed to attach resource data for {self.run_id}: {e}")
 
     def mark_failed(self, error_msg: str) -> None:
         """Mark job as failed with error message and timestamp.
@@ -615,8 +617,8 @@ class SnippetRuntime:
                         resource_consumption = snippet_log.read_resource_consumption()
                         if resource_consumption:
                             self.runtime[self.run_id]["resource_consumption"] = resource_consumption
-        except (ValueError, IndexError):
-            pass
+        except (ValueError, IndexError) as e:
+            self.log.log.warning(f"mark_failed: failed to attach resource data for {self.run_id}: {e}")
 
 
 # ========== Resource Management Abstraction ==========

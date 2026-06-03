@@ -17,11 +17,12 @@ import shlex
 import signal
 import subprocess
 from concurrent.futures import CancelledError, ProcessPoolExecutor
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from psutil import cpu_count, virtual_memory
 
 from pype.__config__ import PYPE_GPU, PYPE_MEM, PYPE_NCPU, PYPE_NPU
+from pype.exceptions import PypeError
 from pype.misc import bases_format, generate_uid
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
@@ -50,6 +51,7 @@ POLL_INTERVAL = 1
 
 # ===== Resource manager =====
 
+
 class LocalResourceManager(ResourceManager):
     """Track CPU/memory/GPU/NPU allocations for local parallel execution."""
 
@@ -73,7 +75,9 @@ class LocalResourceManager(ResourceManager):
                 return False
         return True
 
-    def allocate(self, task_id: str, cpus: int, mem: int, gpus: int = 0, npus: int = 0) -> None:
+    def allocate(
+        self, task_id: str, cpus: int, mem: int, gpus: int = 0, npus: int = 0
+    ) -> None:
         self.allocated[task_id] = (cpus, mem, gpus, npus)
 
     def release(self, task_id: str) -> None:
@@ -95,16 +99,21 @@ class LocalResourceManager(ResourceManager):
             used_gpu = sum(g for c, m, g, n in self.allocated.values())
             stats["used_gpus"] = used_gpu
             stats["max_gpus"] = self.max_gpus
-            stats["pct_gpu"] = 100.0 * used_gpu / self.max_gpus if self.max_gpus > 0 else 0
+            stats["pct_gpu"] = (
+                100.0 * used_gpu / self.max_gpus if self.max_gpus > 0 else 0
+            )
         if self.max_npus is not None:
             used_npu = sum(n for c, m, g, n in self.allocated.values())
             stats["used_npus"] = used_npu
             stats["max_npus"] = self.max_npus
-            stats["pct_npu"] = 100.0 * used_npu / self.max_npus if self.max_npus > 0 else 0
+            stats["pct_npu"] = (
+                100.0 * used_npu / self.max_npus if self.max_npus > 0 else 0
+            )
         return stats
 
 
 # ===== Handler (used by resume/API cancel path) =====
+
 
 class ParallelCommandHandler(QueueCommandHandler):
     """Queue operations for the API/resume cancel path.
@@ -135,6 +144,7 @@ class ParallelCommandHandler(QueueCommandHandler):
             return True
         try:
             import yaml as _yaml
+
             with open(self.runtime_file, "r") as f:
                 runtime_data = _yaml.safe_load(f) or {}
             pid = None
@@ -146,7 +156,9 @@ class ParallelCommandHandler(QueueCommandHandler):
                 try:
                     os.kill(pid, signal.SIGTERM)
                     if self.log:
-                        self.log.log.info(f"Sent SIGTERM to pid {pid} for job {queue_id}")
+                        self.log.log.info(
+                            f"Sent SIGTERM to pid {pid} for job {queue_id}"
+                        )
                 except ProcessLookupError:
                     pass
                 except PermissionError:
@@ -164,6 +176,7 @@ class ParallelCommandHandler(QueueCommandHandler):
 
 
 # ===== Worker function (module-level for pickling) =====
+
 
 def _run_command(run_id: str, command: str, log_dir: str) -> int:
     """Execute command in a worker process, return exit code.
@@ -192,8 +205,8 @@ def _run_command(run_id: str, command: str, log_dir: str) -> int:
         try:
             with open(pid_file, "wt") as f:
                 f.write(str(proc.pid))
-        except Exception:
-            pass
+        except Exception as e:
+            raise PypeError(f"Failed to write pid file {pid_file}: {e}")
         return proc.wait()
 
 
@@ -206,7 +219,7 @@ def _parse_requirements(requirements: Dict[str, Any]) -> Tuple[int, int, int, in
     try:
         mem = bases_format(requirements.get("mem", "1gb"), 1024)
     except (ValueError, TypeError):
-        mem = 1024 ** 3
+        mem = 1024**3
     try:
         gpus = int(requirements.get("gpu", 0))
     except (ValueError, TypeError):
@@ -219,6 +232,7 @@ def _parse_requirements(requirements: Dict[str, Any]) -> Tuple[int, int, int, in
 
 
 # ===== Queue implementation =====
+
 
 class ParallelQueue(BaseQueue):
     """Local execution queue via ProcessPoolExecutor.
@@ -243,20 +257,26 @@ class ParallelQueue(BaseQueue):
         self._pids: Dict[str, int] = {}  # run_id -> pid (for cancel)
 
         handler = ParallelCommandHandler(runtime_file=runtime_file, log=log)
-        super().__init__(log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL)
+        super().__init__(
+            log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
+        )
 
     def _initialize_queue(self) -> None:
-        max_mem_gb = MAX_MEM / (1024 ** 3)
+        max_mem_gb = MAX_MEM / (1024**3)
         self.log.log.info(f"Max CPUs: {MAX_CPU}")
         self.log.log.info(f"Max Memory: {max_mem_gb:.2f} GB ({MAX_MEM} bytes)")
         if MAX_GPU is not None:
             self.log.log.info(f"Max GPUs: {MAX_GPU}")
         if MAX_NPU is not None:
             self.log.log.info(f"Max NPUs: {MAX_NPU}")
-        self._save_queue_config_to_metadata({
-            "max_cpu": MAX_CPU, "max_mem": MAX_MEM,
-            "max_gpu": MAX_GPU, "max_npu": MAX_NPU,
-        })
+        self._save_queue_config_to_metadata(
+            {
+                "max_cpu": MAX_CPU,
+                "max_mem": MAX_MEM,
+                "max_gpu": MAX_GPU,
+                "max_npu": MAX_NPU,
+            }
+        )
         self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
@@ -281,8 +301,7 @@ class ParallelQueue(BaseQueue):
         command = job_data.get("command", "")
         log_dir = QueueCommandHandler.extract_log_path(command)
         if log_dir is None:
-            self.log.log.error(f"Cannot extract --log path from command for {run_id}")
-            return None
+            raise PypeError(f"Cannot extract --log path from command for {run_id}")
 
         self.resource_manager.allocate(run_id, cpus, mem, gpus, npus)
 
@@ -326,54 +345,70 @@ class ParallelQueue(BaseQueue):
                 snap_status = self.scheduler.snap.get(frun_id, {}).get("status")
                 if snap_status == JobStatus.SUBMITTED.value:
                     if self.runtime.update(
-                        frun_id, JobStatus.RUNNING.value,
+                        frun_id,
+                        JobStatus.RUNNING.value,
                         pid=pid,
-                        queue_id_guard=self.scheduler.snap.get(frun_id, {}).get("queue_id"),
+                        queue_id_guard=self.scheduler.snap.get(frun_id, {}).get(
+                            "queue_id"
+                        ),
                     ):
                         self._pids[frun_id] = pid
                         self.log.log.debug(f"[RUNNING] {frun_id} (pid {pid})")
-            except Exception:
-                pass
+            except Exception as e:
+                raise PypeError(f"Error processing pid file for {frun_id}: {e}")
 
         # Step 1.5: resource polling for currently-running jobs
         for future, (frun_id, _, _, _, _, _, _) in list(self._futures.items()):
             if future.done() or frun_id not in self._pids:
                 continue
-            self._poll_running_job_resources(frun_id, self.scheduler.snap.get(frun_id, {}))
+            self._poll_running_job_resources(
+                frun_id, self.scheduler.snap.get(frun_id, {})
+            )
 
         # Step 2: terminal transitions (futures that finished)
         for future in list(self._futures):
             if not future.done():
                 continue
-            run_id, submission_id, cpus, mem, gpus, npus, log_dir = self._futures.pop(future)
+            run_id, submission_id, cpus, mem, gpus, npus, log_dir = self._futures.pop(
+                future
+            )
 
-            self._poll_running_job_resources(run_id, self.scheduler.snap.get(run_id, {}))
+            self._poll_running_job_resources(
+                run_id, self.scheduler.snap.get(run_id, {})
+            )
 
             try:
                 exit_code = future.result()
             except CancelledError:
                 if self.runtime.update(
-                    run_id, JobStatus.CANCELLED.value,
-                    queue_id_guard=submission_id, error_msg="Cancelled",
+                    run_id,
+                    JobStatus.CANCELLED.value,
+                    queue_id_guard=submission_id,
+                    error_msg="Cancelled",
                 ):
                     self._on_job_terminal(run_id, "cancelled")
                 continue
             except Exception as exc:
                 if self.runtime.update(
-                    run_id, JobStatus.FAILED.value,
-                    queue_id_guard=submission_id, error_msg=str(exc),
+                    run_id,
+                    JobStatus.FAILED.value,
+                    queue_id_guard=submission_id,
+                    error_msg=str(exc),
                 ):
                     self._on_job_terminal(run_id, "failed")
                     self._cascade_cancel_on_failure(run_id)
                 continue
 
             if exit_code == 0:
-                if self.runtime.update(run_id, JobStatus.COMPLETED.value, queue_id_guard=submission_id):
+                if self.runtime.update(
+                    run_id, JobStatus.COMPLETED.value, queue_id_guard=submission_id
+                ):
                     self.log.log.debug(f"[COMPLETED] {run_id}")
                     self._on_job_terminal(run_id, "completed")
             elif exit_code in (-signal.SIGTERM, -signal.SIGKILL):
                 if self.runtime.update(
-                    run_id, JobStatus.CANCELLED.value,
+                    run_id,
+                    JobStatus.CANCELLED.value,
                     queue_id_guard=submission_id,
                     error_msg=f"Killed by signal {-exit_code}",
                 ):
@@ -381,7 +416,8 @@ class ParallelQueue(BaseQueue):
                     self._cascade_cancel_on_failure(run_id)
             else:
                 if self.runtime.update(
-                    run_id, JobStatus.FAILED.value,
+                    run_id,
+                    JobStatus.FAILED.value,
                     queue_id_guard=submission_id,
                     error_msg=f"Exit code: {exit_code}",
                 ):
@@ -391,7 +427,9 @@ class ParallelQueue(BaseQueue):
 
     def _cascade_cancel_on_failure(self, failed_job_id: str) -> None:
         """Cancel dependent jobs: cancel futures for queued/running, mark pending in YAML."""
-        to_cancel = cascade_cancel_dependents(self.runtime_file, failed_job_id, self.log)
+        to_cancel = cascade_cancel_dependents(
+            self.runtime_file, failed_job_id, self.log
+        )
         if not to_cancel:
             return
 
@@ -401,7 +439,8 @@ class ParallelQueue(BaseQueue):
                 self.log.log.warning(f"[CASCADE CANCEL] {name} ({run_id})")
             else:
                 self.runtime.update(
-                    run_id, JobStatus.CANCELLED.value,
+                    run_id,
+                    JobStatus.CANCELLED.value,
                     error_msg=f"Dependency failed: {failed_job_id}",
                 )
                 self.log.log.info(f"[CASCADE CANCEL] {name} ({run_id})")
@@ -434,8 +473,14 @@ def register(
 ) -> str:
     """Register a job in the execution plan (pipeline_runtime.yaml)."""
     return yaml_dump(
-        command, snippet_name, requirements, dependencies,
-        log, profile, batch_id, PYPE_SNIPPETS_MODULES,
+        command,
+        snippet_name,
+        requirements,
+        dependencies,
+        log,
+        profile,
+        batch_id,
+        PYPE_SNIPPETS_MODULES,
     )
 
 

@@ -349,6 +349,7 @@ class BaseQueue(ABC):
             while not self.scheduler.is_complete():
                 # Refresh scheduler from YAML each cycle — always current state
                 self.scheduler = Scheduler(self.runtime.read())
+                stats = self.scheduler.get_stats()
 
                 if not self.shutdown_pending:
                     ready_jobs = self._get_ready_jobs_queue_specific()

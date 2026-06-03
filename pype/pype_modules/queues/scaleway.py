@@ -660,8 +660,8 @@ class StorageBackend:
         if not self._cleaned_up:
             try:
                 self.cleanup()
-            except Exception:
-                pass
+            except Exception as e:
+                self.log.log.warning(f"atexit cleanup failed: {e}")
 
     # --- Volume manifest: coordinator reads this after rsync to delete stranded volumes ---
 
@@ -678,8 +678,8 @@ class StorageBackend:
         data[vol_id] = {"purpose": purpose, "ts": time.time()}
         try:
             path.write_text(json.dumps(data, indent=2))
-        except OSError:
-            pass
+        except OSError as e:
+            self.log.log.warning(f"Failed to write volume manifest: {e}")
 
     def _manifest_remove(self, vol_id: str) -> None:
         path = self._manifest_path()
@@ -689,8 +689,8 @@ class StorageBackend:
         data.pop(vol_id, None)
         try:
             path.write_text(json.dumps(data, indent=2))
-        except OSError:
-            pass
+        except OSError as e:
+            self.log.log.warning(f"Failed to write volume manifest: {e}")
 
     def _manifest_read(self) -> Dict:
         path = self._manifest_path()
@@ -970,8 +970,8 @@ class StorageBackend:
             if snap_reg_path.exists():
                 try:
                     existing = json.loads(snap_reg_path.read_text())
-                except json.JSONDecodeError:
-                    pass
+                except json.JSONDecodeError as e:
+                    self.log.log.warning(f"Failed to read snapshot registry, overwriting: {e}")
             existing.update(entries)
             snap_reg_path.write_text(json.dumps(existing, indent=2))
 
@@ -1251,8 +1251,9 @@ class InstanceLogStream:
                     break
                 self._lines.append(line.rstrip())
             proc.terminate()
-        except Exception:
-            pass
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"InstanceLogStream._tail failed: {e}")
 
 
 # ===========================================================================
@@ -1379,8 +1380,8 @@ class ScalewayQueue(BaseQueue):
         if os.path.exists(self._working_registry_path):
             try:
                 return json.loads(Path(self._working_registry_path).read_text())
-            except (json.JSONDecodeError, OSError):
-                pass
+            except (json.JSONDecodeError, OSError) as e:
+                self.log.log.warning(f"Failed to load working registry: {e}")
         return {}
 
     def _save_working_registry(self) -> None:
@@ -1473,8 +1474,8 @@ class ScalewayQueue(BaseQueue):
             try:
                 idx = parts.index("--profile")
                 profile_slug = _slug(Path(parts[idx + 1]).stem, 16)
-            except (ValueError, IndexError):
-                pass
+            except (ValueError, IndexError) as e:
+                self.log.log.warning(f"Failed to parse --profile from command for {run_id}: {e}")
 
         # Select the cheapest instance type that satisfies this snippet's requirements.
         requirements = job_data.get("requirements", {})
@@ -1671,8 +1672,8 @@ class ScalewayQueue(BaseQueue):
                     )
                 # Connected but job still running (no exit code file yet).
                 return (JobStatus.RUNNING, None)
-            except (subprocess.TimeoutExpired, subprocess.SubprocessError):
-                pass
+            except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
+                self.log.log.warning(f"SSH status check failed for {server_id}: {e}")
 
         # Unresponsiveness timeout: only triggers after at least one successful SSH connection.
         last_ok = info.get("last_ssh_ok_at")
@@ -1785,8 +1786,8 @@ class ScalewayQueue(BaseQueue):
                 )
                 if r.returncode == 0:
                     return True
-            except (subprocess.TimeoutExpired, subprocess.SubprocessError):
-                pass
+            except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
+                self.log.log.warning(f"SSH readiness check failed for {ip}: {e}")
             time.sleep(5)
         return False
 
