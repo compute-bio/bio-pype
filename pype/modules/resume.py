@@ -130,15 +130,20 @@ def _sync_runtime_with_queue(
 
         if queue_status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
             job_data["status"] = queue_status
-            if "completed_at" not in job_data:
+            if "completed_at" not in job_data or "started_at" not in job_data:
                 snippet_log = (
                     QueueLogDir(log_dir).snippet_log(snippet_name)
                     if log_dir and snippet_name
                     else None
                 )
-                job_data["completed_at"] = (
-                    snippet_log and snippet_log.completion_time()
-                ) or now
+                if "completed_at" not in job_data:
+                    job_data["completed_at"] = (
+                        snippet_log and snippet_log.completion_time()
+                    ) or now
+                if "started_at" not in job_data:
+                    job_data["started_at"] = (
+                        snippet_log and snippet_log.start_time()
+                    ) or now
             log.log.info(f"Sync: {job_id} → {queue_status} (from queue)")
 
         elif queue_status == JobStatus.RUNNING.value:
@@ -163,9 +168,11 @@ def _sync_runtime_with_queue(
 
             if completed:
                 job_data["status"] = JobStatus.COMPLETED.value
+                snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name)
                 if "completed_at" not in job_data:
-                    snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name)
                     job_data["completed_at"] = snippet_log.completion_time() or now
+                if "started_at" not in job_data:
+                    job_data["started_at"] = snippet_log.start_time() or now
                 log.log.info(f"Sync: {job_id} → completed (from log)")
             elif queue_id:
                 # Had a queue_id but now untraceable — archive and resubmit

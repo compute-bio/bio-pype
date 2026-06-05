@@ -107,6 +107,21 @@ class SnippetLogDir:
             pass
         return False
 
+    def start_time(self) -> Optional[str]:
+        """Return the ISO timestamp of the first log line, or None if not found."""
+        if not os.path.isfile(self.pype_log):
+            return None
+        try:
+            with open(self.pype_log, "r", errors="replace") as f:
+                for line in f:
+                    m = _LOG_TS_RE.match(line)
+                    if m:
+                        ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S,%f")
+                        return ts.isoformat()
+        except OSError:
+            pass
+        return None
+
     def completion_time(self) -> Optional[str]:
         """Return the ISO timestamp of the success log line, or None if not found.
 
