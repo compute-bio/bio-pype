@@ -23,6 +23,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import pynvml
+
 from pype.__config__ import PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL
 
 # ---------------------------------------------------------------------------
@@ -40,7 +42,6 @@ _STALL_MIN_SECONDS: float = 30.0
 
 # Package name: nvidia-ml-py (replaces deprecated pynvml)
 # Import name is still 'pynvml' for backward compatibility
-import pynvml
 
 
 class ProcessTreeTracker:
@@ -114,7 +115,9 @@ class ProcessTreeTracker:
                 )
         return children
 
-    def get_cpu_stats(self, pid: int, include_children_time: bool = False) -> Optional[Dict[str, float]]:
+    def get_cpu_stats(
+        self, pid: int, include_children_time: bool = False
+    ) -> Optional[Dict[str, float]]:
         """Get CPU time statistics for a single process.
 
         include_children_time: if True, also add cutime/cstime (CPU time of
@@ -232,12 +235,20 @@ class ProcessTreeTracker:
         if pids and pids[0] in self._last_sample_time:
             time_delta = current_time - self._last_sample_time[pids[0]]
             if time_delta > 0:
-                cpu_delta = total_cpu_time - self._last_cpu_time.get(pids[0], total_cpu_time)
+                cpu_delta = total_cpu_time - self._last_cpu_time.get(
+                    pids[0], total_cpu_time
+                )
                 if cpu_delta >= 0:
                     cpu_percent = (cpu_delta / time_delta) * 100.0
-                last_read, last_write = self._last_io_bytes.get(pids[0], (total_read_bytes, total_write_bytes))
-                io_read_mb_s = max(0.0, (total_read_bytes - last_read) / time_delta) / (1024**2)
-                io_write_mb_s = max(0.0, (total_write_bytes - last_write) / time_delta) / (1024**2)
+                last_read, last_write = self._last_io_bytes.get(
+                    pids[0], (total_read_bytes, total_write_bytes)
+                )
+                io_read_mb_s = max(0.0, (total_read_bytes - last_read) / time_delta) / (
+                    1024**2
+                )
+                io_write_mb_s = max(
+                    0.0, (total_write_bytes - last_write) / time_delta
+                ) / (1024**2)
 
         if pids:
             self._last_cpu_time[pids[0]] = total_cpu_time
@@ -633,7 +644,9 @@ class ResourceMonitor:
 
         return sample
 
-    def _sample_is_stalled(self, s: Dict[str, Any], has_gpu: bool, start_rss: float) -> bool:
+    def _sample_is_stalled(
+        self, s: Dict[str, Any], has_gpu: bool, start_rss: float
+    ) -> bool:
         """Return True if sample ``s`` meets all stall conditions relative to ``start_rss``."""
         if s.get("cpu_percent", 0.0) >= _STALL_CPU_PCT:
             return False
@@ -662,7 +675,9 @@ class ResourceMonitor:
             return {}
 
         has_gpu = any("gpu_devices" in s for s in self._samples)
-        total_duration = self._samples[-1]["elapsed_seconds"] - self._samples[0]["elapsed_seconds"]
+        total_duration = (
+            self._samples[-1]["elapsed_seconds"] - self._samples[0]["elapsed_seconds"]
+        )
         if total_duration <= 0:
             return {}
 
@@ -672,7 +687,9 @@ class ResourceMonitor:
         stall_start_rss = 0.0
 
         for s in self._samples:
-            stalled = stall_start_elapsed is not None and self._sample_is_stalled(s, has_gpu, stall_start_rss)
+            stalled = stall_start_elapsed is not None and self._sample_is_stalled(
+                s, has_gpu, stall_start_rss
+            )
 
             if stall_start_elapsed is None:
                 # Not in a stall — start one if CPU is low
@@ -697,7 +714,9 @@ class ResourceMonitor:
                     stall_episodes += 1
 
         return {
-            "stall_ratio": round(stall_seconds / total_duration, 4) if total_duration > 0 else 0.0,
+            "stall_ratio": round(stall_seconds / total_duration, 4)
+            if total_duration > 0
+            else 0.0,
             "stall_seconds": round(stall_seconds, 2),
             "stall_episodes": stall_episodes,
         }
@@ -707,7 +726,10 @@ class ResourceMonitor:
         """Return {prefix_avg, prefix_max} for a non-empty list, else {}."""
         if not values:
             return {}
-        return {f"{prefix}_avg": sum(values) / len(values), f"{prefix}_max": max(values)}
+        return {
+            f"{prefix}_avg": sum(values) / len(values),
+            f"{prefix}_max": max(values),
+        }
 
     def _calculate_stats(self) -> Dict[str, Any]:
         """Calculate summary statistics from samples."""
@@ -720,10 +742,16 @@ class ResourceMonitor:
             "duration_seconds": self._samples[-1]["elapsed_seconds"],
             "sample_count": len(self._samples),
             **self._avg_max([s["cpu_percent"] for s in self._samples], "cpu_percent"),
-            **self._avg_max([s["memory_rss_mb"] for s in self._samples], "memory_rss_mb"),
-            **self._avg_max([s["memory_vms_mb"] for s in self._samples], "memory_vms_mb"),
+            **self._avg_max(
+                [s["memory_rss_mb"] for s in self._samples], "memory_rss_mb"
+            ),
+            **self._avg_max(
+                [s["memory_vms_mb"] for s in self._samples], "memory_vms_mb"
+            ),
             **self._avg_max([s["io_read_mb_s"] for s in self._samples], "io_read_mb_s"),
-            **self._avg_max([s["io_write_mb_s"] for s in self._samples], "io_write_mb_s"),
+            **self._avg_max(
+                [s["io_write_mb_s"] for s in self._samples], "io_write_mb_s"
+            ),
         }
 
         gpu_samples = [s["gpu_devices"] for s in self._samples if "gpu_devices" in s]

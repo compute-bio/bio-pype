@@ -31,6 +31,7 @@ from pype.__config__ import (
     PYPE_CO2EQ_SRC,
     PYPE_LOGDIR,
     PYPE_MONITOR_FLUSH_INTERVAL,
+    PYPE_MONITOR_INTERVAL,
     PYPE_POWER_IDLE_W,
     PYPE_POWER_LOADED_W,
 )
@@ -43,9 +44,13 @@ from pype.utils.carbon import (
     estimate_job_co2,
     estimate_job_co2_from_samples,
 )
-from pype.utils.logs import SNIPPET_SUCCESS_MARKER, SNIPPET_VALIDATION_SKIPPED_MARKER, SnippetLogDir
-from pype.utils.resource_monitor import ResourceMonitor
+from pype.utils.logs import (
+    SNIPPET_SUCCESS_MARKER,
+    SNIPPET_VALIDATION_SKIPPED_MARKER,
+    SnippetLogDir,
+)
 from pype.utils.overlay import _resolve_backend
+from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.snippets import snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
@@ -114,7 +119,6 @@ def calculate_input_size(args_list):
                     pass  # Skip files we can't access
             i += 1
     return total_size
-
 
 
 def format_bytes(size_bytes):
@@ -222,7 +226,9 @@ def write_co2_estimate(log, resource_stats, resource_samples):
         if co2:
             co2["region"] = region
             co2["provider"] = PYPE_CO2EQ_SRC or "fallback"
-            co2["accounting"] = "consumption" if PYPE_CO2EQ_SRC == "electricitymaps" else "production"
+            co2["accounting"] = (
+                "consumption" if PYPE_CO2EQ_SRC == "electricitymaps" else "production"
+            )
             resource_stats["co2"] = co2
             resource_file = SnippetLogDir(log.__path__).resource_consumption
             with open(resource_file, "w") as f:
@@ -326,7 +332,7 @@ def snippets_args(parser, argv, profile):
                 intensity_fn=intensity_fn,
             )
 
-            monitor.start(os.getpid(), interval=1.0)
+            monitor.start(os.getpid(), interval=PYPE_MONITOR_INTERVAL)
             resource_stats = {}
             resource_samples = []
 
@@ -385,8 +391,12 @@ def snippets_args(parser, argv, profile):
                                     "Checking result file(s): %s"
                                     % ", ".join(result_files)
                                 )
-                                file_info = _resolve_backend(log).check_outputs(result_files)
-                                missing_files = [f for f, size in file_info.items() if size is None]
+                                file_info = _resolve_backend(log).check_outputs(
+                                    result_files
+                                )
+                                missing_files = [
+                                    f for f, size in file_info.items() if size is None
+                                ]
 
                                 if missing_files:
                                     error_msg = (
