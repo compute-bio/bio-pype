@@ -25,7 +25,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pynvml
 
-from pype.__config__ import PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL
+from pype.__config__ import (
+    COMPUTE_BIO_API_URL,
+    COMPUTE_BIO_TOKEN,
+    ELECTRICITY_MAPS_API_KEY,
+    ENTSOE_API_KEY,
+    PYPE_CARBON_CACHE,
+    PYPE_CARBON_COUNTRY,
+    PYPE_CO2EQ_SRC,
+    PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL,
+)
+from pype.utils.carbon import CarbonCache
 
 # ---------------------------------------------------------------------------
 # Stall detection thresholds
@@ -456,7 +466,6 @@ class ResourceMonitor:
         log=None,
         flush_path: Optional[str] = None,
         flush_interval: float = 60.0,
-        intensity_fn=None,
     ):
         """Initialize resource monitor.
 
@@ -466,16 +475,17 @@ class ResourceMonitor:
             flush_path: If set, periodically write current samples to this path
                         (overwrites; same format as the final write in snippets.py).
             flush_interval: Seconds between periodic flushes (default: 60).
-            intensity_fn: Optional callable ``() -> float | None``.  Called on
-                each sample; when it returns a value the sample gets a
-                ``co2_g_per_kwh`` field.  The function is responsible for
-                in-memory caching so it is cheap to call at 1-second intervals.
         """
         self.enable_gpu = enable_gpu
         self.log = log
         self.flush_path = flush_path
         self.flush_interval = flush_interval
-        self.intensity_fn = intensity_fn
+
+        self.carbon_region: Optional[str] = PYPE_CARBON_COUNTRY or None
+        self.carbon_provider: Optional[str] = PYPE_CO2EQ_SRC or None
+        self.carbon_cache: Optional[CarbonCache] = (
+            CarbonCache(PYPE_CARBON_CACHE) if self.carbon_region else None
+        )
         self.interval = _DEFAULT_MONITOR_INTERVAL
 
         self.process_tracker = ProcessTreeTracker(log=log)
@@ -634,9 +644,16 @@ class ResourceMonitor:
             if gpu_stats:
                 sample["gpu_devices"] = gpu_stats
 
-        if self.intensity_fn is not None:
+        if self.carbon_cache is not None:
             try:
-                intensity = self.intensity_fn()
+                intensity = self.carbon_cache.get_current(
+                    self.carbon_region,
+                    provider=self.carbon_provider,
+                    entsoe_api_key=ENTSOE_API_KEY,
+                    electricity_maps_api_key=ELECTRICITY_MAPS_API_KEY,
+                    compute_bio_url=COMPUTE_BIO_API_URL,
+                    compute_bio_token=COMPUTE_BIO_TOKEN,
+                )
                 if intensity is not None:
                     sample["co2_g_per_kwh"] = intensity
             except Exception:
