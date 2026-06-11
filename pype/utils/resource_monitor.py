@@ -26,8 +26,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import pynvml
 
 from pype.__config__ import (
-    COMPUTE_BIO_API_URL,
-    COMPUTE_BIO_TOKEN,
     ELECTRICITY_MAPS_API_KEY,
     ENTSOE_API_KEY,
     PYPE_CARBON_CACHE,
@@ -651,8 +649,6 @@ class ResourceMonitor:
                     provider=self.carbon_provider,
                     entsoe_api_key=ENTSOE_API_KEY,
                     electricity_maps_api_key=ELECTRICITY_MAPS_API_KEY,
-                    compute_bio_url=COMPUTE_BIO_API_URL,
-                    compute_bio_token=COMPUTE_BIO_TOKEN,
                 )
                 if intensity is not None:
                     sample["co2_g_per_kwh"] = intensity

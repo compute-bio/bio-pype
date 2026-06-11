@@ -9,7 +9,7 @@ Carbon intensity is fetched from a single configured provider
 
 - ``entsoe``          — ENTSO-E generation mix via ``ENTSOE_API_KEY``
 - ``electricitymaps`` — Electricity Maps direct CO2eq via ``ELECTRICITY_MAPS_API_KEY``
-- ``compute_bio``     — compute.bio API via ``COMPUTE_BIO_TOKEN``
+- ``compute_bio``     — compute.bio API via ``COMPUTE_BIO_TOKEN`` / ``COMPUTE_BIO_API_URL``
 
 No external dependencies — stdlib only (urllib, xml.etree, sqlite3, datetime).
 
@@ -31,6 +31,7 @@ find_green_window(forecast, duration_hours, deadline) -> dict | None
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -41,59 +42,92 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-import datetime as dt
 from typing import Any, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Constants — all tuneable numbers in one place
 # ---------------------------------------------------------------------------
 
-_DB_TIMEOUT_S:       int   = 10    # SQLite busy-wait timeout (seconds)
-_HTTP_TIMEOUT_S:     int   = 5     # HTTP request timeout (seconds)
-_FORECAST_HOURS:     int   = 24    # hours of ENTSO-E forecast fetched per call
-_LOCK_TTL_S:         int   = 300   # fetch-lock TTL; stale after this many seconds
-_FETCH_RETRIES:      int   = 3     # API attempts before giving up for the hour
+_DB_TIMEOUT_S: int = 10  # SQLite busy-wait timeout (seconds)
+_HTTP_TIMEOUT_S: int = 5  # HTTP request timeout (seconds)
+_FORECAST_HOURS: int = 24  # hours of ENTSO-E forecast fetched per call
+_LOCK_TTL_S: int = 300  # fetch-lock TTL; stale after this many seconds
+_FETCH_RETRIES: int = 3  # API attempts before giving up for the hour
 _FETCH_RETRY_DELAY_S: float = 1.0  # seconds between retry attempts
-_MEMORY_W_PER_GB:    float = 0.375 # DRAM power estimate (W per GB)
-_IDLE_TDP_FRACTION:  float = 0.35  # idle power as fraction of TDP (RAPL fallback)
+_MEMORY_W_PER_GB: float = 0.375  # DRAM power estimate (W per GB)
+_IDLE_TDP_FRACTION: float = 0.35  # idle power as fraction of TDP (RAPL fallback)
 
 # ---------------------------------------------------------------------------
 # Emission factors (gCO2eq/kWh) — IPCC AR5 / EMBER values
 # ---------------------------------------------------------------------------
 
 EMISSION_FACTORS: Dict[str, float] = {
-    "Fossil Hard coal":                820,
-    "Fossil Brown coal/Lignite":       1000,
-    "Fossil Gas":                       490,
-    "Fossil Oil":                       650,
-    "Nuclear":                           12,
-    "Wind Onshore":                      11,
-    "Wind Offshore":                     12,
-    "Solar":                             41,
-    "Hydro Run-of-river and poundage":   24,
-    "Hydro Water Reservoir":             24,
-    "Biomass":                            0,   # biogenic — carbon-neutral per IPCC
-    "Other renewable":                   50,
-    "Other":                            300,
-    "Waste":                            330,
+    "Fossil Hard coal": 820,
+    "Fossil Brown coal/Lignite": 1000,
+    "Fossil Gas": 490,
+    "Fossil Oil": 650,
+    "Nuclear": 12,
+    "Wind Onshore": 11,
+    "Wind Offshore": 12,
+    "Solar": 41,
+    "Hydro Run-of-river and poundage": 24,
+    "Hydro Water Reservoir": 24,
+    "Biomass": 0,  # biogenic — carbon-neutral per IPCC
+    "Other renewable": 50,
+    "Other": 300,
+    "Waste": 330,
 }
 
 # Static country / zone averages (gCO2eq/kWh) — 2023 national approximations.
 # Used as documentation / reference; not applied automatically.
 # Set PYPE_CARBON_FALLBACK_G_PER_KWH to use a value when live data is absent.
 COUNTRY_DEFAULTS: Dict[str, float] = {
-    "AT": 158, "BE": 178, "BG": 387, "CH": 28,  "CZ": 442,
-    "DE": 385, "DE_LU": 385,
-    "DK": 160, "DK1": 160, "DK-DK1": 160, "DK2": 200, "DK-DK2": 200,
-    "ES": 202, "FI": 98,  "FR": 85,  "GR": 390, "HR": 193,
-    "HU": 238, "GB": 238, "IE": 379,
-    "IT": 370, "IT_NORD": 320, "IT_CNOR": 360, "IT_CSUD": 380,
-    "IT_SUD":  390, "IT_SICI": 400, "IT_SARD": 350,
+    "AT": 158,
+    "BE": 178,
+    "BG": 387,
+    "CH": 28,
+    "CZ": 442,
+    "DE": 385,
+    "DE_LU": 385,
+    "DK": 160,
+    "DK1": 160,
+    "DK-DK1": 160,
+    "DK2": 200,
+    "DK-DK2": 200,
+    "ES": 202,
+    "FI": 98,
+    "FR": 85,
+    "GR": 390,
+    "HR": 193,
+    "HU": 238,
+    "GB": 238,
+    "IE": 379,
+    "IT": 370,
+    "IT_NORD": 320,
+    "IT_CNOR": 360,
+    "IT_CSUD": 380,
+    "IT_SUD": 390,
+    "IT_SICI": 400,
+    "IT_SARD": 350,
     "NL": 290,
-    "NO": 26,  "NO1": 26, "NO2": 26, "NO3": 26, "NO4": 26, "NO5": 26,
-    "PL": 756, "PT": 174, "RO": 280,
-    "SE": 46,  "SE1": 46, "SE2": 46, "SE3": 46, "SE4": 46,
-    "SI": 230, "SK": 135, "TR": 339, "UK": 225,
+    "NO": 26,
+    "NO1": 26,
+    "NO2": 26,
+    "NO3": 26,
+    "NO4": 26,
+    "NO5": 26,
+    "PL": 756,
+    "PT": 174,
+    "RO": 280,
+    "SE": 46,
+    "SE1": 46,
+    "SE2": 46,
+    "SE3": 46,
+    "SE4": 46,
+    "SI": 230,
+    "SK": 135,
+    "TR": 339,
+    "UK": 225,
     "EU": 300,
 }
 
@@ -122,50 +156,59 @@ PSRTYPE_MAP: Dict[str, str] = {
 # Human-readable code → ENTSO-E EIC area code.
 # Covers all zones present in COUNTRY_DEFAULTS plus common sub-regions.
 _ENTSOE_AREA_CODES: Dict[str, str] = {
-    "AT":      "10YAT-APG------L",
-    "BE":      "10YBE----------2",
-    "BG":      "10YCA-BULGARIA-R",
-    "CH":      "10YCH-SWISSGRIDZ",
-    "CZ":      "10YCZ-CEPS-----N",
-    "DE":      "10Y1001A1001A82H",   # DE-LU bidding zone
-    "DE_LU":   "10Y1001A1001A82H",
-    "DK1":     "10YDK-1--------W",
-    "DK_1":    "10YDK-1--------W",
-    "DK-DK1":  "10YDK-1--------W",
-    "DK2":     "10YDK-2--------M",
-    "DK_2":    "10YDK-2--------M",
-    "DK-DK2":  "10YDK-2--------M",
-    "ES":      "10YES-REE------0",
-    "FI":      "10YFI-1--------U",
-    "FR":      "10YFR-RTE------C",
-    "GB":      "10YGB----------A",
-    "GR":      "10YGR-HTSO-----Y",
-    "HR":      "10YHR-HEP------M",
-    "HU":      "10YHU-MAVIR----U",
-    "IE":      "10Y1001A1001A59C",
+    "AT": "10YAT-APG------L",
+    "BE": "10YBE----------2",
+    "BG": "10YCA-BULGARIA-R",
+    "CH": "10YCH-SWISSGRIDZ",
+    "CZ": "10YCZ-CEPS-----N",
+    "DE": "10Y1001A1001A82H",  # DE-LU bidding zone
+    "DE_LU": "10Y1001A1001A82H",
+    "DK1": "10YDK-1--------W",
+    "DK_1": "10YDK-1--------W",
+    "DK-DK1": "10YDK-1--------W",
+    "DK2": "10YDK-2--------M",
+    "DK_2": "10YDK-2--------M",
+    "DK-DK2": "10YDK-2--------M",
+    "ES": "10YES-REE------0",
+    "FI": "10YFI-1--------U",
+    "FR": "10YFR-RTE------C",
+    "GB": "10YGB----------A",
+    "GR": "10YGR-HTSO-----Y",
+    "HR": "10YHR-HEP------M",
+    "HU": "10YHU-MAVIR----U",
+    "IE": "10Y1001A1001A59C",
     "IT_NORD": "10Y1001A1001A73I",
     "IT_CNOR": "10Y1001A1001A70O",
     "IT_CSUD": "10Y1001A1001A71M",
-    "IT_SUD":  "10Y1001A1001A72K",
+    "IT_SUD": "10Y1001A1001A72K",
     "IT_SICI": "10Y1001A1001A74G",
     "IT_SARD": "10Y1001A1001A75E",
-    "NL":      "10YNL----------L",
-    "NO1":     "10YNO-1--------2",   "NO_1":  "10YNO-1--------2",
-    "NO2":     "10YNO-2--------T",   "NO_2":  "10YNO-2--------T",
-    "NO3":     "10YNO-3--------J",   "NO_3":  "10YNO-3--------J",
-    "NO4":     "10YNO-4--------9",   "NO_4":  "10YNO-4--------9",
-    "NO5":     "10Y1001A1001A48H",   "NO_5":  "10Y1001A1001A48H",
-    "PL":      "10YPL-AREA-----S",
-    "PT":      "10YPT-REN------W",
-    "RO":      "10YRO-TEL------P",
-    "SE1":     "10Y1001A1001A44P",   "SE_1":  "10Y1001A1001A44P",
-    "SE2":     "10Y1001A1001A45N",   "SE_2":  "10Y1001A1001A45N",
-    "SE3":     "10Y1001A1001A46L",   "SE_3":  "10Y1001A1001A46L",
-    "SE4":     "10Y1001A1001A47J",   "SE_4":  "10Y1001A1001A47J",
-    "SI":      "10YSI-ELES-----O",
-    "SK":      "10YSK-SEPS-----K",
-    "TR":      "10YTR-TEIAS----W",
-    "UK":      "10YGB----------A",
+    "NL": "10YNL----------L",
+    "NO1": "10YNO-1--------2",
+    "NO_1": "10YNO-1--------2",
+    "NO2": "10YNO-2--------T",
+    "NO_2": "10YNO-2--------T",
+    "NO3": "10YNO-3--------J",
+    "NO_3": "10YNO-3--------J",
+    "NO4": "10YNO-4--------9",
+    "NO_4": "10YNO-4--------9",
+    "NO5": "10Y1001A1001A48H",
+    "NO_5": "10Y1001A1001A48H",
+    "PL": "10YPL-AREA-----S",
+    "PT": "10YPT-REN------W",
+    "RO": "10YRO-TEL------P",
+    "SE1": "10Y1001A1001A44P",
+    "SE_1": "10Y1001A1001A44P",
+    "SE2": "10Y1001A1001A45N",
+    "SE_2": "10Y1001A1001A45N",
+    "SE3": "10Y1001A1001A46L",
+    "SE_3": "10Y1001A1001A46L",
+    "SE4": "10Y1001A1001A47J",
+    "SE_4": "10Y1001A1001A47J",
+    "SI": "10YSI-ELES-----O",
+    "SK": "10YSK-SEPS-----K",
+    "TR": "10YTR-TEIAS----W",
+    "UK": "10YGB----------A",
 }
 
 _ENTSOE_NS = {"gl": "urn:iec62325.351:tc57wg16:451-6:generationloaddocument:3:0"}
@@ -176,7 +219,9 @@ _ENTSOE_BASE = "https://web-api.tp.entsoe.eu/api"
 # ---------------------------------------------------------------------------
 
 
-def _http_get_json(url: str, headers: Dict[str, str], timeout: int = _HTTP_TIMEOUT_S) -> Any:
+def _http_get_json(
+    url: str, headers: Dict[str, str], timeout: int = _HTTP_TIMEOUT_S
+) -> Any:
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
@@ -185,6 +230,7 @@ def _http_get_json(url: str, headers: Dict[str, str], timeout: int = _HTTP_TIMEO
 def _http_get_xml(url: str, timeout: int = _HTTP_TIMEOUT_S) -> bytes:
     with urllib.request.urlopen(url, timeout=timeout) as resp:
         return resp.read()
+
 
 # ---------------------------------------------------------------------------
 # ENTSO-E XML parsing
@@ -282,6 +328,7 @@ def _parse_forecast_xml(xml_str: str) -> Dict[dt.datetime, Dict[str, float]]:
                 slot[fuel] = slot.get(fuel, 0.0) + mw
     return slots
 
+
 # ---------------------------------------------------------------------------
 # ENTSO-E forecast → CO2 intensity slots
 # ---------------------------------------------------------------------------
@@ -347,11 +394,13 @@ def forecast_carbon_intensity(
             (mw / total_mw) * EMISSION_FACTORS.get(fuel, EMISSION_FACTORS["Other"])
             for fuel, mw in gen.items()
         )
-        result.append({
-            "timestamp": slot_ts,
-            "co2_g_per_kwh": round(co2, 1),
-            "total_mw": round(total_mw, 1),
-        })
+        result.append(
+            {
+                "timestamp": slot_ts,
+                "co2_g_per_kwh": round(co2, 1),
+                "total_mw": round(total_mw, 1),
+            }
+        )
     return result
 
 
@@ -376,7 +425,7 @@ def find_green_window(
     n_slots = max(1, round(duration_hours))
     best: Optional[Dict[str, Any]] = None
     for i in range(len(forecast) - n_slots + 1):
-        window = forecast[i: i + n_slots]
+        window = forecast[i : i + n_slots]
         if deadline is not None and window[-1]["timestamp"] > deadline:
             break
         mean_co2 = sum(s["co2_g_per_kwh"] for s in window) / len(window)
@@ -387,6 +436,7 @@ def find_green_window(
                 "slots": window,
             }
     return best
+
 
 # ---------------------------------------------------------------------------
 # Provider fetchers — each returns (current_value, forecast_slots) | None
@@ -428,11 +478,13 @@ def _fetch_electricity_maps_intensity(
         for slot in fdata.get("forecast", []):
             try:
                 ts = dt.datetime.fromisoformat(slot["datetime"].replace("Z", "+00:00"))
-                forecast.append({
-                    "timestamp": ts,
-                    "co2_g_per_kwh": float(slot["carbonIntensity"]),
-                    "total_mw": 0.0,
-                })
+                forecast.append(
+                    {
+                        "timestamp": ts,
+                        "co2_g_per_kwh": float(slot["carbonIntensity"]),
+                        "total_mw": 0.0,
+                    }
+                )
             except (KeyError, ValueError):
                 continue
     except Exception:
@@ -442,33 +494,38 @@ def _fetch_electricity_maps_intensity(
 
 
 def _fetch_compute_bio_intensity(
-    base_url: str,
-    token: str,
     region: str,
 ) -> Optional[Tuple[float, List[Dict[str, Any]]]]:
-    url = f"{base_url.rstrip('/')}/carbon/intensity/{region}"
+    from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
+
+    if not COMPUTE_BIO_API_URL or not COMPUTE_BIO_TOKEN:
+        return None
+    url = f"{COMPUTE_BIO_API_URL.rstrip('/')}/carbon-intensity/current/"
     try:
-        data = _http_get_json(url, {"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        data = _http_get_json(
+            url,
+            {
+                "Authorization": f"Token {COMPUTE_BIO_TOKEN}",
+                "Accept": "application/json",
+            },
+        )
     except Exception:
         return None
 
-    value = data.get("co2_g_per_kwh")
+    if not data.get("available"):
+        return None
+
+    zone = data.get("zone", "")
+    if zone and region and zone != region:
+        sys.stderr.write(
+            f"[carbon] compute_bio zone mismatch: configured region={region!r} "
+            f"but API returned zone={zone!r}; cache will be keyed by configured region\n"
+        )
+    value = data.get("consumption_intensity_g_per_kwh")
     if value is None:
         return None
 
-    forecast: List[Dict[str, Any]] = []
-    for slot in data.get("forecast", []):
-        try:
-            ts = dt.datetime.fromisoformat(slot["timestamp"].replace("Z", "+00:00"))
-            forecast.append({
-                "timestamp": ts,
-                "co2_g_per_kwh": float(slot["co2_g_per_kwh"]),
-                "total_mw": float(slot.get("total_mw", 0)),
-            })
-        except (KeyError, ValueError):
-            continue
-
-    return float(value), forecast
+    return float(value), []
 
 
 def fetch_intensity(
@@ -476,8 +533,6 @@ def fetch_intensity(
     provider: str,
     entsoe_api_key: Optional[str] = None,
     electricity_maps_api_key: Optional[str] = None,
-    compute_bio_url: Optional[str] = None,
-    compute_bio_token: Optional[str] = None,
 ) -> Optional[Tuple[float, List[Dict[str, Any]]]]:
     """Fetch current carbon intensity from the single configured provider.
 
@@ -490,8 +545,9 @@ def fetch_intensity(
     if provider == "electricitymaps":
         return _fetch_electricity_maps_intensity(electricity_maps_api_key or "", region)
     if provider == "compute_bio":
-        return _fetch_compute_bio_intensity(compute_bio_url or "", compute_bio_token or "", region)
+        return _fetch_compute_bio_intensity(region)
     return None
+
 
 # ---------------------------------------------------------------------------
 # SQLite cache
@@ -619,7 +675,11 @@ class CarbonCache:
                     (hour_key, time.time()),
                 )
             return True
-        except (sqlite3.IntegrityError, sqlite3.OperationalError, sqlite3.DatabaseError):
+        except (
+            sqlite3.IntegrityError,
+            sqlite3.OperationalError,
+            sqlite3.DatabaseError,
+        ):
             return False
 
     # -- high-level API ------------------------------------------------------
@@ -630,8 +690,6 @@ class CarbonCache:
         provider: Optional[str] = None,
         entsoe_api_key: Optional[str] = None,
         electricity_maps_api_key: Optional[str] = None,
-        compute_bio_url: Optional[str] = None,
-        compute_bio_token: Optional[str] = None,
     ) -> Optional[float]:
         """Populate the cache for the current hour if not already present.
 
@@ -664,11 +722,10 @@ class CarbonCache:
         for attempt in range(_FETCH_RETRIES):
             try:
                 result = fetch_intensity(
-                    region, provider,
+                    region,
+                    provider,
                     entsoe_api_key=entsoe_api_key,
                     electricity_maps_api_key=electricity_maps_api_key,
-                    compute_bio_url=compute_bio_url,
-                    compute_bio_token=compute_bio_token,
                 )
             except Exception:
                 result = None
@@ -692,8 +749,6 @@ class CarbonCache:
         provider: Optional[str] = None,
         entsoe_api_key: Optional[str] = None,
         electricity_maps_api_key: Optional[str] = None,
-        compute_bio_url: Optional[str] = None,
-        compute_bio_token: Optional[str] = None,
     ) -> Optional[float]:
         """Return the current-hour intensity.  Safe to call at 1-second intervals.
 
@@ -709,15 +764,15 @@ class CarbonCache:
             return self._mem_value
 
         value = self.refresh(
-            region, provider,
+            region,
+            provider,
             entsoe_api_key=entsoe_api_key,
             electricity_maps_api_key=electricity_maps_api_key,
-            compute_bio_url=compute_bio_url,
-            compute_bio_token=compute_bio_token,
         )
         self._mem_hour = hour_key
         self._mem_value = value
         return value
+
 
 # ---------------------------------------------------------------------------
 # Power model
@@ -735,9 +790,15 @@ def estimate_power_w(
     scales *cpu_tdp_w* by mean CPU utilisation.  GPU uses measured watts.
     Memory estimated at ``_MEMORY_W_PER_GB`` W/GB.
     """
-    cpu_util = max(0.0, min(resource_consumption.get("cpu_percent_avg", 0.0) / 100.0, 1.0))
+    cpu_util = max(
+        0.0, min(resource_consumption.get("cpu_percent_avg", 0.0) / 100.0, 1.0)
+    )
 
-    if partition_config and "power_idle_w" in partition_config and "power_loaded_w" in partition_config:
+    if (
+        partition_config
+        and "power_idle_w" in partition_config
+        and "power_loaded_w" in partition_config
+    ):
         idle = float(partition_config["power_idle_w"])
         loaded = float(partition_config["power_loaded_w"])
         cpu_power = idle + (loaded - idle) * cpu_util
@@ -747,6 +808,7 @@ def estimate_power_w(
     gpu_power = resource_consumption.get("gpu_power_w_avg", 0.0) or 0.0
     mem_gb = resource_consumption.get("memory_rss_mb_avg", 0.0) / 1024.0
     return cpu_power + gpu_power + mem_gb * _MEMORY_W_PER_GB
+
 
 # ---------------------------------------------------------------------------
 # Per-job CO2 estimates
@@ -808,7 +870,9 @@ def estimate_job_co2_from_samples(
         sample_rc = {
             "cpu_percent_avg": s0.get("cpu_percent", 0.0),
             "memory_rss_mb_avg": s0.get("memory_rss_mb", 0.0),
-            "gpu_power_w_avg": sum(d.get("power_w", 0.0) for d in s0.get("gpu_devices", [])),
+            "gpu_power_w_avg": sum(
+                d.get("power_w", 0.0) for d in s0.get("gpu_devices", [])
+            ),
         }
         power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
         energy_kwh = (power_w * dt_s) / 3_600_000.0
@@ -827,11 +891,12 @@ def estimate_job_co2_from_samples(
     if n_intervals == 0:
         return {}
 
-    duration_s = (
-        resource_samples[-1].get("elapsed_seconds", 0.0)
-        - resource_samples[0].get("elapsed_seconds", 0.0)
+    duration_s = resource_samples[-1].get("elapsed_seconds", 0.0) - resource_samples[
+        0
+    ].get("elapsed_seconds", 0.0)
+    avg_intensity = (
+        round(total_intensity_sum / n_with_intensity, 1) if n_with_intensity else None
     )
-    avg_intensity = round(total_intensity_sum / n_with_intensity, 1) if n_with_intensity else None
     avg_power_w = round(total_power_w_sum / n_intervals, 2)
 
     return {
@@ -858,7 +923,9 @@ def estimate_workflow_co2(
         rc = job.get("resource_consumption")
         if not rc:
             continue
-        result = estimate_job_co2(rc, carbon_intensity_g_per_kwh, cpu_tdp_w, partition_config)
+        result = estimate_job_co2(
+            rc, carbon_intensity_g_per_kwh, cpu_tdp_w, partition_config
+        )
         total_co2_g += result["co2_g"]
         total_energy_kwh += result["energy_kwh"]
         jobs[run_id] = result
@@ -896,8 +963,12 @@ def pipeline_cpu_curve(
     t_end = max(p[0] for p in points)
     duration = t_end - t_start
     if duration <= 0:
-        return [{"t": dt.datetime.fromtimestamp(t_start).isoformat(),
-                 "cpu_pct": sum(p[1] for p in points)}]
+        return [
+            {
+                "t": dt.datetime.fromtimestamp(t_start).isoformat(),
+                "cpu_pct": sum(p[1] for p in points),
+            }
+        ]
 
     bin_size = duration / n_bins
     cpu_sum = [0.0] * n_bins
@@ -914,6 +985,7 @@ def pipeline_cpu_curve(
         }
         for i in range(n_bins)
     ]
+
 
 # ---------------------------------------------------------------------------
 # Partition power benchmarking (RAPL / TDP fallback)
