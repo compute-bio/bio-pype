@@ -197,6 +197,12 @@ def write_co2_estimate(log, resource_stats, resource_samples, monitor):
             "power_loaded_w": PYPE_POWER_LOADED_W,
         }
 
+    resource_stats["cpu_tdp_w"] = PYPE_CARBON_CPU_TDP_W
+    if PYPE_POWER_IDLE_W is not None:
+        resource_stats["power_idle_w"] = PYPE_POWER_IDLE_W
+    if PYPE_POWER_LOADED_W is not None:
+        resource_stats["power_loaded_w"] = PYPE_POWER_LOADED_W
+
     try:
         if resource_samples and len(resource_samples) >= 2:
             co2 = estimate_job_co2_from_samples(

@@ -21,12 +21,16 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+import yaml
+
+from pype.utils.carbon import pipeline_power_curve
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.progress import ProgressDisplay
 from pype.utils.queues import (
     ResourceManager,
     cascade_cancel_dependents,
+    check_final_outputs,
     check_for_blocked_jobs,
     handle_graceful_shutdown,
     show_final_summary,
@@ -66,10 +70,16 @@ def samples_to_point(samples: List[Dict[str, Any]], t: Any = None) -> Dict[str, 
     mem = [s.get("memory_rss_mb", 0) for s in samples]
     io_r = [s.get("io_read_mb_s", 0) for s in samples]
     io_w = [s.get("io_write_mb_s", 0) for s in samples]
-    gpu = [
+    gpu_util = [
         dev.get("utilization_pct", 0)
         for s in samples
         for dev in s.get("gpu_devices", [])
+    ]
+    gpu_power = [
+        dev["power_w"]
+        for s in samples
+        for dev in s.get("gpu_devices", [])
+        if "power_w" in dev
     ]
     point: Dict[str, Any] = {
         "t": t if t is not None else datetime.now().isoformat(),
@@ -78,8 +88,10 @@ def samples_to_point(samples: List[Dict[str, Any]], t: Any = None) -> Dict[str, 
         "io_r": round(sum(io_r) / len(io_r), 3) if io_r else 0,
         "io_w": round(sum(io_w) / len(io_w), 3) if io_w else 0,
     }
-    if gpu:
-        point["gpu"] = round(sum(gpu) / len(gpu), 1)
+    if gpu_util:
+        point["gpu"] = round(sum(gpu_util) / len(gpu_util), 1)
+    if gpu_power:
+        point["gpu_w"] = round(sum(gpu_power) / len(gpu_power), 1)
     return point
 
 
@@ -203,7 +215,9 @@ class BaseQueue(ABC):
         if existing_run_id:
             self.log.log.info(f"Found existing run_id in metadata: {existing_run_id}")
         if existing_worker_id:
-            self.log.log.info(f"Found existing worker_id in metadata: {existing_worker_id}")
+            self.log.log.info(
+                f"Found existing worker_id in metadata: {existing_worker_id}"
+            )
 
         (
             self.api_client,
@@ -220,7 +234,11 @@ class BaseQueue(ABC):
 
         if api_success:
             self.log.log.info("API watchers initialized and running")
-            if self.api_client and self.api_client.pipeline_id and existing_run_id is None:
+            if (
+                self.api_client
+                and self.api_client.pipeline_id
+                and existing_run_id is None
+            ):
                 self.runtime.update_metadata(
                     run_id=self.api_client.pipeline_id,
                     run_hash=self.api_client.pipeline_hash,
@@ -780,7 +798,9 @@ class BaseQueue(ABC):
 
         self.progress_display.show_pipeline_status(jobs, stats, resource_stats)
 
-    def _on_pipeline_complete(self, manifest_path: str, runtime_data: Dict[str, Any]) -> None:
+    def _on_pipeline_complete(
+        self, manifest_path: str, runtime_data: Dict[str, Any]
+    ) -> None:
         """Post-pipeline hook: integrity check on declared final outputs.
 
         Override in cloud-specific queues to add behaviour (e.g. object storage
@@ -791,7 +811,6 @@ class BaseQueue(ABC):
             manifest_path: Path to pipeline_outputs.tsv written by Pipeline.submit()
             runtime_data: Current in-memory runtime snapshot
         """
-        from pype.utils.queues import check_final_outputs
 
         check_final_outputs(manifest_path, runtime_data, self.log)
 
@@ -805,7 +824,24 @@ class BaseQueue(ABC):
             runtime=self.runtime,
         )
         runtime_data = self.runtime.read()
-        manifest_path = PipelineLogDir(
-            os.path.dirname(self.runtime_file)
-        ).pipeline_outputs_tsv
+        log_dir = PipelineLogDir(os.path.dirname(self.runtime_file))
+        manifest_path = log_dir.pipeline_outputs_tsv
+        self._write_power_profile(log_dir, runtime_data)
         self._on_pipeline_complete(manifest_path, runtime_data)
+
+    def _write_power_profile(
+        self, log_dir: PipelineLogDir, runtime_data: Dict[str, Any]
+    ) -> None:
+
+        try:
+            curve = pipeline_power_curve(runtime_data)
+            if not curve:
+                self.log.log.error(
+                    "Pipeline power profile: no timeline data available, skipping"
+                )
+                return
+            with open(log_dir.pipeline_power_profile, "wt") as f:
+                yaml.dump(curve, f, default_flow_style=False)
+            self.log.log.info(f"Wrote pipeline power profile ({len(curve)} bins)")
+        except Exception as e:
+            self.log.log.error(f"Failed to write pipeline power profile: {e}")

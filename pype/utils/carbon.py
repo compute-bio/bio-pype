@@ -938,50 +938,108 @@ def estimate_workflow_co2(
     }
 
 
-def pipeline_cpu_curve(
+def pipeline_power_curve(
     pipeline_runtime: Dict[str, Any],
-    n_bins: int = 100,
+    bin_minutes: float = 30.0,
+    default_cpu_tdp_w: float = 100.0,
 ) -> List[Dict[str, Any]]:
-    """Low-resolution CPU utilisation curve over the pipeline lifetime."""
-    points = []
+    """Binned power (W) and energy (Wh) estimate across all pipeline jobs.
+
+    Uses cpu_tdp_w / power_idle_w / power_loaded_w stored in each job's
+    resource_consumption (written there by write_co2_estimate in snippets.py).
+    Falls back to default_cpu_tdp_w when those fields are absent (e.g. older
+    pipeline_runtime.yaml files).  Concurrent jobs are summed — the result
+    represents total instantaneous pipeline power, not per-job.
+
+    GPU power comes from the gpu_w field in resource_timeline points (set when
+    nvml power readings are available).  If absent, GPU contributes 0 W.
+
+    bin_minutes: width of each time bin in minutes (default 30).  Pipelines
+    shorter than one bin produce a single bin covering the full duration.
+    """
+    intervals = []
     for key, job in pipeline_runtime.items():
         if key.startswith("__") or not isinstance(job, dict):
             continue
-        for pt in job.get("resource_timeline", []):
+        timeline = job.get("resource_timeline", [])
+        rc = job.get("resource_consumption") or {}
+        cpu_tdp_w = rc.get("cpu_tdp_w", default_cpu_tdp_w)
+        partition_config: Optional[Dict[str, Any]] = None
+        if "power_idle_w" in rc and "power_loaded_w" in rc:
+            partition_config = {
+                "power_idle_w": rc["power_idle_w"],
+                "power_loaded_w": rc["power_loaded_w"],
+            }
+        if len(timeline) >= 2:
+            for i in range(len(timeline) - 1):
+                pt0, pt1 = timeline[i], timeline[i + 1]
+                try:
+                    ts0 = dt.datetime.fromisoformat(pt0["t"]).timestamp()
+                    ts1 = dt.datetime.fromisoformat(pt1["t"]).timestamp()
+                    if ts1 <= ts0:
+                        continue
+                    sample_rc = {
+                        "cpu_percent_avg": pt0.get("cpu", 0.0),
+                        "memory_rss_mb_avg": pt0.get("mem_gb", 0.0) * 1024.0,
+                        "gpu_power_w_avg": pt0.get("gpu_w", 0.0),
+                    }
+                    power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
+                    intervals.append((ts0, ts1, power_w))
+                except (KeyError, ValueError, TypeError):
+                    continue
+        elif rc.get("duration_seconds", 0.0) > 0:
+            # Job ran too fast for a second timeline point — synthesise a single
+            # interval from the summary stats in resource_consumption.
             try:
-                ts = dt.datetime.fromisoformat(pt["t"]).timestamp()
-                cpu = float(pt["cpu"])
-                if cpu >= 0:
-                    points.append((ts, cpu))
+                anchor = timeline[0]["t"] if timeline else job.get("started_at")
+                if anchor is None:
+                    continue
+                ts0 = dt.datetime.fromisoformat(str(anchor)).timestamp()
+                ts1 = ts0 + rc["duration_seconds"]
+                sample_rc = {
+                    "cpu_percent_avg": rc.get("cpu_percent_avg", 0.0),
+                    "memory_rss_mb_avg": rc.get("memory_rss_mb_avg", 0.0),
+                    "gpu_power_w_avg": rc.get("gpu_power_w_avg", 0.0),
+                }
+                power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
+                intervals.append((ts0, ts1, power_w))
             except (KeyError, ValueError, TypeError):
                 continue
 
-    if not points:
+    if not intervals:
         return []
 
-    t_start = min(p[0] for p in points)
-    t_end = max(p[0] for p in points)
+    t_start = min(iv[0] for iv in intervals)
+    t_end = max(iv[1] for iv in intervals)
     duration = t_end - t_start
     if duration <= 0:
-        return [
-            {
-                "t": dt.datetime.fromtimestamp(t_start).isoformat(),
-                "cpu_pct": sum(p[1] for p in points),
-            }
-        ]
+        return []
 
-    bin_size = duration / n_bins
-    cpu_sum = [0.0] * n_bins
-    count = [0] * n_bins
-    for ts, cpu in points:
-        idx = min(int((ts - t_start) / bin_size), n_bins - 1)
-        cpu_sum[idx] += cpu
-        count[idx] += 1
+    bin_size = bin_minutes * 60.0
+    n_bins = max(
+        1,
+        int(duration / bin_size)
+        + (1 if duration > bin_size * int(duration / bin_size) else 0),
+    )
+    power_contrib = [0.0] * n_bins
+    energy_wh = [0.0] * n_bins
+
+    for iv_start, iv_end, power_w in intervals:
+        b0 = max(0, min(int((iv_start - t_start) / bin_size), n_bins - 1))
+        b1 = max(0, min(int((iv_end - t_start) / bin_size), n_bins - 1))
+        for b in range(b0, b1 + 1):
+            bin_start = t_start + b * bin_size
+            overlap = min(iv_end, bin_start + bin_size) - max(iv_start, bin_start)
+            if overlap <= 0:
+                continue
+            power_contrib[b] += power_w * overlap / bin_size
+            energy_wh[b] += power_w * overlap / 3600.0
 
     return [
         {
             "t": dt.datetime.fromtimestamp(t_start + (i + 0.5) * bin_size).isoformat(),
-            "cpu_pct": round(cpu_sum[i] / count[i], 1) if count[i] > 0 else 0.0,
+            "power_w": round(power_contrib[i], 1),
+            "energy_wh": round(energy_wh[i], 6),
         }
         for i in range(n_bins)
     ]

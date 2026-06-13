@@ -243,6 +243,10 @@ class PipelineLogDir:
         return os.path.join(self.path, "pipeline_outputs.tsv")
 
     @property
+    def pipeline_power_profile(self) -> str:
+        return os.path.join(self.path, "pipeline_power_profile.yaml")
+
+    @property
     def pype_log(self) -> str:
         return os.path.join(self.path, f"{self.name}.log")
 

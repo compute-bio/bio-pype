@@ -426,6 +426,10 @@ class GPUMonitor:
                     stats["power_w"] = power_w
                 if temp is not None:
                     stats["temperature_c"] = temp
+                try:
+                    stats["power_limit_w"] = pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0
+                except (pynvml.NVMLError, AttributeError):
+                    pass
 
                 gpu_stats.append(stats)
 
@@ -769,16 +773,20 @@ class ResourceMonitor:
 
         gpu_samples = [s["gpu_devices"] for s in self._samples if "gpu_devices" in s]
         if self.gpu_monitor and gpu_samples:
-            all_utils, all_mems, all_powers = [], [], []
+            all_utils, all_mems, all_powers, all_limits = [], [], [], []
             for devices in gpu_samples:
                 for device in devices:
                     all_utils.append(device.get("utilization_pct", 0))
                     all_mems.append(device.get("memory_used_mb", 0))
                     if "power_w" in device:
                         all_powers.append(device["power_w"])
+                    if "power_limit_w" in device:
+                        all_limits.append(device["power_limit_w"])
             stats.update(self._avg_max(all_utils, "gpu_utilization"))
             stats.update(self._avg_max(all_mems, "gpu_memory_mb"))
             stats.update(self._avg_max(all_powers, "gpu_power_w"))
+            if all_limits:
+                stats["gpu_power_limit_w"] = max(all_limits)
 
         stats.update(self._calculate_stall_stats())
         return stats
