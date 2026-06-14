@@ -1,7 +1,9 @@
 .. index:: Get started
 
+.. _getting_started:
+
 Getting Started
-=============
+===============
 
 Requirements
 -----------
@@ -58,8 +60,15 @@ No manual directory setup is required.
 
     export PYPE_MODULES=$(pype registry path somatic==2026.03.11-1)
 
-5. **Configure your execution profile** (the profile stores paths to reference data,
-   software, and system settings)::
+5. **Set up your execution profile** (the profile stores paths to reference data,
+   software, and system settings).
+
+   If the workflow ships a profile **spec** (a ``.yaml.spec`` file), let Bio_pype
+   fetch and build everything for you — no manual editing needed::
+
+    pype profiles build hg38 --ref-dir /data/references
+
+   Otherwise, edit an existing profile to point at resources you already have::
 
     pype profiles edit hg38
 
@@ -67,8 +76,10 @@ No manual directory setup is required.
 
     pype run my_pipeline --sample sample_name --project_dir /scratch/project
 
-For help with profiles, see :ref:`profiles`. For pipeline execution options,
-see :ref:`pipelines`.
+When a spec is available, :ref:`building_profiles` is the recommended path — it
+downloads and builds the reference files and pulls the software automatically, so
+you can skip ``pype profiles edit`` entirely. For pipeline execution options, see
+:ref:`run`.
 
 Manual Setup (Advanced)
 ----------------------

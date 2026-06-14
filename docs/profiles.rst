@@ -1075,6 +1075,8 @@ Conda Quick Reference
 
 --------------
 
+.. _building_profiles:
+
 Building Profiles Automatically
 -------------------------------
 

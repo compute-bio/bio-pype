@@ -81,14 +81,21 @@ After installation, set ``PYPE_MODULES`` to activate the workflow for use in bio
 To make this permanent for a specific project, add it to your shell profile or
 a project activation script.
 
-**5. Configure your profile**
+**5. Set up your profile**
 
-Workflow packages often include profile templates. Edit the profile to set paths
-to reference data, software locations, and system resources::
+Workflow packages often include a profile **spec** (a ``.yaml.spec`` file). When
+one is present, build the profile automatically — Bio_pype downloads and builds
+the reference files and pulls the software for you::
+
+    pype profiles build hg38 --ref-dir /data/references
+
+If the package ships a plain profile template instead, edit it to point at
+resources you already have::
 
     pype profiles edit hg38
 
-See :ref:`profiles` for details.
+See :ref:`building_profiles` for the spec format and build options, or
+:ref:`profiles` for the full profile reference.
 
 Managing Installed Workflows
 ----------------------------
