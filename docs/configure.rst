@@ -63,10 +63,16 @@ Configuration Variables
      - Path to pipeline definitions (overridden by PYPE_MODULES)
    * - PYPE_QUEUES
      - Path to queue system adapters (overridden by PYPE_MODULES)
+   * - PYPE_HOME
+     - Base directory for Bio_pype state — config file, logs, caches (default: ~/.bio_pype)
    * - PYPE_REGISTRY
      - Registry git URL or local path (default: https://codeberg.org/bio-pype/workflows-registry.git)
    * - PYPE_NCPU
      - Maximum CPUs for parallel local execution
+   * - PYPE_GPU
+     - Number of GPUs available for local execution
+   * - PYPE_NPU
+     - Number of NPUs available for local execution
    * - PYPE_MAX_JOBS_IN_QUEUE
      - Maximum number of jobs to keep in the queue at once
    * - PYPE_MEM
@@ -80,15 +86,75 @@ Configuration Variables
    * - PYPE_CONDA
      - Conda executable path (default: conda)
    * - PYPE_SINGULARITY_CACHE
-     - Singularity image cache directory
+     - Singularity image cache directory (default: current working directory)
+   * - PYPE_PULL_TIMEOUT
+     - Timeout in seconds for container/conda pulls during profile build (default: 3600)
    * - PYPE_EDITOR
      - Editor for ``pype profiles edit`` (default: $EDITOR or vi)
+   * - PYPE_MONITOR_INTERVAL
+     - Resource-monitor sampling interval in seconds (default: 1.0)
+   * - PYPE_MONITOR_FLUSH_INTERVAL
+     - Resource-monitor sample flush interval in seconds (default: 5.0)
    * - PYPE_QUEUE_POLL_INTERVAL
      - Seconds between queue poll cycles (default: 10)
+   * - PYPE_QUEUE_ACCOUNT
+     - Default account/project submitted to the queue scheduler
+   * - PYPE_QUEUE_PARTITION
+     - Default partition/queue name for job submission
+   * - PYPE_QUEUE_PARTITIONS_CONFIG
+     - Path to a partition configuration file used for resource matching
    * - COMPUTE_BIO_API_URL
      - compute.bio API endpoint for web monitoring (default: https://app.compute.bio/api/v1)
    * - COMPUTE_BIO_TOKEN
      - API authentication token for compute.bio (optional; leave unset to disable API integration)
+
+Storage and execution mode
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These variables select the storage backend that moves data in and out of a
+snippet execution.  See :ref:`storage_backends` for full details.
+
+.. list-table::
+   :widths: 33 66
+   :header-rows: 1
+
+   * - Variable
+     - Description
+   * - PYPE_OVERLAY_MODE
+     - Storage backend: ``direct`` (default), ``overlay``, or a queue-module name (e.g. ``scaleway``)
+   * - PYPE_OVERLAY_SCRATCH
+     - Scratch directory for the ``overlay`` backend (default: /tmp/pype-overlay)
+   * - PYPE_SNAPSHOT_REGISTRY
+     - Path to the snapshot→path registry JSON used by cloud backends
+
+Energy and carbon tracking
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These variables enable and tune CO2eq/energy estimation.  See
+:ref:`carbon_tracking` for the full guide.
+
+.. list-table::
+   :widths: 33 66
+   :header-rows: 1
+
+   * - Variable
+     - Description
+   * - PYPE_CARBON_COUNTRY
+     - Electricity region/zone (e.g. DK, DE, FR); setting it enables tracking
+   * - PYPE_CO2EQ_SRC
+     - Carbon-intensity provider: ``entsoe``, ``electricitymaps`` or ``compute_bio``
+   * - ENTSOE_API_KEY
+     - API token for the ``entsoe`` provider
+   * - ELECTRICITY_MAPS_API_KEY
+     - API token for the ``electricitymaps`` provider
+   * - PYPE_CARBON_FALLBACK_G_PER_KWH
+     - Static carbon intensity used when no provider value is available (default: 300.0)
+   * - PYPE_CARBON_CPU_TDP_W
+     - CPU TDP for the power model when idle/loaded watts are unknown (default: 100.0)
+   * - PYPE_POWER_IDLE_W
+     - Measured node idle power in watts (optional)
+   * - PYPE_POWER_LOADED_W
+     - Measured node full-load power in watts (optional)
 
 Compute.bio API Integration
 ----------------------------
