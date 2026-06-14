@@ -1075,6 +1075,124 @@ Conda Quick Reference
 
 --------------
 
+Building Profiles Automatically
+-------------------------------
+
+A profile points at reference files and software that must exist before a
+pipeline can run.  Rather than downloading genomes, building indexes and pulling
+containers by hand, Bio_pype can **fetch and build all of a profile's resources
+for you** from a declarative *spec* file.
+
+This is the recommended entry point for setting up a new environment::
+
+    pype profiles build hg38 --ref-dir /data/references
+
+Given an ``hg38.yaml.spec`` describing where reference files come from and how to
+build them, this single command will:
+
+1. **Pull programs** — download every container and create every conda
+   environment declared in the spec's ``programs`` section.
+2. **Fetch and build reference files** — run the snippet for each file entry in
+   dependency order (downloading source URLs, indexing, deriving files), passing
+   the output of earlier steps into later ones.
+3. **Write the profile** — emit a ready-to-use ``hg38.yaml`` next to the spec,
+   with every path filled in.
+
+The build is **resumable**: before running a step it checks whether that step's
+output files already exist and skips it if so, so an interrupted build can be
+re-run without repeating completed work.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Option
+     - Description
+   * - ``name``
+     - Name of the ``.yaml.spec`` to build (positional, required).
+   * - ``--force``
+     - Re-pull containers / re-create environments even if they already exist.
+   * - ``--log``
+     - Directory for build logs (default: ``PYPE_LOGDIR``).
+   * - ``--<arg>``
+     - Spec-specific arguments (e.g. ``--ref-dir``), auto-discovered from the
+       spec — see below.  Each is required.
+
+The ``.yaml.spec`` file
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A spec has the same structure as a finished profile (``info``, ``programs``,
+``variables``) with two additions: an optional ``info.arguments`` block and a
+``files`` section whose entries describe **how to build** each path instead of
+hard-coding it.
+
+.. code:: yaml
+
+   info:
+     description: hg38 reference genome profile
+     arguments:
+       ref_dir: Base directory where all reference files will be stored
+
+   files:
+     genome_fa:
+       source:
+         urls:
+           - https://example.com/hg38.fa.gz
+       build:
+         snippet: _download_files
+         args:
+           --urls: '%(source_urls)s'
+           --output-dir: '%(ref_dir)s'
+       target:
+         results_key: genome_fa
+
+     genome_len:
+       depends_on:
+         - genome_fa
+       build:
+         snippet: _len_from_fai
+       target:
+         results_key: genome_len
+
+Each entry under ``files`` supports:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Field
+     - Meaning
+   * - ``source.urls``
+     - Optional list of URLs, injected into ``build.args`` as a space-separated
+       ``%(source_urls)s`` string.
+   * - ``depends_on``
+     - File keys that must be built first; drives the topological build order.
+   * - ``build.snippet``
+     - Name of the snippet that produces this file.
+   * - ``build.args``
+     - Arguments passed to the snippet; values support ``%(key)s`` substitution.
+   * - ``target.results_key``
+     - Which key of the snippet's ``results()`` holds the produced path; that
+       path becomes the profile entry and is available to later steps as
+       ``%(<file_key>)s``.
+
+**Arguments are auto-discovered.**  Any ``%(key)s`` reference in ``build.args``
+or ``variables`` that is not satisfied by a spec variable, a built file, or a
+``source.urls`` injection becomes a required CLI argument (e.g. ``%(ref_dir)s``
+→ ``--ref-dir``).  ``info.arguments`` is optional and only supplies
+human-readable descriptions for ``--help``; it does not define which arguments
+exist.  A typo in a ``%(key)s`` reference therefore surfaces immediately as an
+unexpected required argument.
+
+Variables available for substitution in a build step are: the CLI arguments, the
+spec's ``variables`` section, that entry's own ``source.urls``, and the output
+paths of all previously built files.
+
+The build runs the snippets **sequentially in-process** (not through a queue),
+so it works the same on a laptop or a login node without scheduler access.
+
+--------------
+
 Additional Resources
 --------------------
 

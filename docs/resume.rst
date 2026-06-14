@@ -176,6 +176,49 @@ Reset all jobs to pending and re-execute the entire pipeline::
 - Testing after significant changes
 - Regenerating all outputs
 
+--sync: Reconcile Without Cancelling
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Reconcile the runtime YAML with the *actual* queue and log state, **without
+cancelling any jobs**, then continue::
+
+    $ pype resume --sync logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+
+This is the key difference from a normal resume.  A plain ``pype resume`` assumes
+the previously running jobs are stale and **cancels** any ``running`` /
+``submitted`` jobs before resubmitting them, to avoid duplicate execution.  That
+is wrong when the jobs are in fact still alive — for example when only the
+*coordinator* process died (a wall-time kill, a dropped SSH session, a crashed
+login node) while the queued jobs kept running normally.
+
+``--sync`` handles exactly that case.  It:
+
+1. Bulk-queries the queue handler for the true state of every non-completed job
+   (``get_all_job_states``), falling back to per-job log inspection when the
+   handler cannot answer.
+2. Updates each job's status in the YAML — ``completed``, ``failed``,
+   ``running`` or ``submitted`` — reconstructing ``started_at`` / ``completed_at``
+   from the snippet logs where the metadata is missing.
+3. Writes the reconciled YAML and resumes, picking up genuinely pending work
+   while leaving the still-running jobs untouched.
+
+**Effect:**
+
+- No job is cancelled; in-flight jobs continue running in the scheduler
+- Already-completed jobs and their resource timelines are preserved as-is
+- Only the *coordinator's* view of the world is rebuilt from ground truth
+
+**When to use:**
+
+- The coordinator hit its wall-time limit but the worker jobs were still running
+- A pipeline was interrupted at the driver level (network/login-node loss)
+- The runtime YAML has drifted from the real queue state and you want it
+  re-synced before continuing
+
+``--sync`` can be combined with ``--queue`` and works with any queue handler;
+handlers that implement ``get_all_job_states`` give the fastest, most accurate
+reconciliation.
+
 Environment Restoration
 -----------------------
 

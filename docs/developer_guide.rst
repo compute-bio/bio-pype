@@ -15,6 +15,7 @@ are installed and run before authoring your own.
    :caption: Writing modules
 
    snippets
+   pipelines
    composite_arguments_guide
    batch_list_arguments_guide
 

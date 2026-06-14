@@ -23,7 +23,6 @@ If you instead want to *author* snippets, pipelines and profiles, see the
    :caption: Running workflows
 
    registry
-   pipelines
    run
    profiles
    queues
