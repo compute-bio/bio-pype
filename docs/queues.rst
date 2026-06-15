@@ -13,60 +13,59 @@ Overview
 
 Queue systems in Bio_pype:
 
-- Submit jobs to various schedulers (SLURM, PBS/Torque, SGE, etc.)
+- Run jobs locally, on an HPC scheduler (SLURM), or in the cloud (Scaleway)
 - Handle job dependencies and execution order
 - Manage resource requirements (CPUs, memory, walltime)
-- Track job submission and completion
-- Support both local and distributed execution
+- Track job submission and completion in ``pipeline_runtime.yaml``
+- Share a common base (``BaseQueue``) so new systems are easy to add
 
 Available Queue Systems
 -----------------------
 
-Local Execution (none)
-^^^^^^^^^^^^^^^^^^^^^^
+Bio_pype ships four queue modules. Select one per run with ``--queue``::
 
-Executes jobs directly on the local machine without a queue system.
+    pype pipelines --queue slurm my_pipeline --input data.txt
 
-**When to use:**
+If ``--queue`` is omitted, the default configured queue is used. To run on a
+system not listed here (PBS/Torque, SGE, LSF, …), you implement a small adapter —
+see :ref:`queue_adapters`.
 
-- Testing pipelines
-- Small-scale analyses
-- Single-machine workflows
-- Debugging
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
 
-**Usage**::
+   * - ``--queue``
+     - Queue module
+   * - ``parallel``
+     - **Local multiprocessing.** Runs jobs on the local machine with a worker
+       pool, honouring CPU/memory limits (``PYPE_NCPU`` / ``PYPE_MEM``) and job
+       dependencies. The everyday choice for a laptop or a single server.
+   * - ``slurm``
+     - **SLURM workload manager.** Submits each job with ``sbatch`` and monitors
+       it with ``squeue`` / ``sacct``. For HPC clusters.
+   * - ``scaleway``
+     - **Scaleway cloud.** Provisions cloud instances and block-volume snapshots
+       to run jobs; pairs with the Scaleway storage backend (see
+       :ref:`storage_backends`).
+   * - ``dry_run``
+     - **No execution.** Registers the full job plan into
+       ``pipeline_runtime.yaml`` without running anything — useful for validating
+       a pipeline's structure and dependencies.
 
-    pype pipeline --queue none my_pipeline --input data.txt
+Local execution
+^^^^^^^^^^^^^^^^
 
-**Characteristics:**
-
-- Jobs run immediately and sequentially
-- No job scheduling or queuing
-- Resource limits not enforced
-- Dependencies handled by pipeline
-- Output in stdout/stderr files
-
-**Configuration:**
-
-No special configuration needed. This is the default fallback queue.
+``--queue parallel`` runs the pipeline on the local machine. Jobs are dispatched
+to a worker pool as their dependencies complete, bounded by ``PYPE_NCPU`` and
+``PYPE_MEM``. This is the right choice for testing, small analyses, debugging,
+and single-machine workflows.
 
 SLURM
 ^^^^^
 
-Submits jobs to the SLURM workload manager (Simple Linux Utility for Resource Management).
-
-**When to use:**
-
-- HPC clusters with SLURM
-- Parallel job execution
-- Resource-intensive workflows
-- Production pipelines
-
-**Usage**::
-
-    pype pipeline --queue slurm my_pipeline --input data.txt
-
-**Resource Mapping:**
+``--queue slurm`` submits each job to the SLURM workload manager. Snippet
+:ref:`resource requirements <resource_requirements>` are translated to ``sbatch``
+flags:
 
 .. list-table::
    :widths: 33 33 33
@@ -85,103 +84,36 @@ Submits jobs to the SLURM workload manager (Simple Linux Utility for Resource Ma
      - --time
      - --time=02:00:00
 
-**Example snippet requirements**::
+So a snippet declaring::
 
     requirements:
       ncpu: 8
       mem: 16gb
       time: '02:00:00'
 
-**Translates to SLURM**::
+is submitted as::
 
     sbatch --cpus-per-task=8 --mem=16G --time=02:00:00 job_script.sh
 
-**Configuration:**
+Account and partition defaults can be set with ``PYPE_QUEUE_ACCOUNT`` and
+``PYPE_QUEUE_PARTITION`` (see :ref:`configuration`).
 
-In your queue module (``pype_modules/queues/slurm.py``), you can customize:
+Scaleway (cloud)
+^^^^^^^^^^^^^^^^
 
-- Default partition
-- Quality of service (QoS)
-- Account/project codes
-- Additional sbatch options
+``--queue scaleway`` runs jobs on Scaleway cloud instances, moving data via
+block-volume snapshots. It is designed to work together with the Scaleway
+storage backend; see :ref:`storage_backends` for how inputs, programs and outputs
+are staged.
 
-PBS/Torque
-^^^^^^^^^^
+Dry run
+^^^^^^^
 
-Submits jobs to PBS (Portable Batch System) or Torque resource managers.
+``--queue dry_run`` registers every job into ``pipeline_runtime.yaml`` and resolves
+the dependency graph **without executing anything**. Use it to check that a
+pipeline expands and wires up as expected before committing real compute.
 
-**When to use:**
-
-- Clusters with PBS/Torque
-- Traditional HPC environments
-- Legacy systems
-
-**Usage**::
-
-    pype pipeline --queue pbs my_pipeline --input data.txt
-
-**Resource Mapping:**
-
-.. list-table::
-   :widths: 33 33 33
-   :header-rows: 1
-
-   * - Bio_pype
-     - PBS Flag
-     - Example
-   * - ncpu
-     - -l nodes=1:ppn=
-     - -l nodes=1:ppn=8
-   * - mem
-     - -l mem=
-     - -l mem=16gb
-   * - time
-     - -l walltime=
-     - -l walltime=02:00:00
-
-**Example snippet requirements**::
-
-    requirements:
-      ncpu: 8
-      mem: 16gb
-      time: '02:00:00'
-
-**Translates to PBS**::
-
-    qsub -l nodes=1:ppn=8,mem=16gb,walltime=02:00:00 job_script.sh
-
-SGE (Sun Grid Engine)
-^^^^^^^^^^^^^^^^^^^^^
-
-Submits jobs to SGE or compatible grid engines (e.g., UGE, OGE).
-
-**When to use:**
-
-- Clusters with SGE/UGE/OGE
-- Grid computing environments
-
-**Usage**::
-
-    pype pipeline --queue sge my_pipeline --input data.txt
-
-**Resource Mapping:**
-
-.. list-table::
-   :widths: 33 33 33
-   :header-rows: 1
-
-   * - Bio_pype
-     - SGE Flag
-     - Example
-   * - ncpu
-     - -pe smp
-     - -pe smp 8
-   * - mem
-     - -l h_vmem=
-     - -l h_vmem=2G (per core)
-   * - time
-     - -l h_rt=
-     - -l h_rt=02:00:00
+.. _resource_requirements:
 
 Resource Requirements
 ---------------------
@@ -263,23 +195,16 @@ Bio_pype automatically handles job dependencies:
 Queue System Dependency Handling
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Different queue systems handle dependencies differently:
+Bio_pype always resolves the dependency graph itself: a job is only released once
+all of its dependencies have completed. Depending on the queue, it either submits
+the next job at that point or hands the dependency to the scheduler.
 
-**SLURM**::
+**SLURM** can enforce dependencies natively::
 
     sbatch --dependency=afterok:12345 job_script.sh
 
-**PBS/Torque**::
-
-    qsub -W depend=afterok:12345 job_script.sh
-
-**SGE**::
-
-    qsub -hold_jid 12345 job_script.sh
-
-**Local (none)**:
-
-Jobs run sequentially, no queue-level dependencies needed.
+**Local (parallel)** dispatches a job to the worker pool only when its
+dependencies are done — no queue-level dependency flags are needed.
 
 Job Submission and Monitoring
 ------------------------------
@@ -289,168 +214,62 @@ Submitting Jobs
 
 Bio_pype handles job submission automatically when you run a pipeline::
 
-    $ pype pipeline --queue slurm genomic_analysis --input sample.fq
+    $ pype pipelines --queue slurm genomic_analysis --input sample.fq
 
-For each snippet in the pipeline:
+For each snippet in the pipeline, the queue:
 
-1. Checks if job should be skipped (via progress tracking)
-2. Prepares job script with appropriate environment
-3. Submits to queue system
-4. Records queue ID in pipeline_runtime.yaml
-5. Sets up log files
-6. Moves to next job
+1. Skips the job if its outputs already exist (see :ref:`progress`)
+2. Prepares the job script and environment
+3. Registers/submits the job to the queue system
+4. Records the queue ID and status in ``pipeline_runtime.yaml``
+5. Sets up log files, then moves on as dependencies clear
 
 Monitoring Jobs
 ^^^^^^^^^^^^^^^
 
+During a run, Bio_pype shows a live status table in the terminal (see
+:ref:`progress`). You can also inspect the underlying queue directly.
+
 **SLURM**::
 
-    # View all your jobs
-    squeue -u $USER
+    squeue -u $USER          # all your jobs
+    scontrol show job 12345  # one job's details
 
-    # View specific job
-    squeue -j 12345
+**Local (parallel)**::
 
-    # View job details
-    scontrol show job 12345
-
-**PBS/Torque**::
-
-    # View all your jobs
-    qstat -u $USER
-
-    # View specific job
-    qstat -f 12345
-
-**SGE**::
-
-    # View all your jobs
-    qstat
-
-    # View specific job
-    qstat -j 12345
-
-**Local (none)**::
-
-    # Check process
-    ps aux | grep pype
-
-    # View logs in real-time
-    tail -f ~/.bio_pype/logs/*/jobs/*/stdout
+    ps aux | grep pype                                   # running processes
+    tail -f ~/.bio_pype/logs/*/jobs/*/stdout             # live logs
 
 Checking Job Status
 ^^^^^^^^^^^^^^^^^^^
 
-Bio_pype progress tracking provides job status::
+Every job's status is tracked in the pipeline runtime file::
 
-    # View runtime file
+    # View the runtime file
     cat /path/to/logs/<run_id>_<pipeline>/pipeline_runtime.yaml
 
-    # Look for job status
+Each job entry records its status, queue ID and timestamps::
+
     align_reads_abc123:
       status: completed
       queue_id: '12345'
-          "submitted_at": "2025-01-24T10:00:00",
-          "completed_at": "2025-01-24T10:30:00"
-        }
-      }
-    }
+      submitted_at: '2025-01-24T10:00:00'
+      completed_at: '2025-01-24T10:30:00'
 
 Custom Queue Adapters
 ---------------------
 
-Creating a Custom Queue Adapter
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+To run on a queue system that Bio_pype does not ship (PBS/Torque, SGE, LSF,
+another cloud), you write a small adapter module and point ``PYPE_QUEUES`` at it::
 
-You can create custom queue adapters for unsupported systems.
-
-**Required structure**::
-
-    my_queues/
-    ├── __init__.py           # Required for module
-    └── my_custom_queue.py    # Your queue adapter
-
-**Required functions**::
-
-    def submit(command, snippet_name, requirements, dependencies, log, profile):
-        """
-        Submit a job to the queue system.
-
-        Args:
-            command: Command string to execute
-            snippet_name: Name of the snippet
-            requirements: Dict of resource requirements
-            dependencies: List of job IDs this job depends on
-            log: Logger object
-            profile: Profile name
-
-        Returns:
-            Queue job ID (string) or None
-        """
-        # Your implementation here
-        pass
-
-    def post_run(log):
-        """
-        Optional: Cleanup or post-processing after pipeline completes.
-
-        Args:
-            log: Logger object
-        """
-        # Optional implementation
-        pass
-
-**Example custom queue adapter**::
-
-    import subprocess
-    import re
-
-    def submit(command, snippet_name, requirements, dependencies, log, profile):
-        \"\"\"Submit job to custom queue system.\"\"\"
-
-        # Extract requirements
-        ncpu = requirements.get('ncpu', 1)
-        mem = requirements.get('mem', '4gb')
-        time = requirements.get('time', '01:00:00')
-
-        # Build queue command
-        queue_cmd = [
-            'my_submit_command',
-            f'--cpus={ncpu}',
-            f'--memory={mem}',
-            f'--time={time}',
-            '--job-name', snippet_name
-        ]
-
-        # Add dependencies
-        if dependencies:
-            dep_str = ','.join(map(str, dependencies))
-            queue_cmd.extend(['--depends-on', dep_str])
-
-        # Add command to execute
-        queue_cmd.append(command)
-
-        # Submit job
-        log.log.info(f'Submitting to queue: {" ".join(queue_cmd)}')
-        result = subprocess.run(queue_cmd, capture_output=True, text=True)
-
-        # Parse job ID from output
-        match = re.search(r'Job ID: (\d+)', result.stdout)
-        if match:
-            job_id = match.group(1)
-            log.log.info(f'Job {snippet_name} submitted with ID {job_id}')
-            return job_id
-        else:
-            log.log.error(f'Failed to get job ID: {result.stderr}')
-            return None
-
-**Configuration**::
-
-    # Set queue path in config
     export PYPE_QUEUES=/path/to/my_queues
+    pype pipelines --queue my_custom_queue my_pipeline --input data.txt
 
-    # Use custom queue
-    pype pipeline --queue my_custom_queue my_pipeline --input data.txt
+Adapters subclass ``BaseQueue`` (and optionally provide a ``QueueCommandHandler``),
+which gives you the execution loop, progress display, compute.bio API integration,
+carbon tracking and resume support for free. The full guide — including the
+module-level ``register`` / ``execute`` interface and a worked example — is in
+:ref:`queue_adapters`.
 
 Best Practices
 --------------
@@ -463,17 +282,16 @@ Best Practices
 
 4. **Use resume functionality**: Let Bio_pype handle interrupted runs
 
-5. **Test locally first**: Use ``--queue none`` before submitting to cluster
+5. **Test locally first**: Use ``--queue parallel`` (or ``--queue dry_run`` to
+   only validate the plan) before submitting to a cluster
 
 6. **Check queue limits**: Ensure requirements fit within queue limits
 
 7. **Handle errors gracefully**: Check logs when jobs fail
 
-8. **Use job arrays**: For batch processing, submit array jobs
+8. **Track progress**: Monitor ``pipeline_runtime.yaml`` for long-running pipelines
 
-9. **Track progress**: Monitor pipeline_runtime.yaml for long-running pipelines
-
-10. **Clean up**: Remove completed jobs and old log files
+9. **Clean up**: Remove completed jobs and old log files
 
 Troubleshooting
 ---------------
@@ -489,10 +307,9 @@ Job Won't Submit
 
 **Solutions:**
 
-1. Check queue system is available::
+1. Check the queue system is available::
 
     which sbatch  # For SLURM
-    which qsub    # For PBS/SGE
 
 2. Verify queue module is installed::
 
@@ -529,7 +346,7 @@ Job Fails Immediately
 
 3. Test command locally::
 
-    pype pipeline --queue none my_pipeline --input data.txt
+    pype pipelines --queue parallel my_pipeline --input data.txt
 
 4. Check resource allocation::
 
@@ -548,12 +365,10 @@ Job Stays Pending
 1. Check queue status::
 
     squeue -u $USER  # SLURM
-    qstat -u $USER   # PBS/SGE
 
 2. Check resource availability::
 
     sinfo  # SLURM
-    pbsnodes  # PBS
 
 3. Reduce resource requirements::
 
@@ -582,27 +397,31 @@ Dependencies Not Working
     # Check runtime file for queue_ids
     grep "queue_id" pipeline_runtime.yaml
 
-3. Test without queue::
+3. Validate the plan without running::
 
-    pype pipeline --queue none my_pipeline ...
+    pype pipelines --queue dry_run my_pipeline ...
 
 Integration with Progress Tracking
 -----------------------------------
 
-Queue systems integrate seamlessly with Bio_pype's progress tracking:
+All queues share the same execution loop (via ``BaseQueue``), so they integrate
+uniformly with Bio_pype's progress tracking:
 
-- **Job submission**: Queue ID recorded in pipeline_runtime.yaml
-- **Status tracking**: Job status updated (pending, running, completed, failed)
-- **Resume**: Failed or cancelled jobs can be rerun
-- **Monitoring**: pipeline_runtime.yaml shows queue IDs for all jobs
+- **Live display**: a status table updates in the terminal as jobs change state
+- **Status tracking**: each job's state (pending, running, completed, failed) is
+  written to ``pipeline_runtime.yaml``
+- **Resume**: failed or cancelled jobs can be rerun, and ``resume --sync`` can
+  reconcile state without cancelling live jobs
+- **API integration**: when compute.bio is configured, progress is streamed and
+  remote commands (cancel, resubmit, log requests) are handled
 
 See :ref:`progress` and :ref:`resume` for more details.
 
 See Also
 --------
 
-- :ref:`progress` - Progress tracking system
-- :ref:`resume` - Pipeline resume functionality
-- :ref:`pipelines` - Pipeline definitions
-- :ref:`snippets` - Snippet creation
+- :ref:`progress` - Progress tracking and the live status display
+- :ref:`resume` - Pipeline resume and ``--sync`` reconciliation
+- :ref:`queue_adapters` - Writing a queue adapter with ``BaseQueue``
+- :ref:`storage_backends` - How cloud queues move data
 - :ref:`profiles` - Profile configuration

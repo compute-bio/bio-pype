@@ -30,6 +30,7 @@ are installed and run before authoring your own.
    :maxdepth: 2
    :caption: Execution internals
 
+   queue_adapters
    storage_backends
 
 .. toctree::
