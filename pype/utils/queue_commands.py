@@ -28,6 +28,7 @@ Example:
 import json
 import os
 import re
+import shlex
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -98,6 +99,31 @@ def execute_command(
         return method(data)
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+def _update_command_requirements(command: str, new_resources: dict) -> str:
+    """Merge new_resources into PYPE_SNIPPET_REQUIREMENTS in the command string.
+
+    PYPE_SNIPPET_REQUIREMENTS is always written by shlex.quote(json.dumps(...)),
+    which produces single-quoted JSON, so the regex is reliable.
+    If the variable is absent (snippet had no requirements override at registration
+    time), it is injected at the front of the command so the override takes effect.
+    """
+    pattern = r"PYPE_SNIPPET_REQUIREMENTS='([^']*)'"
+    match = re.search(pattern, command)
+    if not match:
+        token = f"PYPE_SNIPPET_REQUIREMENTS={shlex.quote(json.dumps(new_resources))}"
+        return f"{token} {command}"
+    try:
+        existing = json.loads(match.group(1))
+    except (json.JSONDecodeError, TypeError):
+        existing = {}
+    existing.update(new_resources)
+    return re.sub(
+        pattern,
+        f"PYPE_SNIPPET_REQUIREMENTS={shlex.quote(json.dumps(existing))}",
+        command,
+    )
 
 
 class QueueCommandHandler(ABC):
@@ -576,6 +602,10 @@ class QueueCommandHandler(ABC):
             target = data.get(run_id, {})
             if resources:
                 target.setdefault("requirements", {}).update(resources)
+                if "command" in target:
+                    target["command"] = _update_command_requirements(
+                        target["command"], resources
+                    )
             _archive_job_attempt(target)
             target["status"] = "pending"
             data[run_id] = target
@@ -633,6 +663,10 @@ class QueueCommandHandler(ABC):
             return {"success": False, "error": f"Job '{run_id}' not found"}
 
         self.runtime._data[run_id].setdefault("requirements", {}).update(resources)
+        if "command" in self.runtime._data[run_id]:
+            self.runtime._data[run_id]["command"] = _update_command_requirements(
+                self.runtime._data[run_id]["command"], resources
+            )
 
         return {
             "success": True,
