@@ -66,7 +66,7 @@ class DirectStorageBackend:
         pass
 
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
-        return {p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}
+        return {p: os.path.getsize(p) if os.path.exists(p) else None for p in paths}
 
     def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
         pass
@@ -164,7 +164,7 @@ class OverlayStorageBackend:
             self._scratch_base = None
 
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
-        return {p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}
+        return {p: os.path.getsize(p) if os.path.exists(p) else None for p in paths}
 
     def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
         pass

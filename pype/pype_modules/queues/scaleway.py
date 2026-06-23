@@ -1004,7 +1004,7 @@ class StorageBackend:
                     entry = self._registry.get(path)
                     in_snap = entry["in_snapshot_path"].lstrip("/") if entry else path.lstrip("/")
                     local = mount / in_snap
-                    result[path] = local.stat().st_size if local.is_file() else None
+                    result[path] = local.stat().st_size if local.exists() else None
             finally:
                 umount_r = subprocess.run(_sudo(["umount", str(mount)]), capture_output=True, text=True)
                 if umount_r.returncode != 0:
