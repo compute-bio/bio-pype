@@ -255,7 +255,7 @@ class Command:
         self.uid = os.geteuid
         self.gid = os.getegid
         self.random_work_dir = Path("/") / generate_uid(6, False)
-        self.tmp = Path(PYPE_TMP)
+        self.tmp = Path(os.path.expandvars(PYPE_TMP))
 
         if not name:
             self.log.warning("Proceeding with unnamed Command")
