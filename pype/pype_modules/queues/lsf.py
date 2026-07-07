@@ -244,8 +244,19 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
         if mem_ceiling and 0 < mem_ceiling < max_mem:
             max_mem = mem_ceiling
 
+        notes = (
+            "Auto-generated. 'nodes' is the expanded queue host set. Set "
+            "'accounts' to a valid LSF project (run `bugroup` to list them) "
+            "- REQUIRED here, jobs without -P are rejected. Set "
+            "lsf.user_group/app_profile only if your site also requires them."
+        )
+        if "gpu" in qname.lower():
+            notes += (
+                " GPU count cannot be reliably auto-detected on this site - "
+                "verify 'max_gpus_per_node' manually."
+            )
+
         config[qname] = {
-            "backend": "lsf",
             "nodes": nodes,
             "max_cpus_per_node": q_cpus,
             "max_gpus_per_node": q_gpus,
@@ -257,12 +268,7 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
                 "user_group": None,  # bsub -G  (GEL: same names as projects)
                 "app_profile": None,  # bsub -app (GEL has 'dragen_cpu')
             },
-            "notes": (
-                "Auto-generated. 'nodes' is the expanded queue host set. Set "
-                "'accounts' to a valid LSF project (run `bugroup` to list them) "
-                "- REQUIRED here, jobs without -P are rejected. Set "
-                "lsf.user_group/app_profile only if your site also requires them."
-            ),
+            "notes": notes,
         }
         if hosts_raw_str:
             comments[qname] = hosts_raw_str
@@ -343,11 +349,14 @@ def _queue_details(qname: str) -> Dict[str, Any]:
 def _expand_hostgroup(token: str) -> Optional[List[str]]:
     """Expand an LSF HOSTS token into concrete host names.
 
-    Handles the forms seen on GEL doublehelix:
-      - 'all'              -> None (caller uses cluster-wide list)
-      - 'groupname/'       -> bmgroup expansion (trailing slash = hostgroup)
-      - 'hostA hostB ...'  -> the literal hosts, returned as-is
-      - 'hostA+2 ...'      -> the '+N' job-slot suffix is stripped
+    Handles the forms seen on GEL doublehelix and DKFZ:
+      - 'all'               -> None (caller uses cluster-wide list)
+      - 'groupname/'        -> bmgroup expansion (slash = hostgroup)
+      - 'groupname/+9'      -> bmgroup expansion; '+9' is a per-queue
+                                job-slot count on the group, not part of
+                                its name, and is discarded (DKFZ)
+      - 'hostA hostB ...'   -> the literal hosts, returned as-is
+      - 'hostA+2 ...'       -> the '+N' job-slot suffix is stripped
 
     Returns a list of host names, or None when expansion isn't possible
     (e.g. 'all', or bmgroup unavailable) so the caller falls back to the
@@ -362,9 +371,11 @@ def _expand_hostgroup(token: str) -> Optional[List[str]]:
         piece = piece.strip()
         if not piece:
             continue
-        if piece.endswith("/"):
-            # Hostgroup: expand via bmgroup.
-            group = piece.rstrip("/")
+        if "/" in piece:
+            # Hostgroup: everything before the slash is the group name; a
+            # trailing '+N' after the slash (if present) is a job-slot
+            # count, not part of the name. Expand via bmgroup.
+            group = piece.split("/", 1)[0]
             expanded = _bmgroup_members(group)
             if expanded:
                 names.extend(expanded)
