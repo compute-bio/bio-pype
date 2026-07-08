@@ -907,11 +907,16 @@ class LsfCommandHandler(QueueCommandHandler):
                 timeout=10,
             )
             if result.returncode != 0:
+                self.log.log.warning(
+                    f"bsub rejected the job (exit {result.returncode}): "
+                    f"{' '.join(bsub_cmd)}\nstderr: {result.stderr.strip()}"
+                )
                 return None
             # "Job <12345> is submitted to queue <normal>."
             m = re.search(r"Job <(\d+)>", result.stdout)
             return m.group(1) if m else None
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            self.log.log.warning(f"bsub submission error: {e}")
             return None
 
     def _mem_to_mb(self, mem: Any) -> int:
