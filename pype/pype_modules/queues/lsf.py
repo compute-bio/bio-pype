@@ -578,11 +578,13 @@ class LsfCommandHandler(QueueCommandHandler):
         account: Optional[str] = None,
         partition: Optional[str] = None,
         max_jobs: int = 100,
+        log: Any = None,
     ):
         self.username = username
         self.account = account  # LSF project (-P)
         self.partition = partition  # LSF queue (-q)
         self.quota_mgr = LsfQuotaManager(max_jobs, username)
+        self.log = log
 
     def submit_job(
         self,
@@ -984,6 +986,7 @@ class LsfQueue(BaseQueue):
             account=PYPE_QUEUE_ACCOUNT,
             partition=PYPE_QUEUE_PARTITION,
             max_jobs=MAX_JOBS_IN_QUEUE,
+            log=log,
         )
         super().__init__(
             log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
