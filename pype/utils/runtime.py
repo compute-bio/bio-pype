@@ -265,6 +265,8 @@ class Runtime:
         parts = command.split()
         log_dir = parts[parts.index("--log") + 1]
         snippet_log = QueueLogDir(log_dir).find_snippet_log()
+        if snippet_log is None:
+            return
         for field, reader in [
             ("data_sizes", snippet_log.read_data_sizes),
             ("resource_consumption", snippet_log.read_resource_consumption),
