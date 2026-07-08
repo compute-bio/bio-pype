@@ -329,10 +329,17 @@ class ResourceMatcher:
             hook_score = self._score_partition(name, limits)
             # fits_bonus is small so hook_score (e.g. fairshare) can dominate
             fits_bonus = 0.05 if fits else 0.0
+            # Reward whichever max_time is closest to the requested time:
+            # prefers the tightest-fitting queue when time fits (e.g. 'short'
+            # over 'verylong' for a 1h job), and the longest available queue
+            # when nothing fits (minimises how much _adjust_requirements has
+            # to truncate the requested time). Scaled below fits_bonus so it
+            # never outranks an actually-fitting candidate.
+            time_fit_score = self._time_fit_score(req.time_seconds, limits.max_time_seconds)
             # node_count as tiebreaker: more nodes = more availability
             # normalised to stay well below fits_bonus (max realistic ~100 nodes -> 0.001)
             node_score = limits.node_count / 100_000
-            score = hook_score + fits_bonus + node_score
+            score = hook_score + fits_bonus + time_fit_score + node_score
             scored.append((name, limits, fits, score))
 
         if not scored:
@@ -395,6 +402,23 @@ class ResourceMatcher:
         fairshare score for the best available account on this partition.
         """
         return 0.0
+
+    @staticmethod
+    def _time_fit_score(
+        req_seconds: float, max_time_seconds: float, scale: float = 0.04
+    ) -> float:
+        """Score how closely a partition's time ceiling matches the request.
+
+        Peaks at `scale` when max_time_seconds == req_seconds, decaying
+        symmetrically as they diverge in either direction: a queue with a
+        much larger ceiling than requested scores low (avoids parking short
+        jobs in long-running queues), and so does a queue whose ceiling
+        falls short of the request (that case is still only reachable via
+        the fallback path, since it fails `_check_fit`).
+        """
+        if req_seconds <= 0 or max_time_seconds <= 0:
+            return 0.0
+        return scale * (min(req_seconds, max_time_seconds) / max(req_seconds, max_time_seconds))
 
     def _check_fit(
         self, req: "ParsedRequirements", limits: ComputeTargetLimits
