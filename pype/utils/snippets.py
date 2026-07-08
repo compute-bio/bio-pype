@@ -755,7 +755,7 @@ class ChunksCommands:
             requirements_dict["requirements_mem"] = mem_req_mb
         except KeyError:
             pass
-        tmp_dict = {"pype_tmp": PYPE_TMP}
+        tmp_dict = {"pype_tmp": os.path.expandvars(PYPE_TMP)}
         extra_args = {
             **args,
             **profile_dict,
