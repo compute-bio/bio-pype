@@ -55,6 +55,7 @@ class ComputeTargetLimits:
     raw_max_time: str  # Original time string for display/sbatch
     accounts: List[str] = field(default_factory=list)  # Valid billing accounts for this target
     node_count: int = 0  # Number of nodes in this partition (used as availability tiebreaker)
+    nodes: List[str] = field(default_factory=list)  # Explicit host list; empty means "no restriction"
     extra: Dict[str, Any] = field(default_factory=dict)  # Queue-specific extras
 
 
@@ -200,6 +201,14 @@ class ComputeTargetConfig:
                 "accounts",
             }
             nodes = info.get("nodes", [])
+            # Each item is either a plain hostname string (auto-generated) or a
+            # single-key dict (hostname -> metadata, e.g. manually-added power
+            # profiles) - normalise to hostnames only for submission purposes.
+            node_names = (
+                [n if isinstance(n, str) else next(iter(n)) for n in nodes]
+                if isinstance(nodes, list)
+                else []
+            )
             partitions[name] = ComputeTargetLimits(
                 name=name,
                 max_cpus=int(info.get("max_cpus_per_node", 1)),
@@ -209,6 +218,7 @@ class ComputeTargetConfig:
                 raw_max_time=raw_time,
                 accounts=info.get("accounts", []),
                 node_count=len(nodes) if isinstance(nodes, list) else 1,
+                nodes=node_names,
                 extra={k: v for k, v in info.items() if k not in _known_keys},
             )
 

@@ -77,6 +77,11 @@ LSF_STATES: Dict[str, Tuple[str, Optional[str]]] = {
 
 _RESOURCE_MATCHER: Optional["LsfResourceMatcher"] = None
 
+# Queue name -> its real current host set, queried once at queue init.
+# Used to tell a hand-trimmed 'nodes:' list (submit with -m) apart from the
+# untouched auto-generated full list (no -m; -q already covers it).
+_LIVE_NODES: Dict[str, set] = {}
+
 
 # ===== Queue (partition) config auto-generation =====
 
@@ -114,13 +119,13 @@ def _gpus_from_resources(resources: str) -> int:
     return 0
 
 
-def _generate_partition_config(log_dir: str) -> Optional[str]:
-    """Query bqueues + lshosts, derive per-queue limits, write lsf_queues.yaml.
+def _query_live_partition_data() -> Optional[Dict[str, Any]]:
+    """Query bqueues + lshosts, derive per-queue limits and real host sets.
 
     LSF model (vs SLURM): queues and hosts are decoupled. A queue's HOSTS:
     line (from `bqueues -l`) may name individual hosts, the word 'all', or a
-    HOSTGROUP (trailing '/', e.g. 'interactive_hosts/'). Hostgroups are NOT
-    expanded here (would need `bmgroup`); they are recorded verbatim as a
+    HOSTGROUP (trailing '/', e.g. 'interactive_hosts/'). Hostgroups are
+    expanded via `bmgroup`; unresolvable ones are recorded verbatim as a
     comment for the user to resolve.
 
     Per-host resources come from `lshosts -w`: ncpus, maxmem. GEL's lshosts
@@ -128,6 +133,13 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
     via _gpus_from_resources (yields 0 on CPU-only clusters).
 
     Per-queue ceilings (RUNLIMIT, MEMLIMIT) come from `bqueues -l <q>`.
+
+    Returns None on query failure, else a dict with keys "config" (the
+    per-queue limits dict, same shape written to lsf_queues.yaml) and
+    "comments" (queue -> raw pre-expansion HOSTS: string, for the yaml
+    header). Used both to write the auto-generated yaml and, independently,
+    to build a live reference of each queue's real current host set (for
+    detecting a hand-trimmed 'nodes:' list at submission time).
     """
     try:
         queues_raw = subprocess.check_output(
@@ -275,6 +287,26 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
 
     if not config:
         return None
+
+    return {"config": config, "comments": comments}
+
+
+def _generate_partition_config(log_dir: str) -> Optional[str]:
+    """Query live cluster state and write it out as lsf_queues.yaml.
+
+    Thin wrapper around _query_live_partition_data() - see that function for
+    what's queried and how. This just handles the yaml serialisation.
+    """
+    live = _query_live_partition_data()
+    if live is None:
+        return None
+    return _write_partition_yaml(log_dir, live)
+
+
+def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
+    """Serialise a _query_live_partition_data() result to lsf_queues.yaml."""
+    config = live["config"]
+    comments = live["comments"]
 
     out_path = os.path.join(log_dir, "lsf_queues.yaml")
     header_lines = [
@@ -800,6 +832,16 @@ class LsfCommandHandler(QueueCommandHandler):
         if selected_partition:
             args.extend(["-q", selected_partition])
 
+        # If 'nodes:' was hand-trimmed below the queue's real current host
+        # set (queried once at queue init, see _LIVE_NODES), restrict the
+        # job to just those hosts. An untouched/full list is left alone -
+        # it's redundant with -q and we don't want to freeze in a snapshot
+        # that could go stale relative to the live cluster.
+        if selected_partition and limits and limits.nodes:
+            live = _LIVE_NODES.get(selected_partition)
+            if live is not None and set(limits.nodes) != live:
+                args.extend(["-m", " ".join(limits.nodes)])
+
         # Optional LSF-specific organizational levels, emitted only when the
         # queue config sets them. -G (user group) and -app (application profile)
         # have no SLURM analogue and are left unset unless a site requires them.
@@ -955,8 +997,9 @@ class LsfQueue(BaseQueue):
                 "max_jobs": PYPE_MAX_JOBS_IN_QUEUE,
             }
         )
-        global _RESOURCE_MATCHER
+        global _RESOURCE_MATCHER, _LIVE_NODES
         config = None
+        live = None
         if PYPE_QUEUE_PARTITIONS_CONFIG:
             loaded = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
             if not loaded.is_empty():
@@ -969,23 +1012,61 @@ class LsfQueue(BaseQueue):
         if config is None:
             log_dir = os.path.dirname(self.runtime_file)
             try:
-                generated = _generate_partition_config(log_dir)
+                live = _query_live_partition_data()
             except Exception as e:
-                self.log.log.warning(f"Failed to auto-generate queue config: {e}")
-                generated = None
-            if generated:
-                config = PartitionConfig.from_file(generated)
-                self.log.log.info(f"Auto-generated queue config: {generated}")
-                if not PYPE_QUEUE_PARTITIONS_CONFIG:
-                    self.log.log.info(
-                        f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
-                    )
+                self.log.log.warning(f"Failed to query live LSF partition data: {e}")
+                live = None
+            if live:
+                try:
+                    generated = _write_partition_yaml(log_dir, live)
+                    config = PartitionConfig.from_file(generated)
+                    self.log.log.info(f"Auto-generated queue config: {generated}")
+                    if not PYPE_QUEUE_PARTITIONS_CONFIG:
+                        self.log.log.info(
+                            f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
+                        )
+                except Exception as e:
+                    self.log.log.warning(f"Failed to write auto-generated queue config: {e}")
         if config is not None:
             _RESOURCE_MATCHER = LsfResourceMatcher(
                 config,
                 default_partition=PYPE_QUEUE_PARTITION,
                 username=USER,
             )
+
+        # Live host-set reference for -m trim-detection (see _LIVE_NODES).
+        # Reuse the query above when we just auto-generated; otherwise (a
+        # static PYPE_QUEUE_PARTITIONS_CONFIG was loaded) query once here.
+        if live is None:
+            try:
+                live = _query_live_partition_data()
+            except Exception as e:
+                self.log.log.warning(f"Failed to query live LSF partition data: {e}")
+                live = None
+        _LIVE_NODES = (
+            {qname: set(qcfg.get("nodes", [])) for qname, qcfg in live["config"].items()}
+            if live
+            else {}
+        )
+
+        # Warn once per queue (not per-job) about configured nodes that no
+        # longer show up live - likely decommissioned/renamed hosts sitting
+        # stale in a hand-edited or previously-generated yaml.
+        if config is not None and _LIVE_NODES:
+            for qname, qlimits in config.items():
+                if not qlimits.nodes:
+                    continue
+                live_set = _LIVE_NODES.get(qname)
+                if live_set is None:
+                    continue
+                unknown = sorted(set(qlimits.nodes) - live_set)
+                if unknown:
+                    self.log.log.warning(
+                        f"Queue '{qname}': {len(unknown)} configured node(s) not found "
+                        f"in the live LSF host list (stale/decommissioned?): "
+                        f"{', '.join(unknown)}"
+                    )
+
         self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
