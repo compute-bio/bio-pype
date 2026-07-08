@@ -442,7 +442,8 @@ class CodeChunk:
         self.io_header = str()
         random_id = generate_uid(n=4)
         self.code_file = os.path.join(
-            code_path, "%s_%s_%s" % (random_id, self.snippet_name, self.id)
+            os.path.expandvars(code_path),
+            "%s_%s_%s" % (random_id, self.snippet_name, self.id),
         )
 
     def add_code(self, line: str) -> None:
