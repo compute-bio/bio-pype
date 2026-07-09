@@ -12,7 +12,6 @@ Key functions:
 """
 
 import os
-import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, fields as dc_fields, is_dataclass
@@ -30,6 +29,7 @@ from pype.utils.containers import (
     get_singularity_image_path,
     parse_container_reference,
 )
+from pype.utils.templates import template_variables
 
 
 @dataclass
@@ -433,7 +433,6 @@ class ProfileSpec(Profile):
         info.arguments is optional and only provides descriptions — it does NOT
         define what arguments exist (analogous to pipeline info.arguments).
         """
-        _tpl = re.compile(r"%\((\w+)\)[sif]")
         all_refs: set = set()
         auto_keys: set = {"source_urls"}
 
@@ -445,12 +444,12 @@ class ProfileSpec(Profile):
                 auto_keys.add(results_key)
             for val in entry.get("build", {}).get("args", {}).values():
                 if isinstance(val, str):
-                    all_refs.update(m.group(1) for m in _tpl.finditer(val))
+                    all_refs.update(template_variables(val))
 
         # Variable values may also reference user args (e.g. %(ref_dir)s/annotation)
         for val in getattr(self, "variables", {}).values():
             if isinstance(val, str):
-                all_refs.update(m.group(1) for m in _tpl.finditer(val))
+                all_refs.update(template_variables(val))
 
         # info.template_paths template strings may reference user args (same as run.py)
         info_template_paths = {}
@@ -459,13 +458,13 @@ class ProfileSpec(Profile):
         for path_spec in info_template_paths.values():
             template_str = path_spec.get("template", "") if isinstance(path_spec, dict) else ""
             if isinstance(template_str, str):
-                all_refs.update(m.group(1) for m in _tpl.finditer(template_str))
+                all_refs.update(template_variables(template_str))
 
         # Programs path/modulepath may also reference user args (e.g. %(modulepath)s)
         for prog in getattr(self, "programs", {}).values():
             for val in (getattr(prog, "path", None), getattr(prog, "modulepath", None)):
                 if isinstance(val, str):
-                    all_refs.update(m.group(1) for m in _tpl.finditer(val))
+                    all_refs.update(template_variables(val))
 
         spec_defined = (
             auto_keys

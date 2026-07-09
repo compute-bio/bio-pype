@@ -30,7 +30,6 @@ Usage:
 """
 
 import os
-import re
 import sys
 from pathlib import Path
 from pydoc import locate
@@ -40,7 +39,12 @@ from pype.__config__ import PYPE_LOGDIR
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
-from pype.misc import create_template_directories, generate_uid, resolve_templates
+from pype.misc import generate_uid
+from pype.utils.templates import (
+    create_template_directories,
+    resolve_templates,
+    template_variables,
+)
 from pype.modules.pipelines import (
     _add_common_pipeline_args,
     _execute_post_pipeline,
@@ -164,13 +168,12 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         template_arg_names = set(pipeline.info["template_paths"].keys())
 
     # Also find variables used in templates (e.g., %(project_dir)s)
-    template_variables = set()
+    template_variables_set = set()
     if hasattr(pipeline, "info") and "template_paths" in pipeline.info:
         for arg_name, template_spec in pipeline.info["template_paths"].items():
             template_str = template_spec.get("template", "")
             # Find all %(var)s patterns in the template
-            matches = re.findall(r"%\((\w+)\)s", template_str)
-            template_variables.update(matches)
+            template_variables_set.update(template_variables(template_str))
 
     # Filter arguments to user inputs:
     # Include: template variables (user provides these to generate paths) + non-template arguments
@@ -192,7 +195,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
 
     # Also add template variables that aren't in the argument objects yet
     # (these are variables used in templates but might not appear in steps)
-    for template_var in template_variables:
+    for template_var in template_variables_set:
         if (
             template_var not in user_input_arg_names
             and template_var not in auto_injected
@@ -504,7 +507,13 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                 # Add resolved template arguments that are actually used in pipeline
                 for arg_name, resolved_path in resolved_args.items():
                     if arg_name in all_step_args:
-                        full_argv.extend([f"--{arg_name}", resolved_path])
+                        if isinstance(resolved_path, (list, tuple)):
+                            # Batch-expanded template: emit one value per element
+                            full_argv.extend(
+                                [f"--{arg_name}"] + [str(v) for v in resolved_path]
+                            )
+                        else:
+                            full_argv.extend([f"--{arg_name}", str(resolved_path)])
 
                 # Add user-provided arguments that are actually pipeline arguments
                 template_arg_names = set(pipeline.info.get("template_paths", {}).keys())

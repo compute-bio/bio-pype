@@ -313,76 +313,13 @@ class Tee:
         return self.f2.write(msg)
 
 
-def create_template_directories(
-    resolved_args: Dict[str, str], template_paths: Dict[str, Any]
-) -> None:
-    """Create directories for templated paths.
-
-    For 'directory' type, creates the path directly.
-    For 'file' type, creates parent directories.
-
-    Args:
-        resolved_args: Dictionary of arg_name -> resolved_path from resolve_templates()
-        template_paths: Original template_paths from pipeline.info
-
-    Raises:
-        OSError: If directory creation fails
-    """
-    for arg_name, resolved_path in resolved_args.items():
-        if arg_name not in template_paths:
-            continue
-
-        path_type = template_paths[arg_name].get("type", "file")
-
-        try:
-            if path_type == "directory":
-                # Create the directory itself
-                os.makedirs(resolved_path, exist_ok=True)
-            elif path_type == "file":
-                # Create parent directories for the file
-                parent_dir = Path(resolved_path).parent
-                os.makedirs(parent_dir, exist_ok=True)
-        except OSError as e:
-            raise OSError(f"Failed to create directory for '{arg_name}': {e}") from e
-
-
-def resolve_templates(pipeline: Any, vars_dict: Dict[str, str]) -> Dict[str, str]:
-    """Resolve template strings using provided variables.
-
-    Args:
-        pipeline: Pipeline object with template_paths in info
-        vars_dict: Dictionary of variable_name -> value for template substitution
-
-    Returns:
-        Dictionary of arg_name -> resolved_path
-
-    Raises:
-        KeyError: If template uses undefined variable
-        ValueError: If template substitution fails
-    """
-    resolved_args = {}
-
-    if not hasattr(pipeline, "info") or "template_paths" not in pipeline.info:
-        return resolved_args
-
-    template_paths = pipeline.info["template_paths"]
-
-    for arg_name, template_spec in template_paths.items():
-        template_str = template_spec.get("template", "")
-        try:
-            # Use Python string formatting with the variables dictionary
-            resolved_path = template_str % vars_dict
-            resolved_args[arg_name] = resolved_path
-        except KeyError as e:
-            raise KeyError(
-                f"Template for '{arg_name}' uses undefined variable: {e.args[0]}"
-            ) from e
-        except ValueError as e:
-            raise ValueError(
-                f"Template for '{arg_name}' has invalid format: {e}"
-            ) from e
-
-    return resolved_args
+# Path templating moved to pype.utils.templates. Re-exported here so external
+# pype_modules importing these from pype.misc keep working.
+from pype.utils.templates import (  # noqa: E402,F401
+    create_template_directories,
+    resolve_templates,
+    template_variables,
+)
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
