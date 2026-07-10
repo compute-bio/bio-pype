@@ -101,7 +101,8 @@ def _gres_gpu_count(gres: str) -> int:
     count = 0
     for entry in gres.split(","):
         if entry.startswith("gpu:"):
-            count += int(entry.split(":")[-1])
+            # strip any trailing socket/core spec, e.g. "gpu:A100:2(S:0-1)" -> "gpu:A100:2"
+            count += int(entry.split("(")[0].split(":")[-1])
     return count
 
 
