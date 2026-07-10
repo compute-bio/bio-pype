@@ -782,7 +782,7 @@ class LsfCommandHandler(QueueCommandHandler):
         # multiple -R flags, but one string is clearer and matches the common
         # idiom (cf. gwf's LSF backend):
         #   select[mem>N]   -> only hosts that HAVE at least N MB free
-        #   rusage[mem=N]   -> reserve N MB (per-slot) for the scheduler
+        #   rusage[mem=N]   -> reserve N MB (total job memory) for the scheduler
         #   span[hosts=1]   -> keep all slots on one host (single-node)
         select_clauses: List[str] = []
         rusage_clauses: List[str] = []
@@ -796,13 +796,16 @@ class LsfCommandHandler(QueueCommandHandler):
         if "mem" in adjusted:
             mem_mb = self._mem_to_mb(adjusted["mem"])
             if mem_mb:
-                # -M is the (total) memory limit. rusage[mem=] reserves per-slot,
-                # so divide by slots when we have more than one. select[mem>]
-                # filters to hosts that actually have the memory free.
-                per_slot = mem_mb // ncpu if ncpu > 1 else mem_mb
+                # `mem` is total job memory (matches SLURM --mem semantics,
+                # see _mem_to_mb), not per-core. Some LSF sites (confirmed at
+                # DKFZ via bhist: "memory/swap limit enforced per-job/per-host")
+                # enforce MEMLIMIT from rusage[mem=], not from -M - dividing
+                # this by ncpu silently halved (or worse) the real cap for any
+                # multi-slot job, so select/rusage must carry the full total,
+                # same as -M.
                 args.extend(["-M", str(mem_mb)])
-                select_clauses.append(f"mem>{per_slot}")
-                rusage_clauses.append(f"mem={per_slot}")
+                select_clauses.append(f"mem>{mem_mb}")
+                rusage_clauses.append(f"mem={mem_mb}")
 
         if "time" in adjusted:
             args.extend(["-W", self._format_time(adjusted["time"])])
