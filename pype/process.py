@@ -190,7 +190,6 @@ class Volume:
         }
 
 
-
 class Command:
     """High-level interface for executing commands with container support.
 
@@ -289,7 +288,11 @@ class Command:
         # docker host-side path to scratch so container writes land there.
         if output and self.overlay_volumes:
             ov = next(
-                (ov for ov in self.overlay_volumes if ov.original_dir == volume.to_bind),
+                (
+                    ov
+                    for ov in self.overlay_volumes
+                    if ov.original_dir == volume.to_bind
+                ),
                 None,
             )
             if ov is not None:
@@ -347,8 +350,10 @@ class Command:
     def _spawn(self, capture_stderr: bool = False) -> None:
         """Bare Popen on self.cmd — no overlay logic, no logging."""
         stderr_pipe = subprocess.PIPE if capture_stderr else None
+        env = dict(os.environ)
+        env["TMPDIR"] = str(self.tmp)
         self.proc = subprocess.Popen(
-            self.cmd, stdin=self.stdin, stdout=self.stdout, stderr=stderr_pipe
+            self.cmd, stdin=self.stdin, stdout=self.stdout, stderr=stderr_pipe, env=env
         )
         self.stdout = self.proc.stdout
 
@@ -362,7 +367,9 @@ class Command:
         self.backend.prepare_inputs(self.inputs, self.overlay_volumes)
         if hasattr(self, "namespace") and self.namespace.name:
             self.backend.restore_program(self.profile.__name__, self.namespace.name)
-        self.backend.prepare_outputs(self.outputs, self._output_harvest, self.overlay_volumes)
+        self.backend.prepare_outputs(
+            self.outputs, self._output_harvest, self.overlay_volumes
+        )
 
         if hasattr(self, "namespace") and self.namespace.type == "docker":
             self.docker_run(local_script)
@@ -397,32 +404,6 @@ class Command:
 
         cmd = copy(self.cmd)
 
-        # Handle container command based on runtime
-        if self.docker.is_udocker:
-            docker_cmd = (
-                f"{docker_data['docker']} --quiet run -i --rm "
-                f"{self.namespace.docker_extra_args} "
-                f"--user={docker_data['user']}:{docker_data['group']} "
-                f"--workdir=/var/spool/pype "
-                f"--volume={docker_data['cwd']}:/var/spool/pype"
-            )
-        elif self.docker.is_singularity:
-            docker_cmd = (
-                f"{docker_data['docker']} --quiet exec "
-                f"{self.namespace.docker_extra_args} --contain "
-                f"--pid --ipc --pwd {docker_data['random_dir']} "
-                f"--home {docker_data['cwd']}:{docker_data['random_dir']}"
-            )
-        else:
-            docker_cmd = (
-                f"{docker_data['docker']} run -i --rm "
-                f"--entrypoint \"\" "
-                f"{self.namespace.docker_extra_args} "
-                f"--user={docker_data['user']}:{docker_data['group']} "
-                f"--workdir=/var/spool/pype "
-                f"--volume={docker_data['cwd']}:/var/spool/pype:rw"
-            )
-
         # Handle volumes
         for in_file in self.inputs:
             self.add_volume(in_file)
@@ -438,6 +419,38 @@ class Command:
             exec_file = self.cmd[-1]
             self.add_volume(exec_file)
             self.replace_values_in_code(exec_file)
+
+        tmp_vol = next(v for v in self.volumes if v.path == str(self.tmp))
+        tmpdir_in_container = tmp_vol.bind_file
+
+        # Handle container command based on runtime
+        if self.docker.is_udocker:
+            docker_cmd = (
+                f"{docker_data['docker']} --quiet run -i --rm "
+                f"{self.namespace.docker_extra_args} "
+                f"--user={docker_data['user']}:{docker_data['group']} "
+                f"--workdir=/var/spool/pype "
+                f"--env 'TMPDIR={tmpdir_in_container}' "
+                f"--volume={docker_data['cwd']}:/var/spool/pype"
+            )
+        elif self.docker.is_singularity:
+            docker_cmd = (
+                f"{docker_data['docker']} --quiet exec "
+                f"{self.namespace.docker_extra_args} --contain "
+                f"--pid --ipc --pwd {docker_data['random_dir']} "
+                f"--env 'TMPDIR={tmpdir_in_container}' "
+                f"--home {docker_data['cwd']}:{docker_data['random_dir']}"
+            )
+        else:
+            docker_cmd = (
+                f"{docker_data['docker']} run -i --rm "
+                f'--entrypoint "" '
+                f"{self.namespace.docker_extra_args} "
+                f"--user={docker_data['user']}:{docker_data['group']} "
+                f"--workdir=/var/spool/pype "
+                f"--env 'TMPDIR={tmpdir_in_container}' "
+                f"--volume={docker_data['cwd']}:/var/spool/pype:rw"
+            )
 
         # First, do path substitution using ALL volumes (before deduplication)
         for volume in self.volumes:
@@ -475,7 +488,9 @@ class Command:
         self.cmd = docker_cmd
         self._spawn()
 
-    def local_run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
+    def local_run(
+        self, local_script: bool = False, capture_stderr: bool = False
+    ) -> None:
         """Execute command locally.
 
         Args:
@@ -514,7 +529,9 @@ class Command:
                 self.log.info(f"Add env_module {nm}")
                 module("add", nm)
 
-    def module_run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
+    def module_run(
+        self, local_script: bool = False, capture_stderr: bool = False
+    ) -> None:
         """Execute command with environment modules.
 
         Args:
@@ -524,7 +541,9 @@ class Command:
         self.module_load()
         self.local_run(local_script=local_script, capture_stderr=capture_stderr)
 
-    def conda_run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
+    def conda_run(
+        self, local_script: bool = False, capture_stderr: bool = False
+    ) -> None:
         """Execute command in conda environment.
 
         Supports both name-based and path-based conda environments:
@@ -582,9 +601,12 @@ class Command:
 
     def child_close(self) -> None:
         """Close child process."""
-        if self.procin.stdout is not None:
-            self.procin.stdout.close()
-            self.log.info(f"Close {self.procin.name} stdout stream")
+        node = self
+        while node.procin is not None:
+            if node.procin.stdout is not None:
+                node.procin.stdout.close()
+                self.log.info(f"Close {node.procin.name} stdout stream")
+            node = node.procin
 
     def close(self, ignore_returncode: bool = False) -> Tuple[Any, int]:
         """Close command and return result with exit code.
@@ -605,14 +627,31 @@ class Command:
         returncode = self.proc.returncode
 
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
-
+        if self.procin is not None:
+            # reap + log every upstream stage now that they can exit
+            node = self.procin
+            while node is not None:
+                node.proc.wait()
+                child_returncode = node.proc.returncode
+                self.log.info(f"Terminate {node.name} (exit code: {child_returncode})")
+                if child_returncode > returncode:
+                    returncode = child_returncode
+                node = node.procin
         try:
             if self.overlay_volumes and returncode == 0:
                 seen_scratch: set = set()
                 for ov in self.overlay_volumes:
-                    if ov.harvest and ov.scratch_dir not in seen_scratch and Path(ov.scratch_dir).exists():
-                        self.log.info(f"Harvest overlay {ov.scratch_dir} → {ov.original_dir}")
-                        self.backend.harvest(Path(ov.scratch_dir), Path(ov.original_dir))
+                    if (
+                        ov.harvest
+                        and ov.scratch_dir not in seen_scratch
+                        and Path(ov.scratch_dir).exists()
+                    ):
+                        self.log.info(
+                            f"Harvest overlay {ov.scratch_dir} → {ov.original_dir}"
+                        )
+                        self.backend.harvest(
+                            Path(ov.scratch_dir), Path(ov.original_dir)
+                        )
                         seen_scratch.add(ov.scratch_dir)
         finally:
             try:
