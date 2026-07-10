@@ -33,6 +33,7 @@ from pype.__version__ import PIPELINES_API
 from pype.argparse import ArgumentParser, RawTextHelpFormatter
 from pype.exceptions import (
     ArgumentError,
+    PipelineDependencyError,
     PipelineError,
     PipelineItemError,
     PipelineVersionError,
@@ -249,8 +250,10 @@ def topological_sort(steps_dict: Dict[str, Any]) -> List[str]:
 
     for step_id, step_def in steps_dict.items():
         for dep_id in step_def.get("depends_on", []):
-            if dep_id in graph:
-                graph[dep_id].append(step_id)
+            # A dotted dep (step.substep) still orders after its top-level step.
+            root_dep = dep_id.split(".", 1)[0]
+            if root_dep in graph:
+                graph[root_dep].append(step_id)
                 in_degree[step_id] += 1
 
     # Kahn's algorithm
@@ -348,6 +351,76 @@ def build_nested_structure(steps):
     return {"items": [build_item(r) for r in roots]}
 
 
+def _resolve_dep(
+    dep: str,
+    step_results: Dict[str, Any],
+    step_children: Dict[str, Any],
+) -> List[Any]:
+    """Resolve a (possibly dotted) dependency to a flat list of job ids.
+
+    A bare ``step_id`` looks up this level's results. A dotted
+    ``step_id.sub_step`` descends into the referenced sub-pipeline's exposed
+    ``(results, children)`` node. Recurses for any depth (depth is capped at
+    validation time, not here).
+    """
+    if "." not in dep:
+        result = step_results.get(dep, [])
+        return result if isinstance(result, list) else [result]
+    head, _, tail = dep.partition(".")
+    child = step_children.get(head)
+    if child is None:
+        return []
+    return _resolve_dep(tail, child[0], child[1])
+
+
+def _merge_node(dst: Any, src: Any) -> Any:
+    """Union a ``(results, children)`` node into ``dst`` in place, recursively.
+
+    Used to aggregate a sub-pipeline's per-step jobs across the iterations of a
+    batch_pipeline so that ``batch_step.sub_step`` collects every iteration's
+    jobs for that sub-step.
+    """
+    dst_results, dst_children = dst
+    src_results, src_children = src
+    for key, value in src_results.items():
+        dst_results.setdefault(key, [])
+        dst_results[key].extend(value if isinstance(value, list) else [value])
+    for key, child in src_children.items():
+        dst_children.setdefault(key, ({}, {}))
+        _merge_node(dst_children[key], child)
+    return dst
+
+
+_SUBPIPELINE_STEPS_CACHE: Dict[str, set] = {}
+
+
+def _subpipeline_step_ids(pipeline_name: str) -> set:
+    """Return the set of top-level step ids of a pipeline referenced by name.
+
+    Used to validate dotted dependencies. Resolves the pipeline through the same
+    PYPE_PIPELINES discovery the runtime uses, and caches the result.
+
+    Raises:
+        PipelineError: If the pipeline cannot be found or read.
+    """
+    if pipeline_name in _SUBPIPELINE_STEPS_CACHE:
+        return _SUBPIPELINE_STEPS_CACHE[pipeline_name]
+    path = None
+    for candidate in package_files(PYPE_PIPELINES, ".yaml"):
+        if Path(candidate).stem == pipeline_name:
+            path = candidate
+            break
+    if path is None:
+        raise PipelineError(
+            f"Referenced sub-pipeline '{pipeline_name}' not found", pipeline_name
+        )
+    with open(path, "rb") as handle:
+        definition = yaml.safe_load(handle)
+    step_ids = set((definition.get("steps") or {}).keys())
+    _SUBPIPELINE_STEPS_CACHE[pipeline_name] = step_ids
+    return step_ids
+
+
 def dump_arguments(
     item_arguments: PipelineItemArguments, pipeline_item: Optional[Any] = None
 ) -> List[Any]:
@@ -418,6 +491,11 @@ class PipelineItem:
         self.depends_on = item.get("depends_on", [])
         self.final_outputs: List[str] = item.get("final_outputs", [])
         self.snippet: Optional[Snippet] = None  # Flat list of dependency step IDs
+        # For pipeline/batch_pipeline items: the sub-pipeline's exposed
+        # (step_id -> jobs) and (step_id -> child node) maps, used to resolve
+        # dotted dependencies (step.sub_step). None until the item has run.
+        self.sub_step_results: Optional[Dict[str, Any]] = None
+        self.sub_step_children: Optional[Dict[str, Any]] = None
 
         try:
             self.requirements = item["requirements"]
@@ -581,6 +659,63 @@ class Pipeline:
             if hasattr(item, "step_id") and item.step_id:
                 self.step_map[item.step_id] = item
 
+        if hasattr(self, "steps"):
+            self._validate_dependencies()
+
+    def _validate_dependencies(self) -> None:
+        """Validate every depends_on entry (API 2.1.0 flat DAG).
+
+        Catches typos and enforces dotted-dependency rules:
+        - the top-level (head) step must exist in this pipeline;
+        - a dotted dep may only reference a step that is a (batch_)pipeline;
+        - the referenced sub-step must exist in that sub-pipeline;
+        - references may not go deeper than one level (single dot) for now.
+
+        Raises PipelineDependencyError so callers (runtime and the LSP/validator)
+        get a single, located error.
+        """
+        types = {sid: self.steps[sid].get("type") for sid in self.steps}
+        for step_id in self.steps:
+            for dep in self.steps[step_id].get("depends_on", []):
+                segments = dep.split(".")
+                if len(segments) > 2:
+                    # Policy gate: lift this bound to allow deeper references.
+                    raise PipelineDependencyError(
+                        step_id, dep, "references deeper than one level", self.__name__
+                    )
+                head = segments[0]
+                if head not in self.steps:
+                    raise PipelineDependencyError(
+                        step_id, dep, f"unknown step '{head}'", self.__name__
+                    )
+                if len(segments) == 1:
+                    continue
+                if types[head] not in ("pipeline", "batch_pipeline"):
+                    raise PipelineDependencyError(
+                        step_id,
+                        dep,
+                        f"'{head}' is a {types[head]}, not a pipeline — "
+                        "cannot reference a sub-step",
+                        self.__name__,
+                    )
+                sub_name = self.steps[head]["name"]
+                try:
+                    sub_steps = _subpipeline_step_ids(sub_name)
+                except PipelineError:
+                    raise PipelineDependencyError(
+                        step_id,
+                        dep,
+                        f"sub-pipeline '{sub_name}' could not be resolved",
+                        self.__name__,
+                    )
+                if segments[1] not in sub_steps:
+                    raise PipelineDependencyError(
+                        step_id,
+                        dep,
+                        f"'{segments[1]}' is not a step of pipeline '{head}'",
+                        self.__name__,
+                    )
+
     def _prune_upstream_jobs(
         self,
         finalized_step_id: str,
@@ -626,7 +761,9 @@ class Pipeline:
 
         # Collect all steps reachable backward from finalized_step_id
         step_to_upstream = {
-            item.step_id: item.depends_on for item in self.pipelineitems if item.step_id
+            item.step_id: [d.split(".", 1)[0] for d in item.depends_on]
+            for item in self.pipelineitems
+            if item.step_id
         }
         reachable: set = set()
         queue_bfs = list(step_to_upstream.get(finalized_step_id, []))
@@ -720,9 +857,13 @@ class Pipeline:
 
         # DAG-based execution: execute items in order with proper dependency tracking
         step_results = {}  # Map of step_id -> job_ids
-        # Pre-compute which step_ids are depended on by others; only leaf steps emit results
+        # Map of step_id -> (sub_results, sub_children) for pipeline items,
+        # used to resolve dotted dependencies (step.sub_step).
+        step_children: Dict[str, Any] = {}
+        # Pre-compute which step_ids are depended on by others; only leaf steps emit
+        # results. Dotted deps are normalized to their top-level (head) step.
         depended_step_ids = {
-            dep
+            dep.split(".", 1)[0]
             for item in self.pipelineitems
             for dep in getattr(item, "depends_on", [])
         }
@@ -730,21 +871,23 @@ class Pipeline:
         step_to_downstream: Dict[str, List[str]] = {}
         for _item in self.pipelineitems:
             for _dep in getattr(_item, "depends_on", []):
-                step_to_downstream.setdefault(_dep, []).append(_item.step_id)
+                step_to_downstream.setdefault(_dep.split(".", 1)[0], []).append(
+                    _item.step_id
+                )
         runtime_file = PipelineLogDir(log.__path__).runtime_yaml
 
         for item in self.pipelineitems:
-            # Collect job IDs from dependencies
+            # Collect job IDs from dependencies. A dep may be a bare step id
+            # (whole sub-pipeline) or a dotted step.sub_step reference.
             dep_jobs = []
             if hasattr(item, "depends_on") and item.depends_on:
                 for dep_step_id in item.depends_on:
-                    if dep_step_id in step_results:
-                        # dep_results could be a list of job IDs
-                        dep_job_ids = step_results[dep_step_id]
-                        if isinstance(dep_job_ids, list):
-                            dep_jobs.extend(dep_job_ids)
-                        else:
-                            dep_jobs.append(dep_job_ids)
+                    dep_jobs.extend(
+                        _resolve_dep(dep_step_id, step_results, step_children)
+                    )
+                # Drop duplicates (e.g. a bare dep plus a dotted dep it subsumes)
+                # while preserving order.
+                dep_jobs = list(dict.fromkeys(dep_jobs))
             else:
                 # If this item has no internal dependencies (root item in this pipeline),
                 # inherit external dependencies from parent pipeline (if nested)
@@ -758,6 +901,14 @@ class Pipeline:
             results = item.run(
                 args, queue, profile, log, dep_jobs, progress, registry=registry
             )
+
+            # Capture the sub-pipeline's exposed step map so downstream steps can
+            # resolve dotted deps (step.sub_step) against it.
+            if item.step_id and item.sub_step_results is not None:
+                step_children[item.step_id] = (
+                    item.sub_step_results,
+                    item.sub_step_children or {},
+                )
 
             # Track results for this step.
             if hasattr(item, "step_id") and item.step_id:
@@ -780,6 +931,11 @@ class Pipeline:
             # Only accumulate results for leaf steps (not depended on by any other step)
             if not item.step_id or item.step_id not in depended_step_ids:
                 self.__results__ += results if results else []
+
+        # Expose this pipeline's step maps so a parent pipeline can resolve dotted
+        # dependencies that reference our steps.
+        self.__step_results__ = step_results
+        self.__step_children__ = step_children
 
         if is_root:
             manifest_path = PipelineLogDir(log.__path__).pipeline_outputs_tsv
@@ -1231,6 +1387,10 @@ def exec_pipeline_unit(
     this_pipeline.submit(
         subparsers, arg_str, queue, profile, log, progress, item.jobs, registry=registry
     )
+    # Expose the sub-pipeline's per-step jobs so the parent can resolve dotted
+    # dependencies (step.sub_step) against this run.
+    item.sub_step_results = getattr(this_pipeline, "__step_results__", {})
+    item.sub_step_children = getattr(this_pipeline, "__step_children__", {})
     return this_pipeline.__results__
 
 
@@ -1322,8 +1482,20 @@ def batch_exec_unit(
     results = []
     arg_dict = item.arguments.to_dict(argv)
     item.generate_batch_id()
+    # For batch_pipeline, each iteration runs a fresh sub-pipeline and overwrites
+    # item.sub_step_* — merge them so a dotted dep (batch_step.sub_step) collects
+    # that sub-step's jobs across every iteration. batch_snippet never sets these.
+    merged: Any = ({}, {})
+    saw_sub_steps = False
     for tmp_argv in arg_dict:
         results += exec_unit(
             item, tmp_argv, queue, profile, log, progress, registry=registry
         )
+        if getattr(item, "sub_step_results", None) is not None:
+            saw_sub_steps = True
+            _merge_node(
+                merged, (item.sub_step_results, item.sub_step_children or {})
+            )
+    if saw_sub_steps:
+        item.sub_step_results, item.sub_step_children = merged
     return results

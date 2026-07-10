@@ -55,6 +55,30 @@ class PipelineItemError(PipelineError):
         )
 
 
+class PipelineDependencyError(PipelineError):
+    """Invalid depends_on reference.
+
+    Raised for an unknown step, a dotted path into a non-pipeline step,
+    a sub-step that does not exist in the referenced sub-pipeline, or a
+    reference deeper than the currently allowed level.
+    """
+
+    def __init__(
+        self,
+        step_id: str,
+        dep: str,
+        reason: str,
+        pipeline_name: Optional[str] = None,
+    ):
+        super().__init__(
+            f"Invalid dependency '{dep}' in step '{step_id}': {reason}",
+            pipeline_name,
+            step_id=step_id,
+            dep=dep,
+            reason=reason,
+        )
+
+
 class SnippetError(PypeError):
     """Base class for snippet-related errors."""
 

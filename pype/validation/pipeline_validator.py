@@ -19,6 +19,7 @@ from pype.__config__ import reload_pype_snippets
 from pype.argparse import ArgumentParser
 from pype.exceptions import (
     InvalidTemplateVariableMixError,
+    PipelineDependencyError,
     PipelineError,
     PipelineItemError,
     PipelineVersionError,
@@ -332,6 +333,19 @@ class PipelineValidator:
                 10,
                 f"Invalid argument format: {message}",
                 "invalid-template-variable-mix",
+            )
+
+        except PipelineDependencyError as e:
+            dep = e.context.get("dep", "")
+            step_id = e.context.get("step_id", "")
+            line = self._get_line_nr(dep, in_step=step_id)
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                f"Invalid dependency: {e}",
+                "invalid-dependency",
             )
 
         except PipelineError as e:
