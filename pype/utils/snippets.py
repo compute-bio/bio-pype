@@ -290,7 +290,10 @@ class SnippetMd:
         args = vars(args)
         commands = ChunksCommands(log, profile)
         commands.add_chunks(
-            self.snippet_chunks, args, self.results(args), get_requirements(self.requirements())
+            self.snippet_chunks,
+            args,
+            self.results(args),
+            get_requirements(self.requirements()),
         )
         commands.run_chunks()
 
@@ -701,6 +704,11 @@ class ArgumentList:
                                 choice.strip()
                                 for choice in argument["options"][opt_key].split()
                             ]
+                    elif opt_key == "default":
+                        val = argument["options"][opt_key]
+                        if "%(pype_tmp)s" in val:
+                            val = val % {"pype_tmp": os.path.expandvars(PYPE_TMP)}
+                        arg_opts[opt_key] = val
                     else:
                         arg_opts[opt_key] = argument["options"][opt_key]
             parser.add_argument(*arg, **arg_opts)
