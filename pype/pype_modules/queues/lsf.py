@@ -336,13 +336,26 @@ def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
 def _queue_details(qname: str) -> Dict[str, Any]:
     """Pull RUNLIMIT, MEMLIMIT and HOSTS from `bqueues -l <q>`.
 
-    Confirmed GEL layout:
+    Confirmed GEL layout (only DEFAULT LIMITS carries a MEMLIMIT):
         DEFAULT LIMITS:
           MEMLIMIT
            244.1 G
         MAXIMUM LIMITS: RUNLIMIT
           20160.0 min
         HOSTS:  interactive_hosts/
+
+    Confirmed DKFZ layout (both sections carry a MEMLIMIT - DEFAULT LIMITS
+    is only the value silently applied when a job omits -M, MAXIMUM LIMITS
+    is the real hard cap and is always the larger of the two):
+        DEFAULT LIMITS:
+         MEMLIMIT
+             10 G
+
+        MAXIMUM LIMITS: RUNLIMIT
+         10.0 min
+
+         MEMLIMIT
+            200 G
 
     Returns {} on failure; individual keys may be missing.
     """
@@ -366,9 +379,15 @@ def _queue_details(qname: str) -> Dict[str, Any]:
         out["runlimit"] = f"{days}-{hours:02d}:{mins:02d}:00"
 
     # MEMLIMIT: "<n> [KMGT]" possibly on the line after the MEMLIMIT label.
-    mm = re.search(r"MEMLIMIT\s*\n?\s*([\d.]+)\s*([KMGT])", raw)
-    if mm:
-        out["memlimit_gb"] = _parse_lsf_mem_to_gb(mm.group(1) + mm.group(2))
+    # Some sites (e.g. DKFZ) print it twice - once under DEFAULT LIMITS
+    # (only applied when a job omits -M, which pype jobs never do) and once
+    # under MAXIMUM LIMITS (the real hard cap). Take the largest value seen
+    # so the soft default never masks the true ceiling.
+    mem_matches = re.findall(r"MEMLIMIT\s*\n?\s*([\d.]+)\s*([KMGT])", raw)
+    if mem_matches:
+        out["memlimit_gb"] = max(
+            _parse_lsf_mem_to_gb(num + unit) for num, unit in mem_matches
+        )
 
     # HOSTS: rest of the line; may be hosts, 'all', or 'group/'.
     hm = re.search(r"HOSTS:\s*(.+)", raw)
