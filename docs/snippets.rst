@@ -686,6 +686,52 @@ Best Practices
 
 --------------
 
+Temporary Files
+---------------
+
+Every snippet gets a correct, environment-appropriate scratch directory for
+free via the ``%(pype_tmp)s`` template key — it resolves to ``PYPE_TMP``
+(see :ref:`configuration`) and works the same whether the snippet runs
+locally, via conda/env_module, or inside a container. You do not need a
+``--tmp`` argument to get this, and in most snippets you shouldn't add one::
+
+   ```bash
+   @/bin/sh, sort_bam
+
+   samtools sort -T %(pype_tmp)s/sort_tmp -o %(output)s %(input)s
+   ```
+
+Only add a ``--tmp`` argument when there's a real reason a caller might want
+to redirect *this specific snippet's* scratch location (e.g. the intermediate
+files are large enough to matter for disk quota, or a user may want to
+inspect them after a failed run). Default it to ``%(pype_tmp)s`` so the
+snippet behaves identically to the common case until someone deliberately
+overrides it:
+
+.. code:: markdown
+
+   ## arguments
+
+   1. tmp
+       - help: Directory for intermediate files
+       - type: str
+       - default: %(pype_tmp)s
+
+Pipelines should only pass through a ``--tmp`` override for snippets that
+genuinely need it — mapping it on every step that happens to use temporary
+files defeats the snippet's own default (an explicit CLI value always wins
+over the snippet's ``default:``), and gives callers a knob that does nothing
+useful.
+
+If ``PYPE_OVERLAY_MODE=overlay`` is enabled, declared *outputs* are
+transparently redirected to fast local scratch regardless of where the
+snippet nominally wrote them — see :ref:`storage_backends`. This only
+applies to files declared via ``_output_``/results; pure ephemeral scratch
+that a snippet never declares as output is unaffected and always goes
+through ``%(pype_tmp)s`` directly.
+
+--------------
+
 Common Patterns
 ---------------
 

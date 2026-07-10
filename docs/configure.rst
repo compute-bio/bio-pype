@@ -108,6 +108,39 @@ Configuration Variables
    * - COMPUTE_BIO_TOKEN
      - API authentication token for compute.bio (optional; leave unset to disable API integration)
 
+Temporary directories
+^^^^^^^^^^^^^^^^^^^^^^
+
+``PYPE_TMP`` is the variable that points to the temporary folder used during
+execution. It follows the same convention as ``TMPDIR``, so many tools pick
+it up automatically without needing any extra flag.
+
+It can be a fixed path (``/tmp``, ``/scratch``) or a variable such as
+``${TMPDIR}`` — useful on clusters where the scheduler assigns each job its
+own temporary directory. If you use a variable, be careful *where* you set
+it:
+
+- In the config file (``~/.bio_pype/config``), ``PYPE_TMP=${TMPDIR}`` is
+  resolved on the worker node at run time, so each job gets its own correct
+  directory.
+- If you instead ``export PYPE_TMP=${TMPDIR}`` in a launch/submission script,
+  the shell expands ``${TMPDIR}`` immediately, before the job is even
+  scheduled — so every job gets the *same*, stale directory from the
+  submission host. Quote it so it isn't expanded early::
+
+      export PYPE_TMP='${TMPDIR}'
+
+Snippets can reference this value with the ``%(pype_tmp)s`` template key; see
+:ref:`snippets` for guidance on when a snippet should use it directly versus
+expose its own ``--tmp`` argument.
+
+If ``PYPE_OVERLAY_MODE=overlay`` is also set (see below), declared outputs
+are physically redirected to ``PYPE_OVERLAY_SCRATCH`` regardless of
+``PYPE_TMP`` — the two settings often point at the same fast local disk::
+
+    PYPE_TMP=${TMPDIR}
+    PYPE_OVERLAY_SCRATCH=${TMPDIR}/pype-overlay
+
 Storage and execution mode
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
