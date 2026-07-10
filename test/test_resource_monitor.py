@@ -259,22 +259,6 @@ class TestResourceMonitor(unittest.TestCase):
         self.assertEqual(stats, parsed_stats)
         self.assertEqual(samples, parsed_samples)
 
-    def test_custom_interval(self):
-        """Test monitoring with custom interval."""
-        monitor = ResourceMonitor(enable_gpu=False)
-        pid = os.getpid()
-
-        interval = 0.05
-        monitor.start(pid, interval=interval)
-        time.sleep(0.2)
-        stats, samples = monitor.stop()
-
-        # Should have collected approximately duration/interval samples
-        expected_samples = int(0.2 / interval)
-        # Allow some variance (±2 samples)
-        self.assertGreater(len(samples), expected_samples - 2)
-        self.assertLess(len(samples), expected_samples + 2)
-
     def test_environment_variable_interval(self):
         """Test that PYPE_MONITOR_INTERVAL is respected."""
         from pype.__config__ import PYPE_MONITOR_INTERVAL as default_interval

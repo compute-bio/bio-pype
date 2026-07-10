@@ -592,6 +592,10 @@ class SnippetValidator:
                     if long_name:
                         self.arguments_long_names.add(long_name)
 
+            self.arguments_dict["pype_tmp"] = "Temporary folder configured via PYPE_TMP"
+            self.arguments_types["pype_tmp"] = "str"
+            self.arguments_long_names.add("pype_tmp")
+
         except Exception as e:
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
@@ -873,6 +877,10 @@ class SnippetValidator:
 
         self.diagnostics.extend(profile_diagnostics)
         self.profile_files_dict = profile_validator.extract_profile_files(profile_path)
+        self.profile_files_dict.update(
+            profile_validator.extract_profile_variables(profile_path)
+        )
+
         self.profile_programs_dict = profile_validator.extract_profile_programs(
             profile_path
         )
@@ -942,8 +950,8 @@ class SnippetValidator:
                         line_num,
                         match.start(),
                         match.end(),
-                        f"Profile file variable 'profile_{file_key}' not found in profile. "
-                        f"Available files: {', '.join(sorted(available_profile_files))}",
+                        f"Profile file/variable 'profile_{file_key}' not found in profile. "
+                        f"Available files/variables: {', '.join(sorted(available_profile_files))}",
                         "missing-profile-variable",
                     )
 

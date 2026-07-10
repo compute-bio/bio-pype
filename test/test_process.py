@@ -404,10 +404,25 @@ class TestCommand(unittest.TestCase):
         cmd = Command("test", self.mock_log, self.mock_profile, "parent")
         cmd.procin = MagicMock()
         cmd.procin.stdout = MagicMock()
+        cmd.procin.procin = None  # terminate the chain, like a real Command's default
 
         cmd.child_close()
 
         cmd.procin.stdout.close.assert_called_once()
+
+    def test_child_close_recursive(self):
+        """Test closing stdout across a multi-stage pipe chain."""
+        cmd = Command("test", self.mock_log, self.mock_profile, "parent")
+        cmd.procin = MagicMock()
+        cmd.procin.stdout = MagicMock()
+        cmd.procin.procin = MagicMock()
+        cmd.procin.procin.stdout = MagicMock()
+        cmd.procin.procin.procin = None
+
+        cmd.child_close()
+
+        cmd.procin.stdout.close.assert_called_once()
+        cmd.procin.procin.stdout.close.assert_called_once()
 
     @patch("pype.process.subprocess.Popen")
     def test_close_with_child(self, mock_popen):
@@ -421,6 +436,9 @@ class TestCommand(unittest.TestCase):
         cmd.proc = mock_proc
         cmd.procin = MagicMock()
         cmd.procin.stdout = MagicMock()
+        cmd.procin.proc = MagicMock()
+        cmd.procin.proc.returncode = 0
+        cmd.procin.procin = None  # terminate the chain, like a real Command's default
 
         result, returncode = cmd.close()
 

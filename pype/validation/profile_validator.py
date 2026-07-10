@@ -46,6 +46,7 @@ class ProfileValidator:
         self.file_lines: List[str] = []
         self.profile: Optional[Profile] = None
         self.profile_files: Dict[str, str] = {}
+        self.profile_variables: Dict[str, str] = {}
         self.profile_programs: Dict[str, str] = {}
 
     def _add_diagnostic(
@@ -142,6 +143,29 @@ class ProfileValidator:
                     "profile-file-error",
                 )
 
+    def _validate_variables(self) -> None:
+        """Validate profile variables and extract file mappings."""
+        if not self.profile:
+            return
+        if not self.profile.variables:
+            return
+        for profile_variable in self.profile.variables:
+            var_value = self.profile.variables[profile_variable]
+            if var_value != " ":
+                self.profile_variables[profile_variable] = (
+                    f"{self.profile.__name__}: {var_value}"
+                )
+            else:
+                line_nr = self._get_line_nr([profile_variable, ":"])
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line_nr,
+                    0,
+                    10,
+                    f"Profile variable: {profile_variable} is empty",
+                    "profile-variable-error",
+                )
+
     def _validate_programs(self) -> None:
         """Validate profile programs and extract program mappings."""
         if not self.profile:
@@ -180,6 +204,7 @@ class ProfileValidator:
         self.file_lines = []
         self.profile = None
         self.profile_files = {}
+        self.profile_variables = {}
         self.profile_programs = {}
 
         # Load file for line number lookup
@@ -208,7 +233,9 @@ class ProfileValidator:
         )
         return ValidationResult(file_path, "profile", self.diagnostics, is_valid)
 
-    def load_profile(self, file_path: Path) -> tuple[Optional[Profile], List[Diagnostic]]:
+    def load_profile(
+        self, file_path: Path
+    ) -> tuple[Optional[Profile], List[Diagnostic]]:
         """Load a profile and return it with any diagnostics.
 
         This method uses cached data if available (from a previous validate() call),
@@ -225,6 +252,7 @@ class ProfileValidator:
             self._load_file_lines(file_path)
             self._load_profile(file_path)
             self._validate_files()
+            self._validate_variables()
             self._validate_programs()
 
         return self.profile, self.diagnostics
@@ -247,6 +275,25 @@ class ProfileValidator:
             self._validate_files()
 
         return self.profile_files
+
+    def extract_profile_variables(self, profile_path: Path) -> Dict[str, str]:
+        """Extract profile variables from a loaded Profile object.
+
+        Uses cached data if available (from a previous validate() or load_profile() call).
+
+        Args:
+            profile_path: Path to the profile file
+
+        Returns:
+            Dict mapping file keys to variables values, or empty dict if profile is None
+        """
+        # Ensure profile is loaded
+        if self.profile is None and not self.diagnostics:
+            self._load_file_lines(profile_path)
+            self._load_profile(profile_path)
+            self._validate_variables()
+
+        return self.profile_variables
 
     def extract_profile_programs(self, profile_path: Path) -> Dict[str, str]:
         """Extract profile programs from a loaded Profile object.
