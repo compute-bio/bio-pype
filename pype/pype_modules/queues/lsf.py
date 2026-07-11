@@ -822,19 +822,25 @@ class LsfCommandHandler(QueueCommandHandler):
         if gpu_requested > 0:
             # Modern LSF (10.1+) GPU syntax. Older sites may need -R "rusage[ngpus_physical=N]".
             #
-            # mode=exclusive_process + j_exclusive=yes reserve the allocated
-            # GPU(s) for this job alone (CUDA compute-exclusive on the device),
-            # so no other job can share it. This is scoped to the GPU resource
+            # j_exclusive=yes reserves the allocated GPU(s) for this job alone,
+            # so no other job can share the device. Scoped to the GPU resource
             # only — it does NOT reserve the whole host (that's -x, separate,
             # below); other jobs can still land on the same node and use other
             # GPUs or CPU-only resources. Default on: sharing a GPU device
             # across jobs silently starves both of memory (observed as a CUDA
-            # OOM in one of them well below its actual usage). Sites whose LSF
-            # doesn't support this syntax can disable it via
-            # 'lsf: {gpu_exclusive: false}' in the queue config.
+            # OOM in one of them well below its actual usage).
+            #
+            # NOTE: "mode=exclusive_process" was tried first and rejected by
+            # bsub ("not an allowed submission option") on at least one site
+            # even though num=N alone and j_exclusive=yes are both accepted —
+            # -gpu sub-option support is inconsistent across LSF
+            # versions/configs, so stick to j_exclusive=yes only, and let a
+            # site override the whole suffix (or disable it) via the queue
+            # config's 'lsf:' block: 'gpu_exclusive: false' to turn it off, or
+            # 'gpu_exclusive_opts: "<custom suffix>"' to use different syntax.
             gpu_spec = f"num={gpu_requested}"
             if lsf_opts.get("gpu_exclusive", True):
-                gpu_spec += ":mode=exclusive_process:j_exclusive=yes"
+                gpu_spec += ":" + lsf_opts.get("gpu_exclusive_opts", "j_exclusive=yes")
             args.extend(["-gpu", gpu_spec])
 
         # Assemble the -R string from whatever clauses apply.
