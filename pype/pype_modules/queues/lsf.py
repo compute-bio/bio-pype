@@ -810,9 +810,32 @@ class LsfCommandHandler(QueueCommandHandler):
         if "time" in adjusted:
             args.extend(["-W", self._format_time(adjusted["time"])])
 
+        # LSF-specific settings live in the queue config's 'lsf:' block, which
+        # the (queue-agnostic) ResourceMatcher carries verbatim in limits.extra.
+        # We read it here, at the LSF layer, because knowledge of LSF-specific
+        # key names belongs in the LSF backend — not in the shared matcher.
+        # Looked up here (before the GPU block) so gpu_mode/gpu_job_exclusive
+        # below can use it.
+        limits = resource_matcher.config.get(selected_partition)
+        lsf_opts = limits.extra.get("lsf", {}) if limits else {}
+
         if gpu_requested > 0:
             # Modern LSF (10.1+) GPU syntax. Older sites may need -R "rusage[ngpus_physical=N]".
-            args.extend(["-gpu", f"num={gpu_requested}"])
+            #
+            # mode=exclusive_process + j_exclusive=yes reserve the allocated
+            # GPU(s) for this job alone (CUDA compute-exclusive on the device),
+            # so no other job can share it. This is scoped to the GPU resource
+            # only — it does NOT reserve the whole host (that's -x, separate,
+            # below); other jobs can still land on the same node and use other
+            # GPUs or CPU-only resources. Default on: sharing a GPU device
+            # across jobs silently starves both of memory (observed as a CUDA
+            # OOM in one of them well below its actual usage). Sites whose LSF
+            # doesn't support this syntax can disable it via
+            # 'lsf: {gpu_exclusive: false}' in the queue config.
+            gpu_spec = f"num={gpu_requested}"
+            if lsf_opts.get("gpu_exclusive", True):
+                gpu_spec += ":mode=exclusive_process:j_exclusive=yes"
+            args.extend(["-gpu", gpu_spec])
 
         # Assemble the -R string from whatever clauses apply.
         r_parts: List[str] = []
@@ -831,13 +854,6 @@ class LsfCommandHandler(QueueCommandHandler):
         if queue_deps:
             dep_expr = " && ".join(f"done({d})" for d in queue_deps)
             args.extend(["-w", dep_expr])
-
-        # LSF-specific settings live in the queue config's 'lsf:' block, which
-        # the (queue-agnostic) ResourceMatcher carries verbatim in limits.extra.
-        # We read it here, at the LSF layer, because knowledge of LSF-specific
-        # key names belongs in the LSF backend — not in the shared matcher.
-        limits = resource_matcher.config.get(selected_partition)
-        lsf_opts = limits.extra.get("lsf", {}) if limits else {}
 
         project = self.account or resource_matcher.get_best_account(selected_partition)
         if project:
