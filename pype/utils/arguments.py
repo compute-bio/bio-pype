@@ -399,11 +399,28 @@ class BatchFileArgument(Argument):
     - Tab-separated columns
     - Header row with argument names
     - One set of arguments per line
+
+    Optionally accepts a ``columns`` spec to select and/or rename columns
+    from the batch file before they are forwarded to the consuming step:
+
+    - A list (e.g. ``[--f1, --f2]``) keeps only those columns, unchanged.
+    - A dict (e.g. ``{--fastq1: --f1}``) keeps only the listed source
+      columns and renames each to its target key. Multiple source keys may
+      map to the same target (whichever is present in the file is used).
+
+    Columns not present in ``columns`` are dropped. This lets a single
+    batch file be reused across steps/snippets that only need a subset of
+    its columns (e.g. an alignment step consuming the full row vs. a QC
+    step that only needs the fastq paths).
     """
 
     def __init__(self, argument: Dict[str, Any]):
         super().__init__(argument)
         self.type = "batch_arg"
+        columns = argument.get("columns")
+        if isinstance(columns, list):
+            columns = {key: key for key in columns}
+        self.columns = columns
 
     def to_argv(
         self, args_dict: Optional[Dict[str, Any]] = None
@@ -415,11 +432,24 @@ class BatchFileArgument(Argument):
             batch_values = []
             with xopen(batch_file, "rt") as input_list:
                 argument_keys = next(input_list).strip().split("\t")
+                if self.columns is not None:
+                    if set(argument_keys).isdisjoint(self.columns):
+                        raise ArgumentError(
+                            f"None of the columns configured in 'columns' "
+                            f"({sorted(self.columns)}) were found in the batch "
+                            f"file header ({argument_keys}) of '{batch_file}'",
+                            argument=self.key,
+                        )
                 for line in input_list:
                     line_args = {}
                     line = line.strip().split("\t")
                     for index in range(len(argument_keys)):
-                        line_args[argument_keys[index]] = line[index]
+                        key = argument_keys[index]
+                        if self.columns is not None:
+                            if key not in self.columns:
+                                continue
+                            key = self.columns[key]
+                        line_args[key] = line[index]
                     batch_values.append(line_args)
         return batch_values
 

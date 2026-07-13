@@ -279,6 +279,97 @@ class TestBatchFileArgument(unittest.TestCase):
         finally:
             os.unlink(temp_path)
 
+    def test_columns_list_filters(self):
+        """List form of 'columns' keeps only listed columns, unchanged."""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.tsv', delete=False) as f:
+            f.write("--sample-name\t--f1\t--f2\t--out\n")
+            f.write("s1\tr1.fq\tr2.fq\tout.bam\n")
+            temp_path = f.name
+
+        try:
+            arg = BatchFileArgument({
+                'prefix': 'batch',
+                'pipeline_arg': temp_path,
+                'columns': ['--f1', '--f2'],
+            })
+            result = arg.to_argv({'unused': 'var'})
+            self.assertEqual(result, [{'--f1': 'r1.fq', '--f2': 'r2.fq'}])
+        finally:
+            os.unlink(temp_path)
+
+    def test_columns_dict_renames_and_filters(self):
+        """Dict form of 'columns' keeps only listed source columns and renames them."""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.tsv', delete=False) as f:
+            f.write("--fastq1\t--fastq2\t--out\n")
+            f.write("r1.fq\tr2.fq\tout.bam\n")
+            temp_path = f.name
+
+        try:
+            arg = BatchFileArgument({
+                'prefix': 'batch',
+                'pipeline_arg': temp_path,
+                'columns': {'--fastq1': '--f1', '--fastq2': '--f2'},
+            })
+            result = arg.to_argv({'unused': 'var'})
+            self.assertEqual(result, [{'--f1': 'r1.fq', '--f2': 'r2.fq'}])
+        finally:
+            os.unlink(temp_path)
+
+    def test_columns_dict_redundant_source_aliases(self):
+        """Multiple source keys may map to the same target; whichever is present is used."""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.tsv', delete=False) as f:
+            f.write("-1\t-2\n")
+            f.write("r1.fq\tr2.fq\n")
+            temp_path = f.name
+
+        try:
+            arg = BatchFileArgument({
+                'prefix': 'batch',
+                'pipeline_arg': temp_path,
+                'columns': {'--fastq1': '--f1', '-1': '--f1', '--fastq2': '--f2', '-2': '--f2'},
+            })
+            result = arg.to_argv({'unused': 'var'})
+            self.assertEqual(result, [{'--f1': 'r1.fq', '--f2': 'r2.fq'}])
+        finally:
+            os.unlink(temp_path)
+
+    def test_columns_no_match_raises(self):
+        """If none of the batch file's columns match 'columns', raise a clear error."""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.tsv', delete=False) as f:
+            f.write("--sample-name\t--out\n")
+            f.write("s1\tout.bam\n")
+            temp_path = f.name
+
+        try:
+            arg = BatchFileArgument({
+                'prefix': 'batch',
+                'pipeline_arg': temp_path,
+                'columns': ['--f1', '--f2'],
+            })
+            with self.assertRaises(ArgumentError) as ctx:
+                arg.to_argv({'unused': 'var'})
+            self.assertIn('--f1', str(ctx.exception))
+            self.assertIn(temp_path, str(ctx.exception))
+        finally:
+            os.unlink(temp_path)
+
+    def test_no_columns_unfiltered(self):
+        """Without 'columns', all columns pass through unchanged (default behavior)."""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.tsv', delete=False) as f:
+            f.write("--sample-name\t--f1\t--f2\t--out\n")
+            f.write("s1\tr1.fq\tr2.fq\tout.bam\n")
+            temp_path = f.name
+
+        try:
+            arg = BatchFileArgument({'prefix': 'batch', 'pipeline_arg': temp_path})
+            result = arg.to_argv({'unused': 'var'})
+            self.assertEqual(result, [{
+                '--sample-name': 's1', '--f1': 'r1.fq',
+                '--f2': 'r2.fq', '--out': 'out.bam',
+            }])
+        finally:
+            os.unlink(temp_path)
+
 
 class TestBatchListArgument(unittest.TestCase):
     """Tests for BatchListArgument class."""

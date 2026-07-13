@@ -18,6 +18,7 @@ are installed and run before authoring your own.
    pipelines
    composite_arguments_guide
    batch_list_arguments_guide
+   batch_file_arguments_guide
 
 .. toctree::
    :maxdepth: 2

@@ -421,6 +421,20 @@ def _subpipeline_step_ids(pipeline_name: str) -> set:
     return step_ids
 
 
+def resolve_item_arguments(item: "PipelineItem", argv: List[str]) -> Any:
+    """Resolve a pipeline item's arguments, adding step context on failure.
+
+    Wraps ``item.arguments.to_dict(argv)`` so an ``ArgumentError`` raised
+    deep inside argument resolution (e.g. a batch file's ``columns`` filter
+    matching none of the file's header) is reported with the failing step's
+    name and type, instead of surfacing as a bare, hard-to-place error.
+    """
+    try:
+        return item.arguments.to_dict(argv)
+    except ArgumentError as e:
+        raise PipelineItemError(str(e), item.name, item.type) from e
+
+
 def dump_arguments(
     item_arguments: PipelineItemArguments, pipeline_item: Optional[Any] = None
 ) -> List[Any]:
@@ -1417,7 +1431,7 @@ def exec_snippet(
     Returns:
         List of job results
     """
-    arg_dict = item.arguments.to_dict(argv)
+    arg_dict = resolve_item_arguments(item, argv)
     results = exec_snippet_unit(
         item, arg_dict, queue, profile, log, progress, registry=registry
     )
@@ -1447,7 +1461,7 @@ def exec_pipeline(
     Returns:
         List of pipeline results
     """
-    arg_dict = item.arguments.to_dict(argv)
+    arg_dict = resolve_item_arguments(item, argv)
     results = exec_pipeline_unit(
         item, arg_dict, queue, profile, log, progress, registry=registry
     )
@@ -1480,7 +1494,7 @@ def batch_exec_unit(
         List of results
     """
     results = []
-    arg_dict = item.arguments.to_dict(argv)
+    arg_dict = resolve_item_arguments(item, argv)
     item.generate_batch_id()
     # For batch_pipeline, each iteration runs a fresh sub-pipeline and overwrites
     # item.sub_step_* — merge them so a dotted dep (batch_step.sub_step) collects

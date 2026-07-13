@@ -326,5 +326,7 @@ See Also
 --------
 
 - :ref:`composite_arguments` for details on composite arguments
+- :ref:`batch_file_arguments` for batch items sourced from an external file,
+  including column filtering/renaming with ``columns``
 - :ref:`pipelines` for general pipeline documentation
 - :ref:`snippets` for snippet results definitions
