@@ -18,6 +18,7 @@ import datetime as _dt
 import json
 import os
 import sys
+from pathlib import Path
 
 from pype.__config__ import (
     PYPE_CARBON_CPU_TDP_W,
@@ -76,40 +77,47 @@ def parse_args_to_dict(args_list):
     return arg_dict
 
 
-def calculate_input_size(args_list):
-    """Calculate total size of input files from argument list.
+def _is_intermediate(path, outputs):
+    """True if path is, or lives under, a declared output (i.e. produced by this run)."""
+    return any(path == out or path.is_relative_to(out) for out in outputs)
+
+
+def compute_input_size(manifest, log):
+    """Calculate total size of a snippet's true external inputs.
 
     Args:
-        args_list: List of arguments like ['--out', '/path', '--f1', '/file', ...]
+        manifest: Dict with "inputs" and "outputs" path lists, as written to
+            input_manifest.json by Command.add_input/add_output (pype/process.py).
+        log: PypeLogger instance, used to warn (not silently skip) on paths
+            that can't be accessed.
 
     Returns:
-        Total size in bytes of all input files found in arguments
+        Total size in bytes of input paths never produced by this run.
+        Excludes: inputs that are themselves a declared output, inputs nested
+        under a declared output directory, and (for directory inputs) any
+        individual file found during the walk that is itself a declared
+        output — e.g. a tool that writes its results back into the same
+        directory it read its input from.
     """
+    if not manifest:
+        return 0
+    outputs = [Path(o) for o in manifest.get("outputs", [])]
     total_size = 0
-    i = 0
-    while i < len(args_list):
-        # Check if this is an argument flag (--* or -*)
-        if args_list[i].startswith("--") or args_list[i].startswith("-"):
-            # Check if there's a value following this flag
-            if i + 1 < len(args_list) and not args_list[i + 1].startswith("-"):
-                # Check if the value is a file
-                potential_file = args_list[i + 1]
-                if os.path.isfile(potential_file):
-                    try:
-                        total_size += os.path.getsize(potential_file)
-                    except OSError:
-                        pass  # Skip files we can't access
-                i += 2  # Skip flag and its value
-            else:
-                i += 1  # Just skip the flag (boolean flag with no value)
-        else:
-            # Positional argument - check if it's a file
-            if os.path.isfile(args_list[i]):
-                try:
-                    total_size += os.path.getsize(args_list[i])
-                except OSError:
-                    pass  # Skip files we can't access
-            i += 1
+    for path in manifest.get("inputs", []):
+        p = Path(path)
+        if _is_intermediate(p, outputs):
+            continue
+        try:
+            if p.is_file():
+                total_size += p.stat().st_size
+            elif p.is_dir():
+                total_size += sum(
+                    f.stat().st_size
+                    for f in p.rglob("*")
+                    if f.is_file() and not _is_intermediate(f, outputs)
+                )
+        except OSError as e:
+            log.log.warning(f"Could not determine size of input '{path}': {e}")
     return total_size
 
 
@@ -331,8 +339,10 @@ def snippets_args(parser, argv, profile):
                 # Validate expected result files if enabled (following pipeline.py pattern)
                 # Parse arguments using snippet's own argparse to get arg_dict
                 try:
-                    # Calculate input data size
-                    input_size = calculate_input_size(extra)
+                    # Calculate input data size from the input_manifest.json written
+                    # by Command.add_input/add_output during snippet execution
+                    input_manifest = SnippetLogDir(log.__path__).read_input_manifest()
+                    input_size = compute_input_size(input_manifest, log)
                     if input_size > 0:
                         log.log.info(f"Input data size: {format_bytes(input_size)}")
 

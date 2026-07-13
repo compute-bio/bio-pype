@@ -19,6 +19,7 @@ The hierarchy created by PypeLogger / ExtLog:
         resource_consumption.json
         resource_samples.json
         data_sizes.json
+        input_manifest.json                inputs/outputs declared via Command.add_input/add_output
         snapshot_registry.json             optional (Scaleway)
         {chunk_log_dirs}/                  one per code chunk
 
@@ -75,6 +76,10 @@ class SnippetLogDir:
     @property
     def data_sizes(self) -> str:
         return os.path.join(self.path, "data_sizes.json")
+
+    @property
+    def input_manifest(self) -> str:
+        return os.path.join(self.path, "input_manifest.json")
 
     @property
     def snapshot_registry(self) -> str:
@@ -154,6 +159,9 @@ class SnippetLogDir:
 
     def read_data_sizes(self) -> Optional[Dict[str, Any]]:
         return _read_json(self.data_sizes)
+
+    def read_input_manifest(self) -> Optional[Dict[str, List[str]]]:
+        return _read_json(self.input_manifest)
 
     def read_snapshot_registry(self) -> Optional[Dict[str, Any]]:
         return _read_json(self.snapshot_registry)

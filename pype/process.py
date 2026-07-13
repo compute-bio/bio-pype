@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shlex
@@ -18,6 +19,7 @@ from pype.__config__ import (
 from pype.exceptions import CommandError, CommandNamespaceError, EnvModulesError
 from pype.misc import generate_uid
 from pype.utils.containers import get_singularity_image_path, parse_container_reference
+from pype.utils.logs import SnippetLogDir
 from pype.utils.overlay import OverlayVolume, _resolve_backend
 
 
@@ -226,6 +228,7 @@ class Command:
         self.profile = profile
         self.backend = _resolve_backend(log)
         self.log = log.log
+        self._log_ext = log
 
         # Initialize container configuration
         self.docker = DockerConfig(
@@ -264,6 +267,7 @@ class Command:
         if out_file not in self.outputs:
             self.outputs.append(out_file)
         self._output_harvest[out_file] = harvest
+        self._record_input_manifest("outputs", out_file)
 
     def add_input(self, in_file: str, match: str = "exact") -> None:
         """Add input file(s) to track."""
@@ -272,6 +276,34 @@ class Command:
                 self.add_input(file_in, "exact")
         elif in_file not in self.inputs:
             self.inputs.append(in_file)
+            self._record_input_manifest("inputs", in_file)
+
+    def _record_input_manifest(self, key: str, path: str) -> None:
+        """Merge a declared input/output path into input_manifest.json.
+
+        Runs at declaration time (before the command executes), so this stays
+        a cheap bookkeeping write and never touches the execution path. Shared
+        across every Command in a snippet run, regardless of whether it came
+        from a .md snippet's ChunksCommands or a .py snippet's own code.
+        """
+        if not hasattr(self._log_ext, "__path__"):
+            return
+        manifest_path = SnippetLogDir(self._log_ext.__path__).input_manifest
+        data: Dict[str, List[str]] = {"inputs": [], "outputs": []}
+        if os.path.isfile(manifest_path):
+            try:
+                with open(manifest_path, "r") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                data = {"inputs": [], "outputs": []}
+        paths = set(data.get(key, []))
+        paths.add(path)
+        data[key] = sorted(paths)
+        try:
+            with open(manifest_path, "w") as f:
+                json.dump(data, f, indent=2)
+        except OSError as e:
+            self.log.warning(f"Failed to write input manifest: {e}")
 
     def add_volume(self, path: str, output: bool = False) -> None:
         """Add volume to track."""
