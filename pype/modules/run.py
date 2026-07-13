@@ -183,6 +183,12 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     user_input_arg_names = set()
 
     for arg_obj in arguments:
+        # Literal batch-fanout values (e.g. an inline list like
+        # ['100', '500', '1000'] for a batch_list_arg) are not a single
+        # user-facing template variable - skip them the same way
+        # composite_arg values (None) are skipped below.
+        if not isinstance(arg_obj.value, str):
+            continue
         arg_str_dict = get_arg_from_string(arg_obj.value)
         arg_name = arg_str_dict["arg"]
         if (
@@ -498,7 +504,7 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                 for item in pipeline.pipelineitems:
                     arguments_items = dump_arguments(item.arguments)
                     for arg in arguments_items:
-                        if hasattr(arg, "value") and arg.value:
+                        if hasattr(arg, "value") and isinstance(arg.value, str) and arg.value:
                             arg_str = arg.value
                             if arg_str.startswith("%(") and arg_str.endswith(")s"):
                                 clean_arg = arg_str[2:-2]
