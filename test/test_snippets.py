@@ -53,6 +53,67 @@ class TestSnippets(unittest.TestCase):
         )
         self.assertEqual(friendly_name, "reverse_fa_test_file")
 
+    def test_argument_choices_int_type_cast(self):
+        """Regression test: type: int + choices: N N N must accept a
+        value present in those choices.
+
+        Before the fix, ArgumentList.add_to_parser() (pype/utils/snippets.py)
+        always parsed `choices:` as raw strings while `type:` produced the
+        real Python type callable, so argparse compared the type-converted
+        (int) CLI value against string choices and rejected every valid
+        value with "invalid choice".
+        """
+        tmp_path = os.path.join("test", "data", "tmp")
+        output_file = os.path.join(tmp_path, "test_choice_output.txt")
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        snippets.snippets(
+            self.subparsers,
+            None,
+            [
+                "--log",
+                tmp_path,
+                "test_choice",
+                "--bin_size",
+                "500",
+                "--output",
+                output_file,
+            ],
+            "test_path",
+        )
+
+        with open(output_file, "rt") as f:
+            self.assertEqual(f.read().strip(), "500")
+
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+    def test_argument_choices_int_type_rejects_invalid(self):
+        """A value outside the declared choices must still be rejected."""
+        tmp_path = os.path.join("test", "data", "tmp")
+        output_file = os.path.join(tmp_path, "test_choice_invalid_output.txt")
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        with self.assertRaises(SystemExit):
+            snippets.snippets(
+                self.subparsers,
+                None,
+                [
+                    "--log",
+                    tmp_path,
+                    "test_choice",
+                    "--bin_size",
+                    "999",
+                    "--output",
+                    output_file,
+                ],
+                "test_path",
+            )
+
+        self.assertFalse(os.path.exists(output_file))
+
     def test_snippet_exit_code_failure(self):
         """Test that snippet with non-zero exit code causes sys.exit(1)."""
         tmp_path = os.path.join("test", "data", "tmp")

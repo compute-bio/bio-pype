@@ -59,6 +59,54 @@ class TestPipelines(unittest.TestCase):
         self.assertEqual("%s reverse complement lowered" %
                          orig_entries[0], low_entries[0])
 
+    def test_pipeline_choices_int_type_cast(self):
+        """Regression test: a pipeline-level `choices:` entry for a
+        `%(name)i`-typed step argument must accept a value present in
+        those choices.
+
+        Before the fix, pipeline_argparse_ui() (pype/utils/pipeline.py)
+        passed `pipeline.info["choices"][arg]` straight to argparse's
+        `choices=` while `type=locate(arg_type)` converted the CLI value
+        to an int, so any valid choice was rejected as "invalid choice"
+        (same root cause as the analogous snippet-level bug, but in the
+        pipeline argument parser).
+        """
+        import os
+
+        output_file = os.path.join("test", "data", "tmp", "test_choice_pipeline_output.txt")
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        pipelines(self.subparsers, None, [
+                  '--queue', 'none', '--log', 'test/data/tmp',
+                  'test_choice_pipeline', '--bin_size', '500',
+                  '--output', output_file], 'test_path')
+
+        with open(output_file, 'rt') as f:
+            self.assertEqual(f.read().strip(), '500')
+
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+    def test_pipeline_choices_int_type_rejects_invalid(self):
+        """A value outside the declared pipeline-level choices must still
+        be rejected."""
+        import os
+
+        output_file = os.path.join(
+            "test", "data", "tmp", "test_choice_pipeline_invalid_output.txt"
+        )
+        if os.path.exists(output_file):
+            os.remove(output_file)
+
+        with self.assertRaises(SystemExit):
+            pipelines(self.subparsers, None, [
+                      '--queue', 'none', '--log', 'test/data/tmp',
+                      'test_choice_pipeline', '--bin_size', '999',
+                      '--output', output_file], 'test_path')
+
+        self.assertFalse(os.path.exists(output_file))
+
     def test_pipelines210(self):
         input_fa = 'test/data/files/input.fa'
         rev_fa = 'test/data/tmp/rev210.fa'

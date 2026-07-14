@@ -1,0 +1,19 @@
+info:
+  description: Regression test for pipeline-level choices/type casting
+  date: '2026-07-14'
+  api: 2.1.0
+  arguments:
+    bin_size: Bin size choice
+    output: Output file
+  choices:
+    bin_size:
+      - '100'
+      - '500'
+      - '1000'
+steps:
+  step_choice:
+    name: test_choice
+    type: snippet
+    arguments:
+      --bin_size: '%(bin_size)i'
+      --output: '%(output)s'
