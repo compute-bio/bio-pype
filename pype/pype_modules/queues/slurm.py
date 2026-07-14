@@ -84,6 +84,12 @@ SLURM_STATES: Dict[str, Tuple[str, Optional[str]]] = {
 
 _RESOURCE_MATCHER: Optional["SlurmResourceMatcher"] = None
 
+# Partition name -> its real current node set, queried once at queue init.
+# Used to tell a hand-trimmed 'nodes:' list (submit with --nodelist) apart
+# from the untouched auto-generated full list (no --nodelist; --partition
+# already covers it). Mirrors LSF's _LIVE_NODES (see queue_lsf.py).
+_LIVE_NODES: Dict[str, set] = {}
+
 
 # ===== Partition config auto-generation =====
 
@@ -106,8 +112,15 @@ def _gres_gpu_count(gres: str) -> int:
     return count
 
 
-def _generate_partition_config(log_dir: str) -> Optional[str]:
-    """Query scontrol, derive per-partition limits from node data, write slurm_partitions.yaml."""
+def _query_live_partition_data() -> Optional[Dict[str, Any]]:
+    """Query scontrol, derive per-partition limits and real node sets.
+
+    Returns None on query failure, else a dict with key "config" (the
+    per-partition limits dict, same shape written to slurm_partitions.yaml).
+    Used both to write the auto-generated yaml and, independently, to build
+    a live reference of each partition's real current node set (for
+    detecting a hand-trimmed 'nodes:' list at submission time).
+    """
     try:
         parts_raw = subprocess.check_output(
             ["scontrol", "show", "partition", "--oneliner"],
@@ -186,11 +199,32 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
     if not config:
         return None
 
+    return {"config": config}
+
+
+def _generate_partition_config(log_dir: str) -> Optional[str]:
+    """Query live cluster state and write it out as slurm_partitions.yaml.
+
+    Thin wrapper around _query_live_partition_data() - see that function for
+    what's queried and how. This just handles the yaml serialisation.
+    """
+    live = _query_live_partition_data()
+    if live is None:
+        return None
+    return _write_partition_yaml(log_dir, live)
+
+
+def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
+    """Serialise a _query_live_partition_data() result to slurm_partitions.yaml."""
+    config = live["config"]
     out_path = os.path.join(log_dir, "slurm_partitions.yaml")
     header = (
         "# Auto-generated SLURM partition config\n"
         "# Remove partitions you don't want used (e.g. low-priority/preemptible).\n"
         "# Add 'accounts: [acc1, acc2]' per partition for fairshare-based selection.\n"
+        "# Trim 'nodes:' by hand to restrict a partition to a subset of hosts\n"
+        "# (e.g. only the newer-generation GPUs) - jobs will be submitted with\n"
+        "# --nodelist restricting them to just that subset.\n"
         f"# To reuse: export PYPE_QUEUE_PARTITIONS_CONFIG={out_path}\n\n"
     )
     with open(out_path, "w") as f:
@@ -524,6 +558,17 @@ class SlurmCommandHandler(QueueCommandHandler):
         if selected_partition:
             args.extend(["--partition", selected_partition])
 
+        # If 'nodes:' was hand-trimmed below the partition's real current node
+        # set (queried once at queue init, see _LIVE_NODES), restrict the job
+        # to just those hosts. An untouched/full list is left alone - it's
+        # redundant with --partition and we don't want to freeze in a
+        # snapshot that could go stale relative to the live cluster.
+        partition_limits = resource_matcher.config.get(selected_partition)
+        if selected_partition and partition_limits and partition_limits.nodes:
+            live = _LIVE_NODES.get(selected_partition)
+            if live is not None and set(partition_limits.nodes) != live:
+                args.extend(["--nodelist", ",".join(partition_limits.nodes)])
+
         log_dir = SlurmCommandHandler.extract_log_path(command)
         if log_dir:
             qlog = QueueLogDir(log_dir)
@@ -594,8 +639,9 @@ class SlurmQueue(BaseQueue):
                 "max_jobs": PYPE_MAX_JOBS_IN_QUEUE,
             }
         )
-        global _RESOURCE_MATCHER
+        global _RESOURCE_MATCHER, _LIVE_NODES
         config = None
+        live = None
         if PYPE_QUEUE_PARTITIONS_CONFIG:
             loaded = PartitionConfig.from_file(PYPE_QUEUE_PARTITIONS_CONFIG)
             if not loaded.is_empty():
@@ -608,23 +654,61 @@ class SlurmQueue(BaseQueue):
         if config is None:
             log_dir = os.path.dirname(self.runtime_file)
             try:
-                generated = _generate_partition_config(log_dir)
+                live = _query_live_partition_data()
             except Exception as e:
-                self.log.log.warning(f"Failed to auto-generate partition config: {e}")
-                generated = None
-            if generated:
-                config = PartitionConfig.from_file(generated)
-                self.log.log.info(f"Auto-generated partition config: {generated}")
-                if not PYPE_QUEUE_PARTITIONS_CONFIG:
-                    self.log.log.info(
-                        f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
-                    )
+                self.log.log.warning(f"Failed to query live SLURM partition data: {e}")
+                live = None
+            if live:
+                try:
+                    generated = _write_partition_yaml(log_dir, live)
+                    config = PartitionConfig.from_file(generated)
+                    self.log.log.info(f"Auto-generated partition config: {generated}")
+                    if not PYPE_QUEUE_PARTITIONS_CONFIG:
+                        self.log.log.info(
+                            f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
+                        )
+                except Exception as e:
+                    self.log.log.warning(f"Failed to write auto-generated partition config: {e}")
         if config is not None:
             _RESOURCE_MATCHER = SlurmResourceMatcher(
                 config,
                 default_partition=PYPE_QUEUE_PARTITION,
                 username=USER,
             )
+
+        # Live node-set reference for --nodelist trim-detection (see _LIVE_NODES).
+        # Reuse the query above when we just auto-generated; otherwise (a
+        # static PYPE_QUEUE_PARTITIONS_CONFIG was loaded) query once here.
+        if live is None:
+            try:
+                live = _query_live_partition_data()
+            except Exception as e:
+                self.log.log.warning(f"Failed to query live SLURM partition data: {e}")
+                live = None
+        _LIVE_NODES = (
+            {pname: set(pcfg.get("nodes", [])) for pname, pcfg in live["config"].items()}
+            if live
+            else {}
+        )
+
+        # Warn once per partition (not per-job) about configured nodes that no
+        # longer show up live - likely decommissioned/renamed hosts sitting
+        # stale in a hand-edited or previously-generated yaml.
+        if config is not None and _LIVE_NODES:
+            for pname, plimits in config.items():
+                if not plimits.nodes:
+                    continue
+                live_set = _LIVE_NODES.get(pname)
+                if live_set is None:
+                    continue
+                unknown = sorted(set(plimits.nodes) - live_set)
+                if unknown:
+                    self.log.log.warning(
+                        f"Partition '{pname}': {len(unknown)} configured node(s) not found "
+                        f"in the live SLURM node list (stale/decommissioned?): "
+                        f"{', '.join(unknown)}"
+                    )
+
         self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
