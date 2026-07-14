@@ -711,6 +711,13 @@ class ArgumentList:
                         arg_opts[opt_key] = val
                     else:
                         arg_opts[opt_key] = argument["options"][opt_key]
+            if "choices" in arg_opts and "type" in arg_opts:
+                # Cast choices through the same type as the argument, so
+                # e.g. type: int + choices: 100 500 1000 compares the
+                # parsed int against int choices instead of strings.
+                arg_opts["choices"] = [
+                    arg_opts["type"](choice) for choice in arg_opts["choices"]
+                ]
             parser.add_argument(*arg, **arg_opts)
         return parser
 
