@@ -1050,6 +1050,13 @@ def pipeline_argparse_ui(
             # Get choices from normalized info section
             try:
                 choices = pipeline.info["choices"][arg]
+                if arg_type is not None:
+                    # Cast choices through the same type as the argument,
+                    # so e.g. type: int compares the parsed int against
+                    # int choices instead of the raw (often string) YAML
+                    # values.
+                    cast_fn = locate(arg_type)
+                    choices = [cast_fn(choice) for choice in choices]
                 description = "%s. Choices: %s" % (
                     description,
                     ", ".join(map(str, choices)),
