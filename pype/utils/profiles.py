@@ -14,7 +14,8 @@ Key functions:
 import os
 import subprocess
 import tempfile
-from dataclasses import dataclass, fields as dc_fields, is_dataclass
+from dataclasses import dataclass, is_dataclass
+from dataclasses import fields as dc_fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -72,7 +73,9 @@ class ProfileProgram:
     """
 
     namespace: str
-    program_name: str = ""  # profile dict key — unique identifier across programs in a profile
+    program_name: str = (
+        ""  # profile dict key — unique identifier across programs in a profile
+    )
     version: Optional[str] = None
     path: Optional[str] = None
     modulepath: Optional[str] = None
@@ -263,7 +266,11 @@ def get_profiles_specs(
     for profile_spec in sorted(profiles_specs):
         try:
             basename = os.path.basename(profile_spec)
-            prof_name = basename[: -len(".yaml.spec")] if basename.endswith(".yaml.spec") else os.path.splitext(basename)[0]
+            prof_name = (
+                basename[: -len(".yaml.spec")]
+                if basename.endswith(".yaml.spec")
+                else os.path.splitext(basename)[0]
+            )
             profs_specs[prof_name] = ProfileSpec(profile_spec, prof_name)
         except AttributeError:
             pass
@@ -328,7 +335,11 @@ class Profile:
                         if isinstance(prog_data, dict):
                             self.programs[prog_name] = ProfileProgram(
                                 program_name=prog_name,
-                                **{k: v for k, v in prog_data.items() if k not in ("name", "program_name")},
+                                **{
+                                    k: v
+                                    for k, v in prog_data.items()
+                                    if k not in ("name", "program_name")
+                                },
                             )
 
                 # 'name' is reserved — it is injected automatically as profile_name
@@ -456,7 +467,9 @@ class ProfileSpec(Profile):
         if isinstance(getattr(self, "info", None), dict):
             info_template_paths = self.info.get("template_paths", {}) or {}
         for path_spec in info_template_paths.values():
-            template_str = path_spec.get("template", "") if isinstance(path_spec, dict) else ""
+            template_str = (
+                path_spec.get("template", "") if isinstance(path_spec, dict) else ""
+            )
             if isinstance(template_str, str):
                 all_refs.update(template_variables(template_str))
 
@@ -477,6 +490,7 @@ class ProfileSpec(Profile):
         """Return build entry keys sorted in topological dependency order."""
         # lazy import: pipeline.py → modules/snippets → modules/profiles → utils/profiles (circular)
         from pype.utils.pipeline import topological_sort
+
         return topological_sort(self._build_entries())
 
     def output_profile_path(self) -> str:
@@ -484,7 +498,9 @@ class ProfileSpec(Profile):
         return str(self.__path__)[:-5]
 
     def write_profile(
-        self, built_files: Dict[str, str], template_vars: Optional[Dict[str, str]] = None
+        self,
+        built_files: Dict[str, str],
+        template_vars: Optional[Dict[str, str]] = None,
     ) -> str:
         """Write the output .yaml profile combining static and built file paths.
 
@@ -638,7 +654,9 @@ def pull_singularity_image(
         if not os.environ.get("SINGULARITY_TMPDIR"):
             os.environ["SINGULARITY_TMPDIR"] = tmp
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=PYPE_PULL_TIMEOUT)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=PYPE_PULL_TIMEOUT
+        )
 
         if result.returncode == 0:
             if log:
@@ -747,7 +765,9 @@ def pull_docker_image(
         # Run docker pull
         cmd = [str(docker.exec_path), "pull", image_name]
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=PYPE_PULL_TIMEOUT)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=PYPE_PULL_TIMEOUT
+        )
 
         if result.returncode == 0:
             if log:
@@ -1037,7 +1057,7 @@ def create_conda_environment(
             cmd,
             capture_output=True,
             text=True,
-            timeout=600,  # 10 min timeout for package installation
+            timeout=PYPE_PULL_TIMEOUT,
         )
 
         # Clean up temp file
@@ -1068,7 +1088,7 @@ def create_conda_environment(
             "success": False,
             "env_name": conda_env,
             "env_path": full_env_path,
-            "message": "Timeout creating environment (>10 minutes)",
+            "message": f"Timeout creating environment (>{PYPE_PULL_TIMEOUT}s)",
         }
     except Exception as e:
         return {
