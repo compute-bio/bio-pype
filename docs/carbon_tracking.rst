@@ -70,15 +70,20 @@ Add them to ``~/.bio_pype/config`` or export them::
     PYPE_CO2EQ_SRC=entsoe
     ENTSOE_API_KEY=your-entsoe-token
 
-If ``PYPE_CO2EQ_SRC`` is left unset but ``PYPE_CARBON_COUNTRY`` is set, tracking
-still runs using the static fallback intensity
-(``PYPE_CARBON_FALLBACK_G_PER_KWH``, default 300 gCO2eq/kWh) so you get energy
-numbers without any network access.
+If ``PYPE_CO2EQ_SRC`` is left unset but ``PYPE_CARBON_COUNTRY`` is set, the
+provider is **auto-routed from the zone** (EU bidding zones → ``entsoe``,
+``GB``/DNO regions → ``uk``, ``AU-*`` → ``au``, anything else →
+``electricitymaps``).  When the routed provider has no usable credential the
+fetch simply fails and tracking falls back to the static intensity
+(``PYPE_CARBON_FALLBACK_G_PER_KWH``, default 300 gCO2eq/kWh) so you still get
+energy numbers.
 
 
 Carbon intensity providers
 --------------------------
 
+Intensity fetching is delegated to the ``bio-pype-carbon-intensity`` package
+(import name ``carbon_intensity``), using its single-zone worker fast path.
 A single provider is queried per run, selected by ``PYPE_CO2EQ_SRC``:
 
 .. list-table::
@@ -90,8 +95,18 @@ A single provider is queried per run, selected by ``PYPE_CO2EQ_SRC``:
      - Source
    * - ``entsoe``
      - ``ENTSOE_API_KEY``
-     - ENTSO-E generation mix, flow-traced to an intensity value.  EU coverage;
-       includes a 24-hour forecast used for green-window scheduling.
+     - ENTSO-E generation mix.  EU coverage; includes a 24-hour forecast used
+       for green-window scheduling.  The worker fast path is the quick
+       production-only estimate (no import/export flow tracing) — consumption
+       intensity is served by the ``compute_bio`` provider instead.
+   * - ``uk``
+     - *(none needed)*
+     - carbonintensity.org.uk — ``GB`` national plus DNO regions such as
+       ``GB-LONDON``.  Precomputed by NG ESO, 48-hour forecast.
+   * - ``au``
+     - ``OPENELECTRICITY_API_KEY``
+     - OpenElectricity + AEMO NEMWEB for the Australian zones ``AU-NSW1`` …
+       ``AU-WEM``, with a ~40-hour forecast on the NEM.
    * - ``electricitymaps``
      - ``ELECTRICITY_MAPS_API_KEY``
      - Electricity Maps direct CO2eq signal.  Global coverage, higher precision.
@@ -172,12 +187,13 @@ price energy against the real hardware.
 Green-window scheduling
 -----------------------
 
-When the ``entsoe`` provider is used, Bio_pype also caches a 24-hour carbon
-intensity forecast.  This enables finding the lowest-carbon contiguous window in
-which to run a deferrable workload of a given duration before a deadline — the
-basis for scheduling jobs when the grid is cleanest.  This is consumed
-programmatically (``carbon.find_green_window`` / ``carbon.forecast_carbon_intensity``)
-and is still being surfaced in the CLI.
+When the configured provider publishes a forecast (``entsoe``, ``uk``, ``au``,
+``electricitymaps``), Bio_pype also caches the upcoming carbon intensity slots.
+This enables finding the lowest-carbon contiguous window in which to run a
+deferrable workload of a given duration before a deadline — the basis for
+scheduling jobs when the grid is cleanest.  This is consumed programmatically
+(``carbon.find_green_window`` over the slots returned by
+``carbon.fetch_intensity``) and is still being surfaced in the CLI.
 
 
 Configuration reference
@@ -197,10 +213,14 @@ All carbon-related variables, for quick reference:
      - Electricity region/zone; setting it enables tracking.
    * - ``PYPE_CO2EQ_SRC``
      - *(unset)*
-     - Provider: ``entsoe``, ``electricitymaps`` or ``compute_bio``.
+     - Provider: ``entsoe``, ``uk``, ``au``, ``electricitymaps`` or
+       ``compute_bio``; unset auto-routes by zone.
    * - ``ENTSOE_API_KEY``
      - *(unset)*
      - Token for the ``entsoe`` provider.
+   * - ``OPENELECTRICITY_API_KEY``
+     - *(unset)*
+     - Token for the ``au`` provider.
    * - ``ELECTRICITY_MAPS_API_KEY``
      - *(unset)*
      - Token for the ``electricitymaps`` provider.
