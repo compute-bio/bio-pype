@@ -289,6 +289,7 @@ class GPUMonitor:
         self.vendor = None
         self.backend = None
         self._initialized = False
+        self.device_names: List[str] = []
 
         self.vendor = self._detect_gpu_vendor()
 
@@ -352,11 +353,15 @@ class GPUMonitor:
         the session is live before marking initialized.
         """
         try:
-            pynvml.nvmlDeviceGetCount()  # confirms session is live
+            device_count = pynvml.nvmlDeviceGetCount()  # confirms session is live
+            self.device_names = self._get_nvidia_device_names(device_count)
             self.backend = "pynvml"
             self._initialized = True
             if self.log:
-                self.log.info("GPUMonitor: NVIDIA backend ready")
+                self.log.info(
+                    "GPUMonitor: NVIDIA backend ready"
+                    + (f" ({'+'.join(self.device_names)})" if self.device_names else "")
+                )
         except (pynvml.NVMLError, OSError, AttributeError) as e:
             self.backend = None
             self._initialized = False
@@ -372,6 +377,7 @@ class GPUMonitor:
         so just mark the backend as ready.
         """
         self.backend = "rocm-smi"
+        self.device_names = self._get_amd_device_names()
         self._initialized = True
         if self.log:
             self.log.info("GPUMonitor: AMD backend ready")
@@ -441,8 +447,35 @@ class GPUMonitor:
 
         return gpu_stats
 
+    def _get_nvidia_device_names(self, device_count: int) -> List[str]:
+        """Get NVIDIA device model names via pynvml.
+
+        Queried once at init rather than per sample: the model name never
+        changes during a run, and it is reported only in the final summary.
+        """
+        names = []
+        for i in range(device_count):
+            try:
+                name = pynvml.nvmlDeviceGetName(pynvml.nvmlDeviceGetHandleByIndex(i))
+            except (pynvml.NVMLError, AttributeError) as e:
+                if self.log:
+                    self.log.debug(
+                        f"GPUMonitor: name query failed for device {i}: {e}"
+                    )
+                continue
+            if isinstance(name, bytes):
+                name = name.decode("utf-8", "replace")
+            name = name.strip()
+            if name:
+                names.append(name)
+        return names
+
     def _get_amd_stats(self) -> List[Dict[str, Any]]:
         """Get AMD GPU stats via rocm-smi. Not yet implemented."""
+        return []
+
+    def _get_amd_device_names(self) -> List[str]:
+        """Get AMD device model names via rocm-smi. Not yet implemented."""
         return []
 
     def cleanup(self):
@@ -787,6 +820,10 @@ class ResourceMonitor:
             stats.update(self._avg_max(all_powers, "gpu_power_w"))
             if all_limits:
                 stats["gpu_power_limit_w"] = max(all_limits)
+            # Explicit model name, so downstream analysis does not have to
+            # fingerprint the card from its power limit.
+            if self.gpu_monitor.device_names:
+                stats["gpu_name"] = "+".join(sorted(set(self.gpu_monitor.device_names)))
 
         stats.update(self._calculate_stall_stats())
         return stats
