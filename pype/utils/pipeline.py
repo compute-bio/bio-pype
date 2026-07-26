@@ -24,7 +24,7 @@ import shlex
 from copy import copy
 from pathlib import Path
 from pydoc import locate
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -307,6 +307,8 @@ def build_dag_structure(steps: Dict[str, Any]) -> List[Dict[str, Any]]:
             item["mute"] = step["mute"]
         if "final_outputs" in step:
             item["final_outputs"] = step["final_outputs"]
+        if "batch_align" in step:
+            item["batch_align"] = step["batch_align"]
 
         items.append(item)
 
@@ -371,6 +373,54 @@ def _resolve_dep(
     if child is None:
         return []
     return _resolve_dep(tail, child[0], child[1])
+
+
+def _normalize_batch_align(spec: Any) -> Dict[str, Optional[str]]:
+    """Normalize a step's ``batch_align`` spec to ``{dep: key or None}``.
+
+    List form (``[dep, ...]``) means positional alignment (iteration i of this
+    step pairs with iteration i of the producer) and maps every dep to None.
+    Dict form (``{dep: key}``) means keyed alignment on a batch argument; the
+    key is stored without its leading dashes. Mirrors the list/dict duality of
+    ``columns`` on batch_file_arg.
+    """
+    if not spec:
+        return {}
+    if isinstance(spec, dict):
+        return {dep: str(key).lstrip("-") for dep, key in spec.items()}
+    if isinstance(spec, list):
+        return {dep: None for dep in spec}
+    raise PipelineError(
+        "batch_align must be a list or a dict, got %s" % type(spec).__name__,
+        str(spec),
+    )
+
+
+def _resolve_dep_groups(
+    dep: str,
+    step_map: Dict[str, Any],
+) -> Optional[List[Tuple[Dict[str, Any], List[Any]]]]:
+    """Resolve a dependency to per-iteration ``(arg_dict, job_ids)`` groups.
+
+    Unlike :func:`_resolve_dep`, which flattens a batch step's jobs into a
+    single list, this keeps one group per batch iteration so a downstream batch
+    step can depend on just the matching iteration.
+
+    Returns None if the referenced step is not a batch step (nothing to align
+    against); the caller turns that into a located error.
+    """
+    head, _, tail = dep.partition(".")
+    item = step_map.get(head)
+    groups = getattr(item, "batch_groups", None)
+    if groups is None:
+        return None
+    if not tail:
+        return groups
+    nodes = getattr(item, "batch_sub_nodes", None) or []
+    return [
+        (arg_dict, _resolve_dep(tail, node[0], node[1]))
+        for (arg_dict, _), node in zip(groups, nodes)
+    ]
 
 
 def _merge_node(dst: Any, src: Any) -> Any:
@@ -510,6 +560,18 @@ class PipelineItem:
         # dotted dependencies (step.sub_step). None until the item has run.
         self.sub_step_results: Optional[Dict[str, Any]] = None
         self.sub_step_children: Optional[Dict[str, Any]] = None
+        # Opt-in per-iteration dependency alignment: {dep -> batch key or None
+        # for positional}. Empty (the default) keeps the legacy fan-in where
+        # every iteration waits for every iteration of the producer.
+        self.batch_align = _normalize_batch_align(item.get("batch_align"))
+        # Per-iteration provenance, populated by batch_exec_unit: a list of
+        # (arg_dict, job_ids) for this batch step, and for batch_pipeline the
+        # per-iteration (sub_step_results, sub_step_children) nodes. None for
+        # non-batch items.
+        self.batch_groups: Optional[List[Tuple[Dict[str, Any], List[Any]]]] = None
+        self.batch_sub_nodes: Optional[List[Tuple[Dict, Dict]]] = None
+        # Set by Pipeline.submit before run() for aligned deps: {dep -> groups}
+        self.aligned_dep_groups: Dict[str, Any] = {}
 
         try:
             self.requirements = item["requirements"]
@@ -685,11 +747,32 @@ class Pipeline:
         - the referenced sub-step must exist in that sub-pipeline;
         - references may not go deeper than one level (single dot) for now.
 
+        Also enforces the batch_align rules:
+        - only a batch step may align its dependencies;
+        - every aligned dep must also be listed in depends_on.
+
         Raises PipelineDependencyError so callers (runtime and the LSP/validator)
         get a single, located error.
         """
         types = {sid: self.steps[sid].get("type") for sid in self.steps}
         for step_id in self.steps:
+            align = _normalize_batch_align(self.steps[step_id].get("batch_align"))
+            if align and types[step_id] not in ("batch_snippet", "batch_pipeline"):
+                raise PipelineDependencyError(
+                    step_id,
+                    sorted(align)[0],
+                    "batch_align is only valid on a batch_snippet or "
+                    "batch_pipeline, not a %s" % types[step_id],
+                    self.__name__,
+                )
+            for dep in align:
+                if dep not in self.steps[step_id].get("depends_on", []):
+                    raise PipelineDependencyError(
+                        step_id,
+                        dep,
+                        "listed in batch_align but not in depends_on",
+                        self.__name__,
+                    )
             for dep in self.steps[step_id].get("depends_on", []):
                 segments = dep.split(".")
                 if len(segments) > 2:
@@ -701,6 +784,17 @@ class Pipeline:
                 if head not in self.steps:
                     raise PipelineDependencyError(
                         step_id, dep, f"unknown step '{head}'", self.__name__
+                    )
+                if dep in align and types[head] not in (
+                    "batch_snippet",
+                    "batch_pipeline",
+                ):
+                    raise PipelineDependencyError(
+                        step_id,
+                        dep,
+                        f"cannot batch_align on '{head}': it is a "
+                        f"{types[head]}, not a batch step",
+                        self.__name__,
                     )
                 if len(segments) == 1:
                     continue
@@ -896,6 +990,21 @@ class Pipeline:
             dep_jobs = []
             if hasattr(item, "depends_on") and item.depends_on:
                 for dep_step_id in item.depends_on:
+                    if dep_step_id in item.batch_align:
+                        # Aligned: hand the producer's per-iteration groups to
+                        # the item; batch_exec_unit picks the matching ones.
+                        groups = _resolve_dep_groups(dep_step_id, self.step_map)
+                        if groups is None:
+                            raise PipelineDependencyError(
+                                item.step_id,
+                                dep_step_id,
+                                "batch_align requires a batch step, but "
+                                "'%s' produced no iterations"
+                                % dep_step_id.split(".", 1)[0],
+                                self.__name__,
+                            )
+                        item.aligned_dep_groups[dep_step_id] = groups
+                        continue
                     dep_jobs.extend(
                         _resolve_dep(dep_step_id, step_results, step_children)
                     )
@@ -1475,6 +1584,75 @@ def exec_pipeline(
     return results
 
 
+def _batch_key_prefix(arg_dict: Dict[str, Any], key: str) -> Optional[str]:
+    """Find the flag in ``arg_dict`` that carries batch_align key ``key``.
+
+    batch_align keys are written without dashes; a batch may declare either
+    short ('-i') or long ('--sample_name') flags, so try both.
+    """
+    for prefix in ("--%s" % key, "-%s" % key, key):
+        if prefix in arg_dict:
+            return prefix
+    return None
+
+
+def _aligned_jobs(
+    item: PipelineItem,
+    arg_dict: Dict[str, Any],
+    index: int,
+    total: int,
+) -> List[Any]:
+    """Return the dependency jobs for one iteration of an aligned batch step.
+
+    ``item.aligned_dep_groups`` was populated by Pipeline.submit with the
+    producer's per-iteration groups; matching happens here because it needs
+    this iteration's own resolved arguments.
+
+    Raises:
+        PipelineItemError: if a positional alignment has mismatched lengths, or
+            a keyed alignment finds no producer iteration for this key value.
+    """
+    jobs: List[Any] = []
+    for dep, groups in getattr(item, "aligned_dep_groups", {}).items():
+        key = item.batch_align[dep]
+        if key is None:
+            if len(groups) != total:
+                raise PipelineItemError(
+                    "batch_align on '%s' is positional but '%s' has %d "
+                    "iterations against this step's %d — align on a batch key "
+                    "instead" % (dep, dep, len(groups), total),
+                    item.name,
+                    item.type,
+                )
+            jobs += groups[index][1]
+            continue
+        prefix = _batch_key_prefix(arg_dict, key)
+        if prefix is None:
+            raise PipelineItemError(
+                "batch_align key '%s' for dependency '%s' is not a batch "
+                "argument of this step" % (key, dep),
+                item.name,
+                item.type,
+            )
+        value = arg_dict[prefix]
+        matched = []
+        for group_argv, group_jobs in groups:
+            group_prefix = _batch_key_prefix(group_argv, key)
+            if group_prefix is not None and group_argv[group_prefix] == value:
+                matched.append((group_argv, group_jobs))
+        if not matched:
+            raise PipelineItemError(
+                "batch_align on '%s' found no iteration with %s '%s'"
+                % (dep, prefix, value),
+                item.name,
+                item.type,
+            )
+        for _, group_jobs in matched:
+            jobs += group_jobs
+    # Drop duplicates while preserving order (a dep may be listed twice)
+    return list(dict.fromkeys(jobs))
+
+
 def batch_exec_unit(
     item: PipelineItem,
     argv: List[str],
@@ -1508,15 +1686,28 @@ def batch_exec_unit(
     # that sub-step's jobs across every iteration. batch_snippet never sets these.
     merged: Any = ({}, {})
     saw_sub_steps = False
-    for tmp_argv in arg_dict:
-        results += exec_unit(
+    # Per-iteration provenance, so a downstream batch step can align on us.
+    item.batch_groups = []
+    item.batch_sub_nodes = []
+    base_jobs = list(item.jobs)
+    for index, tmp_argv in enumerate(arg_dict):
+        # Aligned deps contribute only the jobs of the matching producer
+        # iteration; unaligned deps are already in base_jobs.
+        item.jobs = base_jobs + _aligned_jobs(item, tmp_argv, index, len(arg_dict))
+        item_jobs = exec_unit(
             item, tmp_argv, queue, profile, log, progress, registry=registry
         )
+        results += item_jobs
+        item.batch_groups.append((tmp_argv, list(item_jobs)))
         if getattr(item, "sub_step_results", None) is not None:
             saw_sub_steps = True
+            item.batch_sub_nodes.append(
+                (item.sub_step_results, item.sub_step_children or {})
+            )
             _merge_node(
                 merged, (item.sub_step_results, item.sub_step_children or {})
             )
+    item.jobs = base_jobs
     if saw_sub_steps:
         item.sub_step_results, item.sub_step_children = merged
     return results

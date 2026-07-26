@@ -17,6 +17,7 @@ are installed and run before authoring your own.
    snippets
    pipelines
    composite_arguments_guide
+   batch_arguments
    batch_list_arguments_guide
    batch_file_arguments_guide
 

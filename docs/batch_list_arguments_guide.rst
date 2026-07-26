@@ -9,6 +9,9 @@ This guide explains how to use ``batch_list_arg`` to create dynamic batch proces
 pipelines, where the number of batch items is determined at runtime based on outputs
 from previous steps.
 
+See :ref:`batch_arguments` for what is common to all batch steps, including
+``batch_align`` for per-iteration dependencies between them.
+
 Overview
 --------
 
@@ -306,27 +309,14 @@ Internally, all formats are converted to a list of dicts before processing:
 
 This unified format enables consistent batch processing regardless of input syntax.
 
-Comparison with batch_file_arg
-------------------------------
-
-+------------------------+----------------------------------+----------------------------------+
-| Feature                | batch_file_arg                   | batch_list_arg                   |
-+========================+==================================+==================================+
-| Source                 | External TSV file                | Inline YAML or snippet results   |
-+------------------------+----------------------------------+----------------------------------+
-| Dynamic count          | Fixed (rows in file)             | Yes (from composite_arg)         |
-+------------------------+----------------------------------+----------------------------------+
-| Use case               | Pre-defined sample sheets        | Split-process-merge patterns     |
-+------------------------+----------------------------------+----------------------------------+
-
-Use ``batch_file_arg`` when batch items come from an external file (e.g., sample sheet).
-Use ``batch_list_arg`` when batch items are defined inline or generated dynamically.
-
 See Also
 --------
 
-- :ref:`composite_arguments` for details on composite arguments
+- :ref:`batch_arguments` for what applies to every batch step: choosing between
+  the two batch argument types, and controlling dependencies between batch
+  steps with ``batch_align``
 - :ref:`batch_file_arguments` for batch items sourced from an external file,
   including column filtering/renaming with ``columns``
+- :ref:`composite_arguments` for details on composite arguments
 - :ref:`pipelines` for general pipeline documentation
 - :ref:`snippets` for snippet results definitions
