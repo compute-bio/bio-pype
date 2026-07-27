@@ -7,7 +7,11 @@ name = "bio_pype"
 dynamic = ["version"]
 description = "Management and development framework for bioinformatics pipelines"
 readme = "README.rst"
-requires-python = ">=3.4"
+# Baseline is the current Ubuntu LTS (24.04) system Python. Deliberately not
+# lowered for legacy images: dependencies already require >=3.10
+# (bio-pype-carbon-intensity), and declaring a floor we don't test against only
+# turns a clear version error into an unresolvable dependency error.
+requires-python = ">=3.12"
 dependencies = [
     "PyYAML",
     "psutil",
@@ -29,9 +33,9 @@ classifiers = [
     "Intended Audience :: Healthcare Industry",
     "Intended Audience :: Information Technology",
     "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3.4",
-    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Topic :: Scientific/Engineering :: Bio-Informatics",

@@ -4,6 +4,10 @@ sphinx_tabs
 myst-parser>=1.0.0
 PyYAML
 psutil
-argparse==1.4.0
+# NOTE: do not add `argparse` here or to pyproject.toml. bio_pype vendors its
+# own copy (pype/argparse.py, from CPython < 3.11) because newer argparse
+# removed the behaviour the snippet/pipeline subcommand UI is built on.
+# Installing the PyPI `argparse` package shadows the stdlib module process-wide
+# and breaks that.
 semantic-version>=2.10.0
 pydata-sphinx-theme==0.15.4
