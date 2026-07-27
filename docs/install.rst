@@ -6,7 +6,7 @@ Getting Started
 ===============
 
 Requirements
------------
+------------
 
 Bio-pype requires:
 
@@ -14,23 +14,23 @@ Bio-pype requires:
 - PyYAML, psutil, rich, semantic-version (installed automatically with pip)
 
 Installation
------------
+------------
 
 Using Virtual Environments
-^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 We strongly recommend using virtual environments::
 
     python -m venv bio_pype_env
     source bio_pype_env/bin/activate
 
 From PyPI
-^^^^^^^^
+^^^^^^^^^
 For most users, installing from PyPI is recommended::
 
     pip install bio-pype
 
 From Source
-^^^^^^^^^
+^^^^^^^^^^^
 For latest features or development::
 
     git clone https://codeberg.org/bio-pype/bio-pype
@@ -51,20 +51,21 @@ No manual directory setup is required.
 
     pype registry search
 
-3. **Install a workflow** (replace ``somatic`` with any workflow name from the search)::
+3. **Install a workflow** (replace ``somatic`` with any workflow name from the
+   search)::
 
     pype registry install somatic
 
-4. **Set PYPE_MODULES** to activate the installed workflow. Use ``pype registry path``
-   to get the path for a specific version::
+4. **Set PYPE_MODULES** to activate the installed workflow. Use
+   ``pype registry path`` to get the path for a specific version::
 
     export PYPE_MODULES=$(pype registry path somatic==2026.03.11-1)
 
-5. **Set up your execution profile** (the profile stores paths to reference data,
-   software, and system settings).
+5. **Set up your execution profile** (the profile stores paths to reference
+   data, software, and system settings).
 
    If the workflow ships a profile **spec** (a ``.yaml.spec`` file), let Bio_pype
-   fetch and build everything for you — no manual editing needed::
+   fetch and build everything for you, with no manual editing needed::
 
     pype profiles build hg38 --ref-dir /data/references
 
@@ -76,17 +77,18 @@ No manual directory setup is required.
 
     pype run my_pipeline --sample sample_name --project_dir /scratch/project
 
-When a spec is available, :ref:`building_profiles` is the recommended path — it
-downloads and builds the reference files and pulls the software automatically, so
-you can skip ``pype profiles edit`` entirely. For pipeline execution options, see
+When a spec is available, :ref:`building_profiles` is the recommended path,
+since it downloads and builds the reference files and pulls the software
+automatically, so you can skip ``pype profiles edit`` entirely. For pipeline
+execution options, see
 :ref:`run`.
 
 Manual Setup (Advanced)
-----------------------
+-----------------------
 
-If you are developing your own workflows rather than installing from the registry,
-create a directory structure for your snippets, pipelines, and profiles, then
-point bio-pype to them via configuration:
+If you are developing your own workflows rather than installing from the
+registry, create a directory structure for your snippets, pipelines, and
+profiles, then point bio-pype to them via configuration:
 
 1. Create module directories::
 

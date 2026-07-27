@@ -284,6 +284,7 @@ Steps/Items
               type: argv_arg  # Argument type (default)
 
       Available argument types:
+
       - argv_arg: Command-line argument
       - batch_file_arg: Arguments from batch file
       - batch_list_arg: Arguments from list
@@ -333,30 +334,37 @@ Steps/Items
 DAG Execution Model
 -------------------
 
-Bio_pype uses a Directed Acyclic Graph (DAG) model to execute pipeline steps efficiently and correctly.
+Bio_pype uses a Directed Acyclic Graph (DAG) model to execute pipeline steps
+efficiently and correctly.
 
 **How It Works**
 
 Bio_pype builds a flat dependency graph where:
 
-1. **All steps coexist at the same level**: No nested hierarchies of dependencies
-2. **Topological ordering**: Steps execute in the order determined by their dependencies using Kahn's algorithm
-3. **Single execution guarantee**: Each step runs exactly once, regardless of how many downstream steps depend on it
+1. **All steps coexist at the same level**: No nested hierarchies of
+   dependencies
+2. **Topological ordering**: Steps execute in the order determined by their
+   dependencies using Kahn's algorithm
+3. **Single execution guarantee**: Each step runs exactly once, regardless of
+   how many downstream steps depend on it
 
 **Why This Design**
 
-When a step has multiple downstream dependencies, it needs to run only once with results available to all dependents.
-This prevents redundant computation and ensures efficient resource usage.
+When a step has multiple downstream dependencies, it needs to run only once with
+results available to all dependents. This prevents redundant computation and
+ensures efficient resource usage.
 
 **Example:**
 
-Consider a pipeline where multiple processing steps both depend on data preparation::
+Consider a pipeline where multiple processing steps both depend on data
+preparation::
 
     prepare_data (root)
         ├── process_type_a (depends on prepare_data)
         └── process_type_b (also depends on prepare_data)
 
-With DAG execution: **prepare_data runs once**, and both type_a and type_b use the same prepared data.
+With DAG execution: **prepare_data runs once**, and both type_a and type_b use
+the same prepared data.
 
 **Topological Sorting Example**
 
@@ -393,6 +401,7 @@ Job Deduplication and Batch Items
 ----------------------------------
 
 Bio_pype tracks and deduplicates jobs intelligently to handle both:
+
 - Resuming previously completed work
 - Tracking each item in batch processing separately
 
@@ -446,10 +455,14 @@ Code reference (pype/utils/pipeline.py)::
 
 **Design Benefits**
 
-- **Precise batch tracking**: Each batch item is tracked independently based on what it actually executes
-- **Correct resume behavior**: On resume, identical work is skipped while variations are re-evaluated
-- **Accurate runtime tracking**: pipeline_runtime.yaml reflects exactly which commands have completed, not just names
-- **Parametric pipeline support**: Pipelines with varying arguments are properly handled
+- **Precise batch tracking**: Each batch item is tracked independently based on
+  what it actually executes
+- **Correct resume behavior**: On resume, identical work is skipped while
+  variations are re-evaluated
+- **Accurate runtime tracking**: pipeline_runtime.yaml reflects exactly which
+  commands have completed, not just names
+- **Parametric pipeline support**: Pipelines with varying arguments are properly
+  handled
 
 **Example: Batch Processing Pipeline**
 
@@ -484,6 +497,74 @@ Code reference (pype/utils/pipeline.py)::
     # - step_1_prepare: runs once, results available to all batch items
     # - Each batch item: tracks independently on resume
 
+.. _final_outputs:
+
+Final Outputs and the Run Manifest
+----------------------------------
+
+Every pipeline run writes ``pipeline_outputs.tsv`` into its log directory,
+listing every output file the run declared. It is a tab-separated file with
+five columns:
+
+.. code-block:: text
+
+    snippet_name    step_name       result_key  path                          final
+    dorado_align    step_dorado     cram        /project/bam/NORMAL.cram      false
+    dorado_align    step_dorado     cram_crai   /project/bam/NORMAL.cram.crai false
+    wakhan          step_wakhan     segments    /project/scna/NORMAL.bed      true
+
+- ``snippet_name``: the snippet that produces the file
+- ``step_name``: the step id it ran as, so batch iterations of one snippet stay
+  distinguishable
+- ``result_key``: the key under which the snippet's ``results()`` returned the
+  path
+- ``path``: the output path
+- ``final``: whether the step tagged this result key as a deliverable
+
+The rows come from each snippet's ``results()`` dictionary, so a snippet that
+returns several files contributes one row per file. Use the manifest to collect
+a run's deliverables without having to walk the log tree.
+
+Tagging Deliverables
+~~~~~~~~~~~~~~~~~~~~
+
+By default every output is an intermediate (``final`` is ``false``). A step can
+mark which of its results are deliverables with the optional ``final_outputs``
+key, which takes a list of **result keys** (not paths):
+
+.. code-block:: yaml
+
+    steps:
+      step_wakhan:
+        name: wakhan_hapcorrect
+        type: batch_snippet
+        depends_on: [step_dorado]
+        final_outputs:
+          - segments
+          - plots
+        arguments:
+          --tumor_bam: '%(cram)s'
+
+The keys must match what the snippet's ``results()`` returns; a key that the
+snippet does not produce is simply never marked. Those results are then written
+with ``final`` set to ``true`` in ``pipeline_outputs.tsv``.
+
+Output Path Conflicts
+~~~~~~~~~~~~~~~~~~~~~
+
+While building the manifest, Bio_pype also checks that two different snippets
+never claim the same output path. If they do, the run stops before submitting
+anything:
+
+.. code-block:: text
+
+    Output path conflict: sort_bam result 'bam' -> /project/aligned.bam
+    already claimed by a different snippet
+
+This usually means two steps were given the same output argument by mistake.
+Note that the *same* snippet producing the *same* outputs twice is not a
+conflict: that case is deduplicated and both steps share one job.
+
 Running Pipelines
 -----------------
 
@@ -500,7 +581,7 @@ Batch processing::
     pype pipelines my_pipeline --sample_sheet samples.tsv
 
 Complete Example
--------------
+----------------
 
 Here's a tested example combining multiple features:
 
@@ -551,8 +632,11 @@ Step Structure (API 2.1.0)
        name: snippet_or_pipeline_name
        type: snippet|pipeline|batch_snippet|batch_pipeline
        depends_on: [list_of_step_ids]
+       final_outputs: [result_keys_to_tag_as_deliverables]   # optional
        arguments:
          --arg: value
+
+See :ref:`final_outputs` for ``final_outputs`` and the run manifest.
 
 Argument Types
 ~~~~~~~~~~~~~~
@@ -560,9 +644,12 @@ Argument Types
 - Simple: ``--arg: '%(variable)s'`` or ``--arg: fixed_value``
 - List: ``--arg: ['%(val1)s', '%(val2)s']``
 - Batch file: ``value: '%(var)s'`` with ``type: batch_file_arg``
-- Batch list: ``value: {dict-of-lists or list-of-dicts}`` with ``type: batch_list_arg``
-- Composite: ``value: {snippet_name, result_key, result_arguments}`` with ``type: composite_arg``
+- Batch list: ``value: {dict-of-lists or list-of-dicts}`` with
+  ``type: batch_list_arg``
+- Composite: ``value: {snippet_name, result_key, result_arguments}`` with
+  ``type: composite_arg``
 
 See :ref:`composite_arguments` for details on composite arguments.
 
-See :ref:`batch_list_arguments` for details on batch list arguments and dynamic batch expansion.
+See :ref:`batch_list_arguments` for details on batch list arguments and dynamic
+batch expansion.

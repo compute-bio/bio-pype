@@ -5,9 +5,10 @@
 Pipeline Resume
 ===============
 
-Bio_pype provides a dedicated ``resume`` command to continue previously-started pipelines from
-their runtime YAML files. The resume command automatically restores the pipeline environment
-and continues execution from where it left off.
+Bio_pype provides a dedicated ``resume`` command to continue previously-started
+pipelines from their runtime YAML files. The resume command automatically
+restores the pipeline environment and continues execution from where it left
+off.
 
 Overview
 --------
@@ -15,7 +16,8 @@ Overview
 The resume functionality enables:
 
 - **Automatic continuation**: Resume interrupted pipelines with a single command
-- **Environment restoration**: Automatically restores all PYPE_* environment variables
+- **Environment restoration**: Automatically restores all PYPE_* environment
+  variables
 - **Status inspection**: Check pipeline status without executing
 - **Selective re-execution**: Re-run failed jobs or force re-run all jobs
 - **Queue override**: Change queue system when resuming
@@ -26,9 +28,11 @@ How Resume Works
 Pipeline Runtime Tracking
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Each pipeline run creates a ``pipeline_runtime.yaml`` file in its log directory that tracks:
+Each pipeline run creates a ``pipeline_runtime.yaml`` file in its log directory
+that tracks:
 
-1. **Job status**: Current state of each job (pending, running, completed, failed)
+1. **Job status**: Current state of each job (pending, running, completed,
+   failed)
 2. **Pipeline metadata**: Run name, pipeline name, submission time, run ID
 3. **Environment variables**: All PYPE_* configuration used for the run
 4. **Job details**: Commands, queue IDs, timestamps, log paths
@@ -58,7 +62,7 @@ Basic Resume Workflow
 .. code-block:: bash
 
     # Start pipeline
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
+    $ pype pipelines --queue slurm genomic_analysis --input sample1.fq
     # Pipeline runs, creates: logs/251112224941_genomic_analysis/pipeline_runtime.yaml
     # Job 1/5 completed
     # Job 2/5 completed
@@ -84,7 +88,8 @@ Basic Syntax
 
 **Required Arguments:**
 
-- ``runtime_yaml``: Path to the ``pipeline_runtime.yaml`` file from a previous run
+- ``runtime_yaml``: Path to the ``pipeline_runtime.yaml`` file from a previous
+  run
 
 **Optional Arguments:**
 
@@ -184,10 +189,10 @@ cancelling any jobs**, then continue::
 
     $ pype resume --sync logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
-This is the key difference from a normal resume.  A plain ``pype resume`` assumes
-the previously running jobs are stale and **cancels** any ``running`` /
+This is the key difference from a normal resume.  A plain ``pype resume``
+assumes the previously running jobs are stale and **cancels** any ``running`` /
 ``submitted`` jobs before resubmitting them, to avoid duplicate execution.  That
-is wrong when the jobs are in fact still alive — for example when only the
+is wrong when the jobs are in fact still alive, for example when only the
 *coordinator* process died (a wall-time kill, a dropped SSH session, a crashed
 login node) while the queued jobs kept running normally.
 
@@ -196,9 +201,9 @@ login node) while the queued jobs kept running normally.
 1. Bulk-queries the queue handler for the true state of every non-completed job
    (``get_all_job_states``), falling back to per-job log inspection when the
    handler cannot answer.
-2. Updates each job's status in the YAML — ``completed``, ``failed``,
-   ``running`` or ``submitted`` — reconstructing ``started_at`` / ``completed_at``
-   from the snippet logs where the metadata is missing.
+2. Updates each job's status in the YAML (``completed``, ``failed``, ``running``
+   or ``submitted``), reconstructing ``started_at`` / ``completed_at`` from the
+   snippet logs where the metadata is missing.
 3. Writes the reconciled YAML and resumes, picking up genuinely pending work
    while leaving the still-running jobs untouched.
 
@@ -225,9 +230,9 @@ Environment Restoration
 Automatic Variable Restoration
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The resume command automatically restores all ``PYPE_*`` environment variables from the
-``__pipeline_environment__`` section of the runtime YAML. This ensures the resumed pipeline
-uses the exact same configuration as the original run.
+The resume command automatically restores all ``PYPE_*`` environment variables
+from the ``__pipeline_environment__`` section of the runtime YAML. This ensures
+the resumed pipeline uses the exact same configuration as the original run.
 
 **Restored variables include:**
 
@@ -240,8 +245,9 @@ uses the exact same configuration as the original run.
 
 **Example:**
 
-If the original pipeline was run with ``PYPE_MODULES=custom_modules``, the resume command
-automatically sets this environment variable before continuing execution.
+If the original pipeline was run with ``PYPE_MODULES=custom_modules``, the
+resume command automatically sets this environment variable before continuing
+execution.
 
 Why This Matters
 ^^^^^^^^^^^^^^^^^
@@ -262,7 +268,7 @@ Example 1: Basic Resume After Interruption
 .. code-block:: bash
 
     # Start pipeline
-    $ pype pipeline --queue slurm genomic_analysis --input sample1.fq
+    $ pype pipelines --queue slurm genomic_analysis --input sample1.fq
     # Creates: logs/251112224941_genomic_analysis/pipeline_runtime.yaml
     # Job 1/5 completed
     # Job 2/5 completed
@@ -336,14 +342,16 @@ Example 5: Complete Re-execution
 Queue System Integration
 -------------------------
 
-The resume command works with all queue systems by calling their ``post_run`` method:
+The resume command works with all queue systems by calling their ``post_run``
+method:
 
 - **SLURM** (``--queue slurm``): Monitors job queue and continues execution
 - **PBS/Torque** (``--queue pbs``): Monitors job queue and continues execution
 - **Local** (``--queue local``): Runs remaining jobs locally without queueing
 - **None** (``--queue none``): Direct execution without queue system
 
-The queue system can be overridden using ``--queue`` to switch between systems when resuming.
+The queue system can be overridden using ``--queue`` to switch between systems
+when resuming.
 
 Inspecting Runtime Files
 -------------------------
@@ -467,40 +475,44 @@ Post-run Method Not Found
 Best Practices
 --------------
 
-1. **Use --status first**: Check pipeline status before resuming to understand what needs to run::
+1. **Use --status first**: Check pipeline status before resuming to understand
+   what needs to run::
 
     $ pype resume --status pipeline_runtime.yaml
 
-2. **Keep runtime YAML files**: Don't delete pipeline_runtime.yaml until you're certain the run is complete
-   and you won't need to resume.
+2. **Keep runtime YAML files**: Don't delete pipeline_runtime.yaml until you're
+   certain the run is complete and you won't need to resume.
 
-3. **Backup long-running pipelines**: For critical or long-running pipelines, periodically backup the
-   runtime YAML file::
+3. **Backup long-running pipelines**: For critical or long-running pipelines,
+   periodically backup the runtime YAML file::
 
     $ cp logs/251112224941_analysis/pipeline_runtime.yaml backups/
 
-4. **Environment consistency**: The resume command automatically restores environment variables,
-   ensuring consistent execution. Don't manually override unless necessary.
+4. **Environment consistency**: The resume command automatically restores
+   environment variables, ensuring consistent execution. Don't manually override
+   unless necessary.
 
-5. **Use --force-errors for transient failures**: If jobs failed due to temporary issues (network, disk),
-   use ``--force-errors`` to retry only the failed jobs.
+5. **Use --force-errors for transient failures**: If jobs failed due to
+   temporary issues (network, disk), use ``--force-errors`` to retry only the
+   failed jobs.
 
-6. **Use --force-all sparingly**: Only use ``--force-all`` when you truly need to regenerate all outputs.
-   It will re-execute everything, wasting time on already-completed work.
+6. **Use --force-all sparingly**: Only use ``--force-all`` when you truly need
+   to regenerate all outputs. It will re-execute everything, wasting time on
+   already-completed work.
 
-7. **Archive completed runs**: Once a pipeline completes successfully, move the entire log directory to
-   an archive location::
+7. **Archive completed runs**: Once a pipeline completes successfully, move the
+   entire log directory to an archive location::
 
     $ mv logs/251112224941_analysis /archive/completed_runs/
 
-8. **Check queue status manually**: If resume seems stuck, check the queue system directly to see if
-   jobs are actually running::
+8. **Check queue status manually**: If resume seems stuck, check the queue
+   system directly to see if jobs are actually running::
 
     $ squeue -u $USER        # SLURM
     $ qstat -u $USER         # PBS/Torque
 
-9. **Don't manually edit runtime YAML**: Manual edits can cause inconsistencies. Use the command-line
-   flags (--force-errors, --force-all) instead.
+9. **Don't manually edit runtime YAML**: Manual edits can cause inconsistencies.
+   Use the command-line flags (--force-errors, --force-all) instead.
 
 See Also
 --------

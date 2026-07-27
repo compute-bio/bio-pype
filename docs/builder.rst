@@ -6,9 +6,10 @@ Pipeline Builder
 ================
 
 `bio-pype-builder <https://codeberg.org/bio-pype/bio-pype-builder>`_ is an
-interactive web-based UI for building and editing bio-pype pipelines. It provides
-a visual interface to browse available snippets, inspect their arguments, and
-construct pipeline YAML files — without needing to write YAML by hand.
+interactive web-based UI for building and editing bio-pype pipelines. It
+provides a visual interface to browse available snippets, inspect their
+arguments, and construct pipeline YAML files, without needing to write YAML by
+hand.
 
 .. note::
 
@@ -16,9 +17,9 @@ construct pipeline YAML files — without needing to write YAML by hand.
 
        pip install bio-pype-builder
 
-Once ``PYPE_MODULES`` is set to a workflow directory (e.g., via ``pype registry path``),
-bio-pype-builder reads the available snippets and pipelines from that directory
-and exposes them through the UI.
+Once ``PYPE_MODULES`` is set to a workflow directory (e.g., via
+``pype registry path``), bio-pype-builder reads the available snippets and
+pipelines from that directory and exposes them through the UI.
 
 Starting the Builder
 --------------------
@@ -40,14 +41,15 @@ Then open your browser at ``http://localhost:8000``.
 What the Builder Provides
 --------------------------
 
-- **Snippet browser** — view all available snippets, their arguments, requirements,
-  and expected results
-- **Pipeline editor** — load existing pipeline YAML files, edit arguments and step
-  definitions, and save back to disk
-- **Dry-run** — execute a dry-run to preview the DAG (execution graph) of a pipeline
-  before actually running it
-- **Argument inspection** — all argument metadata (types, defaults, choices, nargs)
-  is displayed directly in the UI, derived from the snippet's argparse definitions
+- **Snippet browser**: view all available snippets, their arguments,
+  requirements, and expected results
+- **Pipeline editor**: load existing pipeline YAML files, edit arguments and
+  step definitions, and save back to disk
+- **Dry-run**: execute a dry-run to preview the DAG (execution graph) of a
+  pipeline before actually running it
+- **Argument inspection**: all argument metadata (types, defaults, choices,
+  nargs) is displayed directly in the UI, derived from the snippet's argparse
+  definitions
 
 The builder uses ``PYPE_PIPELINES`` (from ``PYPE_MODULES``) to discover and edit
 pipeline YAML files, and ``PYPE_SNIPPETS`` to populate the snippet browser.

@@ -5,8 +5,8 @@
 Progress Tracking
 ==================
 
-Bio_pype includes a comprehensive progress tracking and display system that monitors pipeline execution
-and provides real-time visibility into job status.
+Bio_pype includes a comprehensive progress tracking and display system that
+monitors pipeline execution and provides real-time visibility into job status.
 
 Overview
 --------
@@ -26,8 +26,9 @@ Core Classes
 ProgressDisplay
 ^^^^^^^^^^^^^^^
 
-The ``ProgressDisplay`` class handles visual formatting and display of pipeline progress.
-It works with the ResourceManager and TaskScheduler paradigm to show real-time job status.
+The ``ProgressDisplay`` class handles visual formatting and display of pipeline
+progress. It works with the ResourceManager and TaskScheduler paradigm to show
+real-time job status.
 
 Basic usage::
 
@@ -99,8 +100,8 @@ Dataclass representing a single job for display::
 Display Modes
 -------------
 
-Progress display is automatically integrated into pipeline execution. The ``ProgressDisplay`` class
-provides two main display modes:
+Progress display is automatically integrated into pipeline execution. The
+``ProgressDisplay`` class provides two main display modes:
 
 Pipeline Status Table
 ^^^^^^^^^^^^^^^^^^^^^
@@ -143,8 +144,8 @@ Displays overall progress and resource usage::
 Pipeline Runtime Tracking
 --------------------------
 
-Progress information is persisted in ``pipeline_runtime.yaml`` for each pipeline run.
-This YAML file stores job metadata, status, and execution details.
+Progress information is persisted in ``pipeline_runtime.yaml`` for each pipeline
+run. This YAML file stores job metadata, status, and execution details.
 
 YAML Structure
 ^^^^^^^^^^^^^^
@@ -190,19 +191,22 @@ Each job in the pipeline is tracked with the following information::
 Resume Integration
 ^^^^^^^^^^^^^^^^^^
 
-The progress system integrates with the resume functionality to enable continuing
-interrupted pipelines. See :ref:`resume` for details on using the resume command.
+The progress system integrates with the resume functionality to enable
+continuing interrupted pipelines. See :ref:`resume` for details on using the
+resume command.
 
 Compute.bio API Integration
 ----------------------------
 
-Bio_pype can optionally integrate with compute.bio API for web-based monitoring and remote control
-of pipeline execution. When configured, progress updates are automatically sent to the API.
+Bio_pype can optionally integrate with compute.bio API for web-based monitoring
+and remote control of pipeline execution. When configured, progress updates are
+automatically sent to the API.
 
 Configuration
 ^^^^^^^^^^^^^
 
-Enable API integration by setting environment variables or adding to ``~/.bio_pype/config``::
+Enable API integration by setting environment variables or adding to
+``~/.bio_pype/config``::
 
     COMPUTE_BIO_API_URL=https://api.compute.bio
     COMPUTE_BIO_TOKEN=your_api_token_here
@@ -214,19 +218,23 @@ Features
 
 When API integration is enabled:
 
-- **Automatic progress updates**: Pipeline status sent every 30 seconds (configurable)
+- **Automatic progress updates**: Pipeline status sent every 30 seconds
+  (configurable)
 - **Worker registration**: Each pipeline run registers with unique worker ID
-- **Real-time job tracking**: Job status, queue IDs, and timestamps synced to API
+- **Real-time job tracking**: Job status, queue IDs, and timestamps synced to
+  API
 - **Log streaming**: Support for real-time log viewing through web interface
 - **Remote commands**: Receive commands from API (e.g., log requests)
 
-The API integration runs in background threads and does not block pipeline execution.
+The API integration runs in background threads and does not block pipeline
+execution.
 
 Integration with Pipelines
 ---------------------------
 
-Progress display is automatically integrated into pipeline execution when using queue systems.
-The ``ProgressDisplay`` shows real-time updates as jobs are submitted, executed, and completed.
+Progress display is automatically integrated into pipeline execution when using
+queue systems. The ``ProgressDisplay`` shows real-time updates as jobs are
+submitted, executed, and completed.
 
 To manually use progress display in custom scripts::
 

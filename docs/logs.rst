@@ -3,13 +3,14 @@
 .. _logs:
 
 Understanding Bio_pype Logs
-=========================
+===========================
 
 Log Structure
------------
+-------------
 
-Bio_pype organizes logs hierarchically in PYPE_LOGDIR (default: ~/.bio_pype/logs).
-Each pipeline run creates a unique log folder containing runtime state and nested logs::
+Bio_pype organizes logs hierarchically in PYPE_LOGDIR (default:
+~/.bio_pype/logs). Each pipeline run creates a unique log folder containing
+runtime state and nested logs::
 
     ~/.bio_pype/logs/
     └── 251114144825.886245_6TEJ_genomic_analysis/    # Main run: timestamp_runid_name
@@ -36,14 +37,16 @@ Each pipeline run creates a unique log folder containing runtime state and neste
 - **Runtime state**: ``pipeline_runtime.yaml`` tracks all jobs and their status
 - **Profile snapshot**: ``profile.yaml`` preserves profile used for this run
 - **Nested pipelines**: Steps that are pipelines get their own subdirectories
-- **Queue directories**: Queue systems may create working directories (e.g., ``parallel_run/``)
+- **Queue directories**: Queue systems may create working directories (e.g.,
+  ``parallel_run/``)
 
 Log File Types
-------------
+--------------
 
 pipeline.log
-^^^^^^^^^^^
+^^^^^^^^^^^^
 Contains overall pipeline execution information:
+
 - Arguments and configuration used
 - Step execution order
 - Dependencies between steps
@@ -61,6 +64,7 @@ Example pipeline.log::
 job.log
 ^^^^^^^
 Contains snippet-specific information:
+
 - Input validation
 - Command execution
 - Output generation
@@ -76,6 +80,7 @@ Example job.log::
 queue.log (.out / .err files)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Contains queue system output:
+
 - Job submission details
 - Resource allocation
 - Error messages
@@ -96,6 +101,7 @@ Tracks pipeline execution state with job metadata and status.
 **Location**: ``<run_directory>/pipeline_runtime.yaml``
 
 Contains:
+
 - Job status tracking (pending, running, completed, failed)
 - Queue IDs for submitted jobs
 - Execution timestamps
@@ -135,11 +141,29 @@ Example runtime file::
       log_directory: /Users/user/.bio_pype/logs/251114144825_6TEJ_pipeline
       pipeline_name: genomic_analysis
 
-**Usage:** The ``pype resume`` command uses this file to continue interrupted pipelines.
-See :ref:`resume` for details.
+**Usage:** The ``pype resume`` command uses this file to continue interrupted
+pipelines. See :ref:`resume` for details.
+
+pipeline_outputs.tsv
+^^^^^^^^^^^^^^^^^^^^
+
+Lists every output file the run declared, one row per result, with a ``final``
+column marking the deliverables::
+
+    snippet_name    step_name       result_key  path                          final
+    dorado_align    step_dorado     cram        /project/bam/NORMAL.cram      false
+    wakhan          step_wakhan     segments    /project/scna/NORMAL.bed      true
+
+**Location**: ``<run_directory>/pipeline_outputs.tsv``
+
+Useful for collecting a run's results without walking the log tree::
+
+    awk -F'\t' '$5=="true" {print $4}' pipeline_outputs.tsv
+
+See :ref:`final_outputs` for how steps tag their deliverables.
 
 Useful Log Commands
-----------------
+-------------------
 
 List all pipeline runs::
 
@@ -186,18 +210,14 @@ Get resource usage::
     grep "memory usage" ~/.bio_pype/logs/*/*.log
 
 Debug Tips
----------
+----------
 
 1. Start with pipeline.log for overall status
 2. Check job.log for specific step failures
 3. See queue.log for system-level issues
-4. Use PYPE_DEBUG=1 for verbose logging::
-
-    export PYPE_DEBUG=1
-    pype pipelines my_pipeline ...
 
 Common Issues
------------
+-------------
 
 Memory Errors::
 

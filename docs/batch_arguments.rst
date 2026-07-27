@@ -32,8 +32,8 @@ batch argument in the step's ``arguments`` block:
           type: batch_file_arg      # or batch_list_arg
         -r: "%(reference)s"
 
-Whatever the source, the batch argument is resolved to the same internal shape
-— an ordered list of argument dictionaries, one per iteration:
+Whatever the source, the batch argument is resolved to the same internal shape,
+an ordered list of argument dictionaries, one per iteration:
 
 .. code-block:: python
 
@@ -72,8 +72,8 @@ Per-Iteration Dependencies with ``batch_align``
 
 By default, when a batch step depends on another batch step, **every** iteration
 of the consumer waits for **all** iterations of the producer. That is often what
-you want — a ``multiqc`` step really does need every sample's QC output — but it
-needlessly serializes pipelines where the branches are independent.
+you want, since a ``multiqc`` step really does need every sample's QC output,
+but it needlessly serializes pipelines where the branches are independent.
 
 Consider a per-donor pipeline that basecalls several tumor samples and then runs
 a per-sample copy-number step. Without ``batch_align`` the slowest basecaller
@@ -85,13 +85,13 @@ holds up every downstream sample:
 
 The optional step-level ``batch_align`` attribute narrows each iteration to just
 the producer iteration it actually consumes. It applies to any batch step, so it
-works the same for ``batch_file_arg`` and ``batch_list_arg`` items — it matches
-on the *resolved* iterations, not on where they came from. It is valid only on a
-``batch_snippet`` or ``batch_pipeline``, and every dependency it names must also
-appear in ``depends_on``.
+works the same for ``batch_file_arg`` and ``batch_list_arg`` items, because it
+matches on the *resolved* iterations rather than on where they came from. It is
+valid only on a ``batch_snippet`` or ``batch_pipeline``, and every dependency it
+names must also appear in ``depends_on``.
 
-Dict form — match on a batch key
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Dict form: match on a batch key
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 This is the recommended form:
 
@@ -121,7 +121,7 @@ Iteration *i* of this step now depends only on the producer iteration whose
     wakhan_hapcorrect_TUMOR2  <- dorado_TUMOR2, pomfret_NORMAL
 
 The key is written without dashes and must name a batch argument present on
-**both** sides — short (``-i``) and long (``--sample_name``) flags are both
+**both** sides. Short (``-i``) and long (``--sample_name``) flags are both
 resolved. With a ``batch_file_arg`` producer that means a column of the sample
 sheet; with ``columns`` renaming in play, use the *renamed* key, since matching
 happens after the batch items are resolved. Multiple matching producer
@@ -133,8 +133,8 @@ The dependency may be a dotted reference into a ``batch_pipeline``'s sub-step
 consumer's iterations with that sub-step's job from the matching sub-pipeline
 run.
 
-List form — positional alignment
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+List form: positional alignment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: yaml
 
@@ -142,7 +142,7 @@ List form — positional alignment
         - step_ont_tumors.step_dorado
 
 Iteration *i* pairs with producer iteration *i*. Simpler, but it only makes
-sense when both batches are built from the same ordered source — the same rows
+sense when both batches are built from the same ordered source: the same rows
 of one batch file, or lists zipped in the same order. This is also the form that
 maps directly onto scheduler array-job semantics (SLURM
 ``--dependency=aftercorr``, LSF element-wise ``done(job[*])``).
@@ -164,7 +164,7 @@ the step, the dependency and the key:
     'step_ont_tumors.step_dorado' found no iteration with --sample_name 'TUMOR5'
 
 Structural mistakes are caught earlier, at parse time, as a
-``PipelineDependencyError`` — so ``pype validate`` and the LSP report them before
+``PipelineDependencyError``, so ``pype validate`` and the LSP report them before
 anything is submitted:
 
 - ``batch_align`` on a step that is not a ``batch_snippet``/``batch_pipeline``

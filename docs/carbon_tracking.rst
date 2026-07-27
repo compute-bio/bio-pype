@@ -8,7 +8,7 @@ Energy and Carbon Tracking
 Bio_pype can estimate the **energy consumption** (kWh) and **CO2eq footprint**
 (grams) of every snippet it runs and roll those numbers up to a pipeline-level
 summary.  The feature reuses the per-second telemetry already collected by the
-:ref:`resource monitor <logs>` — CPU utilisation, memory, GPU power — and
+:ref:`resource monitor <logs>` (CPU utilisation, memory, GPU power) and
 combines it with a power model and an electricity *carbon intensity* value
 (gCO2eq/kWh).
 
@@ -22,12 +22,12 @@ What you get
 
 Once enabled, three artifacts are produced automatically:
 
-**Per-job estimate** — written under the ``co2`` key of each job's
+**Per-job estimate**: written under the ``co2`` key of each job's
 ``resource_consumption`` in the pipeline runtime, and logged at job completion::
 
     INFO: CO2 estimate: 12.3400 gCO2eq (45.6000 Wh), intensity 280 gCO2eq/kWh [DK]
 
-**Pipeline summary** — rolled up across all jobs into
+**Pipeline summary**: rolled up across all jobs into
 ``__pipeline_metadata__.carbon`` and printed at the end of the run::
 
     Carbon & efficiency
@@ -38,7 +38,7 @@ Once enabled, three artifacts are produced automatically:
 The *SCI* line (Software Carbon Intensity) is shown only when input/output data
 sizes were recorded; it expresses grams of CO2eq per GB of data processed.
 
-**Power profile** — a time-binned curve of total instantaneous pipeline power is
+**Power profile**: a time-binned curve of total instantaneous pipeline power is
 written to ``pipeline_power_profile.yaml`` in the pipeline log directory.  Each
 bin (30 minutes wide by default) records mean power and energy::
 
@@ -58,11 +58,11 @@ Enabling carbon tracking
 
 Two variables switch the feature on:
 
-* ``PYPE_CARBON_COUNTRY`` — the electricity region/zone to price emissions
+* ``PYPE_CARBON_COUNTRY``: the electricity region/zone to price emissions
   against (e.g. ``DK``, ``DE``, ``FR``).  **Setting this is what activates
   tracking**: without a region, the resource monitor never creates a carbon
   cache and no estimates are produced.
-* ``PYPE_CO2EQ_SRC`` — which provider supplies the carbon intensity value.
+* ``PYPE_CO2EQ_SRC``: which provider supplies the carbon intensity value.
 
 Add them to ``~/.bio_pype/config`` or export them::
 
@@ -97,11 +97,11 @@ A single provider is queried per run, selected by ``PYPE_CO2EQ_SRC``:
      - ``ENTSOE_API_KEY``
      - ENTSO-E generation mix.  EU coverage; includes a 24-hour forecast used
        for green-window scheduling.  The worker fast path is the quick
-       production-only estimate (no import/export flow tracing) — consumption
+       production-only estimate (no import/export flow tracing); consumption
        intensity is served by the ``compute_bio`` provider instead.
    * - ``uk``
      - *(none needed)*
-     - carbonintensity.org.uk — ``GB`` national plus DNO regions such as
+     - carbonintensity.org.uk, covering ``GB`` national plus DNO regions such as
        ``GB-LONDON``.  Precomputed by NG ESO, 48-hour forecast.
    * - ``au``
      - ``OPENELECTRICITY_API_KEY``
@@ -138,19 +138,19 @@ The power model
 Power for each telemetry interval is estimated as the sum of CPU, GPU and memory
 contributions:
 
-* **CPU** — if node idle/loaded power is known (see below), CPU power is
+* **CPU**: if node idle/loaded power is known (see below), CPU power is
   interpolated between them by mean CPU utilisation.  Otherwise it is
   ``PYPE_CARBON_CPU_TDP_W`` (default 100 W) scaled by utilisation.
-* **GPU** — measured watts from NVML when available, else 0 W.
-* **Memory** — estimated at ~0.375 W per GB of resident memory.
+* **GPU**: measured watts from NVML when available, else 0 W.
+* **Memory**: estimated at ~0.375 W per GB of resident memory.
 
 Energy is power integrated over the interval; CO2eq is energy times the carbon
 intensity for that interval.  Two accounting methods are recorded in the
 estimate's ``method`` field:
 
-* ``timeline`` — each per-second sample is priced with the carbon intensity in
+* ``timeline``: each per-second sample is priced with the carbon intensity in
   effect at that moment (most accurate).
-* ``summary`` — a single average applied to the job summary (used as a fallback
+* ``summary``: a single average applied to the job summary (used as a fallback
   when per-sample data is insufficient).
 
 
@@ -190,9 +190,9 @@ Green-window scheduling
 When the configured provider publishes a forecast (``entsoe``, ``uk``, ``au``,
 ``electricitymaps``), Bio_pype also caches the upcoming carbon intensity slots.
 This enables finding the lowest-carbon contiguous window in which to run a
-deferrable workload of a given duration before a deadline — the basis for
-scheduling jobs when the grid is cleanest.  This is consumed programmatically
-(``carbon.find_green_window`` over the slots returned by
+deferrable workload of a given duration before a deadline, which is the basis
+for scheduling jobs when the grid is cleanest.  This is consumed
+programmatically (``carbon.find_green_window`` over the slots returned by
 ``carbon.fetch_intensity``) and is still being surfaced in the CLI.
 
 

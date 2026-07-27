@@ -3,16 +3,23 @@
 .. _run:
 
 Pipelines Run
-===
+=============
 
-The ``pype run`` command provides a simplified interface for executing pipelines by automatically generating argument values from high-level template variables. Instead of manually specifying all file paths, users provide just the essential inputs and the system uses templates to construct the full paths.
+The ``pype run`` command provides a simplified interface for executing pipelines
+by automatically generating argument values from high-level template variables.
+Instead of manually specifying all file paths, users provide just the essential
+inputs and the system uses templates to construct the full paths.
 
 This feature is particularly useful for:
 
-- **Simplifying user workflows**: Users don't need to remember all argument names and path structures
-- **Standardizing project layouts**: Enforces consistent directory structures across runs
-- **GUI/Form-based deployment**: Template-based workflows are easier to expose through web interfaces
-- **Batch processing**: Reduces errors from manual path construction when processing multiple samples
+- **Simplifying user workflows**: Users don't need to remember all argument
+  names and path structures
+- **Standardizing project layouts**: Enforces consistent directory structures
+  across runs
+- **GUI/Form-based deployment**: Template-based workflows are easier to expose
+  through web interfaces
+- **Batch processing**: Reduces errors from manual path construction when
+  processing multiple samples
 
 
 Quick Start
@@ -68,9 +75,11 @@ Template paths define how to generate argument values from template variables.
 
 **Fields:**
 
-- ``argument_name``: The pipeline argument this template generates (e.g., ``output_bam``, ``logs``)
+- ``argument_name``: The pipeline argument this template generates (e.g.,
+  ``output_bam``, ``logs``)
 - ``template``: Template string with ``%(variable)s`` placeholders
-- ``type``: Either ``file`` (creates parent directories) or ``directory`` (creates the path itself)
+- ``type``: Either ``file`` (creates parent directories) or ``directory``
+  (creates the path itself)
 
 **Example:**
 
@@ -91,7 +100,8 @@ Template paths define how to generate argument values from template variables.
 Template Arguments
 ~~~~~~~~~~~~~~~~~~
 
-Template arguments provide user-friendly descriptions for template variables shown in help.
+Template arguments provide user-friendly descriptions for template variables
+shown in help.
 
 **Structure:**
 
@@ -115,7 +125,9 @@ Template Variables
 
 Variables that can be used in template strings come from two sources:
 
-1. **User-provided arguments**: Any argument not in ``template_paths`` is treated as a template variable
+1. **User-provided arguments**: Any argument not in ``template_paths`` is
+   treated as a template variable
+
    - Example: ``--project_dir``, ``--sample_name``, ``--fastq1``, ``--fastq2``
 
 2. **Auto-injected variables**: Automatically provided by the system
@@ -132,10 +144,12 @@ Variables that can be used in template strings come from two sources:
 Directory Creation
 ~~~~~~~~~~~~~~~~~~
 
-Before pipeline execution, ``pype run`` automatically creates all required directories:
+Before pipeline execution, ``pype run`` automatically creates all required
+directories:
 
 - **For ``type: directory``**: Creates the path directly with ``mkdir -p``
-- **For ``type: file``**: Creates parent directories with ``mkdir -p $(dirname path)``
+- **For ``type: file``**: Creates parent directories with
+  ``mkdir -p $(dirname path)``
 
 Example:
 
@@ -274,16 +288,19 @@ Complete Example
 **What happens:**
 
 1. Templates are resolved:
+
    - ``bam_markdups`` → ``/scratch/project/sample1/bam/sample1_hg38_markdups.bam``
    - ``out_qc`` → ``/scratch/project/sample1/qc``
    - ``logs`` → ``/scratch/project/sample1/logs``
 
 2. Directories are created:
+
    - ``/scratch/project/sample1/bam/`` (for file type)
    - ``/scratch/project/sample1/qc/`` (for directory type)
    - ``/scratch/project/sample1/logs/`` (for directory type)
 
 3. Pipeline executes with resolved arguments:
+
    - ``--out /scratch/project/sample1/bam/sample1_hg38_markdups.bam``
    - ``--qc /scratch/project/sample1/qc``
    - etc.
@@ -303,7 +320,8 @@ Command-line Options
 
 - ``--profile PROFILE``: Profile to use (default: configured default)
 - ``--queue QUEUE``: Queue system (default: configured default)
-- ``--log LOG``: Log directory (can use template if defined in ``template_paths``)
+- ``--log LOG``: Log directory (can use template if defined in
+  ``template_paths``)
 - ``--run-name RUN_NAME``: Display name for this run (useful for tracking)
 
 **Examples:**
@@ -394,7 +412,8 @@ Command line:
 Nested Pipelines
 ~~~~~~~~~~~~~~~~
 
-``pype run`` works with nested pipelines and complex dependencies exactly like ``pype pipelines``:
+``pype run`` works with nested pipelines and complex dependencies exactly like
+``pype pipelines``:
 
 .. code-block:: yaml
 
@@ -430,12 +449,13 @@ If a pipeline doesn't appear, add the ``template_paths`` section to its YAML.
 
     KeyError: Template for 'bam_output' uses undefined variable: project_dir
 
-This means a template uses a variable that wasn't provided. Make sure to include all required template variables on the command line.
+This means a template uses a variable that wasn't provided. Make sure to include
+all required template variables on the command line.
 
 **Directories not created**
 
-Verify that ``template_paths`` has the correct ``type`` field (``file`` or ``directory``).
-Check file permissions in the parent directory.
+Verify that ``template_paths`` has the correct ``type`` field (``file`` or
+``directory``). Check file permissions in the parent directory.
 
 **Wrong paths generated**
 

@@ -6,28 +6,31 @@ Configuration
 =============
 
 Configuration Overview
--------------------
+----------------------
 
 Bio_pype uses a flexible configuration system that allows you to:
+
 - Customize module locations
 - Set system-specific parameters
 - Define execution environments
 - Manage resource limits
 
 Module Paths
-----------
+------------
 
-By default, Bio_pype modules (snippets, pipelines, profiles, and queues) are installed
-in Python's site-packages directory. However, you can customize these locations to:
+By default, Bio_pype modules (snippets, pipelines, profiles, and queues) are
+installed in Python's site-packages directory. However, you can customize these
+locations to:
+
 - Make modules easier to edit and maintain
 - Switch between different module sets (e.g., stable vs. development)
 - Share modules across users or projects
 
 Configuration Methods
-------------------
+---------------------
 
 1. Local Configuration File
-^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The primary configuration file is located at ``~/.bio_pype/config``. Example::
 
@@ -37,7 +40,7 @@ The primary configuration file is located at ``~/.bio_pype/config``. Example::
     PYPE_PIPELINES=~/bio_pype/pipelines
 
 2. Environment Variables
-^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^
 
 Environment variables override settings in the configuration file::
 
@@ -45,7 +48,7 @@ Environment variables override settings in the configuration file::
     export PYPE_MEM="32GB"
 
 Configuration Variables
---------------------
+-----------------------
 
 .. list-table::
    :widths: 33 66
@@ -54,7 +57,7 @@ Configuration Variables
    * - Variable
      - Description
    * - PYPE_MODULES
-     - Base path for all module types — sets snippets, pipelines, profiles, and queues subdirectories at once
+     - Base path for all module types; sets snippets, pipelines, profiles, and queues subdirectories at once
    * - PYPE_SNIPPETS
      - Path to snippet modules (overridden by PYPE_MODULES)
    * - PYPE_PROFILES
@@ -64,7 +67,7 @@ Configuration Variables
    * - PYPE_QUEUES
      - Path to queue system adapters (overridden by PYPE_MODULES)
    * - PYPE_HOME
-     - Base directory for Bio_pype state — config file, logs, caches (default: ~/.bio_pype)
+     - Base directory for Bio_pype state: config file, logs, caches (default: ~/.bio_pype)
    * - PYPE_REGISTRY
      - Registry git URL or local path (default: https://codeberg.org/bio-pype/workflows-registry.git)
    * - PYPE_NCPU
@@ -116,17 +119,17 @@ execution. It follows the same convention as ``TMPDIR``, so many tools pick
 it up automatically without needing any extra flag.
 
 It can be a fixed path (``/tmp``, ``/scratch``) or a variable such as
-``${TMPDIR}`` — useful on clusters where the scheduler assigns each job its
-own temporary directory. If you use a variable, be careful *where* you set
+``${TMPDIR}``, which is useful on clusters where the scheduler assigns each job
+its own temporary directory. If you use a variable, be careful *where* you set
 it:
 
 - In the config file (``~/.bio_pype/config``), ``PYPE_TMP=${TMPDIR}`` is
   resolved on the worker node at run time, so each job gets its own correct
   directory.
 - If you instead ``export PYPE_TMP=${TMPDIR}`` in a launch/submission script,
-  the shell expands ``${TMPDIR}`` immediately, before the job is even
-  scheduled — so every job gets the *same*, stale directory from the
-  submission host. Quote it so it isn't expanded early::
+  the shell expands ``${TMPDIR}`` immediately, before the job is even scheduled,
+  so every job gets the *same*, stale directory from the submission host. Quote
+  it so it isn't expanded early::
 
       export PYPE_TMP='${TMPDIR}'
 
@@ -136,7 +139,7 @@ expose its own ``--tmp`` argument.
 
 If ``PYPE_OVERLAY_MODE=overlay`` is also set (see below), declared outputs
 are physically redirected to ``PYPE_OVERLAY_SCRATCH`` regardless of
-``PYPE_TMP`` — the two settings often point at the same fast local disk::
+``PYPE_TMP``. The two settings often point at the same fast local disk::
 
     PYPE_TMP=${TMPDIR}
     PYPE_OVERLAY_SCRATCH=${TMPDIR}/pype-overlay
@@ -192,7 +195,18 @@ These variables enable and tune CO2eq/energy estimation.  See
 Compute.bio API Integration
 ----------------------------
 
-Bio_pype can optionally integrate with compute.bio for web-based pipeline monitoring and control.
+Bio_pype can optionally integrate with compute.bio for web-based pipeline
+monitoring and control.
+
+.. note::
+
+   The compute.bio backend API is not yet public. There is currently one
+   hosted instance (``app.compute.bio``), its API is undocumented, and there
+   is no open-source implementation you can run yourself. The client side
+   described below ships with Bio_pype and works against that instance, but
+   without access to it these settings have no effect. Leaving
+   ``COMPUTE_BIO_TOKEN`` unset disables the integration entirely, which is
+   the default.
 
 Setup
 ^^^^^
@@ -265,14 +279,16 @@ API integration is disabled by default. If you want to ensure it's disabled:
 - Don't set ``COMPUTE_BIO_API_URL`` or ``COMPUTE_BIO_TOKEN``
 - Or remove them from ``~/.bio_pype/config``
 
-If API credentials are not configured, pipelines run normally without web monitoring::
+If API credentials are not configured, pipelines run normally without web
+monitoring::
 
     WARNING: compute.bio API not configured. Pipeline progress will not be sent to API.
 
 CLI Commands
 ^^^^^^^^^^^^
 
-Bio_pype provides CLI commands for testing and running the compute.bio integration.
+Bio_pype provides CLI commands for testing and running the compute.bio
+integration.
 
 **Test API connectivity**::
 

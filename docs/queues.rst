@@ -5,8 +5,9 @@
 Queue Systems
 =============
 
-Bio_pype supports multiple queue/scheduling systems through a modular adapter architecture.
-This allows pipelines to run on different computational environments without changing pipeline definitions.
+Bio_pype supports multiple queue/scheduling systems through a modular adapter
+architecture. This allows pipelines to run on different computational
+environments without changing pipeline definitions.
 
 Overview
 --------
@@ -27,8 +28,8 @@ Bio_pype ships four queue modules. Select one per run with ``--queue``::
     pype pipelines --queue slurm my_pipeline --input data.txt
 
 If ``--queue`` is omitted, the default configured queue is used. To run on a
-system not listed here (PBS/Torque, SGE, LSF, …), you implement a small adapter —
-see :ref:`queue_adapters`.
+system not listed here (PBS/Torque, SGE, LSF, …), you implement a small adapter.
+See :ref:`queue_adapters`.
 
 .. list-table::
    :header-rows: 1
@@ -49,7 +50,7 @@ see :ref:`queue_adapters`.
        :ref:`storage_backends`).
    * - ``dry_run``
      - **No execution.** Registers the full job plan into
-       ``pipeline_runtime.yaml`` without running anything — useful for validating
+       ``pipeline_runtime.yaml`` without running anything, which is useful for validating
        a pipeline's structure and dependencies.
 
 Local execution
@@ -64,8 +65,8 @@ SLURM
 ^^^^^
 
 ``--queue slurm`` submits each job to the SLURM workload manager. Snippet
-:ref:`resource requirements <resource_requirements>` are translated to ``sbatch``
-flags:
+:ref:`resource requirements <resource_requirements>` are translated to
+``sbatch`` flags:
 
 .. list-table::
    :widths: 33 33 33
@@ -103,15 +104,15 @@ Scaleway (cloud)
 
 ``--queue scaleway`` runs jobs on Scaleway cloud instances, moving data via
 block-volume snapshots. It is designed to work together with the Scaleway
-storage backend; see :ref:`storage_backends` for how inputs, programs and outputs
-are staged.
+storage backend; see :ref:`storage_backends` for how inputs, programs and
+outputs are staged.
 
 Dry run
 ^^^^^^^
 
-``--queue dry_run`` registers every job into ``pipeline_runtime.yaml`` and resolves
-the dependency graph **without executing anything**. Use it to check that a
-pipeline expands and wires up as expected before committing real compute.
+``--queue dry_run`` registers every job into ``pipeline_runtime.yaml`` and
+resolves the dependency graph **without executing anything**. Use it to check
+that a pipeline expands and wires up as expected before committing real compute.
 
 .. _resource_requirements:
 
@@ -195,16 +196,16 @@ Bio_pype automatically handles job dependencies:
 Queue System Dependency Handling
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Bio_pype always resolves the dependency graph itself: a job is only released once
-all of its dependencies have completed. Depending on the queue, it either submits
-the next job at that point or hands the dependency to the scheduler.
+Bio_pype always resolves the dependency graph itself: a job is only released
+once all of its dependencies have completed. Depending on the queue, it either
+submits the next job at that point or hands the dependency to the scheduler.
 
 **SLURM** can enforce dependencies natively::
 
     sbatch --dependency=afterok:12345 job_script.sh
 
 **Local (parallel)** dispatches a job to the worker pool only when its
-dependencies are done — no queue-level dependency flags are needed.
+dependencies are done, so no queue-level dependency flags are needed.
 
 Job Submission and Monitoring
 ------------------------------
@@ -260,21 +261,24 @@ Custom Queue Adapters
 ---------------------
 
 To run on a queue system that Bio_pype does not ship (PBS/Torque, SGE, LSF,
-another cloud), you write a small adapter module and point ``PYPE_QUEUES`` at it::
+another cloud), you write a small adapter module and point ``PYPE_QUEUES`` at
+it::
 
     export PYPE_QUEUES=/path/to/my_queues
     pype pipelines --queue my_custom_queue my_pipeline --input data.txt
 
-Adapters subclass ``BaseQueue`` (and optionally provide a ``QueueCommandHandler``),
-which gives you the execution loop, progress display, compute.bio API integration,
-carbon tracking and resume support for free. The full guide — including the
-module-level ``register`` / ``execute`` interface and a worked example — is in
+Adapters subclass ``BaseQueue`` (and optionally provide a
+``QueueCommandHandler``), which gives you the execution loop, progress display,
+compute.bio API integration, carbon tracking and resume support for free. The
+full guide, including the module-level ``register`` / ``execute`` interface and
+a worked example, is in
 :ref:`queue_adapters`.
 
 Best Practices
 --------------
 
-1. **Choose appropriate queue**: Use ``none`` for testing, cluster queues for production
+1. **Choose appropriate queue**: Use ``none`` for testing, cluster queues for
+   production
 
 2. **Set realistic resource requirements**: Don't over-request resources
 
@@ -289,7 +293,8 @@ Best Practices
 
 7. **Handle errors gracefully**: Check logs when jobs fail
 
-8. **Track progress**: Monitor ``pipeline_runtime.yaml`` for long-running pipelines
+8. **Track progress**: Monitor ``pipeline_runtime.yaml`` for long-running
+   pipelines
 
 9. **Clean up**: Remove completed jobs and old log files
 

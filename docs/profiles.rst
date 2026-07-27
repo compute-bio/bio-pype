@@ -121,8 +121,8 @@ available to snippets as variables prefixed with ``profile_``.
 3. Programs Section
 ~~~~~~~~~~~~~~~~~~~
 
-Configures software execution environments. Each program specifies how
-it should be executed and is referenced by name in snippet ``namespace=`` options.
+Configures software execution environments. Each program specifies how it should
+be executed and is referenced by name in snippet ``namespace=`` options.
 
 .. code:: yaml
 
@@ -220,10 +220,11 @@ Loads software using the Environment Modules system.
          - tools
          - java8
 
-**Fields:** - ``namespace``: Format is ``env_module@<module_name>`` -
-``modulepath``: Path to the directory containing module files -
-``dependencies``: List of modules to load before this one (loaded in
-order)
+**Fields:**
+
+- ``namespace``: Format is ``env_module@<module_name>``
+- ``modulepath``: Path to the directory containing module files
+- ``dependencies``: List of modules to load before this one (loaded in order)
 
 **Usage in snippet:**
 
@@ -259,12 +260,16 @@ Runs programs inside containers.
        version: 4.5.1
        extra_args: '--nv'
 
-**Fields:** - ``namespace``: Format is ``docker@<image_path>`` or
-``docker@<registry>/<img>`` - ``extra_args``: Additional arguments
-passed to the container runtime - Volume mounts:
-``--bind /host/path:/container/path`` - GPU access: ``--nv`` (for NVIDIA
-GPU support with Singularity) - Multiple binds:
-``--bind /path1:/path1,/path2:/path2``
+**Fields:**
+
+- ``namespace``: Format is ``docker@<image_path>`` or
+  ``docker@<registry>/<img>``
+- ``extra_args``: Additional arguments passed to the container runtime, for
+  example:
+
+  - Volume mounts: ``--bind /host/path:/container/path``
+  - Multiple binds: ``--bind /path1:/path1,/path2:/path2``
+  - GPU access: ``--nv`` (for NVIDIA GPU support with Singularity)
 
 **Usage in snippet:**
 
@@ -338,19 +343,24 @@ locations).
   - Environment created at ``<path>/<environment_name>``
   - Uses ``conda run -p <path>/<environment_name>`` for execution
 
-- ``environment``: (Optional) Conda environment specification embedded in profile:
+- ``environment``: (Optional) Conda environment specification embedded in
+  profile:
 
   - ``channels``: List of conda channels
   - ``dependencies``: List of packages to install
   - Note: The ``name`` field is automatically added from ``namespace``
 
-- ``dependencies``: List of programs to load before conda (typically ``env_module@conda``)
+- ``dependencies``: List of programs to load before conda (typically
+  ``env_module@conda``)
 
 **Behavior:**
 
-- **Without path**: Uses ``conda run -n <environment_name>`` (standard conda location)
-- **With path**: Uses ``conda run -p <path>/<environment_name>`` (custom location)
-- **With environment spec**: Can be created automatically with ``pype profiles pull --create``
+- **Without path**: Uses ``conda run -n <environment_name>`` (standard conda
+  location)
+- **With path**: Uses ``conda run -p <path>/<environment_name>`` (custom
+  location)
+- **With environment spec**: Created automatically by
+  ``pype profiles install_programs``
 - **Without environment spec**: Must exist before use
 
 **Usage in snippet:**
@@ -366,19 +376,25 @@ locations).
 
 **Creating environments:**
 
-If your profile includes environment specifications, you can create
-missing environments using:
+If your profile includes environment specifications, ``install_programs``
+pulls the profile's containers and creates any conda environments that are
+missing:
 
 .. code:: bash
 
-   # Check which environments exist
-   pype profiles pull my_profile
+   # Pull containers and create missing conda environments
+   pype profiles install_programs my_profile
 
-   # Create missing environments from specifications
-   pype profiles pull my_profile --create
+   # Re-pull images and recreate environments that already exist
+   pype profiles install_programs my_profile --force
 
-   # Use custom conda executable
-   pype profiles pull my_profile --conda /path/to/conda --create
+Environments that already exist are reported as skipped and left untouched
+unless you pass ``--force``. To use a conda executable that is not on your
+``PATH``, set ``PYPE_CONDA``:
+
+.. code:: bash
+
+   export PYPE_CONDA=/path/to/conda
 
 **Environment specifications** allow you to define conda environments
 directly in your profile, ensuring reproducibility without requiring
@@ -724,10 +740,12 @@ prefix:
      -I input.bam -O output.vcf
    ​```
 
-**Key points:** - All keys from the ``files`` section are prefixed with
-``profile_`` - Use Python string formatting syntax:
-``%(profile_key_name)s`` - In input declarations, suffix with ``*`` to
-indicate it’s a profile variable: ``profile_genome_fa*``
+**Key points:**
+
+- All keys from the ``files`` section are prefixed with ``profile_``
+- Use Python string formatting syntax: ``%(profile_key_name)s``
+- In input declarations, suffix with ``*`` to indicate it is a profile variable:
+  ``profile_genome_fa*``
 
 Using Program Namespaces
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -759,12 +777,11 @@ Best Practices
 Organization
 ~~~~~~~~~~~~
 
--  **One profile per environment**: Create separate profiles for
-   different execution environments
--  **Meaningful names**: Use descriptive names like
-   ``hg38_cluster.yaml`` or ``hg38_docker.yaml``
--  **Module structure**: Keep profiles in a Python module with
-   ``__init__.py``
+-  **One profile per environment**: Create separate profiles for different
+   execution environments
+-  **Meaningful names**: Use descriptive names like ``hg38_cluster.yaml`` or
+   ``hg38_docker.yaml``
+-  **Module structure**: Keep profiles in a Python module with ``__init__.py``
 
 Portability
 ~~~~~~~~~~~
@@ -784,8 +801,7 @@ Maintenance
 ~~~~~~~~~~~
 
 -  **Regular updates**: Keep software versions current
--  **Validate paths**: Periodically check that file paths are still
-   valid
+-  **Validate paths**: Periodically check that file paths are still valid
 -  **Comment changes**: Use YAML comments to document modifications
 
 --------------
@@ -798,33 +814,44 @@ Common Issues
 
 **Problem:** Variables not substituting in snippets
 
-**Solution:** - Ensure the key exists in the ``files`` section - Use
-correct prefix: ``%(profile_key_name)s`` - Check spelling of the key
-name
+**Solution:**
+
+- Ensure the key exists in the ``files`` section
+- Use correct prefix: ``%(profile_key_name)s``
+- Check spelling of the key name
 
 **Problem:** Module not found
 
-**Solution:** - Verify ``modulepath`` is correct - Check that the module
-exists on your system - Ensure dependencies are listed in correct order
+**Solution:**
+
+- Verify ``modulepath`` is correct
+- Check that the module exists on your system
+- Ensure dependencies are listed in correct order
 
 **Problem:** Container not accessible
 
-**Solution:** - Verify the image path or registry is correct - Check
-that container runtime (Docker/Singularity) is available - Ensure
-``extra_args`` are appropriate for your container system
+**Solution:**
+
+- Verify the image path or registry is correct
+- Check that container runtime (Docker/Singularity) is available
+- Ensure ``extra_args`` are appropriate for your container system
 
 **Problem:** File not found errors
 
-**Solution:** - Verify paths in profile are correct and absolute - Check
-file permissions - Ensure paths are accessible from compute nodes (for
-cluster systems)
+**Solution:**
+
+- Verify paths in profile are correct and absolute
+- Check file permissions
+- Ensure paths are accessible from compute nodes (for cluster systems)
 
 **Problem:** Conda environment not found
 
 **Solution:**
 
-- For environments with ``environment`` spec: Run ``pype profiles pull <profile> --create``
-- For environments without spec: Create manually with ``conda create -n <env_name>``
+- For environments with ``environment`` spec: Run
+  ``pype profiles install_programs <profile>``
+- For environments without spec: Create manually with
+  ``conda create -n <env_name>``
 - If using ``path`` field: Ensure parent directory exists and is writable
 - If conda via env_module: Ensure dependency is specified correctly
 
@@ -843,7 +870,6 @@ cluster systems)
 **Solution:**
 
 - Set ``PYPE_CONDA`` environment variable: ``export PYPE_CONDA=/path/to/conda``
-- Or specify with ``--conda`` flag: ``pype profiles pull <profile> --conda /path/to/conda``
 - If using env_module: Ensure conda module is listed in dependencies
 - Verify conda is in PATH or accessible via specified path
 
@@ -952,70 +978,85 @@ Validate a profile's files and programs::
 **Output:** Shows validation results for each file path (exists/missing) and
 each program namespace (valid/invalid).
 
-pype profiles pull
-~~~~~~~~~~~~~~~~~~
+pype profiles install_programs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Pull container images and check/create conda environments for all programs
-in a profile::
+Pull container images and create conda environments for all programs in a
+profile::
 
-    # Check container images and conda environments
-    pype profiles pull my_profile
+    # Pull containers and create any missing conda environments
+    pype profiles install_programs my_profile
 
-    # Create missing conda environments from embedded specifications
-    pype profiles pull my_profile --create
-
-    # Force re-pull container images even if they exist
-    pype profiles pull my_profile --force
-
-    # Use custom cache directory for Singularity
-    pype profiles pull my_profile --cache /path/to/singularity/cache
-
-    # Use custom conda executable
-    pype profiles pull my_profile --conda /path/to/conda
-
-    # Combine options: create conda envs with custom conda
-    pype profiles pull my_profile --create --conda /opt/conda/bin/conda
+    # Re-pull images and recreate environments that already exist
+    pype profiles install_programs my_profile --force
 
 **Options:**
 
-- ``--force``: Re-pull container images even if they already exist
-- ``--cache <path>``: Custom Singularity cache directory (default: ``PYPE_SINGULARITY_CACHE``)
-- ``--conda <path>``: Path to conda executable (default: ``PYPE_CONDA`` or ``conda``)
-- ``--create``: Create missing conda environments from profile specifications
+- ``--force``: Re-pull images and recreate conda environments even if they
+  already exist
 
 **Behavior:**
 
-- **Docker/Singularity programs**: Pulls container images to cache
-- **Conda programs with environment spec**:
-
-  - Without ``--create``: Reports whether environment exists
-  - With ``--create``: Creates missing environments from embedded specifications
-
-- **Conda programs without environment spec**: Reports whether environment exists (cannot create)
+- **Docker/Singularity programs**: Pulls container images into the Singularity
+  cache
+- **Conda programs with environment spec**: Creates the environment if it is
+  missing
+- **Conda programs without environment spec**: Reported as failed if the
+  environment does not exist, since there is no specification to build it from
 - **Environment modules and path programs**: Skipped
+
+Missing conda environments are always created; there is no check-only mode. To
+validate a profile without installing anything, use ``pype profiles check``.
 
 **Output example**::
 
     Profile: my_profile
-    Cache: /singularity/cache
     ================================================================================
-    INFO: Pulling image for gatk4...
-    INFO: Successfully pulled image docker.io/broadinstitute/gatk:4.2.0.0
-    INFO: Checking conda environment: qc_tools
-    INFO: Creating conda environment at: /home/user/.conda/envs/qc_tools
-    INFO: Running: conda env create -f /tmp/tmp_env.yaml
+      OK   gatk4                          Pulled docker.io/broadinstitute/gatk:4.2.0.0
+      OK   qc_tools                       Conda environment created
+      SKIP bwa                            Skipped (env_module namespace)
+      FAIL analysis                       Environment 'analysis' not found and no spec to create it
+      2 ok, 1 skipped, 1 failed
 
-    Pull Results:
-    --------------------------------------------------------------------------------
-    ✓ gatk4: Pull successful
-    ✓ qc_tools: Environment created successfully
-    ✗ analysis: Environment 'analysis' not found (can be created from spec)
-    ✓ bwa: Skipped (env_module namespace)
+The command exits non-zero if any program failed.
 
 **Requirements:**
 
-- For Singularity: ``PYPE_SINGULARITY_CACHE`` configured or ``--cache`` specified
-- For Conda: ``PYPE_CONDA`` configured or ``--conda`` specified, or ``conda`` in PATH
+- For Singularity: ``PYPE_SINGULARITY_CACHE`` configured
+- For Conda: ``PYPE_CONDA`` configured, or ``conda`` available on ``PATH``
+
+pype profiles audit
+~~~~~~~~~~~~~~~~~~~
+
+Show which snippets actually use each entry in a profile::
+
+    # Count of snippets per entry
+    pype profiles audit my_profile
+
+    # List the snippet names instead of counts
+    pype profiles audit my_profile --all
+
+Every ``files``, ``variables`` and ``programs`` key in the profile is checked
+against all discovered snippets: file and variable keys are matched against the
+profile variables a snippet references, program keys against the namespaces it
+uses.
+
+**Output example**::
+
+    Profile: my_profile
+    ============================================================
+
+    Files:
+      genome_fa: 4 snippet(s)
+      dbsnp_vcf: 0 snippet(s)
+
+    Programs:
+      bwa: 2 snippet(s)
+      gatk4: 3 snippet(s)
+
+Entries reporting ``0 snippet(s)`` (or ``(unused)`` with ``--all``) are defined
+in the profile but referenced by nothing, which is useful for trimming a profile
+or for spotting a key that was renamed on one side only.
 
 --------------
 
@@ -1068,10 +1109,9 @@ Conda Quick Reference
 **Environment management workflow:**
 
 1. Define environments in profile with ``environment`` specifications
-2. Check status: ``pype profiles pull <profile>``
-3. Create missing: ``pype profiles pull <profile> --create``
-4. Validate: ``pype profiles check <profile>``
-5. Use in snippets: ``namespace=program_name`` in chunk header
+2. Create missing environments: ``pype profiles install_programs <profile>``
+3. Validate: ``pype profiles check <profile>``
+4. Use in snippets: ``namespace=program_name`` in chunk header
 
 --------------
 
@@ -1089,15 +1129,15 @@ This is the recommended entry point for setting up a new environment::
 
     pype profiles build hg38 --ref-dir /data/references
 
-Given an ``hg38.yaml.spec`` describing where reference files come from and how to
-build them, this single command will:
+Given an ``hg38.yaml.spec`` describing where reference files come from and how
+to build them, this single command will:
 
-1. **Pull programs** — download every container and create every conda
+1. **Pull programs**: download every container and create every conda
    environment declared in the spec's ``programs`` section.
-2. **Fetch and build reference files** — run the snippet for each file entry in
+2. **Fetch and build reference files**: run the snippet for each file entry in
    dependency order (downloading source URLs, indexing, deriving files), passing
    the output of earlier steps into later ones.
-3. **Write the profile** — emit a ready-to-use ``hg38.yaml`` next to the spec,
+3. **Write the profile**: emit a ready-to-use ``hg38.yaml`` next to the spec,
    with every path filled in.
 
 The build is **resumable**: before running a step it checks whether that step's
@@ -1118,7 +1158,7 @@ re-run without repeating completed work.
      - Directory for build logs (default: ``PYPE_LOGDIR``).
    * - ``--<arg>``
      - Spec-specific arguments (e.g. ``--ref-dir``), auto-discovered from the
-       spec — see below.  Each is required.
+       spec; see below.  Each is required.
 
 The ``.yaml.spec`` file
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1198,10 +1238,11 @@ so it works the same on a laptop or a login node without scheduler access.
 Additional Resources
 --------------------
 
--  **Bio_pype Snippets Documentation**: See how to use profile variables
-   in snippets
+-  **Bio_pype Snippets Documentation**: See how to use profile variables in
+   snippets
 -  **Environment Modules**: http://modules.sourceforge.net
 -  **Conda Documentation**: https://docs.conda.io
--  **Conda Environment Files**: https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#create-env-file-manually
+-  **Conda Environment Files**:
+   https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#create-env-file-manually
 -  **Python String Formatting**:
    https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting

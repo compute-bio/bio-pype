@@ -5,9 +5,9 @@
 Batch List Arguments and Dynamic Batch Expansion
 ================================================
 
-This guide explains how to use ``batch_list_arg`` to create dynamic batch processing
-pipelines, where the number of batch items is determined at runtime based on outputs
-from previous steps.
+This guide explains how to use ``batch_list_arg`` to create dynamic batch
+processing pipelines, where the number of batch items is determined at runtime
+based on outputs from previous steps.
 
 See :ref:`batch_arguments` for what is common to all batch steps, including
 ``batch_align`` for per-iteration dependencies between them.
@@ -15,10 +15,11 @@ See :ref:`batch_arguments` for what is common to all batch steps, including
 Overview
 --------
 
-Traditional batch processing requires pre-defined batch items (e.g., from a batch file).
-**Batch list arguments** enable a more dynamic pattern where:
+Traditional batch processing requires pre-defined batch items (e.g., from a
+batch file). **Batch list arguments** enable a more dynamic pattern where:
 
-1. An upstream step produces a variable number of outputs (e.g., splitting a file into N parts)
+1. An upstream step produces a variable number of outputs (e.g., splitting a
+   file into N parts)
 2. A batch step processes each output in parallel
 3. A downstream step merges all results
 
@@ -27,12 +28,13 @@ This is the classic **split-process-merge** (or scatter-gather) pattern.
 The ``batch_list_arg`` Type
 ---------------------------
 
-A ``batch_list_arg`` defines the batch items for a ``batch_snippet`` or ``batch_pipeline``.
-It supports three formats:
+A ``batch_list_arg`` defines the batch items for a ``batch_snippet`` or
+``batch_pipeline``. It supports three formats:
 
 1. **List of dicts (legacy)**: Explicitly list each batch item
 2. **Dict of lists (new)**: Lists are zipped together to create batch items
-3. **Dict with composite arguments (advanced)**: Dynamically generate batch items from snippet results
+3. **Dict with composite arguments (advanced)**: Dynamically generate batch
+   items from snippet results
 
 Format 1: List of Dicts (Legacy)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -63,7 +65,8 @@ Provide lists that are automatically zipped together:
         --output: ["out1.txt", "out2.txt", "out3.txt"]
       type: batch_list_arg
 
-This is equivalent to Format 1 but more concise. Lists must have the same length.
+This is equivalent to Format 1 but more concise. Lists must have the same
+length.
 
 **Mixed scalar and list values:**
 
@@ -195,10 +198,12 @@ This example demonstrates a complete pipeline that:
 
 **How It Works:**
 
-1. ``step_split_file`` runs ``split_file`` snippet which returns a list of file paths
-   in its ``file_split`` result key (e.g., ``["part_1.txt", "part_2.txt", "part_3.txt"]``)
+1. ``step_split_file`` runs ``split_file`` snippet which returns a list of file
+   paths in its ``file_split`` result key (e.g.,
+   ``["part_1.txt", "part_2.txt", "part_3.txt"]``)
 
-2. ``step_process_files`` uses ``batch_list_arg`` with an embedded ``composite_arg``:
+2. ``step_process_files`` uses ``batch_list_arg`` with an embedded
+   ``composite_arg``:
 
    - The ``composite_arg`` fetches the list from ``split_file.results()``
    - The list is automatically expanded into batch items
@@ -285,14 +290,15 @@ Key Concepts
 
 **Automatic List Expansion:**
 
-When a ``composite_arg`` inside a ``batch_list_arg`` returns a list, each list item
-becomes a separate batch execution. This is the core of dynamic batch expansion.
+When a ``composite_arg`` inside a ``batch_list_arg`` returns a list, each list
+item becomes a separate batch execution. This is the core of dynamic batch
+expansion.
 
 **Result Arguments Matching:**
 
-When referencing batch results in downstream steps, the ``result_arguments`` must
-include the ``batch_list_arg`` structure. This tells the system to collect results
-from all batch items, not just one.
+When referencing batch results in downstream steps, the ``result_arguments``
+must include the ``batch_list_arg`` structure. This tells the system to collect
+results from all batch items, not just one.
 
 **Internal Conversion:**
 
@@ -307,14 +313,15 @@ Internally, all formats are converted to a list of dicts before processing:
     [{"--input": "a", "--output": "dir"},
      {"--input": "b", "--output": "dir"}]
 
-This unified format enables consistent batch processing regardless of input syntax.
+This unified format enables consistent batch processing regardless of input
+syntax.
 
 See Also
 --------
 
 - :ref:`batch_arguments` for what applies to every batch step: choosing between
-  the two batch argument types, and controlling dependencies between batch
-  steps with ``batch_align``
+  the two batch argument types, and controlling dependencies between batch steps
+  with ``batch_align``
 - :ref:`batch_file_arguments` for batch items sourced from an external file,
   including column filtering/renaming with ``columns``
 - :ref:`composite_arguments` for details on composite arguments

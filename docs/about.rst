@@ -16,6 +16,7 @@ Snippets
 
 Snippets are the basic building blocks of pipelines. They act as wrappers
 that handle:
+
 - Command-line argument packaging
 - Input preprocessing
 - Tool execution
@@ -29,6 +30,7 @@ Pipelines
 
 A pipeline represents a series of analysis steps. In Bio_pype, pipelines
 are defined using YAML files that specify:
+
 - Which snippets to run
 - The order of execution
 - How snippets connect and share data
@@ -38,6 +40,7 @@ Profiles
 --------
 
 Profiles manage the execution environment by specifying:
+
 - Locations of reference data and genomes
 - Software installations and versions
 - System resource configurations
@@ -49,8 +52,8 @@ maintaining their logical structure.
 Registry
 --------
 
-The workflow registry is a package manager for bioinformatics workflows. It allows
-you to:
+The workflow registry is a package manager for bioinformatics workflows. It
+allows you to:
 
 - **Discover** available workflows: ``pype registry search``
 - **Install** specific versions: ``pype registry install qc==2025.12.31-1``

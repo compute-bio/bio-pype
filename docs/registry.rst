@@ -5,9 +5,9 @@
 Workflow Registry
 =================
 
-The registry is bio-pype's package manager for bioinformatics workflows. It provides
-a way to discover, install, update, and manage versioned workflow packages distributed
-via git repositories.
+The registry is bio-pype's package manager for bioinformatics workflows. It
+provides a way to discover, install, update, and manage versioned workflow
+packages distributed via git repositories.
 
 Concepts
 --------
@@ -19,7 +19,7 @@ Concepts
 
 **Workflow package**
   A directory containing snippets, pipelines, profiles, and/or queues subdirectories
-  — the same layout as a ``PYPE_MODULES`` directory. Packages are versioned using
+  This is the same layout as a ``PYPE_MODULES`` directory. Packages are versioned using
   date-based version strings (e.g., ``2026.03.11-1``).
 
 **Activation**
@@ -39,7 +39,7 @@ Fetch the manifest of available workflows from the remote registry::
     pype registry sync
 
 This downloads the registry index to the local cache (``~/.bio_pype/cache/``).
-No workflows are installed yet — this is just the index.
+No workflows are installed yet; this is just the index.
 
 To sync a specific registry URL::
 
@@ -55,7 +55,8 @@ Filter by keyword::
 
     pype registry search somatic
 
-Add ``-a`` / ``--all`` for detailed information (versions, maintainer, tags, homepage)::
+Add ``-a`` / ``--all`` for detailed information (versions, maintainer, tags,
+homepage)::
 
     pype registry search -a
 
@@ -69,12 +70,13 @@ Install a specific version::
 
     pype registry install somatic==2026.03.11-1
 
-When installing over an existing version, any local modifications you made to the
-previous version are automatically carried forward to the new version.
+When installing over an existing version, any local modifications you made to
+the previous version are automatically carried forward to the new version.
 
 **4. Activate the workflow**
 
-After installation, set ``PYPE_MODULES`` to activate the workflow for use in bio-pype::
+After installation, set ``PYPE_MODULES`` to activate the workflow for use in
+bio-pype::
 
     export PYPE_MODULES=$(pype registry path somatic==2026.03.11-1)
 
@@ -84,7 +86,7 @@ a project activation script.
 **5. Set up your profile**
 
 Workflow packages often include a profile **spec** (a ``.yaml.spec`` file). When
-one is present, build the profile automatically — Bio_pype downloads and builds
+one is present, build the profile automatically. Bio_pype downloads and builds
 the reference files and pulls the software for you::
 
     pype profiles build hg38 --ref-dir /data/references
@@ -126,15 +128,15 @@ Publishing Workflows
 --------------------
 
 If you are a workflow developer who wants to publish to a registry, see the
-``pype registry init``, ``pype registry manifest``, and ``pype registry publish``
-commands.
+``pype registry init``, ``pype registry manifest``, and
+``pype registry publish`` commands.
 
 **Initialize a new registry**::
 
     pype registry init ./my-registry --name "My Workflows" --maintainer "My Name"
 
-This creates a ``repo.yaml`` file in the specified directory. The directory should
-be a git repository that you push to a remote (e.g., Codeberg or GitHub).
+This creates a ``repo.yaml`` file in the specified directory. The directory
+should be a git repository that you push to a remote (e.g., Codeberg or GitHub).
 
 **Publish a new workflow version**::
 

@@ -8,7 +8,7 @@ The documentation is split into two parts:
 
 :ref:`user_guide`
     Install and configure Bio_pype, pull workflows from the registry, run them,
-    and monitor execution — including energy and carbon tracking.
+    and monitor execution, including energy and carbon tracking.
 
 :ref:`developer_guide`
     Write your own snippets, pipelines and profiles, wire data between steps,

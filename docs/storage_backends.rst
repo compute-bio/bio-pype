@@ -5,15 +5,15 @@
 Storage Backends
 ================
 
-A **storage backend** is the single abstraction that controls how data moves in and
-out of a snippet execution.  Every time a ``Command`` runs, a backend is resolved
-once and handles all I/O for that execution: making inputs available at the expected
-paths, intercepting output writes, persisting results, and tearing everything down
-afterwards.
+A **storage backend** is the single abstraction that controls how data moves in
+and out of a snippet execution.  Every time a ``Command`` runs, a backend is
+resolved once and handles all I/O for that execution: making inputs available at
+the expected paths, intercepting output writes, persisting results, and tearing
+everything down afterwards.
 
-The abstraction exists so that the rest of the framework — snippet code, pipeline
-execution, profile building — never needs to know whether files live on a local disk,
-an HPC overlay scratch directory, or a cloud block-volume snapshot.
+The abstraction exists so that the rest of the framework (snippet code, pipeline
+execution, profile building) never needs to know whether files live on a local
+disk, an HPC overlay scratch directory, or a cloud block-volume snapshot.
 
 
 Overview
@@ -30,10 +30,10 @@ value is resolved as a queue-module name:
    * - ``PYPE_OVERLAY_MODE``
      - Backend
    * - ``direct`` (default)
-     - ``DirectStorageBackend`` — files read and written directly on the local filesystem.
+     - ``DirectStorageBackend``: files read and written directly on the local filesystem.
        All methods are no-ops except ``check_outputs``, which calls ``os.path.getsize``.
    * - ``overlay``
-     - ``OverlayStorageBackend`` — output directories are redirected to a scratch tree
+     - ``OverlayStorageBackend``: output directories are redirected to a scratch tree
        under ``PYPE_OVERLAY_SCRATCH``.  On success, outputs are rsynced back to their
        original paths.  Inputs are read from their real paths.
    * - *any other string* (e.g. ``scaleway``)
@@ -41,8 +41,8 @@ value is resolved as a queue-module name:
        ``get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")``.
        The Scaleway implementation uses block-volume snapshots and kernel overlayfs.
 
-``_resolve_backend(log)`` in ``pype/utils/overlay.py`` is the single dispatch point.
-No call site inspects ``PYPE_OVERLAY_MODE`` directly.
+``_resolve_backend(log)`` in ``pype/utils/overlay.py`` is the single dispatch
+point. No call site inspects ``PYPE_OVERLAY_MODE`` directly.
 
 
 Interface
@@ -161,8 +161,8 @@ execution-time methods.
 Data flow during snippet execution
 -----------------------------------
 
-The sequence below shows how the backend integrates with ``Command`` for a snippet
-that reads ``/data/sample.bam`` and writes ``/results/output.vcf``.
+The sequence below shows how the backend integrates with ``Command`` for a
+snippet that reads ``/data/sample.bam`` and writes ``/results/output.vcf``.
 
 .. code-block:: text
 
@@ -188,8 +188,8 @@ that reads ``/data/sample.bam`` and writes ``/results/output.vcf``.
 OverlayVolume
 -------------
 
-``OverlayVolume`` (defined in ``pype/utils/overlay.py``) is the data structure that
-connects the backend to the path-substitution machinery in ``Command``.
+``OverlayVolume`` (defined in ``pype/utils/overlay.py``) is the data structure
+that connects the backend to the path-substitution machinery in ``Command``.
 
 .. code-block:: python
 
@@ -213,11 +213,11 @@ Snapshot registry (cloud backends)
 Cloud backends maintain a local JSON file that maps file paths and program keys
 to snapshot IDs.  The registry has two key spaces:
 
-**Data entries** — keyed by absolute file path::
+**Data entries**, keyed by absolute file path::
 
     "/data/sample.bam":  {"snapshot_id": "snap-aaa", "in_snapshot_path": "/data/sample.bam"}
 
-**Program entries** — keyed by ``"{profile_name}/programs/{program_key}"``::
+**Program entries**, keyed by ``"{profile_name}/programs/{program_key}"``::
 
     "hg38/programs/samtools": {"snapshot_id": "snap-bbb", "in_snapshot_path": "/samtools_1.21.sif"}
 
@@ -225,7 +225,8 @@ The registry path is set via ``PYPE_SNAPSHOT_REGISTRY`` (default
 ``/var/lib/pype/snapshot_registry.json``).  The coordinator distributes it to
 each worker instance via cloud-init before the snippet runs.  After execution,
 ``harvest()`` appends the new result snapshot to the registry, which the
-coordinator rsyncs back and merges into the working registry for subsequent steps.
+coordinator rsyncs back and merges into the working registry for subsequent
+steps.
 
 
 Implementing a new backend

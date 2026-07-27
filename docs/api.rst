@@ -1,5 +1,5 @@
 API Documentation
-===============
+=================
 
 .. currentmodule:: pype
 
@@ -16,10 +16,10 @@ API Documentation
    pype.exceptions
 
 Core Components
--------------
+---------------
 
 Pipeline Management
-^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.utils.pipeline
 .. autosummary::
@@ -32,7 +32,7 @@ Pipeline Management
    get_visible_pipelines
 
 Snippet Management
-^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.utils.snippets
 .. autosummary::
@@ -43,7 +43,7 @@ Snippet Management
    snippets_modules_list
 
 Queue Management
-^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.utils.queues
 .. autosummary::
@@ -65,7 +65,7 @@ Progress Tracking
    Progress
 
 Profiles
-^^^^^^^
+^^^^^^^^
 
 .. currentmodule:: pype.utils.profiles
 .. autosummary::
@@ -76,10 +76,10 @@ Profiles
    check_programs_env_module
 
 Utilities
---------
+---------
 
 Process Management
-^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.process
 .. autosummary::
@@ -91,7 +91,7 @@ Process Management
    Volume
 
 Error Handling
-^^^^^^^^^^^^
+^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.exceptions
 .. autosummary::

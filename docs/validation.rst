@@ -5,9 +5,9 @@
 Validation and Editor Integration
 =================================
 
-Bio_pype includes a validation system that checks snippets, profiles, and pipelines
-for correctness. The validation can be used from the command line or integrated
-with editors through the Language Server Protocol (LSP).
+Bio_pype includes a validation system that checks snippets, profiles, and
+pipelines for correctness. The validation can be used from the command line or
+integrated with editors through the Language Server Protocol (LSP).
 
 --------------
 
@@ -82,7 +82,8 @@ The validator checks:
 
 - Sequential numbering (1, 2, 3, ...)
 - Valid types: ``str``, ``int``, ``float``, ``bool``
-- Valid options: ``help``, ``type``, ``required``, ``default``, ``nargs``, ``action``, ``choices``
+- Valid options: ``help``, ``type``, ``required``, ``default``, ``nargs``,
+  ``action``, ``choices``
 - Valid actions: ``store_true``, ``store_false``
 
 **Code chunks:**
@@ -120,7 +121,8 @@ The validator checks:
 **Programs section:**
 
 - Each program requires ``namespace`` and ``version``
-- Namespace format must be valid: ``path``, ``env_module@name``, or ``docker@image``
+- Namespace format must be valid: ``path``, ``env_module@name``, or
+  ``docker@image``
 
 Pipeline Validation
 ~~~~~~~~~~~~~~~~~~~
@@ -134,7 +136,8 @@ The validator checks:
 
 **Steps validation:**
 
-- Valid step types: ``snippet``, ``pipeline``, ``batch_snippet``, ``batch_pipeline``
+- Valid step types: ``snippet``, ``pipeline``, ``batch_snippet``,
+  ``batch_pipeline``
 - ``depends_on`` references must match existing step IDs
 - No circular dependencies
 
@@ -143,7 +146,8 @@ The validator checks:
 LSP Server
 ----------
 
-The LSP server provides real-time validation and editor features for Bio_pype files.
+The LSP server provides real-time validation and editor features for Bio_pype
+files.
 
 Starting the LSP Server
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -274,7 +278,8 @@ LSP Not Working
 
     pype validate lsp --stdio
 
-3. Ensure the workspace contains valid module directories (snippets/, profiles/, pipelines/)
+3. Ensure the workspace contains valid module directories (snippets/, profiles/,
+   pipelines/)
 
 Validation Not Finding Profile
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

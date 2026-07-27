@@ -8,10 +8,10 @@ Snippets
 A snippet is the basic execution unit of Bio_pype. Snippets define
 reusable computational tasks and can be written in two formats:
 
-1. **Markdown format** (recommended): Structured markdown file with
-   embedded code chunks
-2. **Python module format** (advanced): Python file with specific
-   required functions
+1. **Markdown format** (recommended): Structured markdown file with embedded
+   code chunks
+2. **Python module format** (advanced): Python file with specific required
+   functions
 
 Both formats produce the same functionality but offer different levels
 of control and portability.
@@ -276,11 +276,14 @@ Code chunks use the following header format:
 
    @interpreter, chunk_name, [options]
 
-**Components:** - ``@interpreter``: Execution environment (e.g.,
-``/bin/sh``, ``python``, ``Rscript``) - ``chunk_name``: Unique
-identifier for the chunk - ``stdout=next_chunk``: Pipe output to another
-chunk - ``stderr=file``: Redirect stderr - ``namespace=env``: Execution
-namespace (see Namespaces section)
+**Components:**
+
+- ``@interpreter``: Execution environment (e.g. ``/bin/sh``, ``python``,
+  ``Rscript``)
+- ``chunk_name``: Unique identifier for the chunk
+- ``stdout=next_chunk``: Pipe output to another chunk
+- ``stderr=file``: Redirect stderr
+- ``namespace=env``: Execution namespace (see Namespaces section)
 
 Variable Substitution
 ~~~~~~~~~~~~~~~~~~~~~
@@ -325,7 +328,8 @@ Use blockquotes to declare dependencies for each code chunk:
 **Input declaration (``_input_``):**
 
 Specifies which variables the chunk reads. This tells Docker/Singularity which
-files and directories need to be mounted into the container as **read-only (ro)**.
+files and directories need to be mounted into the container as **read-only
+(ro)**.
 
 - Variable names must match defined arguments or profile/results variables
 - Supports wildcard suffixes to control which related files are bound
@@ -342,9 +346,9 @@ parent directory of each output file as **read-write (rw)**.
 
 **Wildcard Suffixes (Input Only):**
 
-Wildcards are only used in ``_input_`` declarations to control how Docker/Singularity
-binds files into containers. They instruct the system which related files should
-be included alongside the specified path.
+Wildcards are only used in ``_input_`` declarations to control how
+Docker/Singularity binds files into containers. They instruct the system which
+related files should be included alongside the specified path.
 
 .. list-table::
    :widths: 15 35 50
@@ -385,9 +389,11 @@ Given these argument values::
 
 The system binds:
 
-- ``genome_file*``: ``/data/genome.fa``, ``/data/genome.fa.fai``, ``/data/genome.fa.gz``, etc. (all matching files)
+- ``genome_file*``: ``/data/genome.fa``, ``/data/genome.fa.fai``,
+  ``/data/genome.fa.gz``, etc. (all matching files)
 - ``config_dir~``: Entire ``/etc/config/`` directory
-- ``bam_file..``: ``/results/alignment.bam``, ``/results/alignment.bam.bai``, ``/results/alignment.bam.md5``, etc.
+- ``bam_file..``: ``/results/alignment.bam``, ``/results/alignment.bam.bai``,
+  ``/results/alignment.bam.md5``, etc.
 - Exact match (no suffix): Only that specific file
 
 All input mounts are read-only.
@@ -533,10 +539,13 @@ Main execution function. Function name must match the filename (without
            # Process data
            pass
 
-**Parameters:** - ``subparsers``: argparse subparsers object -
-``module_name``: Name of the snippet - ``argv``: Command-line arguments
-list - ``profile``: Profile configuration dictionary - ``log``: Logger
-object
+**Parameters:**
+
+- ``subparsers``: argparse subparsers object
+- ``module_name``: Name of the snippet
+- ``argv``: Command-line arguments list
+- ``profile``: Profile configuration dictionary
+- ``log``: Logger object
 
 Optional: ``friendly_name(argv)``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -670,19 +679,18 @@ Use Python when:
 Best Practices
 --------------
 
-1. **Use descriptive names**: Snippet filenames should clearly indicate
-   their purpose
-2. **Document thoroughly**: Include helpful descriptions and argument
-   help text
-3. **Handle errors gracefully**: Validate inputs and provide informative
-   error messages
+1. **Use descriptive names**: Snippet filenames should clearly indicate their
+   purpose
+2. **Document thoroughly**: Include helpful descriptions and argument help text
+3. **Handle errors gracefully**: Validate inputs and provide informative error
+   messages
 4. **Make snippets modular**: Each snippet should do one thing well
 5. **Use namespaces**: Make snippets portable by leveraging namespace
    configuration
-6. **Test with different arguments**: Ensure default values work and
-   required arguments are validated
-7. **Version control profiles**: Keep execution environments
-   reproducible via profiles
+6. **Test with different arguments**: Ensure default values work and required
+   arguments are validated
+7. **Version control profiles**: Keep execution environments reproducible via
+   profiles
 
 --------------
 
@@ -690,7 +698,7 @@ Temporary Files
 ---------------
 
 Every snippet gets a correct, environment-appropriate scratch directory for
-free via the ``%(pype_tmp)s`` template key — it resolves to ``PYPE_TMP``
+free via the ``%(pype_tmp)s`` template key. It resolves to ``PYPE_TMP``
 (see :ref:`configuration`) and works the same whether the snippet runs
 locally, via conda/env_module, or inside a container. You do not need a
 ``--tmp`` argument to get this, and in most snippets you shouldn't add one::
@@ -718,14 +726,14 @@ overrides it:
        - default: %(pype_tmp)s
 
 Pipelines should only pass through a ``--tmp`` override for snippets that
-genuinely need it — mapping it on every step that happens to use temporary
+genuinely need it. Mapping it on every step that happens to use temporary
 files defeats the snippet's own default (an explicit CLI value always wins
 over the snippet's ``default:``), and gives callers a knob that does nothing
 useful.
 
 If ``PYPE_OVERLAY_MODE=overlay`` is enabled, declared *outputs* are
 transparently redirected to fast local scratch regardless of where the
-snippet nominally wrote them — see :ref:`storage_backends`. This only
+snippet nominally wrote them; see :ref:`storage_backends`. This only
 applies to files declared via ``_output_``/results; pure ephemeral scratch
 that a snippet never declares as output is unaffected and always goes
 through ``%(pype_tmp)s`` directly.
@@ -807,8 +815,10 @@ Additional Resources
 --------------------
 
 -  Profile configuration: See Bio_pype :ref:`profiles` documentation
--  Variable substitution: `Python string formatting <https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting>`__
--  Environment Modules: `Environment Modules Project <https://modules.sourceforge.net/>`__
+-  Variable substitution:
+   `Python string formatting <https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting>`__
+-  Environment Modules:
+   `Environment Modules Project <https://modules.sourceforge.net/>`__
 
 --------------
 
@@ -818,7 +828,8 @@ Quick Reference
 Markdown Sections
 ~~~~~~~~~~~~~~~~~
 
-**Required:** ``description``, ``requirements``, ``results``, ``arguments``, ``snippet``
+**Required:** ``description``, ``requirements``, ``results``, ``arguments``,
+``snippet``
 
 **Optional:** ``name``
 
@@ -830,7 +841,8 @@ Requirements Fields
 Argument Options
 ~~~~~~~~~~~~~~~~
 
-``help``, ``type``, ``required``, ``default``, ``nargs``, ``action``, ``choices``
+``help``, ``type``, ``required``, ``default``, ``nargs``, ``action``,
+``choices``
 
 **Valid types:** ``str``, ``int``, ``float``
 
