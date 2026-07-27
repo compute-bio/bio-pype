@@ -1,0 +1,14 @@
+info:
+  description: sub-pipeline used by the batch_align dotted-dependency test
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    input: Input fasta file
+    lowered: Lower case output
+steps:
+  step_lower:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(input)s'
+      '-o': '%(lowered)s'

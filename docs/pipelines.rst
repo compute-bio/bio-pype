@@ -545,9 +545,66 @@ key, which takes a list of **result keys** (not paths):
         arguments:
           --tumor_bam: '%(cram)s'
 
-The keys must match what the snippet's ``results()`` returns; a key that the
-snippet does not produce is simply never marked. Those results are then written
-with ``final`` set to ``true`` in ``pipeline_outputs.tsv``.
+Those results are then written with ``final`` set to ``true`` in
+``pipeline_outputs.tsv``.
+
+The keys must match what the snippet's ``results()`` returns. A key the snippet
+never produces can never be satisfied, so the step is not treated as complete
+and a warning is logged. ``pype validate`` reports it as an error before the
+pipeline runs:
+
+.. code-block:: text
+
+    final_outputs key 'segement' is not a result of snippet 'wakhan_hapcorrect'
+    (available: plots, segments)
+
+Reusing Finished Work
+~~~~~~~~~~~~~~~~~~~~~
+
+Tagging deliverables does more than label the manifest. When every key listed in
+``final_outputs`` exists on disk, the step is treated as permanently complete,
+even if the inputs it consumed are long gone. The upstream steps that existed
+only to feed it are then cancelled rather than rebuilt.
+
+This is what makes a clean-up-and-extend workflow practical:
+
+1. Run the pipeline to completion.
+2. Delete the intermediates, which are every row with ``final`` set to
+   ``false`` in ``pipeline_outputs.tsv``.
+3. Later, add a step, or run a related pipeline that shares the same
+   sub-pipelines.
+
+Only the genuinely new work runs. The deleted intermediates are not recreated,
+because nothing that still has to run depends on them.
+
+Cancellation happens while jobs are still ``pending`` in
+``pipeline_runtime.yaml``, before anything is submitted, so no job reaches the
+scheduler only to be killed. A step is never cancelled if it declares
+``final_outputs`` of its own that are missing, or if any of its other consumers
+still has work to do. A shared intermediate feeding both a finished step and a
+newly added one is therefore rebuilt, as it must be.
+
+Batch steps
+^^^^^^^^^^^
+
+A batch step counts as complete only when **every** iteration has its final
+outputs. A half-finished batch keeps its feeders.
+
+This matters because iterations can have different dependencies, especially
+under :ref:`batch_align`, so a feeder that an unfinished iteration still needs
+must survive. Consider a per-sample alignment feeding a per-sample analysis,
+where the run dies after the first two samples finish: samples three and four
+have neither an alignment nor a deliverable, and their alignment jobs have to
+run on the restart.
+
+.. note::
+
+   The rule is deliberately conservative and currently costs some rebuilding.
+   If you delete the intermediates of a finished donor and then add one more
+   sample, the whole step is incomplete again, so the feeders for the samples
+   that were already finished are re-run along with the new one. Finer,
+   per-iteration pruning is planned; until then, prefer adding new samples
+   before cleaning up intermediates if the feeding steps are expensive.
 
 Output Path Conflicts
 ~~~~~~~~~~~~~~~~~~~~~

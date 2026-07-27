@@ -59,7 +59,29 @@ class PipelineRegistry:
         self.manifest: List[Dict] = []
         self.jobs_by_hash: Dict[str, Optional[str]] = {}  # hash -> run_id
         self.jobs_by_path: Dict[str, str] = {}  # path -> hash
-        self.finalized_steps: set = set()  # step_ids whose finals are present
+        # Qualified step paths whose finals are present. Qualified, not bare
+        # step ids: one registry is shared by the whole pipeline tree, so a
+        # sub-pipeline step must not be confused with a parent step of the
+        # same name.
+        self.finalized_steps: set = set()
+        # Count of iterations whose finals are present, per qualified step. A
+        # batch step only counts as finalised once *every* iteration is done:
+        # promoting on the first one would prune feeders that the remaining
+        # iterations still need. Promotion happens in Pipeline.submit, which
+        # knows the iteration count.
+        self.finalized_iterations: Dict[str, int] = {}
+        # Stack of enclosing step ids, pushed by exec_pipeline_unit around a
+        # sub-pipeline run. Registration is sequential, so a plain stack is
+        # enough; nothing here is touched once jobs are executing.
+        self.step_path: List[str] = []
+
+    def qualified(self, step_id: str) -> str:
+        """Return ``step_id`` prefixed with the enclosing sub-pipeline steps.
+
+        Uses the same dotted notation as ``depends_on`` references, so
+        ``step_sub.step_align`` means the same thing in both places.
+        """
+        return ".".join(self.step_path + [step_id])
 
     def write_tsv(self, path: str) -> None:
         if not self.manifest:
@@ -1033,9 +1055,32 @@ class Pipeline:
                     item.sub_step_children or {},
                 )
 
+            # Promote a step to "finalised" only when every one of its
+            # iterations had its finals present. A batch step that is only
+            # partly done still needs its feeders: promoting on the first
+            # finished iteration cancels the alignment for samples that were
+            # never started, which no restart can recover from.
+            if item.step_id:
+                qualified = registry.qualified(item.step_id)
+                done = registry.finalized_iterations.get(qualified, 0)
+                # batch_groups has one entry per iteration, including the
+                # skipped ones; a non-batch step is a single iteration.
+                total = (
+                    len(item.batch_groups)
+                    if item.batch_groups is not None
+                    else 1
+                )
+                if done and done == total:
+                    registry.finalized_steps.add(qualified)
+                elif done:
+                    log.log.info(
+                        "Step %s: %d of %d iterations complete, keeping "
+                        "upstream jobs for the rest" % (qualified, done, total)
+                    )
+
             # Track results for this step.
             if hasattr(item, "step_id") and item.step_id:
-                if item.step_id in registry.finalized_steps:
+                if registry.qualified(item.step_id) in registry.finalized_steps:
                     # Finals present: prune upstream pending jobs and cut dep chain so
                     # downstream steps don't wait for work that no longer needs doing.
                     self._prune_upstream_jobs(
@@ -1334,7 +1379,8 @@ def exec_snippet_unit(
     # Deduplication and manifest registration
     if registry is not None and results_dict:
         h = _results_hash(item.name, results_dict)
-        step_name = item.step_id or item.name
+        # Qualified so nested steps stay distinguishable in the manifest.
+        step_name = registry.qualified(item.step_id) if item.step_id else item.name
         # Flatten list-valued results (e.g. scattered interval lists) to individual paths
         flat_results = [
             (key, str(p))
@@ -1392,6 +1438,10 @@ def exec_snippet_unit(
     # Pipeline.submit() can prune upstream pending jobs from the YAML.
     storage = _resolve_backend(log)
     if registry is not None and item.step_id and item.final_outputs and results_dict:
+        # A key the snippet never returns can never be satisfied, so the step
+        # is not complete. Skipping such keys instead would silently weaken the
+        # condition to whichever keys happen to be spelled correctly.
+        unknown_finals = [k for k in item.final_outputs if k not in results_dict]
         final_paths_flat = [
             str(p)
             for k in item.final_outputs
@@ -1402,13 +1452,27 @@ def exec_snippet_unit(
                 else [results_dict[k]]
             )
         ]
-        if final_paths_flat and all(
+        if unknown_finals:
+            log.log.warning(
+                "Step %s declares final_outputs %s which snippet %s does not "
+                "return (it returns %s): not treating the step as complete"
+                % (
+                    item.step_id,
+                    ", ".join(sorted(unknown_finals)),
+                    item.name,
+                    ", ".join(sorted(results_dict)),
+                )
+            )
+        if not unknown_finals and final_paths_flat and all(
             size is not None
             for size in storage.check_outputs(final_paths_flat).values()
         ):
-            registry.finalized_steps.add(item.step_id)
+            qualified = registry.qualified(item.step_id)
+            registry.finalized_iterations[qualified] = (
+                registry.finalized_iterations.get(qualified, 0) + 1
+            )
             log.log.info(
-                "Final outputs present for snippet %s: treating as complete, will prune upstream"
+                "Final outputs present for snippet %s: skipping this iteration"
                 % item.name
             )
             return []
@@ -1514,9 +1578,18 @@ def exec_pipeline_unit(
     # may as well try to change pype.utils.arguments.Argument.to_argv
     # return in case of store_true/false
     log.log.info("Pipeline %s relevant item.arguments: %s" % (item.name, arg_dict))
-    this_pipeline.submit(
-        subparsers, arg_str, queue, profile, log, progress, item.jobs, registry=registry
-    )
+    # Qualify every step the sub-pipeline registers with this step's id, so its
+    # step ids cannot collide with the caller's in the shared registry.
+    if registry is not None and item.step_id:
+        registry.step_path.append(item.step_id)
+    try:
+        this_pipeline.submit(
+            subparsers, arg_str, queue, profile, log, progress, item.jobs,
+            registry=registry,
+        )
+    finally:
+        if registry is not None and item.step_id:
+            registry.step_path.pop()
     # Expose the sub-pipeline's per-step jobs so the parent can resolve dotted
     # dependencies (step.sub_step) against this run.
     item.sub_step_results = getattr(this_pipeline, "__step_results__", {})

@@ -1,0 +1,37 @@
+info:
+  description: aligned batch consumer over a batch producer, consumer tags finals
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    sample_in: Per-sample inputs
+    cram: Per-sample intermediates (the expensive alignment output)
+    final: Per-sample deliverables
+  nargs:
+    sample_in: '+'
+    cram: '+'
+    final: '+'
+steps:
+  step_align:
+    name: lower_fa
+    type: batch_snippet
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '-i': '%(sample_in)s'
+          '-o': '%(cram)s'
+  step_wakhan:
+    name: complement_fa
+    type: batch_snippet
+    depends_on:
+    - step_align
+    batch_align:
+    - step_align
+    final_outputs:
+    - out
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '-i': '%(cram)s'
+          '-o': '%(final)s'

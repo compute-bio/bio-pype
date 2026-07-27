@@ -28,6 +28,7 @@ from pype.exceptions import (
     SnippetResultsTemplateSobstitutionError,
 )
 from pype.utils.arguments import get_arg_from_string
+from pype.utils.introspect import get_snippet_interface
 from pype.utils.pipeline import Pipeline, pipeline_argparse_ui
 from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
@@ -375,6 +376,47 @@ class PipelineValidator:
 
         for item in self.pipeline.pipelineitems:
             self._validate_item_arguments(item)
+            self._validate_final_outputs(item)
+
+    def _validate_final_outputs(self, item: Any) -> None:
+        """Check every ``final_outputs`` key against the snippet's results.
+
+        A key the snippet never returns can never be satisfied, so the step
+        would never be treated as complete and its upstream would never be
+        pruned. That is silent at runtime, so catch it here.
+        """
+        final_outputs = getattr(item, "final_outputs", None)
+        if not final_outputs or not self.pype_snippets_modules:
+            return
+        item_name = getattr(item, "name", "")
+        if item_name not in self.pype_snippets_modules:
+            return
+        try:
+            interface = get_snippet_interface(
+                self.pype_snippets_modules[item_name], item_name
+            )
+        except Exception:
+            return
+        declared = set(interface.results)
+        if not declared:
+            return
+        for key in final_outputs:
+            if key in declared:
+                continue
+            # final_outputs entries are list items on their own line, so scope
+            # the search to the step block rather than matching a same-line
+            # "final_outputs:" prefix.
+            line = self._get_line_nr(key, in_step=getattr(item, "step_id", None))
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                line,
+                0,
+                10,
+                "final_outputs key '%s' is not a result of snippet '%s' "
+                "(available: %s)"
+                % (key, item_name, ", ".join(sorted(declared)) or "none"),
+                "unknown-final-output",
+            )
 
     def _validate_item_arguments(self, item: Any) -> None:
         """Validate a single pipeline item's arguments.

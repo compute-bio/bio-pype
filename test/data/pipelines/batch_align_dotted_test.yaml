@@ -1,0 +1,35 @@
+info:
+  description: test batch_align on a batch_pipeline sub-step (dotted dependency)
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta file(s)
+    lower_fa: Lower case output(s)
+    compl_fa: Complement output(s)
+  nargs:
+    input_fa: '+'
+    lower_fa: '+'
+    compl_fa: '+'
+steps:
+  step_batch:
+    name: batch_align_sub
+    type: batch_pipeline
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '--input': '%(input_fa)s'
+          '--lowered': '%(lower_fa)s'
+  step_compl:
+    name: complement_fa
+    type: batch_snippet
+    depends_on:
+    - step_batch.step_lower
+    batch_align:
+      step_batch.step_lower: input
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '--input': '%(input_fa)s'
+          '-o': '%(compl_fa)s'

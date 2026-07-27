@@ -1,0 +1,16 @@
+info:
+  description: sub-pipeline whose step id also exists in the calling pipeline
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    sub_in: Sub-pipeline input
+    sub_out: Sub-pipeline deliverable
+steps:
+  step_shared:
+    name: reverse_fa
+    type: snippet
+    final_outputs:
+    - out
+    arguments:
+      '-i': '%(sub_in)s'
+      '-o': '%(sub_out)s'

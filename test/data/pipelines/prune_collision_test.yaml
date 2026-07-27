@@ -1,0 +1,32 @@
+info:
+  description: parent pipeline reusing a step id that a sub-pipeline also uses
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    sub_out: Sub-pipeline deliverable
+    a_fa: Parent intermediate
+    b_fa: Parent output consuming the intermediate
+steps:
+  step_sub:
+    name: prune_sub_test
+    type: pipeline
+    arguments:
+      --sub_in: '%(input_fa)s'
+      --sub_out: '%(sub_out)s'
+  step_shared:
+    name: lower_fa
+    type: snippet
+    depends_on:
+    - step_sub
+    arguments:
+      '-i': '%(input_fa)s'
+      '-o': '%(a_fa)s'
+  step_after:
+    name: complement_fa
+    type: snippet
+    depends_on:
+    - step_shared
+    arguments:
+      '-i': '%(a_fa)s'
+      '-o': '%(b_fa)s'

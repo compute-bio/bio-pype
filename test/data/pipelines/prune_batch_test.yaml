@@ -1,0 +1,30 @@
+info:
+  description: batch step tagging final outputs, fed by a shared upstream step
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    a_fa: Shared intermediate
+    out_fa: Per-item deliverables
+  nargs:
+    out_fa: '+'
+steps:
+  step_a:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(input_fa)s'
+      '-o': '%(a_fa)s'
+  step_batch:
+    name: complement_fa
+    type: batch_snippet
+    depends_on:
+    - step_a
+    final_outputs:
+    - out
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '-i': '%(a_fa)s'
+          '-o': '%(out_fa)s'

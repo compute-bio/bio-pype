@@ -176,6 +176,15 @@ Note that a *partial* key mismatch behaves like the analogous case for
 consumer iteration matches and another does not, the failing iteration is the
 one that raises.
 
+Interaction with final_outputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Because aligned iterations have their own dependencies rather than a shared
+barrier, a partly finished batch has a mix of iterations that are done and
+iterations whose producer still has to run. A batch step is therefore only
+treated as complete, and its feeders only cancelled, once **every** iteration
+has its final outputs. See :ref:`final_outputs`.
+
 See Also
 --------
 

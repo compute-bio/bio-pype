@@ -1,0 +1,37 @@
+info:
+  description: positional batch_align over batches of different lengths
+  date: '2026-07-27'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta file(s)
+    lower_fa: Lower case output(s)
+    mid_fa: Unrelated input(s) for the consumer batch
+    compl_fa: Complement output(s)
+  nargs:
+    input_fa: '+'
+    lower_fa: '+'
+    mid_fa: '+'
+    compl_fa: '+'
+steps:
+  step_lower:
+    name: lower_fa
+    type: batch_snippet
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '-i': '%(input_fa)s'
+          '-o': '%(lower_fa)s'
+  step_compl:
+    name: complement_fa
+    type: batch_snippet
+    depends_on:
+    - step_lower
+    batch_align:
+    - step_lower
+    arguments:
+      --input_batch:
+        type: batch_list_arg
+        value:
+          '-i': '%(mid_fa)s'
+          '-o': '%(compl_fa)s'
