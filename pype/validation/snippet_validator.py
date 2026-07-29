@@ -13,7 +13,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 from pype.exceptions import SnippetResultsTemplateSobstitutionError
-from pype.utils.snippets import ArgumentList, SnippetMd
+from pype.utils.snippets import (
+    ArgumentList,
+    SnippetMd,
+    find_unescaped_percent,
+)
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
     Diagnostic,
@@ -115,6 +119,20 @@ class SnippetValidator:
             )
         )
 
+    def _find_raw_line(self, text: str, from_line: int = 0) -> int:
+        """0-based file line index of ``text``, searching from ``from_line``.
+
+        Section content is stripped before parsing, so offsets computed inside
+        a section do not map back to the file. Matching the line text against
+        the raw file is both simpler and accurate. Returns a 0-based index,
+        matching the Location convention used by the other diagnostics.
+        """
+        target = text.strip()
+        for offset, line in enumerate(self._raw_lines[from_line:], start=from_line):
+            if line.strip() == target:
+                return offset
+        return from_line
+
     def _load_snippet(self, file_path: Path) -> None:
         if self.snippet is None:
             try:
@@ -152,6 +170,7 @@ class SnippetValidator:
         self.friendly_name = ""
         self.profile_files_dict = {}
         self.profile_programs_dict = {}
+        self._raw_lines = []
 
         # Read file content
         try:
@@ -171,6 +190,10 @@ class SnippetValidator:
                 "snippet",
                 self.diagnostics,
             )
+
+        # Keep the raw content so diagnostics inside sections can resolve a
+        # true file line number (section content is stripped, which shifts it).
+        self._raw_lines = content.split("\n")
 
         # Parse sections
         sections = MarkdownSectionParser.parse_sections(content)
@@ -747,6 +770,26 @@ class SnippetValidator:
                         "invalid-chunk-header",
                     )
 
+            # A literal '%' must be escaped as '%%', otherwise rendering the
+            # chunk fails at run time with an opaque "unsupported format
+            # character" message. Uses the same locator as the runtime so both
+            # agree on what counts as valid templating.
+            located = find_unescaped_percent(chunk["code"])
+            if located is not None:
+                line_nr, line_text, column = located
+                abs_line = self._find_raw_line(line_text, section.start_line)
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    abs_line,
+                    column,
+                    column + 1,
+                    f"Unescaped '%' in code chunk: {line_text.strip()!r}. "
+                    f"Chunk code is rendered with Python %-formatting, so a "
+                    f"literal percent must be written as '%%'. Use '%(name)s' "
+                    f"for pype variables and '%%' for everything else.",
+                    "unescaped-percent",
+                )
+
     def _validate_variables(self, content: str, sections: Dict) -> None:
         """Validate variable definitions and usage.
 
@@ -971,10 +1014,17 @@ class SnippetValidator:
             snippet_content
         )
 
-        # Convert to list and add profile variables
+        # Convert to list and add the prefixed namespaces an I/O declaration may
+        # legitimately reference. These resolve at runtime exactly like plain
+        # arguments do, so omitting them here reported working snippets as
+        # broken (_validate_variables already accepts them for %(...)s use).
         defined_vars_list = list(defined_variables)
         defined_vars_list.extend(
             f"profile_{var}" for var in self.profile_files_dict.keys()
+        )
+        defined_vars_list.extend(f"results_{key}" for key in self.results_dict)
+        defined_vars_list.extend(
+            f"requirements_{key}" for key in self.requirements_dict
         )
 
         # Find line numbers for I/O declarations to report accurate errors

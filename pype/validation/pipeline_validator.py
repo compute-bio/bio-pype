@@ -9,9 +9,7 @@ Structure follows the snippet validator pattern for consistency.
 import logging
 import os
 import re
-import sys
 from copy import copy
-from io import StringIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -28,7 +26,7 @@ from pype.exceptions import (
     SnippetResultsTemplateSobstitutionError,
 )
 from pype.utils.arguments import get_arg_from_string
-from pype.utils.introspect import get_snippet_interface
+from pype.utils.introspect import get_pipeline_interface, get_snippet_interface
 from pype.utils.pipeline import Pipeline, pipeline_argparse_ui
 from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
@@ -42,6 +40,21 @@ from pype.validation.core import (
 )
 
 logger = logging.getLogger("bio_pype_lsp.validation")
+
+
+def _argument_flags(arg: Any) -> List[str]:
+    """Every flag spelling an introspected argument accepts, e.g. ['-i', '--input'].
+
+    ArgumentInfo.flags renders these for display; validation needs them as a
+    list to test membership and to report the alternatives.
+    """
+    flags = []
+    if getattr(arg, "alias", None):
+        flags.append("-%s" % arg.alias)
+    if getattr(arg, "long_alias", None):
+        flags.append("--%s" % arg.long_alias)
+    flags.append("--%s" % arg.name)
+    return flags
 
 
 class _DummyLogger:
@@ -431,9 +444,10 @@ class PipelineValidator:
         """
         item_type = getattr(item, "type", "unknown")
 
-        # Only validate snippet and batch_snippet types (not pipeline types)
         if item_type in ("snippet", "batch_snippet"):
             self._validate_snippet_arguments(item)
+        elif item_type in ("pipeline", "batch_pipeline"):
+            self._validate_sub_pipeline_arguments(item)
 
         # Validate each argument
         for argument in item.arguments.arguments:
@@ -444,7 +458,13 @@ class PipelineValidator:
     def _extract_snippet_arguments(
         self, snippet_module: Any, item_name: str
     ) -> Dict[str, Any]:
-        """Extract expected arguments from a snippet by inspecting its parser.
+        """Expected arguments of a snippet, keyed by every accepted flag.
+
+        Delegates to :func:`pype.utils.introspect.get_snippet_interface`, which
+        is the single canonical place that knows how to inspect a SnippetMd, a
+        Snippet wrapper and a raw Python module. Re-deriving this here used to
+        return nothing at all for Python-module snippets, which then made every
+        argument look unrecognized.
 
         Results are cached by item_name for performance.
 
@@ -453,8 +473,8 @@ class PipelineValidator:
             item_name: Name of the snippet
 
         Returns:
-            Dictionary mapping argument strings (e.g., '-i', '--input') to their actions,
-            or empty dict if extraction fails
+            Dict mapping each flag ('-i', '--input') to its ArgumentInfo, or an
+            empty dict if the snippet cannot be introspected.
         """
         # Check server-level cache first (shared across all validations)
         if item_name in self._server_snippet_args_cache:
@@ -464,54 +484,16 @@ class PipelineValidator:
         if item_name in self._snippet_args_cache:
             return self._snippet_args_cache[item_name]
 
-        # Create a temporary parser
-        temp_parser = ArgumentParser(add_help=False)
-        temp_subparsers = temp_parser.add_subparsers()
-
-        snippet_parser = None
-
         try:
-            if hasattr(snippet_module, "argparse"):
-                # SnippetMd: argparse() adds arguments to the parser
-                snippet_parser = snippet_module.argparse(temp_subparsers)
-            else:
-                # Python Snippet: Try calling with --help and capture output
-                old_stdout = sys.stdout
-                old_stderr = sys.stderr
-                sys.stdout = StringIO()
-                sys.stderr = StringIO()
-
-                try:
-                    # Call snippet with --help to get argument info
-                    # Uses pre-created dummy objects for performance
-                    snippet_module.snippet(
-                        temp_subparsers,
-                        ["--help"],
-                        self._dummy_profile,
-                        self._dummy_log,
-                    )
-                except SystemExit:
-                    # Expected when --help is used
-                    pass
-                finally:
-                    sys.stdout = old_stdout
-                    sys.stderr = old_stderr
-
-                # Try the direct parser approach as well
-                snippet_parser = snippet_module.add_parser(temp_subparsers)
-
+            interface = get_snippet_interface(snippet_module, item_name)
         except Exception:
-            # If anything fails, cache and return empty dict
             self._server_snippet_args_cache[item_name] = {}
             return {}
 
-        # Extract arguments from parser's _actions
-        snippet_expected_args = {}
-        if snippet_parser and hasattr(snippet_parser, "_actions"):
-            for action in snippet_parser._actions:
-                if hasattr(action, "option_strings") and action.option_strings:
-                    for opt_string in action.option_strings:
-                        snippet_expected_args[opt_string] = action
+        snippet_expected_args: Dict[str, Any] = {}
+        for arg in interface.arguments:
+            for flag in _argument_flags(arg):
+                snippet_expected_args[flag] = arg
 
         # Cache the result in server-level cache (shared across validations)
         self._server_snippet_args_cache[item_name] = snippet_expected_args
@@ -621,11 +603,12 @@ class PipelineValidator:
             if item_type == "batch_snippet":
                 pipeline_arg_keys.update(batch_arg_keys)
 
-            # Build set of required arguments
-            required_args = set()
-            for opt_string, action in snippet_expected_args.items():
-                if getattr(action, "required", False):
-                    required_args.add(opt_string)
+            # Build set of required arguments (one entry per canonical name, so
+            # a required argument with a short and a long flag is reported once)
+            required_args = {}
+            for arg in snippet_expected_args.values():
+                if getattr(arg, "required", False):
+                    required_args[arg.name] = arg
 
             # Check if pipeline arguments are recognized by snippet
             for pipeline_key in pipeline_arg_keys:
@@ -643,9 +626,8 @@ class PipelineValidator:
                     )
 
             # Check if required arguments are provided
-            for req_arg in required_args:
-                action = snippet_expected_args[req_arg]
-                option_strings = set(action.option_strings)
+            for arg in required_args.values():
+                option_strings = set(_argument_flags(arg))
 
                 # Check if any variant is provided in pipeline
                 if not pipeline_arg_keys.intersection(option_strings):
@@ -672,6 +654,78 @@ class PipelineValidator:
                 f"Failed to validate arguments for snippet '{item_name}': {e}",
                 "snippet-argument-validation-error",
             )
+
+    def _collect_item_arg_keys(self, item: Any) -> set:
+        """Argument keys a step passes to its target.
+
+        For batch steps the real arguments live inside the batch argument, so
+        they are unwrapped here. Batch plumbing keys are not arguments of the
+        target and are dropped.
+        """
+        BATCH_SPECIAL_ARGS = {
+            "--batch_input", "batch_input", "input_batch", "--input_batch"
+        }
+        item_type = getattr(item, "type", "snippet")
+        keys, batch_keys = set(), set()
+        for argument in item.arguments.arguments:
+            if not hasattr(argument, "key"):
+                continue
+            arg_key = argument.key
+            if (
+                item_type in ("batch_snippet", "batch_pipeline")
+                and getattr(argument, "type", None) == "batch_arg"
+            ):
+                batch_keys.update(self._extract_batch_argument_keys(argument))
+            elif arg_key in BATCH_SPECIAL_ARGS:
+                continue
+            else:
+                keys.add(arg_key)
+        if item_type in ("batch_snippet", "batch_pipeline"):
+            keys.update(batch_keys)
+        return keys
+
+    def _validate_sub_pipeline_arguments(self, item: Any) -> None:
+        """Validate a pipeline/batch_pipeline step against the sub-pipeline's CLI.
+
+        Uses get_pipeline_interface, which resolves the sub-pipeline's arguments
+        through pipeline_argparse_ui, the same path the runtime uses. Without
+        this a misspelled argument on a pipeline-type step passed validation and
+        only failed once the sub-pipeline was actually invoked.
+        """
+        item_name = getattr(item, "name", "unknown")
+        step_id = getattr(item, "step_id", None)
+
+        path = self.workspace_index.get_pipeline_path(item_name)
+        if path is None:
+            # Unresolvable sub-pipeline is reported during Pipeline construction
+            return
+        try:
+            sub = Pipeline(str(path), item_name, self.pype_snippets_modules or {})
+            interface = get_pipeline_interface(sub)
+        except Exception:
+            # A broken sub-pipeline is that file's own problem to report
+            return
+
+        expected = {}
+        for arg in interface.arguments:
+            for flag in _argument_flags(arg):
+                expected[flag] = arg
+        if not expected:
+            return
+
+        for key in self._collect_item_arg_keys(item):
+            if key not in expected:
+                line = self._get_line_nr(key, in_step=step_id)
+                self._add_diagnostic(
+                    DiagnosticSeverity.ERROR,
+                    line,
+                    0,
+                    10,
+                    f"Argument '{key}' in item '{item_name}' not recognized by "
+                    f"pipeline '{item_name}'. Expected arguments: "
+                    f"{sorted(expected.keys())}",
+                    "unknown-argument",
+                )
 
     def _extract_batch_argument_keys(self, batch_argument: Any) -> set:
         """Extract snippet argument keys from inside a batch_list_arg or batch_file_arg.
@@ -753,7 +807,38 @@ class PipelineValidator:
                 )
                 return
 
-            # Validate that result_key exists by calling results() with mock data
+            # Authoritative check: does the snippet declare this result key?
+            # introspect builds its dummy arguments from the snippet's own
+            # interface (and falls back to parsing the results() source), so it
+            # works even for the nested composite/batch cases the mock-argument
+            # path below has to give up on.
+            try:
+                interface = get_snippet_interface(
+                    self.pype_snippets_modules[snippet_name], snippet_name
+                )
+            except Exception:
+                interface = None
+            if interface is not None and interface.results:
+                if result_key not in interface.results:
+                    line = self._get_line_nr(
+                        result_key, in_step=step_id, in_arg=arg_key
+                    )
+                    self._add_diagnostic(
+                        DiagnosticSeverity.ERROR,
+                        line,
+                        0,
+                        10,
+                        f"Result key '{result_key}' not found in snippet "
+                        f"'{snippet_name}'. Available keys: "
+                        f"{sorted(interface.results)} "
+                        f"(in composite argument '{arg_key}')",
+                        "invalid-result-key",
+                    )
+                    return
+
+            # Exercise results() with mock data built from result_arguments.
+            # The key itself is already checked above; this is what surfaces
+            # template-substitution errors in the snippet's results section.
             try:
                 # Build minimal mock arguments from result_arguments
                 mock_args = {}
@@ -789,28 +874,14 @@ class PipelineValidator:
 
                 # Try to get results - this will fail if result_key doesn't exist
                 if mock_args:
-                    # Use cached results if available
+                    # The key itself was already checked above via introspect.
+                    # results() is still exercised here so that a broken
+                    # results section raises and is reported below.
                     cache_key = f"{snippet_name}:{sorted(mock_args.items())}"
-                    if cache_key in self._results_cache:
-                        results_dict = self._results_cache[cache_key]
-                    else:
+                    if cache_key not in self._results_cache:
                         snippet_module = copy(self.pype_snippets_modules[snippet_name])
-                        results_dict = snippet_module.results(mock_args)
-                        self._results_cache[cache_key] = results_dict
-
-                    if result_key not in results_dict:
-                        # Search within the specific argument block
-                        line = self._get_line_nr(
-                            result_key, in_step=step_id, in_arg=arg_key
-                        )
-                        self._add_diagnostic(
-                            DiagnosticSeverity.ERROR,
-                            line,
-                            0,
-                            10,
-                            f"Result key '{result_key}' not found in snippet '{snippet_name}'. "
-                            f"Available keys: {list(results_dict.keys())} (in composite argument '{arg_key}')",
-                            "invalid-result-key",
+                        self._results_cache[cache_key] = snippet_module.results(
+                            mock_args
                         )
 
             except SnippetResultsTemplateSobstitutionError as e:
@@ -866,9 +937,14 @@ class PipelineValidator:
         Returns:
             ValidationResult with diagnostics
         """
-        # Reset state for fresh validation
+        # Reset state for fresh validation. self.pipeline must be cleared too:
+        # a single validator instance is reused for every file in
+        # `pype validate all`, and _load_pipeline below only parses when it is
+        # None, so leaving it set makes every later file be validated against
+        # the first file's pipeline.
         self.diagnostics = []
         self.file_lines = []
+        self.pipeline = None
         self._snippet_args_cache = {}
         self._results_cache = {}
 

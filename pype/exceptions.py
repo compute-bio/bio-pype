@@ -115,6 +115,44 @@ class SnippetResultsTemplateSobstitutionError(SnippetError):
         )
 
 
+class SnippetTemplateEscapeError(SnippetError):
+    """Raised when a code chunk contains a '%' that is not valid templating.
+
+    Snippet chunks are rendered with Python's % formatting, so a literal
+    percent sign (``date +%Y``, ``printf '%.2f'``, ``${var%suffix}``) has to be
+    written as ``%%``. Without that, formatting fails with a message about a
+    format character, which does not point at the real problem.
+    """
+
+    def __init__(
+        self,
+        snippet_name: str,
+        chunk_id: str,
+        line_nr: int,
+        line: str,
+        column: int,
+        detail: str,
+    ):
+        pointer = " " * column + "^"
+        super().__init__(
+            f"Unescaped '%' in snippet '{snippet_name}', chunk '{chunk_id}', "
+            f"line {line_nr}:\n"
+            f"  {line}\n"
+            f"  {pointer}\n"
+            f"  {detail}\n"
+            f"  Chunk code is rendered with Python %-formatting, so a literal "
+            f"percent must be written as '%%'.\n"
+            f"  Use '%(name)s' for pype template variables and '%%' for "
+            f"everything else."
+        )
+        self.context = {
+            "snippet_name": snippet_name,
+            "chunk_id": chunk_id,
+            "line_nr": line_nr,
+            "column": column,
+        }
+
+
 class SnippetResultsArgumentError(SnippetError):
     """Raised when a snippet results from non-md snippet gives an error."""
 

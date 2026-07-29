@@ -219,6 +219,20 @@ def _validate_snippets(args) -> None:
     results = []
 
     if path.is_file():
+        # Python snippets are deliberately out of scope here: they are plain
+        # Python, with no bio_pype-specific file format to check beyond a
+        # module-level function matching the module name. A Python linter or
+        # language server covers the module itself better. Their use *inside a
+        # pipeline* (argument names, result keys) is still fully validated by
+        # `pype validate pipeline`.
+        if path.suffix != ".md":
+            print(
+                f"Skipping {path}: only markdown snippets are validated here. "
+                "Python snippets are plain Python, so use a Python linter for "
+                "the module itself. Their arguments and results are still "
+                "checked wherever a pipeline uses them."
+            )
+            return
         # Single file
         result = validator.validate(path)
         results.append(result)

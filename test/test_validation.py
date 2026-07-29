@@ -8,6 +8,7 @@ Tests cover:
 import unittest
 from pathlib import Path
 
+from pype.utils.snippets import find_unescaped_percent
 from pype.validation.core import (
     Diagnostic,
     DiagnosticSeverity,
@@ -514,3 +515,49 @@ class TestValidationContext(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestUnescapedPercentDetection(unittest.TestCase):
+    """A literal '%' in a code chunk must be escaped as '%%'.
+
+    Chunks are rendered with Python %-formatting, so an unescaped percent
+    fails at run time with an opaque "unsupported format character" message.
+    The same locator backs the runtime error and the validator diagnostic.
+    """
+
+    def test_valid_template_variable_is_not_flagged(self):
+        self.assertIsNone(find_unescaped_percent("echo '%(output)s'"))
+
+    def test_escaped_percent_is_not_flagged(self):
+        self.assertIsNone(find_unescaped_percent("date +%%Y%%m%%d"))
+
+    def test_mixed_valid_usage_is_not_flagged(self):
+        code = "printf '%%.2f\\n' 1.5 > '%(output)s'"
+        self.assertIsNone(find_unescaped_percent(code))
+
+    def test_bare_percent_is_flagged_with_position(self):
+        code = "echo hi\nstamp=$(date +%Y%m%d)\necho done"
+        located = find_unescaped_percent(code)
+        self.assertIsNotNone(located)
+        line_nr, line, column = located
+        self.assertEqual(2, line_nr)
+        self.assertEqual("stamp=$(date +%Y%m%d)", line)
+        self.assertEqual("%", line[column], "column must point at the '%'")
+
+    def test_all_conversion_types_accepted(self):
+        for conv in "diouxXeEfFgGcrsa":
+            code = "echo '%%(v)%s'" % conv
+            self.assertIsNone(
+                find_unescaped_percent(code),
+                "conversion %%(v)%s should be recognised" % conv,
+            )
+
+    def test_percent_not_forming_a_variable_is_flagged(self):
+        # '%(name)' without a conversion character is not valid formatting
+        self.assertIsNotNone(find_unescaped_percent("echo '%(output)'"))
+
+    def test_shell_parameter_expansion_is_flagged(self):
+        # ${var%suffix} is a very common source of this mistake
+        located = find_unescaped_percent("name=${file%.txt}")
+        self.assertIsNotNone(located)
+        self.assertEqual(1, located[0])

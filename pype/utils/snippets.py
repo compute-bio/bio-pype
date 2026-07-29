@@ -30,6 +30,7 @@ from pype.exceptions import (
     SnippetNotFoundError,
     SnippetResultsArgumentError,
     SnippetResultsTemplateSobstitutionError,
+    SnippetTemplateEscapeError,
 )
 from pype.misc import (
     basename_no_extension,
@@ -41,6 +42,37 @@ from pype.misc import (
 from pype.process import Command
 
 _PYPE_SNIPPET_REQUIREMENTS_ENV = "PYPE_SNIPPET_REQUIREMENTS"
+
+
+# A '%' that pype's templating understands: either an escaped literal ('%%')
+# or a named substitution ('%(name)s'). Anything else is a bare percent that
+# Python's % formatting will choke on.
+_VALID_PERCENT = re.compile(r"%%|%\(\w+\)[-#0 +]*[\d.*]*[hlL]?[diouxXeEfFgGcrsa]")
+
+
+def find_unescaped_percent(code: str):
+    """Locate the first '%' in ``code`` that is not valid pype templating.
+
+    Returns (line_nr, line, column) with a 1-based line number and a 0-based
+    column, or None when every '%' is either '%%' or a '%(name)s' reference.
+
+    Shared by the runtime (to explain the failure) and the snippet validator
+    (to catch it before the snippet is ever run), so both agree on what counts
+    as an error.
+    """
+    masked = list(code)
+    for match in _VALID_PERCENT.finditer(code):
+        for i in range(match.start(), match.end()):
+            masked[i] = "\0"
+    for index, char in enumerate(masked):
+        if char != "%":
+            continue
+        line_nr = code.count("\n", 0, index) + 1
+        line_start = code.rfind("\n", 0, index) + 1
+        line_end = code.find("\n", index)
+        line = code[line_start:line_end if line_end != -1 else len(code)]
+        return line_nr, line, index - line_start
+    return None
 
 
 def get_requirements(base: Dict[str, Any]) -> Dict[str, Any]:
@@ -499,8 +531,24 @@ class CodeChunk:
                 missing_keys=missing_keys,
             ) from e
         except (ValueError, TypeError) as e:
-            raise ValueError(
-                f"Template substitution failed in snippet '{self.snippet_name}', chunk '{self.id}': {e}"
+            # By far the most common cause is a literal '%' that was not
+            # escaped as '%%'. Python reports it as an unsupported format
+            # character at a byte offset, which says nothing about the actual
+            # mistake, so point at the line and name the fix.
+            located = find_unescaped_percent("\n".join(self.code))
+            if located is not None:
+                line_nr, line, column = located
+                raise SnippetTemplateEscapeError(
+                    snippet_name=self.snippet_name,
+                    chunk_id=self.id,
+                    line_nr=line_nr,
+                    line=line,
+                    column=column,
+                    detail=str(e),
+                ) from e
+            raise SnippetError(
+                f"Template substitution failed in snippet "
+                f"'{self.snippet_name}', chunk '{self.id}': {e}"
             ) from e
 
         with open(self.code_file, "wt") as code_file:
