@@ -12,7 +12,7 @@ import unittest
 from io import StringIO
 from unittest.mock import MagicMock, PropertyMock, patch
 
-from pype.commands import main
+from pype.commands import _run, main
 from pype.exceptions import ProfileError
 
 
@@ -239,9 +239,44 @@ class TestProfileErrorHandling(unittest.TestCase):
         mock_parser.return_value = mock_parser_instance
         mock_modules.return_value = {}
 
-        # Execute & Verify - should raise ProfileError with multiple profiles but no default
+        # Execute & Verify - the underlying logic raises ProfileError when
+        # multiple profiles exist but none is the default.
         with self.assertRaises(ProfileError):
-            main()
+            _run()
+
+    @patch("pype.commands.get_profiles")
+    @patch("pype.commands.PYPE_PROFILES")
+    @patch("pype.commands.get_modules")
+    @patch("pype.commands.DefaultHelpParser")
+    def test_pype_error_is_reported_without_traceback(
+        self, mock_parser, mock_modules, mock_pype_profiles, mock_get_profiles
+    ):
+        """main() turns a PypeError into a message and a non-zero exit.
+
+        The traceback is noise for anyone who is not debugging bio_pype
+        itself; PYPE_TRACEBACK restores it.
+        """
+        del mock_pype_profiles.default
+        mock_get_profiles.return_value = {
+            "profile1": {},
+            "profile2": {},
+            "profile3": {},
+        }
+        mock_parser_instance = MagicMock()
+        mock_parser_instance.parse_known_args.return_value = (
+            MagicMock(module=None),
+            [],
+        )
+        mock_parser.return_value = mock_parser_instance
+        mock_modules.return_value = {}
+
+        stderr = StringIO()
+        with patch("sys.stderr", stderr):
+            with self.assertRaises(SystemExit) as caught:
+                main()
+        self.assertEqual(1, caught.exception.code)
+        self.assertIn("default", stderr.getvalue())
+        self.assertIn("PYPE_TRACEBACK", stderr.getvalue())
 
 
 if __name__ == "__main__":

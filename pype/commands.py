@@ -1,15 +1,39 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+import sys
+
 import pype.modules
-from pype.__config__ import PYPE_PROFILES
+from pype.__config__ import PYPE_PROFILES, PYPE_TRACEBACK
 from pype.__version__ import AUTHOR, DATE, VERSION
-from pype.exceptions import ProfileError
+from pype.exceptions import ProfileError, PypeError
 from pype.misc import DefaultHelpParser, SubcommandHelpFormatter, get_modules
 from pype.utils.profiles import get_profiles
 
 
 def main():
+    """CLI entry point.
+
+    Reports pype's own errors as a plain message instead of a traceback: they
+    describe a problem with a snippet, pipeline or profile, so the stack that
+    produced them is noise for anyone not debugging bio_pype itself. Set
+    PYPE_TRACEBACK (env var or config file) to get the traceback back. Any
+    other exception is a bug in bio_pype and still raises normally.
+    """
+    try:
+        return _run()
+    except PypeError as error:
+        if PYPE_TRACEBACK:
+            raise
+        print("\n%s\n" % error, file=sys.stderr)
+        print(
+            "(set PYPE_TRACEBACK=1 to see the full Python traceback)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
+def _run():
     """
     Execute the function with args
     """

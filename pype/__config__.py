@@ -54,6 +54,18 @@ try:
 except Exception:
     conf_dict = {}
 
+def _as_bool(value):
+    """Parse a boolean setting from an env var or the config file.
+
+    Plain ``bool()`` is useless here: every non-empty string is truthy, so
+    ``PYPE_TRACEBACK=0`` would enable the setting. Accepts the usual spellings
+    and treats anything else as true, so a bare ``PYPE_TRACEBACK=1`` works.
+    """
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("", "0", "false", "no", "off")
+
+
 env_vars = {
     "PYPE_MODULES": {"default": None, "type": str},
     "PYPE_SNIPPETS": {"default": None, "type": str},
@@ -82,6 +94,11 @@ env_vars = {
     "PYPE_QUEUE_PARTITIONS_CONFIG": {"default": None, "type": str},
     "PYPE_SINGULARITY_CACHE": {"default": os.getcwd(), "type": str},
     "PYPE_EDITOR": {"default": os.environ.get("EDITOR", "vi"), "type": str},
+    # Show the Python traceback for pype's own errors instead of just the
+    # message. Off by default: a pype error describes a problem with a
+    # snippet, pipeline or profile, and the stack is only useful when
+    # debugging bio_pype itself.
+    "PYPE_TRACEBACK": {"default": False, "type": _as_bool},
     "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
     "COMPUTE_BIO_TOKEN": {"default": None, "type": str},
     # Carbon tracking (optional)
@@ -242,6 +259,7 @@ PYPE_QUEUE_ACCOUNT = env_dict["PYPE_QUEUE_ACCOUNT"]
 PYPE_QUEUE_PARTITION = env_dict["PYPE_QUEUE_PARTITION"]
 PYPE_QUEUE_PARTITIONS_CONFIG = env_dict["PYPE_QUEUE_PARTITIONS_CONFIG"]
 PYPE_EDITOR = env_dict["PYPE_EDITOR"]
+PYPE_TRACEBACK = env_dict["PYPE_TRACEBACK"]
 
 # compute.bio API integration (optional)
 # Set these environment variables or add to ~/.bio_pype/config to enable API monitoring
