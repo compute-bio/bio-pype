@@ -79,6 +79,25 @@ class PipelineDependencyError(PipelineError):
         )
 
 
+class PipelineRunLockError(PipelineError):
+    """Another coordinator is already driving this pipeline run.
+
+    Two coordinators on one pipeline_runtime.yaml do not interleave: each loads
+    the file once and flushes its whole in-memory state every poll cycle, so the
+    second one overwrites the first wholesale.
+    """
+
+    def __init__(self, holder: str, lock_file: str, override_flag: str):
+        super().__init__(
+            f"This pipeline run is already being driven by {holder}. "
+            f"Lock: {lock_file}. "
+            f"If that coordinator is definitely gone, re-run with {override_flag}.",
+            None,
+            holder=holder,
+            lock_file=lock_file,
+        )
+
+
 class SnippetError(PypeError):
     """Base class for snippet-related errors."""
 

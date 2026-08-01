@@ -106,10 +106,46 @@ Configuration Variables
      - Default partition/queue name for job submission
    * - PYPE_QUEUE_PARTITIONS_CONFIG
      - Path to a partition configuration file used for resource matching
+   * - PYPE_TRACEBACK
+     - Show the full Python traceback on error instead of a one-line message
+       (default: unset, meaning off)
+   * - PYPE_FORCE_TAKEOVER
+     - Drive a pipeline run whose coordinator lock is still held (default:
+       unset). Prefer ``pype resume --force-takeover``; see :ref:`resume`
    * - COMPUTE_BIO_API_URL
      - compute.bio API endpoint for web monitoring (default: https://app.compute.bio/api/v1)
    * - COMPUTE_BIO_TOKEN
      - API authentication token for compute.bio (optional; leave unset to disable API integration)
+
+Error output and tracebacks
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default pype reports errors as a single readable line rather than a Python
+traceback, because the traceback is rarely what a workflow author needs and it
+buries the message that matters:
+
+.. code-block:: console
+
+   ERROR: Snippet 'bwa_mem' failed with exit code 1
+   (set PYPE_TRACEBACK=1 to see the full Python traceback)
+
+Set ``PYPE_TRACEBACK`` when you are debugging pype itself, or when an error
+message is not specific enough to act on:
+
+.. code-block:: console
+
+   export PYPE_TRACEBACK=1
+   pype pipelines --log logs my_pipeline --input data.txt
+
+``0``, ``false``, ``no``, ``off`` and an empty value all disable it; any other
+value enables it. So ``PYPE_TRACEBACK=0`` turns tracebacks off, as you would
+expect, and a typo enables them rather than silently doing nothing.
+
+It can also be set in ``~/.bio_pype/config``:
+
+.. code-block:: ini
+
+   PYPE_TRACEBACK=1
 
 Temporary directories
 ^^^^^^^^^^^^^^^^^^^^^^

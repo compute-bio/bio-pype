@@ -37,6 +37,42 @@ from pype.utils.logs import QueueLogDir
 from pype.utils.runtime import Runtime, _archive_job_attempt
 
 
+def api_command(_method=None, *, needs_run_lock: bool = False):
+    """Mark a handler method as callable through the compute.bio API.
+
+    needs_run_lock marks a command that acts on the run rather than just reading
+    it. The listener daemon takes the coordinator lock before executing those,
+    so it can never act on a run some coordinator is still driving. Read-only
+    commands skip the lock: Runtime serves them from an in-memory snapshot and
+    flush() is atomic, so a reader sees the old file or the new one, never a
+    torn one.
+
+    execute_command dispatches only to methods carrying this marker. Without it
+    the command_type field of an API message reaches *any* handler attribute,
+    including internals that take a single argument and hand it to subprocess
+    (e.g. _submit_to_slurm, _submit_to_lsf) — a dict is a valid argv sequence,
+    so that is arbitrary command execution on the worker.
+
+    Queue modules loaded from PYPE_MODULES expose their own commands by
+    decorating them the same way; the method name still has to match
+    command_type exactly.
+    """
+
+    def decorate(method):
+        method._pype_api_command = True
+        method._pype_needs_run_lock = needs_run_lock
+        return method
+
+    return decorate(_method) if _method is not None else decorate
+
+
+def command_needs_run_lock(handler: "QueueCommandHandler", cmd: Dict[str, Any]) -> bool:
+    """True if this command acts on the run and must hold the coordinator lock."""
+    cmd_type = cmd.get("type") or cmd.get("command_type", "")
+    method = getattr(handler, cmd_type, None) if isinstance(cmd_type, str) else None
+    return bool(getattr(method, "_pype_needs_run_lock", False))
+
+
 def parse_command_data(
     cmd: Dict[str, Any],
     runtime_file: Optional[Union[str, Path]] = None,
@@ -77,8 +113,11 @@ def execute_command(
     - Listener daemon (pype.modules.compute_bio) for inactive workers
     - CommandWatcher (pype.utils.compute_bio_api) for active pipelines
 
-    Uses direct dispatch via getattr() - handler method names must match
-    API command_type exactly (e.g., "get_snippet_logs", "cancel").
+    Dispatch is by name — handler method names must match API command_type
+    exactly (e.g., "get_snippet_logs", "cancel") — but only methods marked with
+    @api_command are reachable. The API is an untrusted input here: it is a
+    remote party telling a process running as the pipeline owner what to do, so
+    an unrestricted getattr() would expose every handler internal.
 
     Args:
         handler: QueueCommandHandler instance
@@ -91,8 +130,10 @@ def execute_command(
     cmd_type = cmd.get("type") or cmd.get("command_type", "unknown")
     data = parse_command_data(cmd, runtime_file)
 
-    method = getattr(handler, cmd_type, None)
-    if method is None:
+    # isinstance guard: getattr() raises TypeError on a non-string name, and the
+    # API controls this field entirely (JSON gives no guarantee it is a string).
+    method = getattr(handler, cmd_type, None) if isinstance(cmd_type, str) else None
+    if method is None or not getattr(method, "_pype_api_command", False):
         return {"success": False, "error": f"Unknown command: {cmd_type}"}
 
     try:
@@ -108,6 +149,8 @@ def _update_command_requirements(command: str, new_resources: dict) -> str:
     which produces single-quoted JSON, so the regex is reliable.
     If the variable is absent (snippet had no requirements override at registration
     time), it is injected at the front of the command so the override takes effect.
+    This rewrite is what makes an edited ncpu or mem reach the job: without it the
+    snippet would keep using the requirements it was registered with.
     """
     pattern = r"PYPE_SNIPPET_REQUIREMENTS='([^']*)'"
     match = re.search(pattern, command)
@@ -119,11 +162,11 @@ def _update_command_requirements(command: str, new_resources: dict) -> str:
     except (json.JSONDecodeError, TypeError):
         existing = {}
     existing.update(new_resources)
-    return re.sub(
-        pattern,
-        f"PYPE_SNIPPET_REQUIREMENTS={shlex.quote(json.dumps(existing))}",
-        command,
-    )
+    token = f"PYPE_SNIPPET_REQUIREMENTS={shlex.quote(json.dumps(existing))}"
+    # Callable replacement: re.sub expands backslash escapes (\1, \g<0>, \\) in a
+    # *string* replacement, and the requirement values reaching this point can
+    # contain backslashes, which would corrupt the JSON or inject a capture group.
+    return re.sub(pattern, lambda _: token, command)
 
 
 class QueueCommandHandler(ABC):
@@ -143,6 +186,13 @@ class QueueCommandHandler(ABC):
     # Declared here so the linter knows the attribute exists and its type.
     runtime: "Runtime"
 
+    # Environment variables through which this scheduler tells a running job its
+    # own id. Set by the scheduler daemon, so they identify the *coordinator*
+    # when the coordinator was itself submitted as a batch job (the common case
+    # where compute on the login node is not allowed). Empty for queues that
+    # run the coordinator locally. See pype.utils.runlock.
+    JOB_ID_ENV_VARS: Tuple[str, ...] = ()
+
     # ===== SHARED UTILITIES =====
 
     @staticmethod
@@ -154,6 +204,86 @@ class QueueCommandHandler(ABC):
         """
         m = re.search(r"--log\s+(\S+)", command)
         return m.group(1) if m else None
+
+    def apply_runtime_change(self, change) -> Dict[str, Any]:
+        """Apply a mutation to pipeline_runtime.yaml and report the outcome.
+
+        This default is the *standalone* path, used by the listener daemon,
+        which has no execution loop and holds the coordinator lock for the
+        duration of the command: it applies the change and persists it here.
+
+        When a handler is attached to a running coordinator, BaseQueue replaces
+        this with a version that hands the change to the main loop instead, so
+        that exactly one thread ever mutates the runtime. Handlers are written
+        against this seam and do not know which mode they are in; what they must
+        never do is touch runtime._data themselves.
+
+        Args:
+            change: callable taking the live runtime dict, returning a result
+                dict. It runs under the runtime lock, so it must be quick and
+                must re-check anything it validated against an earlier snapshot.
+        """
+        result = self.runtime.apply(change)
+        self.runtime.flush()
+        return result
+
+    # ===== API INPUT VALIDATION =====
+    # Identifiers arriving from the API name things on this machine, so each one
+    # is resolved against the pipeline's own runtime state before it is used.
+    # Without this a caller can, for instance, cancel queue jobs that belong to
+    # the user but not to this pipeline.
+
+    @staticmethod
+    def _validated_run_id(run_id: Any, runtime_data: Dict[str, Any]) -> str:
+        """Return run_id if it names a job in this pipeline, else raise ValueError.
+
+        Rejects the ``__pipeline_metadata__`` / ``__pipeline_environment__``
+        sections, which are dicts and would otherwise accept job mutations.
+        """
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("Missing run_id")
+        if Runtime.is_metadata_key(run_id) or run_id not in runtime_data:
+            raise ValueError(f"Job '{run_id}' not found")
+        if not isinstance(runtime_data[run_id], dict):
+            raise ValueError(f"Job '{run_id}' is not a job entry")
+        return run_id
+
+    @staticmethod
+    def _validated_queue_id(queue_id: Any, runtime_data: Dict[str, Any]) -> str:
+        """Return queue_id if this pipeline owns it, else raise ValueError.
+
+        The queue id is passed to scancel/bkill, which act on any job of this
+        user, so it is only honoured when some job entry claims it.
+        """
+        if not isinstance(queue_id, (str, int)) or queue_id == "":
+            raise ValueError("Invalid queue_id")
+        owned = {
+            job.get("queue_id")
+            for key, job in runtime_data.items()
+            if not Runtime.is_metadata_key(key)
+            and isinstance(job, dict)
+            and job.get("queue_id")
+        }
+        if queue_id not in owned:
+            raise ValueError(f"Queue job '{queue_id}' does not belong to this pipeline")
+        return queue_id
+
+    @staticmethod
+    def _validated_resources(resources: Any) -> Dict[str, Any]:
+        """Return resources if it is a flat scalar mapping, else raise ValueError.
+
+        These values are serialised into PYPE_SNIPPET_REQUIREMENTS on the job's
+        command line and into queue submission flags, so nested structures are
+        refused rather than silently stringified.
+        """
+        if not isinstance(resources, dict) or not resources:
+            raise ValueError("Missing or invalid resources dict")
+        for key, value in resources.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
+                raise ValueError(f"Invalid resource key: {key!r}")
+            if not isinstance(value, (str, int, float, bool)):
+                raise ValueError(f"Invalid value for resource '{key}': must be scalar")
+        return resources
 
     # ===== ABSTRACT METHODS - Queue-Specific Operations =====
     # Subclasses MUST implement these methods
@@ -347,6 +477,7 @@ class QueueCommandHandler(ABC):
             # Log error but don't raise - fail gracefully
             return None
 
+    @api_command
     def push_progress(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Trigger an immediate progress push to the API - API command handler.
 
@@ -367,6 +498,7 @@ class QueueCommandHandler(ABC):
         """
         return {"success": True}
 
+    @api_command
     def stop_following_logs(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Stop following logs for a snippet - API command handler.
 
@@ -383,8 +515,10 @@ class QueueCommandHandler(ABC):
         return {"success": True}
 
     # ===== API Command Handlers =====
-    # Method names match API command_type exactly for direct dispatch via getattr
+    # Method names match API command_type exactly, and every one of them must
+    # carry @api_command to be reachable from the API at all.
 
+    @api_command
     def get_snippet_logs(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Get logs for a snippet/task - API command handler.
 
@@ -411,6 +545,14 @@ class QueueCommandHandler(ABC):
                 "error": "Missing runtime_file or task_id",
             }
 
+        try:
+            task_id = self._validated_run_id(task_id, self.runtime.read())
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
+
+        if log_type not in ("stdout", "stderr"):
+            return {"success": False, "error": f"Invalid log_type: {log_type!r}"}
+
         result = self._read_snippet_logs(runtime_file, task_id, log_type, log_lines)
         if result:
             return {
@@ -422,6 +564,7 @@ class QueueCommandHandler(ABC):
         else:
             return {"success": False, "error": "Logs not found"}
 
+    @api_command(needs_run_lock=True)
     def cancel(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Cancel a running job - API command handler.
 
@@ -438,10 +581,12 @@ class QueueCommandHandler(ABC):
         """
         queue_id = data.get("queue_id")
         runtime_file = data.get("runtime_file")
+        runtime_data = self.runtime.read()
 
         # If queue_id provided, cancel single job
         if queue_id:
             try:
+                queue_id = self._validated_queue_id(queue_id, runtime_data)
                 success = self._cancel_job_impl(queue_id)
                 return {
                     "success": success,
@@ -453,8 +598,6 @@ class QueueCommandHandler(ABC):
 
         # No specific queue_id — cancel all running/submitted jobs in pipeline
         try:
-            runtime_data = self.runtime.read()
-
             queue_ids_to_cancel = []
             cancelled_jobs = []
 
@@ -485,6 +628,7 @@ class QueueCommandHandler(ABC):
         except Exception as e:
             return {"success": False, "error": f"Failed to cancel pipeline: {e}"}
 
+    @api_command(needs_run_lock=True)
     def resubmit_job(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Resubmit a failed/cancelled job, optionally with new resource requirements.
 
@@ -520,14 +664,15 @@ class QueueCommandHandler(ABC):
         run_id = data.get("run_id")
         resources = data.get("resources")
 
-        if not run_id:
-            return {"success": False, "error": "Missing run_id"}
-
         # Phase 1: validate and map dependents (shared-lock read)
         runtime_data = self.runtime.read()
 
-        if run_id not in runtime_data:
-            return {"success": False, "error": f"Job '{run_id}' not found"}
+        try:
+            run_id = self._validated_run_id(run_id, runtime_data)
+            if resources is not None:
+                resources = self._validated_resources(resources)
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
 
         job = runtime_data[run_id]
         status = job.get("status", "")
@@ -594,12 +739,21 @@ class QueueCommandHandler(ABC):
         if to_cancel_in_queue:
             self.cancel_jobs(to_cancel_in_queue)
 
-        # Phase 3: single exclusive-lock read-modify-write for all YAML changes
-        reset_count = 0
-
-        def _do_reset(data: dict) -> None:
-            nonlocal reset_count
-            target = data.get(run_id, {})
+        # Phase 3: hand the whole mutation over as one unit. Everything above ran
+        # against a snapshot on the CommandWatcher thread, so the target's status
+        # is re-checked here, under the lock, against live state.
+        def _do_reset(data: dict) -> Dict[str, Any]:
+            target = data.get(run_id)
+            if not isinstance(target, dict):
+                return {"success": False, "error": f"Job '{run_id}' no longer exists"}
+            if target.get("status") not in ("failed", "cancelled"):
+                return {
+                    "success": False,
+                    "error": (
+                        f"Job '{run_id}' changed to '{target.get('status')}' while the "
+                        "resubmission was being applied; nothing was reset"
+                    ),
+                }
             if resources:
                 target.setdefault("requirements", {}).update(resources)
                 if "command" in target:
@@ -609,6 +763,8 @@ class QueueCommandHandler(ABC):
             _archive_job_attempt(target)
             target["status"] = "pending"
             data[run_id] = target
+
+            reset_count = 0
             for dep_run_id in dependent_ids:
                 dep = data.get(dep_run_id, {})
                 if dep.get("status") in ("cancelled", "failed", "submitted", "running"):
@@ -617,13 +773,14 @@ class QueueCommandHandler(ABC):
                     data[dep_run_id] = dep
                     reset_count += 1
 
-        _do_reset(self.runtime._data)
+            msg = f"Job '{run_id}' reset to pending"
+            if reset_count:
+                msg += f"; {reset_count} dependent(s) also reset"
+            return {"success": True, "message": msg, "reset_dependents": reset_count}
 
-        msg = f"Job '{run_id}' reset to pending"
-        if reset_count:
-            msg += f"; {reset_count} dependent(s) also reset"
-        return {"success": True, "message": msg, "reset_dependents": reset_count}
+        return self.apply_runtime_change(_do_reset)
 
+    @api_command(needs_run_lock=True)
     def edit_job_resources(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Update resource requirements for a job without resubmitting.
 
@@ -654,22 +811,23 @@ class QueueCommandHandler(ABC):
         run_id = data.get("run_id")
         resources = data.get("resources")
 
-        if not run_id:
-            return {"success": False, "error": "Missing run_id"}
-        if not resources or not isinstance(resources, dict):
-            return {"success": False, "error": "Missing or invalid resources dict"}
+        try:
+            run_id = self._validated_run_id(run_id, self.runtime.read())
+            resources = self._validated_resources(resources)
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
 
-        if run_id not in self.runtime.read():
-            return {"success": False, "error": f"Job '{run_id}' not found"}
+        def _do_edit(data: dict) -> Dict[str, Any]:
+            job = data.get(run_id)
+            if not isinstance(job, dict):
+                return {"success": False, "error": f"Job '{run_id}' no longer exists"}
+            job.setdefault("requirements", {}).update(resources)
+            if "command" in job:
+                job["command"] = _update_command_requirements(job["command"], resources)
+            return {
+                "success": True,
+                "message": f"Resources updated for job '{run_id}'",
+                "resources": resources,
+            }
 
-        self.runtime._data[run_id].setdefault("requirements", {}).update(resources)
-        if "command" in self.runtime._data[run_id]:
-            self.runtime._data[run_id]["command"] = _update_command_requirements(
-                self.runtime._data[run_id]["command"], resources
-            )
-
-        return {
-            "success": True,
-            "message": f"Resources updated for job '{run_id}'",
-            "resources": resources,
-        }
+        return self.apply_runtime_change(_do_edit)

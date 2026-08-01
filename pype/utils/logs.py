@@ -251,6 +251,14 @@ class PipelineLogDir:
         return os.path.join(self.path, "pipeline_outputs.tsv")
 
     @property
+    def coordinator_lock(self) -> str:
+        return os.path.join(self.path, "coordinator.lock")
+
+    @property
+    def coordinator_resources(self) -> str:
+        return os.path.join(self.path, "coordinator_resources.json")
+
+    @property
     def pipeline_power_profile(self) -> str:
         return os.path.join(self.path, "pipeline_power_profile.yaml")
 

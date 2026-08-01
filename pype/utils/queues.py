@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime
+from inspect import signature
 from time import sleep
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -287,7 +288,10 @@ def get_job_entries(runtime_data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def load_queue_handler(
-    queue_module: Any, queue_name: str, runtime_data: Dict[str, Any]
+    queue_module: Any,
+    queue_name: str,
+    runtime_data: Dict[str, Any],
+    runtime_file: Optional[str] = None,
 ) -> Optional[Any]:
     """Load a queue command handler from a queue module.
 
@@ -313,8 +317,23 @@ def load_queue_handler(
         if get_handler_func is None:
             return None
 
-        # Instantiate the handler with runtime data
-        return get_handler_func(runtime_data)
+        # Instantiate the handler with runtime data. runtime_file is part of the
+        # documented get_handler() interface but only some queues declare it
+        # (parallel needs it to find the pid of a job it is asked to cancel;
+        # without it _cancel_job_impl silently succeeds without killing
+        # anything), so pass it only where it is accepted.
+        if runtime_file and "runtime_file" in signature(get_handler_func).parameters:
+            handler = get_handler_func(runtime_data, runtime_file=runtime_file)
+        else:
+            handler = get_handler_func(runtime_data)
+
+        # BaseQueue injects this when a coordinator is driving the run. Standalone
+        # callers (the listener daemon, resume helpers) get one here, otherwise
+        # every command that reads job state fails on a missing attribute.
+        if handler is not None and runtime_file and not hasattr(handler, "runtime"):
+            handler.runtime = Runtime(runtime_file)
+
+        return handler
     except Exception as e:
         logging.getLogger(__name__).warning(
             f"load_queue_handler failed for {queue_name!r}: {e}"
@@ -961,12 +980,25 @@ def _write_pipeline_carbon_summary(
     total_bytes = total_input_bytes + total_output_bytes
     total_gb = total_bytes / 1_073_741_824.0  # bytes → GiB
 
+    # The coordinator is not a job entry, but it is a process that ran for the
+    # whole pipeline. Its consumption used to be missing from the total, which
+    # made every stretch with no snippet running look free.
+    coordinator = runtime.get("__pipeline_metadata__", {}).get("coordinator", {})
+    coordinator_co2 = coordinator.get("co2") if isinstance(coordinator, dict) else None
+    coordinator_co2_g = 0.0
+    if isinstance(coordinator_co2, dict):
+        coordinator_co2_g = coordinator_co2.get("co2_g", 0.0)
+        total_co2_g += coordinator_co2_g
+        total_energy_kwh += coordinator_co2.get("energy_kwh", 0.0)
+
     summary: Dict[str, Any] = {}
 
-    if jobs_with_co2 > 0:
+    if jobs_with_co2 > 0 or coordinator_co2_g:
         summary["total_co2_g"] = round(total_co2_g, 4)
         summary["total_energy_kwh"] = round(total_energy_kwh, 6)
         summary["jobs_with_co2"] = jobs_with_co2
+        if coordinator_co2_g:
+            summary["coordinator_co2_g"] = round(coordinator_co2_g, 4)
         if total_gb > 0:
             summary["sci_g_co2_per_gb"] = round(total_co2_g / total_gb, 4)
             summary["total_gb_processed"] = round(total_gb, 4)

@@ -15,18 +15,25 @@ To implement a new queue type, subclass BaseQueue and implement:
 - _check_job_status(): Check if job completed or failed
 """
 
+import atexit
+import json
 import os
+import threading
 import time
 from abc import ABC, abstractmethod
+from collections import deque
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import yaml
 
-from pype.utils.carbon import pipeline_power_curve
+from pype.__config__ import PYPE_MONITOR_FLUSH_INTERVAL, PYPE_MONITOR_INTERVAL
+from pype.utils.carbon import estimate_job_co2_from_samples, pipeline_power_curve
+from pype.utils.resource_monitor import ResourceMonitor
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.progress import ProgressDisplay
+from pype.utils.runlock import CoordinatorLock, force_takeover_requested
 from pype.utils.queues import (
     ResourceManager,
     cascade_cancel_dependents,
@@ -118,6 +125,22 @@ def resample_timeline(
     return points
 
 
+# Backstop for _enqueue_runtime_change. Reached only if the loop is wedged or
+# gone; normally a change is applied within milliseconds of being queued.
+_CHANGE_TIMEOUT = 30.0
+
+
+class _RuntimeChange:
+    """One API-requested mutation, waiting for the main loop to apply it."""
+
+    __slots__ = ("change", "done", "result")
+
+    def __init__(self, change):
+        self.change = change
+        self.done = threading.Event()
+        self.result: Dict[str, Any] = {}
+
+
 class BaseQueue(ABC):
     """Abstract base class for queue implementations.
 
@@ -179,9 +202,17 @@ class BaseQueue(ABC):
         self.log = log
         self.runtime_file = runtime_file
         self.runtime = Runtime(runtime_file)
+        self.run_lock: Optional[CoordinatorLock] = None
         self.handler = handler
+        # Changes requested by the API arrive on the CommandWatcher thread, but
+        # only this loop may mutate the runtime. The handler's seam is redirected
+        # here so those changes are queued and applied by the loop instead.
+        self._pending_changes: Deque[_RuntimeChange] = deque()
+        self._pending_lock = threading.Lock()
+        self._command_event = threading.Event()
         if handler is not None:
             handler.runtime = self.runtime
+            handler.apply_runtime_change = self._enqueue_runtime_change
         self.poll_interval = poll_interval
         self.scheduler = None
         self.progress_display = None
@@ -288,6 +319,182 @@ class BaseQueue(ABC):
         Do not override this method. Instead, implement the abstract methods
         to customize behavior for your queue system.
         """
+        self._acquire_run_lock()
+        self._start_coordinator_monitor()
+        try:
+            self._execute_run()
+        finally:
+            # No-op if _execute_run already stopped it before _finalize.
+            self._stop_coordinator_monitor()
+            self.run_lock.release()
+
+    def _acquire_run_lock(self) -> None:
+        """Take the single-writer lock for this run directory.
+
+        Raises PipelineRunLockError when another coordinator is driving this
+        run. A lock left behind by a killed coordinator is not a problem: it
+        records who held it, so the next coordinator resolves it as dead and
+        takes over. That is why there is no signal handler here.
+        """
+        lock_file = PipelineLogDir(
+            os.path.dirname(os.path.abspath(self.runtime_file))
+        ).coordinator_lock
+        self.run_lock = CoordinatorLock(
+            lock_file, handler=self.handler, log=self.log
+        )
+        self.run_lock.acquire(force=force_takeover_requested())
+        atexit.register(self.run_lock.release)
+
+    # ===== Runtime changes requested from outside the loop =====
+
+    def _enqueue_runtime_change(self, change) -> Dict[str, Any]:
+        """Hand an API-requested change to the main loop and wait for the result.
+
+        Replaces QueueCommandHandler.apply_runtime_change while a coordinator is
+        running, so the loop stays the only writer. Called on the CommandWatcher
+        thread, which is why blocking here is acceptable.
+
+        The wait is short in practice because enqueuing wakes the loop out of its
+        sleep. _CHANGE_TIMEOUT is only a backstop for a loop that is busy or gone.
+        """
+        pending = _RuntimeChange(change)
+        with self._pending_lock:
+            self._pending_changes.append(pending)
+        self._command_event.set()
+
+        if pending.done.wait(timeout=_CHANGE_TIMEOUT):
+            return pending.result
+        return {
+            "success": False,
+            "error": (
+                "the pipeline coordinator did not apply this change within "
+                f"{_CHANGE_TIMEOUT}s; it may be busy or shutting down"
+            ),
+        }
+
+    def _apply_pending_commands(self) -> None:
+        """Apply queued API changes. Must stay cheap: no sampling, no queue calls.
+
+        This runs from inside the inter-cycle wait, so anything expensive added
+        here would be driven by how often commands arrive rather than by
+        poll_interval. That matters twice over: scheduler queries are rate-limited
+        by site policy, and _poll_running_job_resources collapses everything since
+        the last cycle into ONE resource_timeline point, so extra passes would
+        distort every job's resource profile. Pinned by test_run_lock.py.
+        """
+        with self._pending_lock:
+            if not self._pending_changes:
+                return
+            batch = list(self._pending_changes)
+            self._pending_changes.clear()
+
+        for pending in batch:
+            try:
+                pending.result = self.runtime.apply(pending.change)
+            except Exception as e:
+                self.log.log.error(f"API change failed: {e}")
+                pending.result = {"success": False, "error": str(e)}
+            finally:
+                pending.done.set()
+
+        self.runtime.flush()
+
+    def _discard_pending_commands(self) -> None:
+        """Release anyone waiting on a change this loop will never apply."""
+        with self._pending_lock:
+            batch = list(self._pending_changes)
+            self._pending_changes.clear()
+        for pending in batch:
+            pending.result = {
+                "success": False,
+                "error": "pipeline coordinator stopped before applying this change",
+            }
+            pending.done.set()
+
+    def _wait_for_next_cycle(self) -> None:
+        """Sleep until the next cycle, waking early only to apply API changes.
+
+        Command latency must not inherit poll_interval: that interval exists to
+        be polite to the scheduler (sites ask for as much as 60s), and a cancel
+        should not take a minute to land. A wake applies the queued changes and
+        then waits out the *remainder* of the interval, so the loop itself still
+        runs exactly once per poll_interval.
+        """
+        deadline = time.monotonic() + self.poll_interval
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not self._command_event.wait(remaining):
+                return
+            self._command_event.clear()
+            self._apply_pending_commands()
+
+    def _log_dir(self) -> PipelineLogDir:
+        return PipelineLogDir(os.path.dirname(os.path.abspath(self.runtime_file)))
+
+    def _start_coordinator_monitor(self) -> None:
+        """Measure the coordinator itself for the whole run.
+
+        The coordinator is the one process nothing was measuring: snippets carry
+        their own monitor, so every stretch where no snippet is running counted
+        as zero consumption even though a process sat there for the duration.
+
+        Samples continue across resumes rather than starting over, because the
+        coordinator is one logical process interrupted, unlike a snippet, which
+        is resubmitted from scratch. The time it was *not* running contributes
+        nothing, which is exactly right.
+        """
+        samples_path = self._log_dir().coordinator_resources
+        previous: List[Dict[str, Any]] = []
+        if os.path.isfile(samples_path):
+            try:
+                with open(samples_path) as f:
+                    previous = json.load(f)
+            except (OSError, ValueError) as e:
+                self.log.log.warning(f"Could not read coordinator samples: {e}")
+
+        self.coordinator_monitor = ResourceMonitor(
+            enable_gpu=False,
+            log=self.log.log,
+            flush_path=samples_path,
+            flush_interval=PYPE_MONITOR_FLUSH_INTERVAL,
+        )
+        # track_tree=False: on a local queue the snippets are children of this
+        # process, and they already account for themselves.
+        self.coordinator_monitor.start(
+            os.getpid(),
+            interval=PYPE_MONITOR_INTERVAL,
+            track_tree=False,
+            previous_samples=previous,
+        )
+        if previous:
+            self.log.log.info(
+                f"Coordinator monitor resumed with {len(previous)} earlier sample(s)"
+            )
+
+    def _stop_coordinator_monitor(self) -> None:
+        """Stop the monitor and record the coordinator's own consumption."""
+        monitor = getattr(self, "coordinator_monitor", None)
+        if monitor is None or not monitor.is_running():
+            return
+        try:
+            stats, samples = monitor.stop()
+            with open(self._log_dir().coordinator_resources, "wt") as f:
+                json.dump(samples, f, indent=2)
+            summary = estimate_job_co2_from_samples(samples)
+            entry: Dict[str, Any] = {
+                "monitored_seconds": stats.get("duration_seconds", 0.0),
+                "sample_count": stats.get("sample_count", 0),
+                "cpu_percent_avg": stats.get("cpu_percent_avg", 0.0),
+                "memory_rss_mb_max": stats.get("memory_rss_mb_max", 0.0),
+            }
+            if summary:
+                entry["co2"] = summary
+            self.runtime.update_metadata(coordinator=entry)
+        except Exception as e:
+            self.log.log.warning(f"Could not record coordinator resources: {e}")
+
+    def _execute_run(self) -> None:
+        """Execution loop proper. See execute(), which holds the run lock."""
         self.log.log.info("=" * 80)
         self.log.log.info("Queue Initialization")
         self.log.log.info("=" * 80)
@@ -368,9 +575,12 @@ class BaseQueue(ABC):
                 # Show progress with fresh scheduler state
                 self._show_progress(total_jobs)
 
-                time.sleep(self.poll_interval)
+                self._wait_for_next_cycle()
 
         finally:
+            self._discard_pending_commands()
+            # Before _finalize, so the carbon roll-up sees the coordinator.
+            self._stop_coordinator_monitor()
             self._finalize(total_jobs)
             # Flush after _finalize so carbon metadata (update_metadata) is included
             self.runtime.flush()

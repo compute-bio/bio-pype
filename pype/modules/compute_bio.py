@@ -12,6 +12,7 @@ Example:
 import importlib
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -31,8 +32,11 @@ from pype.__config__ import (
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, responsive_sleep
+from pype.exceptions import PipelineRunLockError
 from pype.utils.compute_bio_api import create_api_client
-from pype.utils.queue_commands import execute_command
+from pype.utils.logs import PipelineLogDir
+from pype.utils.queue_commands import command_needs_run_lock, execute_command
+from pype.utils.runlock import CoordinatorLock
 from pype.utils.queues import _restore_environment_from_yaml, load_queue_handler
 
 
@@ -181,6 +185,41 @@ def test_api_connection(queuelog):
         sys.exit(1)
 
 
+def _execute_daemon_command(handler, cmd, yaml_path, queuelog):
+    """Run one API command on behalf of a worker that is no longer polling.
+
+    The daemon is a caretaker, not a substitute coordinator: it may read logs,
+    cancel jobs and edit the runtime, but it never runs the execution loop. To
+    resume a run, submit `pype resume <runtime_yaml>` to the queue instead.
+
+    Commands that act on the run take the coordinator lock first, so the daemon
+    can only act when no coordinator is driving it. That matters because the
+    server's judgement that a worker is "inactive" can be wrong: ProgressWatcher
+    only pushes on state change, so a live coordinator on one long job is silent
+    for hours. The lock is the authority, not the server.
+    """
+    if not command_needs_run_lock(handler, cmd):
+        return execute_command(handler, cmd, yaml_path)
+
+    lock_file = PipelineLogDir(os.path.dirname(os.path.abspath(yaml_path))).coordinator_lock
+    lock = CoordinatorLock(lock_file, handler=handler, log=queuelog)
+    try:
+        lock.acquire()
+    except PipelineRunLockError as e:
+        queuelog.log.warning(f"        Refusing to act on a live run: {e}")
+        return {
+            "success": False,
+            "error": (
+                "a pipeline coordinator is still driving this run, so the daemon "
+                f"will not modify it: {e}"
+            ),
+        }
+    try:
+        return execute_command(handler, cmd, yaml_path)
+    finally:
+        lock.release()
+
+
 def _process_worker_command(
     api_client, queuelog, worker_id, cmd_id, cmd_type, cmd, yaml_path
 ):
@@ -202,8 +241,15 @@ def _process_worker_command(
     saved_env = os.environ.copy()
 
     try:
-        if not yaml_path or not Path(yaml_path).exists():
-            queuelog.log.debug(f"        Runtime file not found: {yaml_path}")
+        # yaml_path arrives from the API and decides which local file we parse
+        # and adopt an environment from, so it has to look like a runtime file
+        # this machine produced, not just any readable YAML.
+        if (
+            not isinstance(yaml_path, str)
+            or Path(yaml_path).name != "pipeline_runtime.yaml"
+            or not Path(yaml_path).is_file()
+        ):
+            queuelog.log.debug(f"        Not a valid runtime file: {yaml_path}")
             return
 
         # Restore pipeline environment from YAML
@@ -225,8 +271,18 @@ def _process_worker_command(
         metadata = runtime_data.get("__pipeline_metadata__", {})
         queue_type = metadata.get("queue_system", "parallel")
 
+        # queue_type is interpolated into a module filename, so a bare name is
+        # the only acceptable form (no separators, no traversal).
+        if not isinstance(queue_type, str) or not re.fullmatch(
+            r"[A-Za-z0-9_]+", queue_type
+        ):
+            queuelog.log.error(f"        Invalid queue_system: {queue_type!r}")
+            return
+
         # Load the handler from the active queue module
-        handler = load_queue_handler(PYPE_QUEUES, queue_type, runtime_data)
+        handler = load_queue_handler(
+            PYPE_QUEUES, queue_type, runtime_data, runtime_file=yaml_path
+        )
         if not handler:
             queuelog.log.error(f"        Queue module '{queue_type}' not found")
             return
@@ -235,7 +291,7 @@ def _process_worker_command(
         queuelog.log.debug(
             f"        → Processing {cmd_type} via {handler.__class__.__name__}"
         )
-        result = execute_command(handler, cmd, yaml_path)
+        result = _execute_daemon_command(handler, cmd, yaml_path, queuelog)
 
         # Send result back to API
         complete_payload = {
@@ -303,28 +359,25 @@ def run_listener_daemon(queuelog):
     queuelog.log.info("Starting compute.bio Listener Daemon")
     queuelog.log.info("=" * 80)
 
-    # Check if another daemon is already running on this machine
-    # This prevents accidental double-running which could cause race conditions
-    hostname = socket.gethostname()
-    lock_file = f"/tmp/pype_compute_bio_daemon_{hostname}.lock"
+    # One daemon per machine. CoordinatorLock records the holder's pid, so a lock
+    # left by a killed daemon is recognised as stale and cleared, rather than
+    # blocking every restart until someone deletes it by hand. It also lives in
+    # PYPE_LOGDIR rather than /tmp, where any local user could pre-create the
+    # path and lock you out.
+    daemon_lock = CoordinatorLock(
+        os.path.join(PYPE_LOGDIR, "compute_bio_daemon.lock"),
+        log=queuelog,
+        override_flag="--force (after checking no daemon is running)",
+    )
     try:
-        lock_fd = os.open(lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.close(lock_fd)
-        queuelog.log.info(f"Daemon lock acquired for {hostname}")
-    except FileExistsError:
-        queuelog.log.error(f"ERROR: Another daemon already running on {hostname}")
-        queuelog.log.error(f"Lock file: {lock_file}")
-        queuelog.log.error("Only one daemon should run per machine")
+        daemon_lock.acquire()
+        queuelog.log.info(f"Daemon lock acquired for {socket.gethostname()}")
+    except PipelineRunLockError as e:
+        queuelog.log.error(f"ERROR: {e}")
         sys.exit(1)
 
-    def cleanup_lock(lock_file):
-        # Ensure lock file is cleaned up on exit
-        try:
-            if os.path.exists(lock_file):
-                os.remove(lock_file)
-                queuelog.log.info(f"Removed lock file: {lock_file}")
-        except Exception as e:
-            queuelog.log.warning(f"Failed to remove lock file: {e}")
+    def cleanup_lock(_unused=None):
+        daemon_lock.release()
 
     # Check environment variables
     if not COMPUTE_BIO_API_URL or not COMPUTE_BIO_TOKEN:
@@ -346,7 +399,7 @@ def run_listener_daemon(queuelog):
     api_client = create_api_client("compute-bio-listener", queuelog)
     if not api_client:
         queuelog.log.error("Failed to initialize API client")
-        cleanup_lock(lock_file)
+        cleanup_lock()
         sys.exit(1)
 
     # This daemon actively monitors for commands from registered pipelines
@@ -472,9 +525,9 @@ def run_listener_daemon(queuelog):
         queuelog.log.info("Shutdown requested (Ctrl+C)")
         queuelog.log.info("Listener daemon stopped")
         queuelog.log.info("=" * 80)
-        cleanup_lock(lock_file)
+        cleanup_lock()
         sys.exit(0)
     except Exception as e:
         queuelog.log.error(f"Fatal error: {e}")
-        cleanup_lock(lock_file)
+        cleanup_lock()
         sys.exit(1)

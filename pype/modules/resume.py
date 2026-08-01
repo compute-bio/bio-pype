@@ -29,6 +29,7 @@ from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, get_module_method
 from pype.utils.logs import QueueLogDir
 from pype.utils.queue_base import resample_timeline
+from pype.utils.runlock import FORCE_TAKEOVER_ENV
 from pype.utils.queues import (
     _archive_job_attempt,
     _restore_environment_from_yaml,
@@ -295,15 +296,32 @@ def _print_pipeline_status(runtime_yaml: str, log: Any) -> None:
         sys.exit(1)
 
 
+def _write_runtime_atomically(runtime_yaml: str, runtime_data: Dict) -> None:
+    """Write the runtime YAML through a temp file, as Runtime.flush() does.
+
+    ProgressWatcher re-reads this file on a timer, so a plain truncate-and-write
+    can be observed torn.
+    """
+    tmp = f"{runtime_yaml}.tmp"
+    with open(tmp, "wt") as f:
+        yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
+    os.replace(tmp, runtime_yaml)
+
+
 def _execute_resume(
     runtime_yaml: str,
     queue: Optional[str],
     log: Any,
     force_errors: bool = False,
     force_all: bool = False,
-    sync: bool = False,
+    cancel_running: bool = False,
 ) -> bool:
     """Execute pipeline resume.
+
+    Reconciling the YAML with the queue and picking up where the previous
+    coordinator left off is the default. Cancelling in-flight work first is
+    opt-in, because it is unrecoverable and is almost never what a resume of a
+    coordinator that hit its wall time should do.
 
     Args:
         runtime_yaml: Path to pipeline_runtime.yaml file
@@ -311,7 +329,7 @@ def _execute_resume(
         log: PypeLogger instance (created in resume_args before env restoration)
         force_errors: Re-run failed jobs
         force_all: Re-run all jobs regardless of status
-        sync: Reconcile YAML with queue/log state without cancelling jobs
+        cancel_running: Cancel running/submitted jobs before resuming
 
     Returns:
         True if resume completed successfully, False otherwise
@@ -338,9 +356,13 @@ def _execute_resume(
         log.log.info("=" * 80)
         log.log.info(f"Resuming from: {runtime_yaml}")
         log.log.info(f"Using queue: {queue}")
-        if sync:
+        if cancel_running:
+            log.log.warning(
+                "Cancel mode: every running and submitted job will be cancelled"
+            )
+        else:
             log.log.info(
-                "Sync mode: reconciling YAML with queue/log state (no cancellations)"
+                "Reconciling YAML with queue/log state (no cancellations)"
             )
         if force_errors:
             log.log.info("Force mode: Re-running failed jobs")
@@ -348,19 +370,20 @@ def _execute_resume(
             log.log.info("Force mode: Re-running all jobs")
 
         # Try to get queue handler
-        queue_handler = load_queue_handler(PYPE_QUEUES, queue, runtime_data)
+        queue_handler = load_queue_handler(
+            PYPE_QUEUES, queue, runtime_data, runtime_file=runtime_yaml
+        )
         if queue_handler:
             log.log.info(f"Queue handler loaded: {queue_handler.__class__.__name__}")
 
-        if sync:
+        if not cancel_running:
             # Reconcile YAML with actual queue/log state — no cancellations
             runtime_data = read_pipeline_runtime(runtime_yaml)
             _sync_runtime_with_queue(runtime_data, queue_handler, log)
-            with open(runtime_yaml, "wt") as f:
-                yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
+            _write_runtime_atomically(runtime_yaml, runtime_data)
             log.log.info("Sync complete — YAML updated")
         else:
-            # Normal resume: cancel running/submitted jobs to prevent duplicates
+            # Opt-in: cancel running/submitted jobs to prevent duplicates
             if queue_handler:
                 log.log.info("Cancelling any running/submitted jobs before resuming...")
                 _cancel_running_jobs(runtime_yaml, queue_handler, log)
@@ -558,8 +581,28 @@ def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[An
         dest="sync",
         action="store_true",
         help=(
-            "Reconcile YAML with actual queue/log state without cancelling any jobs. "
-            "Use after coordinator wall-time death to pick up where it left off."
+            "Deprecated and accepted as a no-op: reconciling with the queue "
+            "without cancelling anything is now the default."
+        ),
+    )
+
+    parser.add_argument(
+        "--cancel-running",
+        dest="cancel_running",
+        action="store_true",
+        help=(
+            "Cancel every running and submitted job before resuming. This was "
+            "the old default. It destroys in-flight work, so it is now opt-in."
+        ),
+    )
+
+    parser.add_argument(
+        "--force-takeover",
+        dest="force_takeover",
+        action="store_true",
+        help=(
+            "Drive this run even though another coordinator holds its lock. "
+            "Only use it when that coordinator is definitely gone."
         ),
     )
 
@@ -583,6 +626,14 @@ def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[An
         _print_pipeline_status(args.runtime_yaml, log)
         return None
 
+    if args.sync:
+        log.log.warning(
+            "--sync is deprecated: reconciling without cancelling is the default"
+        )
+
+    if args.force_takeover:
+        os.environ[FORCE_TAKEOVER_ENV] = "1"
+
     # Execute resume
     try:
         success = _execute_resume(
@@ -591,7 +642,7 @@ def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[An
             log,
             force_errors=args.force_errors,
             force_all=args.force_all,
-            sync=args.sync,
+            cancel_running=args.cancel_running,
         )
     except KeyboardInterrupt:
         log.log.info("Shutdown requested (Ctrl+C)")

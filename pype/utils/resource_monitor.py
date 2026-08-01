@@ -100,6 +100,15 @@ class ProcessTreeTracker:
                 )
         return pids
 
+    @staticmethod
+    def process_exists(pid: int) -> bool:
+        """True while /proc still has an entry for pid.
+
+        get_process_tree() always returns at least the root pid, so it cannot
+        be used to tell a live root from a dead one.
+        """
+        return os.path.isdir(f"/proc/{pid}")
+
     def _read_children(self, pid: int) -> List[int]:
         """Read child PIDs from /proc/<pid>/task/*/children."""
         children = []
@@ -212,8 +221,16 @@ class ProcessTreeTracker:
                 )
             return None
 
-    def aggregate_tree_stats(self, pids: List[int]) -> Dict[str, Any]:
-        """Aggregate CPU, memory, and I/O stats across process tree."""
+    def aggregate_tree_stats(
+        self, pids: List[int], include_children_time: bool = True
+    ) -> Dict[str, Any]:
+        """Aggregate CPU, memory, and I/O stats across process tree.
+
+        include_children_time: fold the root's cutime/cstime (CPU time of
+        already-reaped children) into the total. Right when the tree *is* the
+        unit of work, wrong when monitoring a process whose children are
+        separately accounted for, such as a coordinator that spawns snippets.
+        """
         current_time = time.time()
         total_cpu_time = 0
         total_rss = 0
@@ -224,7 +241,9 @@ class ProcessTreeTracker:
 
         root_pid = pids[0] if pids else None
         for pid in pids:
-            cpu_stats = self.get_cpu_stats(pid, include_children_time=(pid == root_pid))
+            cpu_stats = self.get_cpu_stats(
+                pid, include_children_time=include_children_time and pid == root_pid
+            )
             if cpu_stats:
                 total_cpu_time += cpu_stats["total_time"]
                 active_pids += 1
@@ -544,26 +563,49 @@ class ResourceMonitor:
         self._thread = None
         self._stop_event = threading.Event()
         self._root_pid = None
+        self._track_tree = True
         self._samples = []
         self._start_time = None
+        self._elapsed_offset = 0.0
         self._last_flush_time = 0.0
 
-    def start(self, pid: int, interval: Optional[float] = None):
+    def start(
+        self,
+        pid: int,
+        interval: Optional[float] = None,
+        track_tree: bool = True,
+        previous_samples: Optional[List[Dict[str, Any]]] = None,
+    ):
         """Start monitoring a process tree.
 
         Args:
             pid: Root process ID to monitor
             interval: Sampling interval in seconds (overrides env var)
+            track_tree: Monitor the whole process tree. Set False to measure
+                only *this* process, for a coordinator whose children are
+                snippets that already carry their own monitor: counting the
+                tree, or the root's reaped-children CPU time, would count the
+                same work twice in the pipeline total.
+            previous_samples: Samples from an earlier run of the same logical
+                process, to continue rather than replace. ``elapsed_seconds``
+                resumes from the last one, so it accumulates *monitored* time
+                and the gap in between contributes nothing: a coordinator that
+                was down consumed nothing while it was down. Absolute
+                ``timestamp`` still records real wall-clock on every sample.
         """
         if self._monitoring:
             return
 
         self._root_pid = pid
+        self._track_tree = track_tree
         if interval is not None:
             self.interval = interval
 
         self._start_time = time.time()
-        self._samples = []
+        self._samples = list(previous_samples) if previous_samples else []
+        self._elapsed_offset = (
+            self._samples[-1].get("elapsed_seconds", 0.0) if self._samples else 0.0
+        )
         self._stop_event.clear()
         self._monitoring = True
 
@@ -651,17 +693,24 @@ class ResourceMonitor:
             return None
 
         current_time = time.time()
-        elapsed = current_time - self._start_time
+        elapsed = self._elapsed_offset + (current_time - self._start_time)
 
-        pids = self.process_tracker.get_process_tree(self._root_pid)
-        if not pids:
+        if not self.process_tracker.process_exists(self._root_pid):
             if self.log:
                 self.log.debug(
                     "ResourceMonitor: root process has exited, stopping sample collection"
                 )
             return None
 
-        process_stats = self.process_tracker.aggregate_tree_stats(pids)
+        pids = (
+            self.process_tracker.get_process_tree(self._root_pid)
+            if self._track_tree
+            else [self._root_pid]
+        )
+
+        process_stats = self.process_tracker.aggregate_tree_stats(
+            pids, include_children_time=self._track_tree
+        )
 
         sample = {
             "timestamp": current_time,

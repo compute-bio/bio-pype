@@ -166,6 +166,91 @@ implements ``submit_job``, ``check_job_status``, ``_cancel_job_impl``,
 ``get_queue_load`` and ``get_all_job_states``.
 
 
+Exposing commands to the API
+----------------------------
+
+An adapter can offer its own remote commands, on top of the built-in ones
+(``cancel``, ``resubmit_job``, ``edit_job_resources``, ``get_snippet_logs``,
+``push_progress``, ``stop_following_logs``). A command is a handler method whose
+name matches the API ``command_type`` exactly, taking a single ``data`` dict and
+returning a result dict that always carries ``success``.
+
+Two rules are enforced, and both matter.
+
+**A method is reachable only if it carries** ``@api_command``. Adding a public
+method to a handler does not expose it. Dispatch is by name from an untrusted
+field, so without the marker any handler attribute taking one argument would be
+callable from the network, including internals that pass their argument
+straight to ``subprocess``:
+
+.. code-block:: python
+
+   from pype.utils.queue_commands import QueueCommandHandler, api_command
+
+   class MyClusterHandler(QueueCommandHandler):
+
+       @api_command
+       def get_cluster_health(self, data):
+           """Reachable as {"command_type": "get_cluster_health"}."""
+           return {"success": True, "nodes_up": self._count_up_nodes()}
+
+       def _count_up_nodes(self):
+           """Not decorated, so not reachable from the API."""
+           ...
+
+**Commands that change the run must say so.** Mark them
+``@api_command(needs_run_lock=True)``. The listener daemon then takes the
+coordinator lock before executing, so it can never act on a run that some
+coordinator is still driving. Read-only commands should stay unmarked, so they
+keep working while a pipeline is live:
+
+.. code-block:: python
+
+   @api_command(needs_run_lock=True)
+   def drain_node(self, data):
+       return {"success": self._drain(data.get("node"))}
+
+Two further constraints on the body of a command:
+
+- **Validate every identifier against local state.** Values arrive from the
+  network. A ``queue_id`` reaches ``scancel``/``bkill``, which act on any job
+  belonging to the user, so it must be confirmed as one of *this* pipeline's
+  jobs. ``QueueCommandHandler`` provides ``_validated_run_id``,
+  ``_validated_queue_id`` and ``_validated_resources``, each raising
+  ``ValueError`` with a message suitable for returning to the caller.
+
+- **Never write** ``runtime._data`` **directly.** A command runs on the
+  ``CommandWatcher`` thread while the execution loop is reading and flushing the
+  same state. Pass a callable to ``apply_runtime_change`` instead: it receives
+  the live dict under the lock and returns your result. When a coordinator is
+  running, the change is handed to the loop, which is the only writer; in the
+  daemon it is applied directly under the coordinator lock. Your code is the
+  same either way.
+
+.. code-block:: python
+
+   @api_command(needs_run_lock=True)
+   def pin_job_to_node(self, data):
+       node = data.get("node")
+       try:
+           run_id = self._validated_run_id(
+               data.get("run_id"), self.runtime.read()
+           )
+       except ValueError as e:
+           return {"success": False, "error": str(e)}
+
+       def change(runtime):
+           job = runtime.get(run_id)
+           if not isinstance(job, dict):
+               return {"success": False, "error": f"'{run_id}' is gone"}
+           job.setdefault("requirements", {})["nodelist"] = node
+           return {"success": True, "message": f"{run_id} pinned to {node}"}
+
+       return self.apply_runtime_change(change)
+
+Anything the command validated against ``runtime.read()`` should be re-checked
+inside the callable, which runs later and against live state.
+
 Activating the adapter
 ----------------------
 

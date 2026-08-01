@@ -133,6 +133,20 @@ class Runtime:
         with self._lock:
             return copy.deepcopy(self._data)
 
+    def apply(self, change) -> Any:
+        """Run a mutation against the live state under the lock.
+
+        The single entry point for changes that do not fit the typed helpers
+        below, so that no caller outside this module reaches for ``_data``.
+        ``change`` receives the live dict and returns whatever the caller wants
+        reported back.
+
+        Holding the lock for the duration means a change is atomic with respect
+        to read()/flush(); keep the callable short and free of I/O.
+        """
+        with self._lock:
+            return change(self._data)
+
     def flush(self) -> None:
         """Write current state to disk atomically.
 

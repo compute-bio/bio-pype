@@ -350,6 +350,9 @@ def get_resource_matcher(
 class SlurmCommandHandler(QueueCommandHandler):
     """SLURM-specific queue operations: submit, status, cancel."""
 
+    # SLURM_JOBID is the legacy spelling, still exported by older versions.
+    JOB_ID_ENV_VARS = ("SLURM_JOB_ID", "SLURM_JOBID")
+
     def __init__(
         self,
         username: str,

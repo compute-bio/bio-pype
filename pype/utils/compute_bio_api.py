@@ -22,6 +22,9 @@ from pype.misc import responsive_sleep
 from pype.utils.queue_commands import execute_command
 from pype.utils.queues import get_job_entries, is_metadata_key, read_pipeline_runtime
 
+# How many command results the CommandWatcher keeps for replay detection.
+_HANDLED_HISTORY = 500
+
 
 def create_api_client(
     pipeline_name: str, queuelog: Any, timeout: int = 10
@@ -251,9 +254,11 @@ class ComputeBioAPIClient:
             hpc_system: HPC system type ('slurm', 'pbs', 'lsf', 'local')
             timeout: Request timeout in seconds
         """
-        # Ensure URL has proper scheme
+        # Ensure URL has proper scheme. Default to TLS: a bare host is far more
+        # likely to be a real deployment than a dev box, and a dev box can say
+        # http:// explicitly.
         if not api_url.startswith(("http://", "https://")):
-            api_url = f"http://{api_url}"
+            api_url = f"https://{api_url}"
 
         self.api_url = api_url.rstrip("/")
         self.token = token
@@ -306,6 +311,14 @@ class ComputeBioAPIClient:
             Parsed JSON response or None on error
         """
         url = f"{self.api_url}/{endpoint}"
+        if self.api_url.startswith("http://"):
+            # Every request, not once at startup: the startup banner is buried in
+            # the very verbose registration output and is easy to miss. Plaintext
+            # puts the API token on the wire in clear.
+            self.queuelog.log.warning(
+                f"INSECURE: sending the API token in clear over http to {self.api_url} "
+                "— use https outside a development environment"
+            )
         headers = {
             "Authorization": f"Token {self.token}",
             "Content-Type": "application/json",
@@ -672,6 +685,10 @@ class CommandWatcher(threading.Thread):
         self.progress_watcher = progress_watcher
         self._stop_event = threading.Event()
         self.pending_commands: list = []
+        # command_id -> result, for commands this session already ran. In memory
+        # only: after a coordinator restart the state has moved on anyway, and a
+        # replayed command is then indistinguishable from a fresh request.
+        self._handled: Dict[Any, Dict[str, Any]] = {}
 
         handler_info = ""
         if queue_handler:
@@ -694,32 +711,45 @@ class CommandWatcher(threading.Thread):
                         cmd_type = cmd.get("type") or cmd.get("command_type", "unknown")
                         cmd_id = cmd.get("id")
 
-                        # Acknowledge command
-                        self.api_client.acknowledge_command(cmd_id)
+                        # A command already run in this session is never run again,
+                        # only re-reported. The server stops serving a command once
+                        # it is acknowledged, so a lost ack (acknowledge_command
+                        # returns None on any network error) means the same command
+                        # comes back on the next poll. By then the world has moved:
+                        # replaying a cancel would kill jobs started since, and
+                        # replaying a resubmit would queue a second extra run.
+                        if cmd_id in self._handled:
+                            self.queuelog.log.info(
+                                f"Command {cmd_id} ({cmd_type}) already handled; "
+                                "re-reporting the original result"
+                            )
+                            self._report(cmd_id, self._handled[cmd_id])
+                            continue
 
-                        # Execute command through shared function
-                        if self.queue_handler:
-                            result = execute_command(
-                                self.queue_handler, cmd, self.runtime_file
-                            )
-                            self.api_client.complete_command(
-                                cmd_id,
-                                success=result.get("success", False),
-                                result=result,
-                            )
-                            if (
-                                cmd_type == "push_progress"
-                                and result.get("success")
-                                and self.progress_watcher is not None
-                            ):
-                                self.progress_watcher.force_push_event.set()
-                        else:
-                            # No handler available
+                        if not self.queue_handler:
                             self.api_client.complete_command(
                                 cmd_id,
                                 success=False,
                                 message="Queue handler not available",
                             )
+                            continue
+
+                        # Execute first, acknowledge after. If this process dies
+                        # mid-command the server keeps the command pending and it
+                        # is retried, which is recoverable; acknowledging first
+                        # would lose it silently with nothing done.
+                        result = execute_command(
+                            self.queue_handler, cmd, self.runtime_file
+                        )
+                        self._remember(cmd_id, result)
+                        self._report(cmd_id, result)
+
+                        if (
+                            cmd_type == "push_progress"
+                            and result.get("success")
+                            and self.progress_watcher is not None
+                        ):
+                            self.progress_watcher.force_push_event.set()
 
                     except Exception as e:
                         self.queuelog.log.error(
@@ -732,6 +762,19 @@ class CommandWatcher(threading.Thread):
             except Exception as e:
                 self.queuelog.log.error(f"Error in command watcher: {e}")
                 time.sleep(5)
+
+    def _remember(self, cmd_id: Any, result: Dict[str, Any]) -> None:
+        """Record a command as run, capping the history so it cannot grow forever."""
+        self._handled[cmd_id] = result
+        while len(self._handled) > _HANDLED_HISTORY:
+            self._handled.pop(next(iter(self._handled)))
+
+    def _report(self, cmd_id: Any, result: Dict[str, Any]) -> None:
+        """Acknowledge and complete a command. Safe to repeat after a lost ack."""
+        self.api_client.acknowledge_command(cmd_id)
+        self.api_client.complete_command(
+            cmd_id, success=result.get("success", False), result=result
+        )
 
     def stop(self):
         """Stop the command watcher thread."""

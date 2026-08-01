@@ -591,6 +591,8 @@ def get_resource_matcher(
 class LsfCommandHandler(QueueCommandHandler):
     """LSF-specific queue operations: submit, status, cancel."""
 
+    JOB_ID_ENV_VARS = ("LSB_JOBID",)
+
     def __init__(
         self,
         username: str,
