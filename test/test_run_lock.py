@@ -257,6 +257,60 @@ class TestBaseQueueIntegration(LockTestCase):
             first.run_lock.release()
 
 
+class TestFinalisationOnAnAlreadyCompletePipeline(LockTestCase):
+    """A run with nothing left to do must still report its totals.
+
+    `pype resume` on a pipeline whose jobs are all finished used to return
+    before _finalize, so it produced no carbon summary and no SCI at all. The
+    summary describes the run, not the work a given invocation happened to do.
+    """
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(resource_monitor, "PYPE_CARBON_COUNTRY", "")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.run_dir = os.path.join(self.tmp_dir.name, "finished_run")
+        os.makedirs(self.run_dir)
+        self.runtime_file = os.path.join(self.run_dir, "pipeline_runtime.yaml")
+        with open(self.runtime_file, "wt") as f:
+            yaml.dump(
+                {
+                    "__pipeline_metadata__": {"queue_system": "parallel"},
+                    "AAAAAAAAAA": {
+                        "status": "completed",
+                        "dependencies": [],
+                        "name": "a",
+                        "resource_consumption": {
+                            "co2": {"co2_g": 1.5, "energy_kwh": 0.01},
+                            "duration_seconds": 10,
+                            "stall_seconds": 0,
+                        },
+                        "data_sizes": {
+                            "input_size_bytes": 1073741824,
+                            "output_size_bytes": 0,
+                        },
+                    },
+                },
+                f,
+            )
+        self.log = type("L", (), {"log": logging.getLogger("test_run_lock")})()
+
+    def test_carbon_summary_is_written(self):
+        NoopQueue(self.log, self.runtime_file).execute()
+        with open(self.runtime_file) as f:
+            carbon = yaml.safe_load(f)["__pipeline_metadata__"].get("carbon")
+        self.assertIsNotNone(carbon, "a completed run must still report totals")
+        self.assertEqual(carbon["total_co2_g"], 1.5)
+        self.assertEqual(carbon["sci_g_co2_per_gb"], 1.5)
+
+    def test_lock_is_still_released(self):
+        NoopQueue(self.log, self.runtime_file).execute()
+        self.assertFalse(
+            os.path.exists(os.path.join(self.run_dir, "coordinator.lock"))
+        )
+
+
 class TestMainLoopIsSoleWriter(LockTestCase):
     """API changes arrive on another thread but only the loop may write."""
 

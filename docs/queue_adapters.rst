@@ -216,8 +216,17 @@ Two further constraints on the body of a command:
   network. A ``queue_id`` reaches ``scancel``/``bkill``, which act on any job
   belonging to the user, so it must be confirmed as one of *this* pipeline's
   jobs. ``QueueCommandHandler`` provides ``_validated_run_id``,
-  ``_validated_queue_id`` and ``_validated_resources``, each raising
-  ``ValueError`` with a message suitable for returning to the caller.
+  ``_validated_queue_id``, ``_validated_resources`` and ``_validated_attempt``,
+  each raising ``ValueError`` with a message suitable for returning to the
+  caller.
+
+- **Honour the attempt number.** A client may send ``attempt``, naming which run
+  of the job the command was issued for (``current_attempt()`` computes it from
+  ``previous_attempts``). ``_validated_attempt`` refuses a command whose attempt
+  no longer matches, which is what stops a resubmit issued against an older
+  iteration from launching a second copy of a job the coordinator has already
+  moved on from. It is optional, so a client that omits it gets the previous
+  behaviour.
 
 - **Never write** ``runtime._data`` **directly.** A command runs on the
   ``CommandWatcher`` thread while the execution loop is reading and flushing the

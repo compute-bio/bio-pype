@@ -269,6 +269,40 @@ class QueueCommandHandler(ABC):
         return queue_id
 
     @staticmethod
+    def current_attempt(job: Dict[str, Any]) -> int:
+        """Which run of this job is the current one, counting from 1.
+
+        ``_archive_job_attempt`` files each finished run under
+        ``previous_attempts`` and only does so for a job that was actually
+        submitted, so the count reflects real executions.
+        """
+        return len(job.get("previous_attempts", []) or []) + 1
+
+    @classmethod
+    def _validated_attempt(cls, attempt: Any, job: Dict[str, Any]) -> None:
+        """Refuse a command aimed at an iteration of the job that has moved on.
+
+        Optional: a caller that sends no ``attempt`` gets the old behaviour, so
+        an older UI keeps working.
+
+        Without it a resubmit issued against attempt 3, arriving after the
+        coordinator already started attempt 4, resubmits the job a second time.
+        A job entry holds one ``queue_id``, so the newer submission overwrites
+        the older one and the first job keeps running with nothing tracking it.
+        """
+        if attempt is None:
+            return
+        if isinstance(attempt, bool) or not isinstance(attempt, int):
+            raise ValueError(f"Invalid attempt: {attempt!r}")
+        current = cls.current_attempt(job)
+        if attempt != current:
+            raise ValueError(
+                f"This command was issued for attempt {attempt}, but the job is "
+                f"now on attempt {current}. Nothing was changed; reissue it "
+                "against the current attempt."
+            )
+
+    @staticmethod
     def _validated_resources(resources: Any) -> Dict[str, Any]:
         """Return resources if it is a flat scalar mapping, else raise ValueError.
 
@@ -587,6 +621,16 @@ class QueueCommandHandler(ABC):
         if queue_id:
             try:
                 queue_id = self._validated_queue_id(queue_id, runtime_data)
+                # run_id is optional; without it fall back to the job claiming
+                # this queue_id, which _validated_queue_id just confirmed exists.
+                target = runtime_data.get(data.get("run_id")) or next(
+                    job
+                    for key, job in runtime_data.items()
+                    if not Runtime.is_metadata_key(key)
+                    and isinstance(job, dict)
+                    and job.get("queue_id") == queue_id
+                )
+                self._validated_attempt(data.get("attempt"), target)
                 success = self._cancel_job_impl(queue_id)
                 return {
                     "success": success,
@@ -669,6 +713,7 @@ class QueueCommandHandler(ABC):
 
         try:
             run_id = self._validated_run_id(run_id, runtime_data)
+            self._validated_attempt(data.get("attempt"), runtime_data[run_id])
             if resources is not None:
                 resources = self._validated_resources(resources)
         except ValueError as e:
@@ -811,8 +856,10 @@ class QueueCommandHandler(ABC):
         run_id = data.get("run_id")
         resources = data.get("resources")
 
+        runtime_data = self.runtime.read()
         try:
-            run_id = self._validated_run_id(run_id, self.runtime.read())
+            run_id = self._validated_run_id(run_id, runtime_data)
+            self._validated_attempt(data.get("attempt"), runtime_data[run_id])
             resources = self._validated_resources(resources)
         except ValueError as e:
             return {"success": False, "error": str(e)}

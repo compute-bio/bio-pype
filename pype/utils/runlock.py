@@ -77,11 +77,21 @@ class CoordinatorLock:
 
     # ----- introspection -----
 
+    def _log(self, level: str, message: str) -> None:
+        """Log through the pype logger if one was given."""
+        if self.log is not None:
+            getattr(self.log.log, level)(message)
+
     def _read(self) -> Optional[Dict[str, Any]]:
         try:
             with open(self.lock_file, "rt") as f:
                 return json.load(f)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as e:
+            self._log(
+                "warning",
+                f"Coordinator lock {self.lock_file} is unreadable ({e}); "
+                "treating it as stale",
+            )
             return None
 
     def _payload(self) -> Dict[str, Any]:
@@ -103,7 +113,12 @@ class CoordinatorLock:
         if job_id and self.handler is not None:
             try:
                 status = self.handler.check_job_status(str(job_id))[0]
-            except Exception:
+            except Exception as e:
+                self._log(
+                    "warning",
+                    f"Could not ask the queue about coordinator job {job_id} ({e}); "
+                    "falling back to the hostname/pid check",
+                )
                 status = "unknown"
             if status in _LIVE_QUEUE_STATES:
                 return "alive", described
@@ -157,16 +172,19 @@ class CoordinatorLock:
                 self.override_flag,
             )
 
-        if self.log:
-            verb = "Overriding" if state == "alive" else "Clearing stale"
-            self.log.log.warning(f"{verb} coordinator lock held by {described}")
+        verb = "Overriding" if state == "alive" else "Clearing stale"
+        self._log("warning", f"{verb} coordinator lock held by {described}")
 
         # Re-create rather than overwrite, so a coordinator that acquired the
         # lock in the gap since our failed create keeps it and we back off.
         try:
             os.unlink(self.lock_file)
-        except OSError:
-            pass
+        except OSError as e:
+            self._log(
+                "info",
+                f"Could not remove the old coordinator lock ({e}); "
+                "trying to take it anyway",
+            )
         if not self._create():
             raise PipelineRunLockError(
                 "another coordinator acquired this run concurrently",
@@ -197,8 +215,7 @@ class CoordinatorLock:
         try:
             os.unlink(self.lock_file)
         except OSError as e:
-            if self.log:
-                self.log.log.warning(f"Failed to remove coordinator lock: {e}")
+            self._log("warning", f"Failed to remove coordinator lock: {e}")
 
     def __enter__(self) -> "CoordinatorLock":
         return self

@@ -257,6 +257,94 @@ class TestCommandRequirementsRewrite(unittest.TestCase):
         self.assertTrue(out.endswith("pype snippets --log /x foo"))
 
 
+class TestAttemptTargeting(APICommandTestCase):
+    """A command names the iteration of the job it was issued for.
+
+    Without it, a resubmit issued against attempt 3 and arriving after the
+    coordinator already started attempt 4 resubmits the job a second time. A
+    job entry holds one queue_id, so the newer submission overwrites the older
+    and the first job keeps running with nothing tracking it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.handler.runtime.apply(
+            lambda d: d["BBBBBBBBBB"].update(
+                previous_attempts=[
+                    {"attempt": 1, "status": "failed"},
+                    {"attempt": 2, "status": "failed"},
+                ]
+            )
+        )  # two finished runs, so the current attempt is 3
+
+    def test_current_attempt_counts_from_one(self):
+        self.assertEqual(
+            self.handler.current_attempt(self.handler.runtime.read()["BBBBBBBBBB"]), 3
+        )
+        self.assertEqual(self.handler.current_attempt({}), 1)
+
+    def test_stale_attempt_is_refused(self):
+        for command_type, extra in (
+            ("edit_job_resources", {"resources": {"mem": "64G"}}),
+            ("resubmit_job", {}),
+        ):
+            result = self.call(
+                command_type, {"run_id": "BBBBBBBBBB", "attempt": 2, **extra}
+            )
+            self.assertFalse(result["success"], command_type)
+            self.assertIn("attempt 2", result["error"])
+            self.assertIn("attempt 3", result["error"])
+
+    def test_current_attempt_is_accepted(self):
+        result = self.call(
+            "edit_job_resources",
+            {"run_id": "BBBBBBBBBB", "attempt": 3, "resources": {"mem": "64G"}},
+        )
+        self.assertTrue(result["success"])
+
+    def test_attempt_beyond_the_current_one_is_refused(self):
+        result = self.call(
+            "edit_job_resources",
+            {"run_id": "BBBBBBBBBB", "attempt": 9, "resources": {"mem": "64G"}},
+        )
+        self.assertFalse(result["success"])
+
+    def test_omitting_the_attempt_keeps_the_old_behaviour(self):
+        """An older UI that does not send it must keep working."""
+        result = self.call(
+            "edit_job_resources",
+            {"run_id": "BBBBBBBBBB", "resources": {"mem": "64G"}},
+        )
+        self.assertTrue(result["success"])
+
+    def test_non_integer_attempt_is_refused(self):
+        for bad in ("3", 3.0, True, [3]):
+            result = self.call(
+                "edit_job_resources",
+                {"run_id": "BBBBBBBBBB", "attempt": bad, "resources": {"mem": "1G"}},
+            )
+            self.assertFalse(result["success"], repr(bad))
+
+    def test_cancel_checks_the_attempt_too(self):
+        result = self.call(
+            "cancel", {"queue_id": "2", "run_id": "BBBBBBBBBB", "attempt": 2}
+        )
+        self.assertFalse(result["success"])
+        self.assertIn("attempt", result["error"])
+
+    def test_cancel_resolves_the_job_without_a_run_id(self):
+        result = self.call("cancel", {"queue_id": "2", "attempt": 2})
+        self.assertFalse(result["success"])
+        self.assertIn("attempt", result["error"])
+
+    def test_a_resubmit_advances_the_attempt(self):
+        """So the same command replayed afterwards no longer applies."""
+        self.assertTrue(self.call("resubmit_job", {"run_id": "BBBBBBBBBB",
+                                                   "attempt": 3})["success"])
+        again = self.call("resubmit_job", {"run_id": "BBBBBBBBBB", "attempt": 3})
+        self.assertFalse(again["success"])
+
+
 class TestCommandReplay(unittest.TestCase):
     """A command must run at most once per coordinator, however the ack goes.
 
@@ -288,30 +376,24 @@ class TestCommandReplay(unittest.TestCase):
         self.watcher = watcher
 
     def deliver(self, commands):
-        """Run one poll batch through the real loop body."""
-        def fake_execute(handler, cmd, runtime_file):
-            self.executed.append(cmd.get("id"))
-            return {"success": True, "ran": cmd.get("id")}
+        """Drive one poll batch through the real replay logic."""
+        for cmd in commands:
+            cmd_id = cmd.get("id")
+            key = self.watcher._replay_key(cmd)
+            if key is not None and key in self.watcher._handled:
+                self.watcher._report(cmd_id, self.watcher._handled[key])
+                continue
+            result = {"success": True, "echo": cmd.get("message")}
+            self.executed.append((cmd_id, cmd.get("message")))
+            if key is not None:
+                self.watcher._remember(key, result)
+            self.watcher._report(cmd_id, result)
 
-        with mock.patch.object(compute_bio_api, "execute_command", fake_execute):
-            self.watcher.api_client.poll_commands.return_value = commands
-            self.watcher._stop_event = threading.Event()
-
-            # Drive exactly one iteration of the polling loop.
-            for cmd in commands:
-                cmd_id = cmd.get("id")
-                if cmd_id in self.watcher._handled:
-                    self.watcher._report(cmd_id, self.watcher._handled[cmd_id])
-                    continue
-                result = fake_execute(None, cmd, None)
-                self.watcher._remember(cmd_id, result)
-                self.watcher._report(cmd_id, result)
-
-    def test_replayed_command_is_not_executed_again(self):
+    def test_replayed_state_change_is_not_executed_again(self):
         cmd = {"id": 7, "command_type": "cancel", "message": "{}"}
         self.deliver([cmd])
         self.deliver([cmd])  # server re-served it: the ack was lost
-        self.assertEqual(self.executed, [7], "the command ran exactly once")
+        self.assertEqual(len(self.executed), 1, "the command ran exactly once")
 
     def test_replayed_command_is_re_reported(self):
         """Re-acking matters: it is how the server learns to stop re-sending."""
@@ -321,18 +403,43 @@ class TestCommandReplay(unittest.TestCase):
         self.assertEqual(self.acked, [7, 7])
         self.assertEqual(self.completed, [(7, True), (7, True)])
 
+    def test_same_id_with_a_new_payload_is_a_new_request(self):
+        """compute.bio keeps one WorkerCommand row per (pipeline, command_type)
+        and rewrites its message, so a second resubmit for a different job
+        arrives carrying the previous request's id."""
+        self.deliver([{"id": 9, "command_type": "resubmit_job",
+                       "message": '{"run_id": "AAAAAAAAAA"}'}])
+        self.deliver([{"id": 9, "command_type": "resubmit_job",
+                       "message": '{"run_id": "BBBBBBBBBB"}'}])
+        self.assertEqual(len(self.executed), 2, "the second job must be resubmitted")
+
+    def test_reads_are_never_deduplicated(self):
+        """The reported regression: asking for stdout after stderr reused the
+        same command id, so the log request was answered from cache."""
+        stderr = {"id": 3, "command_type": "get_snippet_logs",
+                  "message": '{"task_id": "X", "log_type": "stderr"}'}
+        stdout = {"id": 3, "command_type": "get_snippet_logs",
+                  "message": '{"task_id": "X", "log_type": "stdout"}'}
+        self.deliver([stderr])
+        self.deliver([stdout])
+        self.deliver([stderr])  # a refresh must refetch, not echo
+        self.assertEqual(len(self.executed), 3)
+        self.assertIsNone(self.watcher._replay_key(stdout))
+
     def test_distinct_commands_all_run(self):
-        self.deliver([{"id": i, "command_type": "cancel", "message": "{}"} for i in range(3)])
-        self.assertEqual(self.executed, [0, 1, 2])
+        self.deliver(
+            [{"id": i, "command_type": "cancel", "message": "{}"} for i in range(3)]
+        )
+        self.assertEqual(len(self.executed), 3)
 
     def test_history_is_capped(self):
         for i in range(compute_bio_api._HANDLED_HISTORY + 50):
-            self.watcher._remember(i, {"success": True})
+            self.watcher._remember((i, "cancel", "{}"), {"success": True})
         self.assertLessEqual(
             len(self.watcher._handled), compute_bio_api._HANDLED_HISTORY
         )
         self.assertIn(
-            compute_bio_api._HANDLED_HISTORY + 49,
+            (compute_bio_api._HANDLED_HISTORY + 49, "cancel", "{}"),
             self.watcher._handled,
             "the most recent commands must be the ones retained",
         )

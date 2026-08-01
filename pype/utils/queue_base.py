@@ -508,7 +508,16 @@ class BaseQueue(ABC):
 
         # Check if there are jobs to execute
         if self.scheduler.is_complete():
+            # Finalise anyway. The summary describes the run as a whole, not the
+            # work this invocation happened to do, so a resume that finds
+            # everything already finished must still produce the carbon/SCI
+            # figures and the final-output check. Returning straight out here
+            # meant `pype resume` on a completed pipeline silently reported
+            # nothing. Same order as the finally below.
             self.log.log.info("No jobs to execute")
+            self._stop_coordinator_monitor()
+            self._finalize(self._count_jobs())
+            self.runtime.flush()
             self._cleanup_queue()
             return
 

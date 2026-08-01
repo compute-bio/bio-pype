@@ -25,6 +25,11 @@ from pype.utils.queues import get_job_entries, is_metadata_key, read_pipeline_ru
 # How many command results the CommandWatcher keeps for replay detection.
 _HANDLED_HISTORY = 500
 
+# Commands that change the run, and so must not be applied twice if the server
+# re-serves them after a lost acknowledgement. Everything else is a read and is
+# always executed, so refreshing a log view really refetches the log.
+_STATE_CHANGING_COMMANDS = frozenset({"cancel", "resubmit_job", "edit_job_resources"})
+
 
 def create_api_client(
     pipeline_name: str, queuelog: Any, timeout: int = 10
@@ -718,12 +723,18 @@ class CommandWatcher(threading.Thread):
                         # comes back on the next poll. By then the world has moved:
                         # replaying a cancel would kill jobs started since, and
                         # replaying a resubmit would queue a second extra run.
-                        if cmd_id in self._handled:
+                        replay_key = self._replay_key(cmd)
+                        if replay_key is not None and replay_key in self._handled:
                             self.queuelog.log.info(
-                                f"Command {cmd_id} ({cmd_type}) already handled; "
-                                "re-reporting the original result"
+                                f"Command {cmd_id} ({cmd_type}) is a replay of one "
+                                "already applied; re-reporting the original result "
+                                "instead of running it twice"
                             )
-                            self._report(cmd_id, self._handled[cmd_id])
+                            # Say so in the response: a caller must never be
+                            # unable to tell a repeat from a live answer.
+                            self._report(
+                                cmd_id, dict(self._handled[replay_key], replayed=True)
+                            )
                             continue
 
                         if not self.queue_handler:
@@ -741,7 +752,11 @@ class CommandWatcher(threading.Thread):
                         result = execute_command(
                             self.queue_handler, cmd, self.runtime_file
                         )
-                        self._remember(cmd_id, result)
+                        # Only a command that actually changed something needs
+                        # replay protection. A failed one changed nothing, so
+                        # letting the user retry it is both safe and expected.
+                        if replay_key is not None and result.get("success"):
+                            self._remember(replay_key, result)
                         self._report(cmd_id, result)
 
                         if (
@@ -763,9 +778,29 @@ class CommandWatcher(threading.Thread):
                 self.queuelog.log.error(f"Error in command watcher: {e}")
                 time.sleep(5)
 
-    def _remember(self, cmd_id: Any, result: Dict[str, Any]) -> None:
+    @staticmethod
+    def _replay_key(cmd: Dict[str, Any]) -> Optional[tuple]:
+        """Identify a command for replay detection, or None if it may always run.
+
+        Only commands that change the run are deduplicated. Reads (log retrieval,
+        progress pushes) are safe and *expected* to repeat: refreshing a log view
+        must fetch the log again, not echo an earlier answer.
+
+        The key includes the message, not just the id. compute.bio keeps one
+        WorkerCommand row per (pipeline, command_type) and rewrites its message
+        for each new request, so the id alone is a slot rather than a request:
+        asking for stdout after stderr, or resubmitting a second job, arrives
+        with the id of the previous request. Keying on the id alone made those
+        look like replays and silently returned the earlier result.
+        """
+        cmd_type = cmd.get("type") or cmd.get("command_type", "")
+        if cmd_type not in _STATE_CHANGING_COMMANDS:
+            return None
+        return (cmd.get("id"), cmd_type, str(cmd.get("message", "")))
+
+    def _remember(self, key: tuple, result: Dict[str, Any]) -> None:
         """Record a command as run, capping the history so it cannot grow forever."""
-        self._handled[cmd_id] = result
+        self._handled[key] = result
         while len(self._handled) > _HANDLED_HISTORY:
             self._handled.pop(next(iter(self._handled)))
 
