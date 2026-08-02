@@ -33,11 +33,10 @@ from pype.misc import bases_format, generate_uid
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
+from pype.utils.queues import register  # noqa: F401 — queue module entry point
 from pype.utils.queues import ResourceManager, cascade_cancel_dependents, yaml_dump
 from pype.utils.runtime import JobStatus
-from pype.utils.snippets import snippets_modules_list
 
-PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 if PYPE_NCPU:
     MAX_CPU = int(PYPE_NCPU)
@@ -469,26 +468,6 @@ class ParallelQueue(BaseQueue):
                 pass
 
 
-def register(
-    command: str,
-    snippet_name: str,
-    requirements: Dict[str, Any],
-    dependencies: list,
-    log: Any,
-    profile: str,
-    batch_id: Optional[str] = None,
-) -> str:
-    """Register a job in the execution plan (pipeline_runtime.yaml)."""
-    return yaml_dump(
-        command,
-        snippet_name,
-        requirements,
-        dependencies,
-        log,
-        profile,
-        batch_id,
-        PYPE_SNIPPETS_MODULES,
-    )
 
 
 def get_handler(

@@ -205,3 +205,33 @@ class ValidationContext:
         """Clear all cached modules."""
         self.loaded_profiles.clear()
         self.loaded_snippets.clear()
+
+
+class DiagnosticCollector:
+    """Shared diagnostic accumulation for the validators.
+
+    Each validator built its own identical ``_add_diagnostic``. Keeping one
+    definition means the three agree on how a diagnostic is constructed, and
+    gives them somewhere to share future common behaviour.
+    """
+
+    diagnostics: List[Diagnostic]
+
+    def _add_diagnostic(
+        self,
+        severity: DiagnosticSeverity,
+        line: int,
+        start_char: int,
+        end_char: int,
+        message: str,
+        code: str,
+    ) -> None:
+        """Add a diagnostic to the list."""
+        self.diagnostics.append(
+            Diagnostic(
+                severity=severity,
+                location=Location(line, start_char, end_char),
+                message=message,
+                code=code,
+            )
+        )

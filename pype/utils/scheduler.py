@@ -9,7 +9,7 @@ poll cycle, so decisions are always based on current state.
 from typing import Any, Dict, List, Optional, Tuple
 
 from pype.misc import bases_format
-from pype.utils.runtime import JobStatus
+from pype.utils.runtime import JobStatus, Runtime
 
 _TERMINAL = frozenset((JobStatus.COMPLETED.value, JobStatus.FAILED.value, JobStatus.CANCELLED.value))
 _ACTIVE = frozenset((JobStatus.SUBMITTED.value, JobStatus.RUNNING.value))
@@ -20,7 +20,7 @@ class Scheduler:
 
     def __init__(self, snap: Dict[str, Any]):
         # Exclude metadata keys (__pipeline_metadata__, etc.)
-        self.snap = {k: v for k, v in snap.items() if not k.startswith("__")}
+        self.snap = {k: v for k, v in snap.items() if not Runtime.is_metadata_key(k)}
 
     # ----- DAG queries -----
 

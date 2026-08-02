@@ -12,6 +12,7 @@ from pype.exceptions import CommandNamespaceError, ProfileError
 from pype.process import Namespace
 from pype.utils.profiles import Profile
 from pype.validation.core import (
+    DiagnosticCollector,
     Diagnostic,
     DiagnosticSeverity,
     Location,
@@ -22,7 +23,7 @@ from pype.validation.core import (
 logger = logging.getLogger(__name__)
 
 
-class ProfileValidator:
+class ProfileValidator(DiagnosticCollector):
     """Validator for bio_pype YAML profiles.
 
     Uses the Profile class from pype.utils.profiles for all validation.
@@ -48,25 +49,6 @@ class ProfileValidator:
         self.profile_files: Dict[str, str] = {}
         self.profile_variables: Dict[str, str] = {}
         self.profile_programs: Dict[str, str] = {}
-
-    def _add_diagnostic(
-        self,
-        severity: DiagnosticSeverity,
-        line: int,
-        start_char: int,
-        end_char: int,
-        message: str,
-        code: str,
-    ) -> None:
-        """Add a diagnostic to the list."""
-        self.diagnostics.append(
-            Diagnostic(
-                severity=severity,
-                location=Location(line, start_char, end_char),
-                message=message,
-                code=code,
-            )
-        )
 
     def _load_file_lines(self, file_path: Path) -> None:
         """Load file into memory for line number lookup."""

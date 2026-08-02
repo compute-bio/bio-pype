@@ -34,9 +34,9 @@ from pype.utils.overlay import OverlayVolume
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
+from pype.utils.queues import register  # noqa: F401 — queue module entry point
 from pype.utils.queues import ResourceManager, yaml_dump
 from pype.utils.runtime import JobStatus, read_json_from_log_subdirs
-from pype.utils.snippets import snippets_modules_list
 
 SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
 SCW_BLOCK_BASE = "https://api.scaleway.com/block/v1/zones"
@@ -49,7 +49,6 @@ SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
 # raise SCW_SCRATCH_SIZE_GB for snippets that produce very large outputs.
 _DEFAULT_SCRATCH_SIZE_GB: int = int(os.environ.get("SCW_SCRATCH_SIZE_GB", "100"))
 
-PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 MAX_JOBS_IN_QUEUE: int = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 10
 POLL_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 15
@@ -1829,26 +1828,6 @@ class ScalewayQueue(BaseQueue):
 # Module entry points  (register / get_handler / execute)
 # ===========================================================================
 
-def register(
-    command: str,
-    snippet_name: str,
-    requirements: Dict[str, Any],
-    dependencies: list,
-    log: Any,
-    profile: str,
-    batch_id: Optional[str] = None,
-) -> str:
-    """Register a job in the execution plan (pipeline_runtime.yaml)."""
-    return yaml_dump(
-        command,
-        snippet_name,
-        requirements,
-        dependencies,
-        log,
-        profile,
-        batch_id,
-        PYPE_SNIPPETS_MODULES,
-    )
 
 
 def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> ScalewayCommandHandler:

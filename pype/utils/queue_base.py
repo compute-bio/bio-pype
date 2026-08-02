@@ -506,23 +506,17 @@ class BaseQueue(ABC):
         # Persist queue config, API metadata, run_id written during init
         self.runtime.flush()
 
-        # Check if there are jobs to execute
-        if self.scheduler.is_complete():
-            # Finalise anyway. The summary describes the run as a whole, not the
-            # work this invocation happened to do, so a resume that finds
-            # everything already finished must still produce the carbon/SCI
-            # figures and the final-output check. Returning straight out here
-            # meant `pype resume` on a completed pipeline silently reported
-            # nothing. Same order as the finally below.
-            self.log.log.info("No jobs to execute")
-            self._stop_coordinator_monitor()
-            self._finalize(self._count_jobs())
-            self.runtime.flush()
-            self._cleanup_queue()
-            return
-
         total_jobs = self._count_jobs()
-        self.log.log.info(f"Total jobs to execute: {total_jobs}")
+
+        # A run with nothing left to do still falls through to the loop below,
+        # which exits immediately, so finalisation happens in exactly one place.
+        # The summary describes the run as a whole rather than the work this
+        # invocation happened to do, so `pype resume` on a completed pipeline
+        # must still report carbon/SCI and check the final outputs.
+        if self.scheduler.is_complete():
+            self.log.log.info("No jobs to execute")
+        else:
+            self.log.log.info(f"Total jobs to execute: {total_jobs}")
 
         self.log.log.info("=" * 80)
         self.log.log.info("Queue Execution")
@@ -785,15 +779,24 @@ class BaseQueue(ABC):
 
         return False  # Continue waiting for jobs to finish
 
+    def _admits_another_job(self) -> bool:
+        """Whether the backend will accept one more submission right now.
+
+        Override for a queue with an admission limit (a scheduler quota, a
+        cloud instance cap). Returning False stops this cycle's submissions;
+        the remaining ready jobs are retried on the next one.
+        """
+        return True
+
     def _submit_ready_jobs(self) -> None:
         """Get ready jobs and submit them.
 
         Calls _submit_job() for each ready job and updates status in YAML.
         """
-        ready_jobs = self._get_ready_jobs_queue_specific()
-
         submitted_count = 0
-        for run_id, job_data in ready_jobs:
+        for run_id, job_data in self._get_ready_jobs_queue_specific():
+            if not self._admits_another_job():
+                break
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
                 self.runtime.update(

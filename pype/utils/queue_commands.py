@@ -646,7 +646,7 @@ class QueueCommandHandler(ABC):
             cancelled_jobs = []
 
             for run_id, job_data in runtime_data.items():
-                if run_id.startswith("__") or not isinstance(job_data, dict):
+                if Runtime.is_metadata_key(run_id) or not isinstance(job_data, dict):
                     continue
                 status = job_data.get("status", "")
                 job_queue_id = job_data.get("queue_id")
@@ -741,7 +741,7 @@ class QueueCommandHandler(ABC):
         # upstream dependencies are still cancelled/failed.
         reverse_deps: Dict[str, List[str]] = {}
         for rid, jdata in runtime_data.items():
-            if rid.startswith("__") or not isinstance(jdata, dict):
+            if Runtime.is_metadata_key(rid) or not isinstance(jdata, dict):
                 continue
             for dep_id in jdata.get("dependencies", []):
                 reverse_deps.setdefault(dep_id, []).append(rid)

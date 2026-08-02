@@ -265,7 +265,7 @@ class Runtime:
     def job_entries(self, snap: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Return only job entries (excluding __ metadata keys)."""
         data = snap if snap is not None else self.read()
-        return {k: v for k, v in data.items() if not k.startswith("__")}
+        return {k: v for k, v in data.items() if not Runtime.is_metadata_key(k)}
 
     @staticmethod
     def is_metadata_key(key: str) -> bool:

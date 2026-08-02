@@ -32,6 +32,7 @@ from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
+    DiagnosticCollector,
     Diagnostic,
     DiagnosticSeverity,
     Location,
@@ -90,7 +91,7 @@ class _DummyProfile:
         self.programs = {}
 
 
-class PipelineValidator:
+class PipelineValidator(DiagnosticCollector):
     """Validator for bio_pype YAML pipelines (API 2.1.0 only).
 
     Validates:
@@ -141,25 +142,6 @@ class PipelineValidator:
         # Reusable dummy objects for argument extraction
         self._dummy_log = _DummyLog()
         self._dummy_profile = _DummyProfile()
-
-    def _add_diagnostic(
-        self,
-        severity: DiagnosticSeverity,
-        line: int,
-        start_char: int,
-        end_char: int,
-        message: str,
-        code: str,
-    ) -> None:
-        """Add a diagnostic to the list."""
-        self.diagnostics.append(
-            Diagnostic(
-                severity=severity,
-                location=Location(line, start_char, end_char),
-                message=message,
-                code=code,
-            )
-        )
 
     def _load_file_lines(self, file_path: Path) -> None:
         """Load file into memory for line number lookup."""

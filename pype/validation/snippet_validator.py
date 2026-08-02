@@ -20,6 +20,7 @@ from pype.utils.snippets import (
 )
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
+    DiagnosticCollector,
     Diagnostic,
     DiagnosticSeverity,
     Location,
@@ -37,7 +38,7 @@ from pype.validation.profile_validator import ProfileValidator
 logger = logging.getLogger(__name__)
 
 
-class SnippetValidator:
+class SnippetValidator(DiagnosticCollector):
     """Validator for bio_pype Markdown snippets.
 
     Validates:
@@ -99,25 +100,6 @@ class SnippetValidator:
         self.friendly_name: str = ""
         self.profile_files_dict: Dict = {}
         self.profile_programs_dict: Dict = {}
-
-    def _add_diagnostic(
-        self,
-        severity: DiagnosticSeverity,
-        line: int,
-        start_char: int,
-        end_char: int,
-        message: str,
-        code: str,
-    ) -> None:
-        """Add a diagnostic to the list."""
-        self.diagnostics.append(
-            Diagnostic(
-                severity=severity,
-                location=Location(line, start_char, end_char),
-                message=message,
-                code=code,
-            )
-        )
 
     def _find_raw_line(self, text: str, from_line: int = 0) -> int:
         """0-based file line index of ``text``, searching from ``from_line``.

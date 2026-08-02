@@ -40,15 +40,14 @@ from pype.__config__ import (
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
+from pype.utils.queues import register  # noqa: F401 — queue module entry point
 from pype.utils.queues import (
     ResourceManager,
     yaml_dump,
 )
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
 from pype.utils.runtime import JobStatus
-from pype.utils.snippets import snippets_modules_list
 
-PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
 MAX_JOBS_IN_QUEUE = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE else 100
 
@@ -1180,47 +1179,18 @@ class LsfQueue(BaseQueue):
     def _get_resource_manager(self):
         return self.handler.quota_mgr
 
-    def _submit_ready_jobs(self) -> None:
-        """Submit ready jobs, stopping when the LSF quota is full."""
-        submitted_count = 0
-        for run_id, job_data in self._get_ready_jobs_queue_specific():
-            if not self.handler.quota_mgr.can_allocate(1):
-                stats = self.handler.quota_mgr.get_stats()
-                self.log.log.debug(
-                    f"Quota full ({stats['current_jobs']}/{stats['max_jobs']}), "
-                    "deferring remaining submissions."
-                )
-                break
-            queue_id = self._submit_job(run_id, job_data)
-            if queue_id:
-                self.runtime.update(
-                    run_id, JobStatus.SUBMITTED.value, queue_id=queue_id
-                )
-                submitted_count += 1
-        if submitted_count:
-            self.log.log.info(f"Submitted {submitted_count} job(s) to LSF")
+    def _admits_another_job(self) -> bool:
+        """Stop submitting once the LSF quota is full; retried next cycle."""
+        if self.handler.quota_mgr.can_allocate(1):
+            return True
+        stats = self.handler.quota_mgr.get_stats()
+        self.log.log.debug(
+            f"Quota full ({stats['current_jobs']}/{stats['max_jobs']}), "
+            "deferring remaining submissions."
+        )
+        return False
 
 
-def register(
-    command: str,
-    snippet_name: str,
-    requirements: Dict[str, Any],
-    dependencies: list,
-    log: Any,
-    profile: str,
-    batch_id: Optional[str] = None,
-) -> str:
-    """Register a job in the execution plan (pipeline_runtime.yaml)."""
-    return yaml_dump(
-        command,
-        snippet_name,
-        requirements,
-        dependencies,
-        log,
-        profile,
-        batch_id,
-        PYPE_SNIPPETS_MODULES,
-    )
 
 
 def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> LsfCommandHandler:

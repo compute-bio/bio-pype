@@ -44,6 +44,46 @@ from pype.utils.runtime import (  # noqa: F401 — re-exported for backward comp
 )
 
 
+_SNIPPET_MODULES: Optional[Dict[str, Any]] = None
+
+
+def register(
+    command: str,
+    snippet_name: str,
+    requirements: Dict[str, Any],
+    dependencies: List[str],
+    log: Any,
+    profile: str,
+    batch_id: Optional[str] = None,
+) -> str:
+    """Register a job in the execution plan (pipeline_runtime.yaml).
+
+    Registration is identical for every queue, so queue modules re-export this
+    rather than each carrying its own copy. A module only needs its own
+    ``register`` if it genuinely records jobs differently.
+
+    The snippet module list is loaded once, on first use rather than at import,
+    because ``snippets_modules_list`` instantiates every snippet: too expensive
+    to repeat per job, and loading it lazily means it is read after
+    ``pype resume`` has restored PYPE_MODULES from the runtime file.
+    """
+    global _SNIPPET_MODULES
+    if _SNIPPET_MODULES is None:
+        from pype.utils.snippets import snippets_modules_list
+
+        _SNIPPET_MODULES = snippets_modules_list({})
+    return yaml_dump(
+        command,
+        snippet_name,
+        requirements,
+        dependencies,
+        log,
+        profile,
+        batch_id,
+        _SNIPPET_MODULES,
+    )
+
+
 def yaml_dump(
     command: str,
     snippet_name: str,
@@ -255,7 +295,7 @@ def is_metadata_key(key: str) -> bool:
     Returns:
         True if key is metadata, False if it's a job entry
     """
-    return key.startswith("__")
+    return Runtime.is_metadata_key(key)
 
 
 def read_pipeline_runtime(yaml_file: str) -> Dict[str, Any]:
@@ -951,7 +991,7 @@ def _write_pipeline_carbon_summary(
     total_output_bytes = 0
 
     for key, job in runtime.items():
-        if key.startswith("__"):
+        if Runtime.is_metadata_key(key):
             continue
         if not isinstance(job, dict):
             continue
