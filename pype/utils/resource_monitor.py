@@ -520,6 +520,7 @@ class ResourceMonitor:
         log=None,
         flush_path: Optional[str] = None,
         flush_interval: float = 60.0,
+        carbon_role: str = "worker",
     ):
         """Initialize resource monitor.
 
@@ -529,6 +530,10 @@ class ResourceMonitor:
             flush_path: If set, periodically write current samples to this path
                         (overwrites; same format as the final write in snippets.py).
             flush_interval: Seconds between periodic flushes (default: 60).
+            carbon_role: ``"coordinator"`` refreshes carbon intensity as soon as
+                         a checkpoint opens; ``"worker"`` waits out a grace
+                         period first, so a live coordinator is always the one
+                         that calls the API.  Neither checks the other.
         """
         self.enable_gpu = enable_gpu
         self.log = log
@@ -537,8 +542,11 @@ class ResourceMonitor:
 
         self.carbon_region: Optional[str] = PYPE_CARBON_COUNTRY or None
         self.carbon_provider: Optional[str] = PYPE_CO2EQ_SRC or None
+        self.carbon_role = carbon_role
         self.carbon_cache: Optional[CarbonCache] = (
-            CarbonCache(PYPE_CARBON_CACHE) if self.carbon_region else None
+            CarbonCache(PYPE_CARBON_CACHE, role=carbon_role)
+            if self.carbon_region
+            else None
         )
         self.interval = _DEFAULT_MONITOR_INTERVAL
 
@@ -737,9 +745,22 @@ class ResourceMonitor:
                     electricity_maps_api_key=ELECTRICITY_MAPS_API_KEY,
                 )
                 if intensity is not None:
-                    sample["co2_g_per_kwh"] = intensity
-            except Exception:
-                pass  # never let carbon errors break resource monitoring
+                    sample["co2_g_per_kwh"] = intensity.value
+                    # How good the number is travels with it: a summary that
+                    # cannot tell a measurement from a day-ahead forecast
+                    # reports one number of unknown provenance.  Samples
+                    # written before this existed have no key and are counted
+                    # as "unknown".
+                    sample["co2_kind"] = intensity.kind
+            except Exception as e:
+                # Carbon must never break resource monitoring, but a silent
+                # failure here is what made a whole month of runs report the
+                # flat fallback without anyone noticing.
+                if self.log:
+                    self.log.warning(
+                        f"ResourceMonitor: carbon intensity lookup failed "
+                        f"({type(e).__name__}: {e}); sample has no intensity"
+                    )
 
         return sample
 

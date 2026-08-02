@@ -20,12 +20,14 @@ the flow-traced consumption solve.  The provider is selected by
 
 Public API
 ----------
-fetch_intensity(region, provider, ...) -> (float, list) | None
+fetch_intensity(region, provider, ...) -> (IntensityRecord, list) | None
     Fetch current intensity from the configured provider.
 
 CarbonCache
-    SQLite-backed hourly cache with a fetch-lock that limits API calls to
-    one per hour across all concurrent processes.
+    File-backed hourly cache, shared by every process on the machine or the
+    shared filesystem, with a fetch-lock that limits API calls to roughly one
+    per hour.  Values carry a quality label and a weak value is replaced by a
+    better one within the same hour.
 
 estimate_job_co2(resource_consumption, carbon_intensity_g_per_kwh, ...) -> dict
 estimate_job_co2_from_samples(resource_samples, fallback_intensity, ...) -> dict
@@ -37,29 +39,96 @@ find_green_window(forecast, duration_hours, deadline) -> dict | None
 from __future__ import annotations
 
 import datetime as dt
+import errno
+import json
+import logging
 import os
+import random
 import re
-import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 import carbon_intensity
 from carbon_intensity import IntensityRecord, ProviderConfig, resolve_zone
 
+log = logging.getLogger("pype.carbon")
+
 # ---------------------------------------------------------------------------
 # Constants — all tuneable numbers in one place
 # ---------------------------------------------------------------------------
 
-_DB_TIMEOUT_S: int = 10  # SQLite busy-wait timeout (seconds)
 _HTTP_TIMEOUT_S: int = 5  # HTTP request timeout (seconds)
 _FORECAST_HOURS: int = 24  # hours of ENTSO-E forecast fetched per call
 _LOCK_TTL_S: int = 300  # fetch-lock TTL; stale after this many seconds
-_FETCH_RETRIES: int = 3  # API attempts before giving up for the hour
+_FETCH_RETRIES: int = 3  # API attempts per fetch window
 _FETCH_RETRY_DELAY_S: float = 1.0  # seconds between retry attempts
 _MEMORY_W_PER_GB: float = 0.375  # DRAM power estimate (W per GB)
 _IDLE_TDP_FRACTION: float = 0.35  # idle power as fraction of TDP (RAPL fallback)
+
+# Refresh attempts happen at these minutes past the hour rather than once at
+# the boundary.  compute.bio computes the fresh value at :05 and the solve
+# takes time, so a single attempt at :00 locks in the day-ahead forecast for
+# the whole hour.  Deliberately a module constant and not a config knob: it is
+# "hourly, with two chances to improve", not a tuning surface.
+_CHECKPOINT_MINUTES: Tuple[int, ...] = (0, 20, 40)
+
+# A worker waits this long past a checkpoint before fetching, which is how the
+# coordinator gets first refusal without anybody checking whether a
+# coordinator exists.  If one is alive it has already written the value; if it
+# died, the grace expires and the first worker to get the lock takes over.
+_WORKER_GRACE_S: float = 60.0
+
+# Spread each process's first attempt so a thousand snippets starting together
+# do not all arrive at the checkpoint in the same second.  The lock is load
+# shedding, not mutual exclusion — on NFS it cannot be relied on.
+_STAGGER_MAX_S: float = 60.0
+
+# How far back a previous hour's value may be reused when the current hour has
+# nothing at all.  A labelled stale value beats an unlabelled constant.
+_STALE_MAX_AGE_H: int = 3
+
+# One file per hour per region adds up: a single forecast fetch writes a day or
+# two of them.  Nothing reads an hour older than this, so the coordinator drops
+# them once per run.  Kept generous because the files are tiny and a wrong
+# guess here only costs an extra API call.
+_CACHE_RETENTION_DAYS: int = 7
+
+# Quality vocabulary, ordered.  ``kind`` comes from carbon_intensity's
+# IntensityRecord; the three rungs below "forecast" are pype's own.
+_QUALITY_RANK: Dict[str, int] = {
+    "actual": 5,  # measured
+    "estimated": 4,  # modelled for an hour not yet published
+    "forecast": 3,  # day-ahead
+    "stale": 2,  # a real value, but for an earlier hour
+    "unknown": 1,  # a value from before quality was recorded
+    # compute.bio's word for a solve that did not converge and fell back
+    # internally.  Ranked below a day-ahead forecast on purpose: a forecast is
+    # a real prediction of this hour, a non-converged solve is barely more
+    # than the flat default it was seeded with.
+    "degraded": 1,
+    "fallback": 0,  # PYPE_CARBON_FALLBACK_G_PER_KWH, not measured at all
+}
+
+# What is worth another API call for the hour we are *in*.  It is "estimated",
+# not "actual", on purpose: the ENTSO-E worker path cannot produce an actual by
+# construction, and compute.bio publishes the actual an hour or more late.
+# Targeting "actual" would make every process retry at every checkpoint for the
+# whole hour, which is the stampede this is meant to avoid.
+_TARGET_RANK: int = _QUALITY_RANK["estimated"]
+
+# Kinds that mean "measured or modelled for this hour" when reporting coverage.
+MEASURED_KINDS = ("actual", "estimated")
+
+
+def quality_rank(kind: Optional[str]) -> int:
+    """Rank of a quality label; unknown labels sort just above ``fallback``."""
+    if not kind:
+        return _QUALITY_RANK["unknown"]
+    return _QUALITY_RANK.get(kind, _QUALITY_RANK["unknown"])
 
 # Providers whose zone codes live in carbon_intensity's own namespace and can
 # be alias-normalised (``DE`` -> ``DE_LU``, ``UK`` -> ``GB``).  Electricity
@@ -138,12 +207,20 @@ def _provider_config(
 
 
 def _records_to_slots(records: List[IntensityRecord]) -> List[Dict[str, Any]]:
-    """Convert IntensityRecords to the legacy forecast slot dicts used by
-    ``CarbonCache.put_forecast`` and ``find_green_window``."""
+    """Convert IntensityRecords to the forecast slot dicts used by
+    ``CarbonCache.put_forecast`` and ``find_green_window``.
+
+    ``kind`` travels with the slot so a forecast written ahead of time is
+    stored as a forecast and can later be replaced by a better value for the
+    same hour.
+    """
     return [
         {
             "timestamp": r.start,
             "co2_g_per_kwh": round(r.intensity_g_per_kwh, 1),
+            "kind": r.kind,
+            "source": r.source,
+            "accounting": getattr(r, "accounting", "") or "",
             "total_mw": round(sum(r.generation_mix.values()), 1)
             if r.mix_unit == "MW"
             else 0.0,
@@ -157,13 +234,17 @@ def fetch_intensity(
     provider: Optional[str] = None,
     entsoe_api_key: Optional[str] = None,
     electricity_maps_api_key: Optional[str] = None,
-) -> Optional[Tuple[float, List[Dict[str, Any]]]]:
+) -> Optional[Tuple[IntensityRecord, List[Dict[str, Any]]]]:
     """Fetch current carbon intensity from the configured provider.
 
     ``provider`` empty/None means auto-route by zone via the carbon_intensity
-    registry.  Returns ``(current_g_per_kwh, forecast_slots)`` on success,
-    ``None`` on any failure.  ``forecast_slots`` may be empty.  No fallback
-    chain — if the configured provider fails, the caller decides what to do.
+    registry.  Returns ``(record, forecast_slots)`` on success, ``None`` on any
+    failure.  ``forecast_slots`` may be empty.  No fallback chain — if the
+    configured provider fails, the caller decides what to do.
+
+    The whole ``IntensityRecord`` is returned rather than its value, because
+    the caller needs ``kind`` (how good the number is) and ``start`` (which
+    hour it is actually for) to decide whether to keep it.
     """
     config = _provider_config(entsoe_api_key, electricity_maps_api_key)
     provider = provider or None
@@ -172,156 +253,418 @@ def fetch_intensity(
     try:
         record = carbon_intensity.get_current(region, config, provider=provider)
     except Exception as e:
-        sys.stderr.write(
-            f"[carbon] {provider or 'auto'} zone={region} "
-            f"{type(e).__name__}: {e}\n"
+        log.warning(
+            "carbon fetch failed: provider=%s zone=%s %s: %s",
+            provider or "auto",
+            region,
+            type(e).__name__,
+            e,
         )
         return None
     if record is None:
+        log.info(
+            "carbon fetch returned no data: provider=%s zone=%s",
+            provider or "auto",
+            region,
+        )
         return None
 
     try:
         forecast = _records_to_slots(
             carbon_intensity.get_forecast(region, config, provider=provider)
         )
-    except Exception:
+    except Exception as e:
+        log.info(
+            "carbon forecast unavailable for zone=%s (%s: %s); "
+            "current value kept",
+            region,
+            type(e).__name__,
+            e,
+        )
         forecast = []
 
-    return float(record.intensity_g_per_kwh), forecast
+    return record, forecast
 
 
 # ---------------------------------------------------------------------------
-# SQLite cache
+# File-backed cache
 # ---------------------------------------------------------------------------
 
-_CACHE_SCHEMA = """
-CREATE TABLE IF NOT EXISTS carbon_intensity (
-    timestamp     TEXT NOT NULL,
-    region        TEXT NOT NULL,
-    co2_g_per_kwh REAL NOT NULL,
-    source        TEXT NOT NULL DEFAULT 'unknown',
-    PRIMARY KEY (timestamp, region)
-);
-CREATE TABLE IF NOT EXISTS carbon_fetch_lock (
-    hour_key  TEXT PRIMARY KEY,
-    locked_at REAL NOT NULL
-);
-"""
+
+@dataclass
+class IntensityValue:
+    """One cached intensity, with the provenance needed to judge it.
+
+    ``kind`` is the quality label (see ``_QUALITY_RANK``); ``hour`` is the UTC
+    hour the value describes, which is not always the hour it was read in — a
+    value carried over from an earlier hour is labelled ``stale``.
+    """
+
+    value: float
+    kind: str = "unknown"
+    source: str = ""
+    accounting: str = ""
+    hour: Optional[dt.datetime] = None
+
+    @property
+    def rank(self) -> int:
+        return quality_rank(self.kind)
+
+    @property
+    def measured(self) -> bool:
+        """True when the number describes the hour it is used for."""
+        return self.kind in MEASURED_KINDS
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "co2_g_per_kwh": self.value,
+            "kind": self.kind,
+            "source": self.source,
+            "accounting": self.accounting,
+            "hour": self.hour.isoformat() if self.hour else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> Optional["IntensityValue"]:
+        try:
+            value = float(data["co2_g_per_kwh"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        hour = data.get("hour")
+        parsed: Optional[dt.datetime] = None
+        if hour:
+            try:
+                parsed = dt.datetime.fromisoformat(str(hour))
+            except ValueError:
+                parsed = None
+        return cls(
+            value=value,
+            # A file written before quality was recorded reads back as
+            # "unknown" rather than being counted as a measurement.
+            kind=str(data.get("kind") or "unknown"),
+            source=str(data.get("source") or ""),
+            accounting=str(data.get("accounting") or ""),
+            hour=parsed,
+        )
 
 
 class CarbonCache:
-    """SQLite-backed hourly carbon intensity cache.
+    """Hourly carbon intensity cache shared by every process on a filesystem.
 
-    - WAL journal mode: readers never block writers.
-    - ``carbon_fetch_lock`` table: only one process calls the API per hour,
-      others wait 2 s then read from the DB.
-    - In-memory hour cache (``_mem_hour`` / ``_mem_value``): calling
-      ``get_current()`` at 1-second intervals costs no IO within the same hour.
+    One small JSON file per region per hour, written with ``os.replace``.  It
+    replaced a SQLite database, for two reasons: SQLite's WAL does not work on
+    NFS, which is where pype normally runs; and a schema change silently broke
+    every worker until the file was deleted by hand, because the table was
+    created with ``IF NOT EXISTS`` and no version.  There is no schema here to
+    break, and an unreadable file is simply overwritten by the next better
+    value.
+
+    Three properties hold even when the fetch-lock fails completely, which is
+    what makes it safe on NFS — the lock is load shedding, not mutual
+    exclusion:
+
+    - **Writes upgrade, never poison.**  A value is only replaced by one of
+      better quality, so two racing processes leave the better of the two
+      answers rather than whichever landed first.  The old cache used
+      ``INSERT OR IGNORE``, so one bad first answer owned the hour.
+    - **Reads are idempotent.**  Re-reading returns the current best value.
+    - **Failures expire quickly.**  A failed fetch does not commit the process
+      to no data for the rest of the hour; it is retried at the next
+      checkpoint.
+
+    Attempts happen at ``_CHECKPOINT_MINUTES`` past the hour.  A coordinator
+    attempts at the checkpoint; a worker waits ``_WORKER_GRACE_S`` plus a
+    per-process stagger.  Neither checks the other: if a coordinator is alive
+    it simply gets there first, and if it dies mid-hour the grace expires and
+    the first worker to take the lock takes over.
     """
 
-    def __init__(self, db_path: str):
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
-        self.db_path = db_path
-        self._mem_hour: Optional[str] = None
-        self._mem_value: Optional[float] = None
+    def __init__(self, cache_dir: str, role: str = "worker"):
+        self.cache_dir = cache_dir
+        self.role = role
+        self._usable = True
+        self._warned_unusable = False
+        # Spread first attempts: without this, every snippet that starts near
+        # a checkpoint asks in the same second and the lock cannot help.
+        self._stagger = (
+            0.0 if role == "coordinator" else random.uniform(0.0, _STAGGER_MAX_S)
+        )
+        self._memo: Optional[IntensityValue] = None
+        self._memo_until: Optional[dt.datetime] = None
         try:
-            self._init_db()
-        except Exception:
-            pass  # non-fatal; get/put already handle failures gracefully
+            os.makedirs(self.cache_dir, exist_ok=True)
+        except OSError as e:
+            self._mark_unusable(f"cannot create {self.cache_dir}: {e}")
+        if role == "coordinator":
+            # Once per run, by the one process there is exactly one of. A
+            # worker must never do this: it would be a directory walk per
+            # snippet, on a filesystem that is usually NFS.
+            self.prune()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=_DB_TIMEOUT_S)
-        conn.execute("PRAGMA journal_mode=WAL")
-        return conn
+    # -- paths ---------------------------------------------------------------
 
-    def _init_db(self) -> None:
-        with self._connect() as conn:
-            conn.executescript(_CACHE_SCHEMA)
+    def _mark_unusable(self, reason: str) -> None:
+        """Disable the shared cache and say so, exactly once per process.
+
+        There is no shared substitute: with no common file, every process
+        fetches for itself.  To keep that from becoming a request storm the
+        memo is held for the whole hour in this mode, so the cost is one call
+        per process per hour rather than one per checkpoint.
+        """
+        self._usable = False
+        if not self._warned_unusable:
+            self._warned_unusable = True
+            log.warning(
+                "carbon cache unusable (%s); falling back to one API call per "
+                "process per hour, and no value is shared between processes",
+                reason,
+            )
 
     @staticmethod
     def _hour_key(ts: dt.datetime) -> str:
         utc = ts.astimezone(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
-        return utc.strftime("%Y-%m-%dT%H:00+00:00")
+        return utc.strftime("%Y-%m-%dT%H")
+
+    @staticmethod
+    def _safe_region(region: str) -> str:
+        """Zone ids are path components; keep them to characters that are."""
+        return re.sub(r"[^A-Za-z0-9_.-]", "_", region or "unknown")
+
+    def _region_dir(self, region: str) -> str:
+        return os.path.join(self.cache_dir, self._safe_region(region))
+
+    def _slot_path(self, region: str, hour: dt.datetime) -> str:
+        return os.path.join(self._region_dir(region), self._hour_key(hour) + ".json")
 
     # -- read / write --------------------------------------------------------
 
-    def get(self, region: str, hour: dt.datetime) -> Optional[float]:
-        """Return cached intensity for *region* at *hour*, or ``None``."""
-        key = self._hour_key(hour)
-        try:
-            with self._connect() as conn:
-                row = conn.execute(
-                    "SELECT co2_g_per_kwh FROM carbon_intensity WHERE timestamp=? AND region=?",
-                    (key, region),
-                ).fetchone()
-            return row[0] if row else None
-        except (sqlite3.OperationalError, sqlite3.DatabaseError):
+    def get(self, region: str, hour: dt.datetime) -> Optional[IntensityValue]:
+        """Return the cached value for *region* at *hour*, or ``None``.
+
+        A missing file and an unreadable one are both reported as ``None``,
+        but only the second is logged: a miss is the normal state at the top
+        of the hour, a corrupt file is not.
+        """
+        if not self._usable:
             return None
-
-    def put(
-        self,
-        region: str,
-        hour: dt.datetime,
-        co2_g_per_kwh: float,
-        source: str = "unknown",
-    ) -> None:
-        """Insert *co2_g_per_kwh* for *region* at *hour*.  No-op if row exists."""
-        key = self._hour_key(hour)
+        path = self._slot_path(region, hour)
         try:
-            with self._connect() as conn:
-                conn.execute(
-                    "INSERT OR IGNORE INTO carbon_intensity VALUES (?, ?, ?, ?)",
-                    (key, region, co2_g_per_kwh, source),
-                )
-        except (sqlite3.OperationalError, sqlite3.DatabaseError):
-            pass
+            with open(path) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as e:
+            log.warning("carbon cache entry %s unreadable (%s); ignoring", path, e)
+            return None
+        return IntensityValue.from_dict(data)
 
-    def put_forecast(
-        self,
-        region: str,
-        forecast: List[Dict[str, Any]],
-        source: str = "forecast",
-    ) -> None:
-        """Bulk-insert forecast slots — one row per hour per region."""
-        rows = [
-            (self._hour_key(s["timestamp"]), region, s["co2_g_per_kwh"], source)
-            for s in forecast
-        ]
+    def put(self, region: str, hour: dt.datetime, value: IntensityValue) -> bool:
+        """Store *value* for *hour* if it is better than what is there.
+
+        Returns True when written.  This is the upgrade-if-better rule: an
+        hour that first received a forecast can still be corrected to an
+        estimate or an actual later in the same hour.
+        """
+        if not self._usable:
+            return False
+        existing = self.get(region, hour)
+        if existing is not None and existing.rank >= value.rank:
+            return False
+
+        path = self._slot_path(region, hour)
+        payload = value.to_dict()
+        payload["written_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
         try:
-            with self._connect() as conn:
-                conn.executemany(
-                    "INSERT OR IGNORE INTO carbon_intensity VALUES (?, ?, ?, ?)",
-                    rows,
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(
+                dir=os.path.dirname(path), prefix=".tmp-", suffix=".json"
+            )
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(payload, f)
+                os.replace(tmp, path)
+            except BaseException:
+                _unlink_quietly(tmp)
+                raise
+        except OSError as e:
+            self._mark_unusable(f"cannot write {path}: {e}")
+            return False
+        return True
+
+    def put_forecast(self, region: str, forecast: List[Dict[str, Any]]) -> None:
+        """Store forecast slots, one file per hour.
+
+        Written at forecast quality, so the current hour's real value replaces
+        its own forecast as soon as one is obtained.
+        """
+        for slot in forecast:
+            try:
+                hour = slot["timestamp"]
+                value = IntensityValue(
+                    value=float(slot["co2_g_per_kwh"]),
+                    kind=str(slot.get("kind") or "forecast"),
+                    source=str(slot.get("source") or ""),
+                    accounting=str(slot.get("accounting") or ""),
+                    hour=hour,
                 )
-        except (sqlite3.OperationalError, sqlite3.DatabaseError):
-            pass
+            except (KeyError, TypeError, ValueError) as e:
+                log.info("skipping malformed forecast slot (%s)", e)
+                continue
+            self.put(region, hour, value)
+
+    def prune(self, retention_days: int = _CACHE_RETENTION_DAYS) -> int:
+        """Delete cached hours older than *retention_days*.  Returns the count.
+
+        Only hours in the past are considered, so a forecast cached a day or
+        two ahead is never removed before it is used.  Failure to prune is not
+        a failure of the cache, so it is logged and ignored rather than
+        marking the cache unusable.
+        """
+        if not self._usable:
+            return 0
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=retention_days)
+        removed = 0
+        try:
+            regions = os.listdir(self.cache_dir)
+        except OSError as e:
+            log.info("carbon cache prune skipped (%s)", e)
+            return 0
+        for region_name in regions:
+            region_path = os.path.join(self.cache_dir, region_name)
+            try:
+                entries = os.listdir(region_path)
+            except OSError:
+                continue
+            for entry in entries:
+                stem, ext = os.path.splitext(entry)
+                if ext not in (".json", ".lock"):
+                    continue
+                try:
+                    hour = dt.datetime.strptime(stem, "%Y-%m-%dT%H").replace(
+                        tzinfo=dt.timezone.utc
+                    )
+                except ValueError:
+                    continue
+                if hour < cutoff:
+                    _unlink_quietly(os.path.join(region_path, entry))
+                    removed += 1
+        if removed:
+            log.debug("carbon cache: pruned %d entries older than %d days",
+                      removed, retention_days)
+        return removed
+
+    def _most_recent(
+        self, region: str, now: dt.datetime
+    ) -> Optional[IntensityValue]:
+        """Best real value from a recent past hour, relabelled ``stale``.
+
+        The last rung of the ladder, below anything for the current hour and
+        above the flat fallback: an hour-old measurement of the same grid is a
+        far better guess than a constant, provided it is labelled as such.
+        """
+        for back in range(1, _STALE_MAX_AGE_H + 1):
+            found = self.get(region, now - dt.timedelta(hours=back))
+            if found is not None and found.rank > _QUALITY_RANK["stale"]:
+                return IntensityValue(
+                    value=found.value,
+                    kind="stale",
+                    source=found.source,
+                    accounting=found.accounting,
+                    hour=found.hour,
+                )
+        return None
 
     # -- fetch-lock ----------------------------------------------------------
 
-    def _try_lock(self, hour_key: str) -> bool:
-        """Try to acquire the fetch-lock for *hour_key*.
+    def _lock_path(self, region: str, hour: dt.datetime) -> str:
+        return os.path.join(self._region_dir(region), self._hour_key(hour) + ".lock")
 
-        Clears stale locks (older than ``_LOCK_TTL_S``) before attempting.
-        Returns ``True`` if this caller should proceed with the API fetch.
+    def _try_lock(self, region: str, hour: dt.datetime) -> bool:
+        """Try to become the process that calls the API for this hour.
+
+        Returning False costs nothing but a skipped attempt: whoever holds the
+        lock writes a value that this process reads at the next checkpoint.
+        A lock older than ``_LOCK_TTL_S`` is stale and is taken over, which is
+        also what gives a failed fetch its backoff — the failing process
+        leaves the file behind.
         """
-        stale_cutoff = time.time() - _LOCK_TTL_S
-        try:
-            with self._connect() as conn:
-                conn.execute(
-                    "DELETE FROM carbon_fetch_lock WHERE hour_key=? AND locked_at<?",
-                    (hour_key, stale_cutoff),
-                )
-                conn.execute(
-                    "INSERT INTO carbon_fetch_lock VALUES (?, ?)",
-                    (hour_key, time.time()),
-                )
-            return True
-        except (
-            sqlite3.IntegrityError,
-            sqlite3.OperationalError,
-            sqlite3.DatabaseError,
-        ):
+        if not self._usable:
             return False
+        path = self._lock_path(region, hour)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        except OSError as e:
+            self._mark_unusable(f"cannot create {os.path.dirname(path)}: {e}")
+            return False
+
+        for _ in range(2):
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                try:
+                    age = time.time() - os.path.getmtime(path)
+                except OSError:
+                    return False
+                if age < _LOCK_TTL_S:
+                    return False
+                _unlink_quietly(path)  # stale holder; try once more
+                continue
+            except OSError as e:
+                log.info("carbon fetch lock unavailable (%s); skipping attempt", e)
+                return False
+            with os.fdopen(fd, "w") as f:
+                f.write(f"{os.getpid()}@{_hostname()} {time.time():.0f}\n")
+            return True
+        return False
+
+    def _release_lock(self, region: str, hour: dt.datetime) -> None:
+        """Release after a successful fetch so a better value may be sought.
+
+        Not called after a failure: the lock file is left in place and its age
+        becomes the backoff, which keeps a failing endpoint from being hit by
+        every process in turn.
+        """
+        _unlink_quietly(self._lock_path(region, hour))
+
+    # -- checkpoints ---------------------------------------------------------
+
+    @staticmethod
+    def _checkpoint_start(now: dt.datetime) -> dt.datetime:
+        """Start of the checkpoint window *now* falls in."""
+        minute = max(m for m in _CHECKPOINT_MINUTES if m <= now.minute)
+        return now.replace(minute=minute, second=0, microsecond=0)
+
+    @staticmethod
+    def _next_checkpoint(now: dt.datetime) -> dt.datetime:
+        later = [m for m in _CHECKPOINT_MINUTES if m > now.minute]
+        if later:
+            return now.replace(minute=min(later), second=0, microsecond=0)
+        return (now + dt.timedelta(hours=1)).replace(
+            minute=min(_CHECKPOINT_MINUTES), second=0, microsecond=0
+        )
+
+    def _may_attempt(self, now: dt.datetime) -> bool:
+        """True once this process's turn at the current checkpoint has come."""
+        offset = 0.0 if self.role == "coordinator" else _WORKER_GRACE_S + self._stagger
+        return now >= self._checkpoint_start(now) + dt.timedelta(seconds=offset)
+
+    def _memo_deadline(self, now: dt.datetime) -> dt.datetime:
+        """How long the in-process answer may be reused.
+
+        Until the next checkpoint, so a weak or missing value gets another
+        chance within the hour.  The previous cache memoised until the hour
+        rolled over, including failures, which is what made a bad answer at
+        :00:05 permanent for the hour.  With no shared cache there is nothing
+        to re-read, so the memo runs to the end of the hour instead.
+        """
+        if not self._usable:
+            return (now + dt.timedelta(hours=1)).replace(
+                minute=0, second=0, microsecond=0
+            )
+        deadline = self._next_checkpoint(now)
+        if self.role != "coordinator":
+            deadline += dt.timedelta(seconds=_WORKER_GRACE_S + self._stagger)
+        return deadline
 
     # -- high-level API ------------------------------------------------------
 
@@ -331,33 +674,20 @@ class CarbonCache:
         provider: Optional[str] = None,
         entsoe_api_key: Optional[str] = None,
         electricity_maps_api_key: Optional[str] = None,
-    ) -> Optional[float]:
-        """Populate the cache for the current hour if not already present.
+    ) -> Optional[IntensityValue]:
+        """Call the provider once and store whatever comes back.
 
-        1. Cache hit → return immediately (no network).
-        2. No provider configured → auto-route by zone (carbon_intensity
-           registry).
-        3. Acquire fetch-lock (one writer per hour):
-           - Lock not acquired: sleep 2 s, re-read DB, return whatever is there.
-           - Lock acquired: retry up to ``_FETCH_RETRIES`` times with
-             ``_FETCH_RETRY_DELAY_S`` between attempts.
-        4. On success: write to DB (and bulk-insert forecast if available),
-           return value.
-        5. All retries exhausted: return ``None``.  The lock stays for
-           ``_LOCK_TTL_S`` seconds preventing other workers from hammering the
-           API; it expires automatically so the next worker can retry.
+        Takes the fetch-lock first; returns ``None`` without calling anything
+        when another process holds it.  A record for an earlier hour — the AU
+        and Electricity Maps providers can both return one — is stored under
+        its own hour and reported as ``stale`` rather than being passed off as
+        the current value.
         """
         now = dt.datetime.now(dt.timezone.utc)
+        if not self._try_lock(region, now):
+            return None
 
-        cached = self.get(region, now)
-        if cached is not None:
-            return cached
-
-        hour_key = self._hour_key(now)
-        if not self._try_lock(hour_key):
-            time.sleep(2)
-            return self.get(region, now)
-
+        result = None
         for attempt in range(_FETCH_RETRIES):
             try:
                 result = fetch_intensity(
@@ -366,21 +696,54 @@ class CarbonCache:
                     entsoe_api_key=entsoe_api_key,
                     electricity_maps_api_key=electricity_maps_api_key,
                 )
-            except Exception:
+            except Exception as e:
+                log.warning(
+                    "carbon fetch raised %s: %s", type(e).__name__, e
+                )
                 result = None
-
             if result is not None:
-                value, forecast = result
-                if forecast:
-                    self.put_forecast(region, forecast, source=provider or "auto")
-                else:
-                    self.put(region, now, value, source=provider or "auto")
-                return value
-
+                break
             if attempt < _FETCH_RETRIES - 1:
                 time.sleep(_FETCH_RETRY_DELAY_S)
 
-        return None
+        if result is None:
+            # Lock deliberately left in place: its age is the backoff.
+            log.info(
+                "carbon fetch gave nothing for zone=%s; retrying at the next "
+                "checkpoint",
+                region,
+            )
+            return None
+
+        record, forecast = result
+        if forecast:
+            self.put_forecast(region, forecast)
+
+        current_hour = now.replace(minute=0, second=0, microsecond=0)
+        record_hour = record.start.astimezone(dt.timezone.utc).replace(
+            minute=0, second=0, microsecond=0
+        )
+        value = IntensityValue(
+            value=float(record.intensity_g_per_kwh),
+            kind=record.kind,
+            source=record.source,
+            accounting=getattr(record, "accounting", "") or "",
+            hour=record_hour,
+        )
+        self.put(region, record_hour, value)
+        self._release_lock(region, now)
+
+        if record_hour < current_hour:
+            # A real measurement, but not of this hour. One rule here covers
+            # every provider, instead of auditing each for "is this now?".
+            return IntensityValue(
+                value=value.value,
+                kind="stale",
+                source=value.source,
+                accounting=value.accounting,
+                hour=record_hour,
+            )
+        return value
 
     def get_current(
         self,
@@ -388,29 +751,53 @@ class CarbonCache:
         provider: Optional[str] = None,
         entsoe_api_key: Optional[str] = None,
         electricity_maps_api_key: Optional[str] = None,
-    ) -> Optional[float]:
-        """Return the current-hour intensity.  Safe to call at 1-second intervals.
+    ) -> Optional[IntensityValue]:
+        """Best available intensity for the current hour.  Safe to call often.
 
-        Maintains a per-instance in-memory cache so the hot path (same hour,
-        same process) costs no IO.  When the clock hour rolls over, calls
-        ``refresh()`` which checks the DB first and only hits the API (with
-        the fetch-lock) when the DB has no entry for the new hour.
+        The ladder, best first: a cached value for this hour that already
+        meets the quality target; a fresh fetch, if this process's turn at the
+        current checkpoint has come and it can take the lock; whatever the
+        cache holds for this hour even if weak; a recent past hour's value,
+        labelled ``stale``; nothing.  There is deliberately no constant at the
+        bottom — a caller that wants one applies
+        ``PYPE_CARBON_FALLBACK_G_PER_KWH`` itself and labels it ``fallback``.
         """
         now = dt.datetime.now(dt.timezone.utc)
-        hour_key = self._hour_key(now)
+        if self._memo_until is not None and now < self._memo_until:
+            return self._memo
 
-        if hour_key == self._mem_hour:
-            return self._mem_value
+        value = self.get(region, now)
+        if (value is None or value.rank < _TARGET_RANK) and self._may_attempt(now):
+            fetched = self.refresh(
+                region,
+                provider,
+                entsoe_api_key=entsoe_api_key,
+                electricity_maps_api_key=electricity_maps_api_key,
+            )
+            if fetched is not None and (value is None or fetched.rank > value.rank):
+                value = fetched
 
-        value = self.refresh(
-            region,
-            provider,
-            entsoe_api_key=entsoe_api_key,
-            electricity_maps_api_key=electricity_maps_api_key,
-        )
-        self._mem_hour = hour_key
-        self._mem_value = value
+        if value is None:
+            value = self._most_recent(region, now)
+
+        self._memo = value
+        self._memo_until = self._memo_deadline(now)
         return value
+
+
+def _hostname() -> str:
+    try:
+        return os.uname().nodename
+    except AttributeError:  # pragma: no cover - non-POSIX
+        return "unknown"
+
+
+def _unlink_quietly(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError as e:
+        if e.errno != errno.ENOENT:
+            log.debug("could not remove %s: %s", path, e)
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +874,14 @@ def estimate_job_co2_from_samples(
     ``fallback_intensity`` is used if provided; otherwise that interval is
     excluded from the CO2 total (energy is still counted).
 
+    Seconds are accumulated per quality label into ``intensity_coverage`` so
+    the result says how much of the run was actually measured rather than
+    reporting one number of unknown provenance.  A sample carrying an
+    intensity but no ``co2_kind`` predates the label and counts as
+    ``unknown``; an interval covered by *fallback_intensity* counts as
+    ``fallback``; one with no intensity at all counts as ``none`` and
+    contributes energy but no CO2.
+
     Returns an empty dict if fewer than 2 samples are available.
     """
     if len(resource_samples) < 2:
@@ -498,6 +893,7 @@ def estimate_job_co2_from_samples(
     total_intensity_sum = 0.0
     n_intervals = 0
     n_with_intensity = 0
+    coverage_s: Dict[str, float] = {}
 
     for i in range(len(resource_samples) - 1):
         s0 = resource_samples[i]
@@ -516,11 +912,16 @@ def estimate_job_co2_from_samples(
         power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
         energy_kwh = (power_w * dt_s) / 3_600_000.0
 
-        intensity = s0.get("co2_g_per_kwh", fallback_intensity)
+        intensity = s0.get("co2_g_per_kwh")
+        kind = s0.get("co2_kind") or "unknown"
+        if intensity is None:
+            intensity = fallback_intensity
+            kind = "fallback" if fallback_intensity is not None else "none"
 
         total_energy_kwh += energy_kwh
         total_power_w_sum += power_w
         n_intervals += 1
+        coverage_s[kind] = coverage_s.get(kind, 0.0) + dt_s
 
         if intensity is not None:
             total_co2_g += energy_kwh * intensity
@@ -538,7 +939,7 @@ def estimate_job_co2_from_samples(
     )
     avg_power_w = round(total_power_w_sum / n_intervals, 2)
 
-    return {
+    result = {
         "co2_g": round(total_co2_g, 4),
         "energy_kwh": round(total_energy_kwh, 6),
         "carbon_intensity_g_per_kwh": avg_intensity,
@@ -546,6 +947,26 @@ def estimate_job_co2_from_samples(
         "duration_seconds": round(duration_s, 2),
         "method": "timeline",
     }
+    if coverage_s:
+        result["intensity_coverage"] = {
+            kind: round(seconds, 2) for kind, seconds in sorted(coverage_s.items())
+        }
+        result["measured_fraction"] = round(measured_fraction(coverage_s), 4)
+    return result
+
+
+def measured_fraction(coverage_s: Dict[str, float]) -> float:
+    """Share of covered time whose intensity describes the hour it was used in.
+
+    ``stale``, ``forecast``, ``fallback`` and ``unknown`` are all real answers
+    but none of them is a measurement of the time they cover, so only
+    ``MEASURED_KINDS`` counts towards the numerator.
+    """
+    total = sum(coverage_s.values())
+    if total <= 0:
+        return 0.0
+    measured = sum(s for k, s in coverage_s.items() if k in MEASURED_KINDS)
+    return measured / total
 
 
 def estimate_workflow_co2(

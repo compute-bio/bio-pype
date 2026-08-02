@@ -34,6 +34,7 @@ from pype.__config__ import env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
 from pype.misc import bases_format, generate_uid, get_module_method
+from pype.utils.carbon import measured_fraction
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.runtime import (  # noqa: F401 — re-exported for backward compat
     EXECUTION_FIELDS,
@@ -957,6 +958,26 @@ def cascade_cancel_dependents(
     return to_cancel
 
 
+def _accumulate_coverage(coverage_s: Dict[str, float], co2: Dict[str, Any]) -> None:
+    """Add one job's ``intensity_coverage`` into the pipeline-wide tally.
+
+    A job written before coverage existed has none; its duration is booked as
+    ``unknown`` so the totals still add up to the run rather than quietly
+    shrinking the denominator.
+    """
+    coverage = co2.get("intensity_coverage")
+    if isinstance(coverage, dict) and coverage:
+        for kind, seconds in coverage.items():
+            try:
+                coverage_s[kind] = coverage_s.get(kind, 0.0) + float(seconds)
+            except (TypeError, ValueError):
+                continue
+        return
+    duration = co2.get("duration_seconds")
+    if duration:
+        coverage_s["unknown"] = coverage_s.get("unknown", 0.0) + float(duration)
+
+
 def _write_pipeline_carbon_summary(
     runtime_file: str,
     runtime: Dict[str, Any],
@@ -990,6 +1011,10 @@ def _write_pipeline_carbon_summary(
     total_input_bytes = 0
     total_output_bytes = 0
 
+    # Seconds of run time per intensity quality label, so the pipeline can
+    # report how much of its footprint was measured rather than guessed.
+    coverage_s: Dict[str, float] = {}
+
     for key, job in runtime.items():
         if Runtime.is_metadata_key(key):
             continue
@@ -1003,6 +1028,7 @@ def _write_pipeline_carbon_summary(
                 total_co2_g += co2.get("co2_g", 0.0)
                 total_energy_kwh += co2.get("energy_kwh", 0.0)
                 jobs_with_co2 += 1
+                _accumulate_coverage(coverage_s, co2)
 
             dur = rc.get("duration_seconds", 0.0)
             stall_s = rc.get("stall_seconds", 0.0)
@@ -1030,6 +1056,7 @@ def _write_pipeline_carbon_summary(
         coordinator_co2_g = coordinator_co2.get("co2_g", 0.0)
         total_co2_g += coordinator_co2_g
         total_energy_kwh += coordinator_co2.get("energy_kwh", 0.0)
+        _accumulate_coverage(coverage_s, coordinator_co2)
 
     summary: Dict[str, Any] = {}
 
@@ -1039,6 +1066,11 @@ def _write_pipeline_carbon_summary(
         summary["jobs_with_co2"] = jobs_with_co2
         if coordinator_co2_g:
             summary["coordinator_co2_g"] = round(coordinator_co2_g, 4)
+        if coverage_s:
+            summary["intensity_coverage"] = {
+                kind: round(seconds, 1) for kind, seconds in sorted(coverage_s.items())
+            }
+            summary["measured_fraction"] = round(measured_fraction(coverage_s), 4)
         if total_gb > 0:
             summary["sci_g_co2_per_gb"] = round(total_co2_g / total_gb, 4)
             summary["total_gb_processed"] = round(total_gb, 4)

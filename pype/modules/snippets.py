@@ -233,18 +233,30 @@ def write_co2_estimate(log, resource_stats, resource_samples, monitor):
 
         if co2:
             co2["region"] = region
-            co2["provider"] = provider or "fallback"
-            co2["accounting"] = (
-                "consumption" if provider == "electricitymaps" else "production"
+            co2["provider"] = provider or "auto"
+            # Accounting comes from the record the provider returned, not from
+            # its name: compute.bio serves a consumption figure and used to be
+            # labelled production, while the ENTSO-E *worker* path is
+            # production-only even though the backend solve is not.
+            last = monitor.carbon_cache.get(
+                region, _dt.datetime.now(_dt.timezone.utc)
             )
+            if last is not None:
+                if last.accounting:
+                    co2["accounting"] = last.accounting
+                if last.source:
+                    co2["provider"] = last.source
             resource_stats["co2"] = co2
             resource_file = SnippetLogDir(log.__path__).resource_consumption
             with open(resource_file, "w") as f:
                 json.dump(resource_stats, f, indent=2)
+            coverage = co2.get("intensity_coverage") or {}
             log.log.debug(
                 f"CO2 estimate: {co2.get('co2_g', 0):.4f} gCO2eq "
                 f"({co2.get('energy_kwh', 0) * 1000:.4f} Wh), "
-                f"intensity {co2.get('carbon_intensity_g_per_kwh', 0):.0f} gCO2eq/kWh [{region}]"
+                f"intensity {co2.get('carbon_intensity_g_per_kwh') or 0:.0f} "
+                f"gCO2eq/kWh [{region}]"
+                + (f", coverage {'/'.join(sorted(coverage))}" if coverage else "")
             )
     except Exception as e:
         log.log.warning(f"Failed to write CO2 estimate: {e}")

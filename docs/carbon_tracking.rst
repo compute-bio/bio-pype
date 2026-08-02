@@ -13,7 +13,7 @@ combines it with a power model and an electricity *carbon intensity* value
 (gCO2eq/kWh).
 
 It is **off by default** and adds **no external dependencies** (standard library
-only: ``urllib``, ``sqlite3``, ``xml.etree``).  When disabled, pipelines run
+only: ``urllib``, ``json``, ``xml.etree``).  When disabled, pipelines run
 exactly as before.
 
 
@@ -115,21 +115,94 @@ A single provider is queried per run, selected by ``PYPE_CO2EQ_SRC``:
      - compute.bio API proxy (see :ref:`configuration`).
 
 There is **no fallback chain between providers**: if the configured provider
-fails, the run falls back to ``PYPE_CARBON_FALLBACK_G_PER_KWH`` for that hour.
+fails, the cache falls back to a recent past hour's value for the same zone
+(labelled ``stale``) and, failing that, to
+``PYPE_CARBON_FALLBACK_G_PER_KWH`` (labelled ``fallback``).
+
+Providers also state whether their figure is **production** or **consumption**
+based — whether imported electricity is accounted for.  The two are different
+answers for the same zone and hour and must not be compared: the ENTSO-E
+worker fast path is production-only, while ``compute_bio``, ``uk`` and
+``electricitymaps`` serve consumption figures.  The value is recorded in each
+job's ``co2.accounting``.
 
 
 Intensity caching
 -----------------
 
 Carbon intensity is fetched at most **once per hour per region**, regardless of
-how many jobs or concurrent workers are running.  Values are stored in a
-SQLite cache at ``~/.bio_pype/carbon_cache.db`` (path fixed as
-``PYPE_HOME/carbon_cache.db``).
+how many jobs or concurrent workers are running.  Values are stored as one
+small JSON file per region per hour under ``~/.bio_pype/carbon_cache/`` (path
+fixed as ``PYPE_HOME/carbon_cache``), written atomically with ``os.replace``.
 
-The cache uses WAL mode and a fetch-lock table so that, across all concurrent
-processes on a node, only one acquires the lock and calls the API each hour;
-the others read the cached value.  Failed fetches hold the lock for a short TTL
-to avoid hammering the API, then expire so the next worker can retry.
+Files rather than a database, for two reasons.  SQLite's write-ahead log does
+not work on NFS, which is where pype normally runs; and a schema change to a
+database created with ``CREATE TABLE IF NOT EXISTS`` and no version left the
+old table in place, so every read and write failed and every run silently
+reported the flat default until the file was deleted by hand.  There is no
+schema here to outlive its code, and an unreadable file is simply replaced by
+the next value.
+
+Quality labels
+^^^^^^^^^^^^^^
+
+Every cached value carries a label saying what it is, and the label travels
+with it into each telemetry sample and on into the run summary:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Label
+     - Meaning
+   * - ``actual``
+     - A published measurement of that hour.
+   * - ``estimated``
+     - Modelled for an hour whose actual is not published yet.  This is the
+       **best obtainable value for the hour you are in** for ENTSO-E and
+       compute.bio alike, not a degraded one.
+   * - ``forecast``
+     - Day-ahead prediction.
+   * - ``stale``
+     - A real value, but for an earlier hour; used when the current hour has
+       nothing at all, up to three hours back.
+   * - ``degraded``
+     - compute.bio's flow-tracing solve did not converge for that hour.
+   * - ``unknown``
+     - A value from before labels existed (an older cache file or an older
+       telemetry sample).
+   * - ``fallback``
+     - ``PYPE_CARBON_FALLBACK_G_PER_KWH``; not a measurement of anything.
+
+A weak value never owns the hour.  A write replaces what is stored only when
+its label is better, so the day-ahead forecast that is often all that is
+available at ``:00`` is corrected as soon as a real value appears, and two
+processes racing leave the better of their two answers rather than whichever
+landed first.
+
+When the API is asked
+^^^^^^^^^^^^^^^^^^^^^
+
+Attempts happen at ``:00``, ``:20`` and ``:40``, not once at the hour
+boundary, because compute.bio computes the fresh value at ``:05`` and the
+solve takes time.  A checkpoint costs nothing when the stored label already
+meets the target: on a healthy zone the first refresh returns ``estimated``
+and nothing further happens all hour.
+
+The **coordinator refreshes first** and workers wait out a grace period plus a
+random stagger of up to a minute.  Neither checks the other: a live
+coordinator simply gets there first, and if it dies mid-hour the grace expires
+and the first worker to take the lock takes over.  A bare ``pype snippets``
+run with no pipeline behaves identically, one minute later.
+
+The fetch lock is **load shedding, not mutual exclusion** — it cannot be
+relied on over NFS.  Correctness comes from writes that only upgrade and reads
+that are idempotent, so a lock failure costs a couple of extra API calls in an
+hour rather than a wrong value for the whole hour.
+
+If the cache directory is unusable the run says so in its log, once, and each
+process falls back to one API call per hour of its own.  That is a real
+degradation, not a silent one.
 
 
 The power model
@@ -152,6 +225,16 @@ estimate's ``method`` field:
   effect at that moment (most accurate).
 * ``summary``: a single average applied to the job summary (used as a fallback
   when per-sample data is insufficient).
+
+Intervals whose intensity is unknown still contribute **energy**; they are
+simply not attributed any CO2.  Alongside the totals each job records
+``intensity_coverage``, seconds of run time per quality label, which the
+pipeline summary rolls up and the console reports::
+
+    CO2eq:        2.10 g  (68% measured, 32% forecast)
+
+A run that was mostly not measured says so explicitly rather than presenting a
+number as if it had been observed.
 
 
 Calibrating node power
@@ -195,6 +278,9 @@ for scheduling jobs when the grid is cleanest.  This is consumed
 programmatically (``carbon.find_green_window`` over the slots returned by
 ``carbon.fetch_intensity``) and is still being surfaced in the CLI.
 
+Forecast slots are stored at forecast quality, so a slot cached ahead of time
+is replaced by the real value once the hour arrives.
+
 
 Configuration reference
 -----------------------
@@ -226,7 +312,10 @@ All carbon-related variables, for quick reference:
      - Token for the ``electricitymaps`` provider.
    * - ``PYPE_CARBON_FALLBACK_G_PER_KWH``
      - ``300.0``
-     - Static intensity used when no provider value is available.
+     - Static intensity used when nothing else is available, including a
+       recent past hour.  Intervals priced with it are labelled ``fallback``
+       and counted separately in ``intensity_coverage``, so a run that leans
+       on it is visible rather than reporting a plausible-looking number.
    * - ``PYPE_CARBON_CPU_TDP_W``
      - ``100.0``
      - CPU TDP for the power model when idle/loaded watts are unknown.

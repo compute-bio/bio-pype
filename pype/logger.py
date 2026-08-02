@@ -22,10 +22,36 @@ class ExtLog:
         self.log.addHandler(streamHandler)
 
 
+# Loggers belonging to library code that has no PypeLogger to write to: the
+# carbon cache and the carbon_intensity package. Without this their warnings
+# reach logging's last-resort stderr handler at WARNING and their info
+# messages are dropped entirely, which is how a month of runs reported the
+# flat carbon default with nothing in any log to say so.
+_LIBRARY_LOGGERS = ("pype.carbon", "carbon_intensity")
+
+
+def attach_library_loggers(ext_log, level=logging.INFO):
+    """Route library diagnostics into *ext_log*'s file and stream handlers.
+
+    Handlers attached by an earlier PypeLogger in the same process are dropped
+    first: they point at a log file that belongs to a run that has finished.
+    """
+    for name in _LIBRARY_LOGGERS:
+        library_log = logging.getLogger(name)
+        for handler in list(library_log.handlers):
+            if getattr(handler, "_pype_attached", False):
+                library_log.removeHandler(handler)
+        for handler in ext_log.log.handlers:
+            handler._pype_attached = True
+            library_log.addHandler(handler)
+        library_log.setLevel(level)
+
+
 class PypeLogger(ExtLog):
 
     def __init__(self, name, path, profile, level=logging.INFO):
         ExtLog.__init__(self, name, path, level=level)
+        attach_library_loggers(self, level=level)
         self.log.info("Writing logs to folder %s", self.__path__)
         self.programs_logs = {}
         pype_env = [x for x in os.environ.keys() if x.startswith("PYPE")]

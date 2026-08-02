@@ -13,6 +13,46 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
+# Below this share of measured intensity the CO2 figure is worth a caveat
+# rather than a number presented as if it were observed.
+_LOW_COVERAGE = 0.5
+
+# How each quality label reads in a one-line summary.  "measured" covers both
+# a published actual and a modelled value for an hour that has not been
+# published yet: both describe the hour they are used for.
+_COVERAGE_LABELS = {
+    "actual": "measured",
+    "estimated": "measured",
+    "forecast": "forecast",
+    "stale": "carried over",
+    "fallback": "flat default",
+    "unknown": "unlabelled",
+    "none": "unattributed",
+}
+
+
+def _coverage_note(carbon: Dict[str, Any]) -> str:
+    """Render ``intensity_coverage`` as ``(68% measured, 32% forecast)``.
+
+    Empty when the run has no coverage data, which is the case for pipelines
+    that ran before the labels existed.
+    """
+    coverage = carbon.get("intensity_coverage")
+    if not isinstance(coverage, dict) or not coverage:
+        return ""
+    grouped: Dict[str, float] = {}
+    for kind, seconds in coverage.items():
+        label = _COVERAGE_LABELS.get(kind, kind)
+        grouped[label] = grouped.get(label, 0.0) + float(seconds)
+    total = sum(grouped.values())
+    if total <= 0:
+        return ""
+    parts = [
+        f"{100.0 * seconds / total:.0f}% {label}"
+        for label, seconds in sorted(grouped.items(), key=lambda kv: -kv[1])
+    ]
+    return "  (" + ", ".join(parts) + ")"
+
 
 @dataclass
 class JobProgress:
@@ -256,10 +296,15 @@ class ProgressDisplay:
             co2_g = carbon["total_co2_g"]
             kwh = carbon["total_energy_kwh"]
             lines.append(f"  Energy:       {kwh:.4f} kWh")
-            if co2_g >= 1000:
-                lines.append(f"  CO2eq:        {co2_g / 1000:.3f} kg")
-            else:
-                lines.append(f"  CO2eq:        {co2_g:.2f} g")
+            amount = (
+                f"{co2_g / 1000:.3f} kg" if co2_g >= 1000 else f"{co2_g:.2f} g"
+            )
+            lines.append(f"  CO2eq:        {amount}{_coverage_note(carbon)}")
+            if carbon.get("measured_fraction", 1.0) < _LOW_COVERAGE:
+                lines.append(
+                    "  Note:         most of this run had no measured carbon "
+                    "intensity; the figure is indicative only"
+                )
             if "sci_g_co2_per_gb" in carbon:
                 lines.append(
                     f"  SCI:          {carbon['sci_g_co2_per_gb']:.2f} gCO2/GB"

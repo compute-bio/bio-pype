@@ -275,7 +275,10 @@ PYPE_CARBON_CPU_TDP_W = env_dict["PYPE_CARBON_CPU_TDP_W"]
 PYPE_POWER_IDLE_W = env_dict["PYPE_POWER_IDLE_W"]
 PYPE_POWER_LOADED_W = env_dict["PYPE_POWER_LOADED_W"]
 PYPE_CO2EQ_SRC = env_dict["PYPE_CO2EQ_SRC"]
-PYPE_CARBON_CACHE = os.path.join(PYPE_HOME, "carbon_cache.db")
+# Directory, not a file: one small JSON per region per hour, written with
+# os.replace.  It replaced a SQLite database whose schema changes silently
+# broke every worker until the file was deleted by hand.
+PYPE_CARBON_CACHE = os.path.join(PYPE_HOME, "carbon_cache")
 PYPE_OVERLAY_MODE = env_dict["PYPE_OVERLAY_MODE"]
 PYPE_OVERLAY_SCRATCH = env_dict["PYPE_OVERLAY_SCRATCH"]
 PYPE_SNAPSHOT_REGISTRY = env_dict["PYPE_SNAPSHOT_REGISTRY"]

@@ -457,6 +457,10 @@ class BaseQueue(ABC):
             log=self.log.log,
             flush_path=samples_path,
             flush_interval=PYPE_MONITOR_FLUSH_INTERVAL,
+            # There is exactly one coordinator per run and it outlives every
+            # snippet, so it is the natural process to refresh the shared
+            # carbon cache: workers then read rather than fetch.
+            carbon_role="coordinator",
         )
         # track_tree=False: on a local queue the snippets are children of this
         # process, and they already account for themselves.
