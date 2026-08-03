@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Optional
 
 from lsprotocol import types
-from pygls.server import LanguageServer
+from pygls.lsp.server import LanguageServer
+from pygls.uris import to_fs_path
 
 from pype.lsp.handlers import (
     CompletionHandler,
@@ -151,8 +152,13 @@ class BioPypeLspServer(LanguageServer):
             root_uri: Workspace root URI (file:// format)
         """
         try:
-            # Convert file:// URI to path
-            root_path = Path(root_uri.replace("file://", ""))
+            # Convert file:// URI to path.  to_fs_path returns None for any
+            # other scheme, which is the case we cannot discover modules for.
+            root_fs_path = to_fs_path(root_uri)
+            if root_fs_path is None:
+                logger.warning(f"Workspace root is not a file:// URI: {root_uri}")
+                return
+            root_path = Path(root_fs_path)
             self.workspace_root = root_path
 
             logger.info(f"Initializing workspace at: {root_path}")
@@ -223,8 +229,11 @@ class BioPypeLspServer(LanguageServer):
                 f"{len(self.validation_context.pipeline_paths)} pipelines"
             )
         except Exception as e:
-            logger.error(f"Failed to initialize workspace: {e}")
-            raise
+            # Never propagate: pygls 2 calls this from its own initialize
+            # handler, so raising here fails the whole session.  The hover and
+            # completion handlers already fall back to discovering modules per
+            # file when validation_context is unset.
+            logger.error(f"Failed to initialize workspace: {e}", exc_info=True)
 
 
 def start_server(

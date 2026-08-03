@@ -153,7 +153,9 @@ class DiagnosticsHandler:
             ]
 
             # Publish diagnostics
-            self.server.publish_diagnostics(uri, lsp_diagnostics)
+            self.server.text_document_publish_diagnostics(
+                types.PublishDiagnosticsParams(uri=uri, diagnostics=lsp_diagnostics)
+            )
 
             logger.info(
                 f"✓ Validated {file_path.name}: {len(result.diagnostics)} diagnostics"
@@ -162,7 +164,9 @@ class DiagnosticsHandler:
         except Exception as e:
             logger.error(f"⚠ Error validating document {uri}: {e}", exc_info=True)
             # Don't crash validation - just log and continue
-            self.server.publish_diagnostics(uri, [])
+            self.server.text_document_publish_diagnostics(
+                types.PublishDiagnosticsParams(uri=uri, diagnostics=[])
+            )
 
     def _validate_with_content(
         self, validator, file_path: Path, content: str, validation_context

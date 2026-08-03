@@ -17,7 +17,7 @@ dependencies = [
     "psutil",
     "rich",
     "semantic-version>=2.10.0",
-    "pygls>=1.3.0,<2.0",
+    "pygls>=2.0",
     "nvidia-ml-py>=13.590.48",
     "bio-pype-carbon-intensity",
 
