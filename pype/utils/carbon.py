@@ -80,7 +80,20 @@ _CHECKPOINT_MINUTES: Tuple[int, ...] = (0, 20, 40)
 # coordinator gets first refusal without anybody checking whether a
 # coordinator exists.  If one is alive it has already written the value; if it
 # died, the grace expires and the first worker to get the lock takes over.
+#
+# This offset is the *only* thing a role changes about fetching: coordinators
+# and workers run the same read and write code, on the same files, under the
+# same lock.  Several coordinators on one host (one per run, since the run
+# lock is per run) therefore race each other at each checkpoint exactly as
+# workers do, and the loser reads what the winner wrote.
 _WORKER_GRACE_S: float = 60.0
+
+# A follower never fetches at all, whatever the offset.  It runs where the
+# cache is local to the host and is seeded from outside, which is the cloud
+# case: one instance per job, no shared filesystem, so the fetch-lock sheds
+# nothing and every instance would call the API for itself.
+_ROLE_FOLLOWER: str = "follower"
+_ROLE_COORDINATOR: str = "coordinator"
 
 # Spread each process's first attempt so a thousand snippets starting together
 # do not all arrive at the checkpoint in the same second.  The lock is load
@@ -89,7 +102,24 @@ _STAGGER_MAX_S: float = 60.0
 
 # How far back a previous hour's value may be reused when the current hour has
 # nothing at all.  A labelled stale value beats an unlabelled constant.
+#
+# The short bound is there to stop a process that *could* fetch from quietly
+# coasting on an old number and hiding a broken provider.  A follower can
+# never fetch, so for it the bound is not choosing between stale and fresh but
+# between a real measurement of that grid and a flat constant; it gets a day.
+# Past a day the value no longer describes the same diurnal and weather
+# pattern, and the constant is not clearly worse.
 _STALE_MAX_AGE_H: int = 3
+_FOLLOWER_STALE_MAX_AGE_H: int = 24
+
+# Two intensities closer than this are the same answer.  Used to tell a
+# genuinely re-issued forecast from the same one served again, so that
+# re-writing a file means the number actually moved.
+_VALUE_EPSILON_G: float = 0.01
+
+# A process killed between mkstemp and os.replace leaves its temporary file
+# behind.  Nothing reads them, but nothing collected them either.
+_TMP_STRAY_MAX_AGE_S: float = 86400.0
 
 # One file per hour per region adds up: a single forecast fetch writes a day or
 # two of them.  Nothing reads an hour older than this, so the coordinator drops
@@ -359,14 +389,23 @@ class CarbonCache:
     break, and an unreadable file is simply overwritten by the next better
     value.
 
-    Three properties hold even when the fetch-lock fails completely, which is
-    what makes it safe on NFS — the lock is load shedding, not mutual
-    exclusion:
+    Reads need no lock at all: ``put`` finishes with ``os.replace`` onto a
+    temporary file in the same directory, and that rename is atomic server
+    side on NFSv3 and v4, so a reader opens either the old file or the new
+    one and never a partial write.
 
-    - **Writes upgrade, never poison.**  A value is only replaced by one of
-      better quality, so two racing processes leave the better of the two
-      answers rather than whichever landed first.  The old cache used
-      ``INSERT OR IGNORE``, so one bad first answer owned the hour.
+    Three properties then hold, and only the first depends on the fetch-lock,
+    which is load shedding rather than mutual exclusion:
+
+    - **Writes upgrade, never poison.**  A value is replaced only by one of
+      better quality, or by an equally good one that says something different.
+      Since ``put`` is reached only from ``refresh`` under the lock, writes are
+      serialised and the better answer survives.  If the lock fails completely
+      the property weakens to bounded and self-healing rather than absolute:
+      two writes landing inside the same read-to-replace window can leave the
+      weaker one, which then ranks below ``_TARGET_RANK`` and is retried at the
+      next checkpoint.  Either way it beats the old cache's ``INSERT OR
+      IGNORE``, where one bad first answer owned the hour outright.
     - **Reads are idempotent.**  Re-reading returns the current best value.
     - **Failures expire quickly.**  A failed fetch does not commit the process
       to no data for the rest of the hour; it is retried at the next
@@ -374,9 +413,14 @@ class CarbonCache:
 
     Attempts happen at ``_CHECKPOINT_MINUTES`` past the hour.  A coordinator
     attempts at the checkpoint; a worker waits ``_WORKER_GRACE_S`` plus a
-    per-process stagger.  Neither checks the other: if a coordinator is alive
-    it simply gets there first, and if it dies mid-hour the grace expires and
-    the first worker to take the lock takes over.
+    per-process stagger; a follower never attempts.  Nobody checks anybody: if
+    a coordinator is alive it simply gets there first, and if it dies mid-hour
+    the grace expires and the first worker to take the lock takes over.
+
+    Losing a race costs nothing, because a process that could not take the
+    lock re-reads before falling back.  That matters more than it sounds: the
+    run lock is per run, so two pipelines are two coordinators with the same
+    zero offset, arriving at every checkpoint in the same instant.
     """
 
     def __init__(self, cache_dir: str, role: str = "worker"):
@@ -387,15 +431,23 @@ class CarbonCache:
         # Spread first attempts: without this, every snippet that starts near
         # a checkpoint asks in the same second and the lock cannot help.
         self._stagger = (
-            0.0 if role == "coordinator" else random.uniform(0.0, _STAGGER_MAX_S)
+            0.0 if role == _ROLE_COORDINATOR else random.uniform(0.0, _STAGGER_MAX_S)
         )
+        # Who wrote a given hour, recorded in the file itself. Purely
+        # diagnostic: with one file per hour it is the quickest way to tell a
+        # coordinator's value from a worker's take-over, or a seeded one.
+        self._writer = {
+            "written_by": role,
+            "written_host": _hostname(),
+            "written_pid": os.getpid(),
+        }
         self._memo: Optional[IntensityValue] = None
         self._memo_until: Optional[dt.datetime] = None
         try:
             os.makedirs(self.cache_dir, exist_ok=True)
         except OSError as e:
             self._mark_unusable(f"cannot create {self.cache_dir}: {e}")
-        if role == "coordinator":
+        if role == _ROLE_COORDINATOR:
             # Once per run, by the one process there is exactly one of. A
             # worker must never do this: it would be a directory walk per
             # snippet, on a filesystem that is usually NFS.
@@ -459,21 +511,38 @@ class CarbonCache:
         return IntensityValue.from_dict(data)
 
     def put(self, region: str, hour: dt.datetime, value: IntensityValue) -> bool:
-        """Store *value* for *hour* if it is better than what is there.
+        """Store *value* for *hour* if it says something better or new.
 
-        Returns True when written.  This is the upgrade-if-better rule: an
-        hour that first received a forecast can still be corrected to an
-        estimate or an actual later in the same hour.
+        Returns True when written.  Two rules, in order:
+
+        - Higher quality wins, so an hour that first received a forecast is
+          still corrected to an estimate or an actual later in the same hour.
+        - At equal quality the arriving value wins if the number moved.  A
+          ``put`` is always the newest thing in play, and for a fixed target
+          hour a later issue means a shorter lead time, so a forecast re-issued
+          twenty minutes ago supersedes one issued two days ago.  Without this
+          they tie on rank and the stale one owns the hour until an estimate
+          arrives, which is exactly the case that is not guaranteed.
+
+        Equal quality and the same number is a no-op and is skipped, so the
+        file's mtime moves only when the value really changed.  Cloud queues
+        watch that mtime to decide when to re-seed their instances.
         """
         if not self._usable:
             return False
         existing = self.get(region, hour)
-        if existing is not None and existing.rank >= value.rank:
-            return False
+        if existing is not None:
+            if existing.rank > value.rank:
+                return False
+            if existing.rank == value.rank and abs(
+                existing.value - value.value
+            ) < _VALUE_EPSILON_G:
+                return False
 
         path = self._slot_path(region, hour)
         payload = value.to_dict()
         payload["written_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        payload.update(self._writer)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             fd, tmp = tempfile.mkstemp(
@@ -537,6 +606,18 @@ class CarbonCache:
                 continue
             for entry in entries:
                 stem, ext = os.path.splitext(entry)
+                if entry.startswith(".tmp-"):
+                    # Left by a process killed between mkstemp and os.replace.
+                    # Keyed on age, not on an hour: the name carries none.
+                    stray = os.path.join(region_path, entry)
+                    try:
+                        age = time.time() - os.path.getmtime(stray)
+                    except OSError:
+                        continue
+                    if age > _TMP_STRAY_MAX_AGE_S:
+                        _unlink_quietly(stray)
+                        removed += 1
+                    continue
                 if ext not in (".json", ".lock"):
                     continue
                 try:
@@ -561,8 +642,17 @@ class CarbonCache:
         The last rung of the ladder, below anything for the current hour and
         above the flat fallback: an hour-old measurement of the same grid is a
         far better guess than a constant, provided it is labelled as such.
+
+        A follower reaches back much further, because it cannot fetch and its
+        cache is only re-seeded from outside.  See
+        ``_FOLLOWER_STALE_MAX_AGE_H``.
         """
-        for back in range(1, _STALE_MAX_AGE_H + 1):
+        max_age = (
+            _FOLLOWER_STALE_MAX_AGE_H
+            if self.role == _ROLE_FOLLOWER
+            else _STALE_MAX_AGE_H
+        )
+        for back in range(1, max_age + 1):
             found = self.get(region, now - dt.timedelta(hours=back))
             if found is not None and found.rank > _QUALITY_RANK["stale"]:
                 return IntensityValue(
@@ -644,8 +734,19 @@ class CarbonCache:
         )
 
     def _may_attempt(self, now: dt.datetime) -> bool:
-        """True once this process's turn at the current checkpoint has come."""
-        offset = 0.0 if self.role == "coordinator" else _WORKER_GRACE_S + self._stagger
+        """True once this process's turn at the current checkpoint has come.
+
+        A follower's turn never comes.  This is a hard never rather than a
+        long grace because its cache is local to its host, so the fetch-lock
+        is uncontended there and would shed nothing: every instance would call
+        the API for itself, which is the stampede the whole design exists to
+        avoid.
+        """
+        if self.role == _ROLE_FOLLOWER:
+            return False
+        offset = (
+            0.0 if self.role == _ROLE_COORDINATOR else _WORKER_GRACE_S + self._stagger
+        )
         return now >= self._checkpoint_start(now) + dt.timedelta(seconds=offset)
 
     def _memo_deadline(self, now: dt.datetime) -> dt.datetime:
@@ -662,7 +763,7 @@ class CarbonCache:
                 minute=0, second=0, microsecond=0
             )
         deadline = self._next_checkpoint(now)
-        if self.role != "coordinator":
+        if self.role != _ROLE_COORDINATOR:
             deadline += dt.timedelta(seconds=_WORKER_GRACE_S + self._stagger)
         return deadline
 
@@ -774,7 +875,18 @@ class CarbonCache:
                 entsoe_api_key=entsoe_api_key,
                 electricity_maps_api_key=electricity_maps_api_key,
             )
-            if fetched is not None and (value is None or fetched.rank > value.rank):
+            if fetched is None:
+                # The lock was held, or the fetch failed.  Re-read either way:
+                # whoever holds the lock has very likely just written a better
+                # value than the one this process started with, and without
+                # this the loser of the race serves a stale number until the
+                # next checkpoint.  Not a corner case — two pipelines on one
+                # host are two coordinators with the same zero offset, so one
+                # of them loses every time.
+                value = self.get(region, now) or value
+            elif value is None or fetched.rank >= value.rank:
+                # ``>=`` and not ``>``: at equal quality the value just
+                # fetched is the more recently issued one.
                 value = fetched
 
         if value is None:

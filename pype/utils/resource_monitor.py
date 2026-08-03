@@ -30,6 +30,7 @@ from pype.__config__ import (
     ENTSOE_API_KEY,
     PYPE_CARBON_CACHE,
     PYPE_CARBON_COUNTRY,
+    PYPE_CARBON_ROLE,
     PYPE_CO2EQ_SRC,
     PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL,
 )
@@ -520,7 +521,7 @@ class ResourceMonitor:
         log=None,
         flush_path: Optional[str] = None,
         flush_interval: float = 60.0,
-        carbon_role: str = "worker",
+        carbon_role: Optional[str] = None,
     ):
         """Initialize resource monitor.
 
@@ -533,7 +534,11 @@ class ResourceMonitor:
             carbon_role: ``"coordinator"`` refreshes carbon intensity as soon as
                          a checkpoint opens; ``"worker"`` waits out a grace
                          period first, so a live coordinator is always the one
-                         that calls the API.  Neither checks the other.
+                         that calls the API; ``"follower"`` never calls it at
+                         all, for cloud instances whose cache is seeded by the
+                         coordinator.  None takes ``PYPE_CARBON_ROLE``, which
+                         is how a cloud queue declares the role of the
+                         instance it created.  Nobody checks anybody.
         """
         self.enable_gpu = enable_gpu
         self.log = log
@@ -542,9 +547,9 @@ class ResourceMonitor:
 
         self.carbon_region: Optional[str] = PYPE_CARBON_COUNTRY or None
         self.carbon_provider: Optional[str] = PYPE_CO2EQ_SRC or None
-        self.carbon_role = carbon_role
+        self.carbon_role = carbon_role or PYPE_CARBON_ROLE or "worker"
         self.carbon_cache: Optional[CarbonCache] = (
-            CarbonCache(PYPE_CARBON_CACHE, role=carbon_role)
+            CarbonCache(PYPE_CARBON_CACHE, role=self.carbon_role)
             if self.carbon_region
             else None
         )

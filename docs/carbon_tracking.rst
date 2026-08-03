@@ -165,7 +165,8 @@ with it into each telemetry sample and on into the run summary:
      - Day-ahead prediction.
    * - ``stale``
      - A real value, but for an earlier hour; used when the current hour has
-       nothing at all, up to three hours back.
+       nothing at all, up to three hours back (a day, for a cloud instance
+       that cannot fetch for itself).
    * - ``degraded``
      - compute.bio's flow-tracing solve did not converge for that hour.
    * - ``unknown``
@@ -174,11 +175,22 @@ with it into each telemetry sample and on into the run summary:
    * - ``fallback``
      - ``PYPE_CARBON_FALLBACK_G_PER_KWH``; not a measurement of anything.
 
-A weak value never owns the hour.  A write replaces what is stored only when
-its label is better, so the day-ahead forecast that is often all that is
-available at ``:00`` is corrected as soon as a real value appears, and two
-processes racing leave the better of their two answers rather than whichever
-landed first.
+A weak value never owns the hour.  A write replaces what is stored when its
+label is better, so the day-ahead forecast that is often all that is available
+at ``:00`` is corrected as soon as a real value appears.  It also replaces it
+when the label is *equal* and the number has moved, which matters more than it
+sounds: a forecast issued two days ahead and one issued twenty minutes ago
+carry the same label, so without this the older one would own the hour until
+an ``estimated`` arrived, and on a provider that publishes late that is not
+guaranteed to happen at all.  A write is always the newest thing in play, and
+for a fixed target hour a later issue means a shorter lead time.
+
+Re-writing the same number changes nothing and is skipped, so a file's
+modification time moves only when the value really moved.  Each file also
+records which process wrote it (``written_by``, ``written_host``,
+``written_pid``); that is purely diagnostic, but with one file per hour it is
+the quickest way to see whether a coordinator, a worker that took over, or a
+seeded cloud instance produced the value a run was charged at.
 
 When the API is asked
 ^^^^^^^^^^^^^^^^^^^^^
@@ -195,14 +207,43 @@ coordinator simply gets there first, and if it dies mid-hour the grace expires
 and the first worker to take the lock takes over.  A bare ``pype snippets``
 run with no pipeline behaves identically, one minute later.
 
+The role changes **only** when a process first attempts; every process reads
+and writes the same files with the same code.  This matters because the run
+lock is per run, so two pipelines started by one user are two coordinators
+with the same zero offset, arriving at every checkpoint in the same instant.
+One of them loses the race every time, and losing costs nothing: a process
+denied the lock re-reads the cache before falling back, so it picks up what
+the winner just wrote instead of serving a stale value until the next
+checkpoint.
+
 The fetch lock is **load shedding, not mutual exclusion** — it cannot be
-relied on over NFS.  Correctness comes from writes that only upgrade and reads
-that are idempotent, so a lock failure costs a couple of extra API calls in an
-hour rather than a wrong value for the whole hour.
+relied on over NFS.  Reads take no lock at all: a write finishes with
+``os.replace`` onto a temporary file in the same directory, and that rename is
+atomic server side, so a reader sees either the old file or the new one and
+never a partial write.  A lock failure therefore costs a couple of extra API
+calls in an hour rather than a wrong value for the whole hour.
 
 If the cache directory is unusable the run says so in its log, once, and each
 process falls back to one API call per hour of its own.  That is a real
 degradation, not a silent one.
+
+Cloud queues: seeded, never fetching
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The picture above assumes every process sees one cache directory, which holds
+on a cluster with a shared home but not on a cloud queue, where each job gets
+its own instance with its own disk.  A fetch lock there is uncontended, so it
+would shed nothing and every instance in a run would call the API for itself,
+from a different address each time.
+
+So a cloud instance runs as a **follower** (``PYPE_CARBON_ROLE=follower``, set
+by the queue on the instance it creates, never by hand).  A follower never
+calls the API under any circumstance.  Its cache is seeded by the coordinator,
+which rsyncs ``PYPE_HOME`` when the instance is created and pushes the carbon
+cache again whenever its own value changes, which is at most three times an
+hour.  Because a follower cannot improve on what it has, it will reuse a value
+up to a day old rather than dropping to the flat default, and reports it as
+``stale`` so the run summary says plainly what happened.
 
 
 The power model
@@ -316,6 +357,13 @@ All carbon-related variables, for quick reference:
        recent past hour.  Intervals priced with it are labelled ``fallback``
        and counted separately in ``intensity_coverage``, so a run that leans
        on it is visible rather than reporting a plausible-looking number.
+   * - ``PYPE_CARBON_ROLE``
+     - ``worker``
+     - When this process may call the intensity API: ``coordinator`` at the
+       checkpoint, ``worker`` after a grace period, ``follower`` never.  Set
+       by cloud queues on the instances they create; there is no reason to set
+       it by hand, and a pipeline coordinator ignores it because it declares
+       its own role.
    * - ``PYPE_CARBON_CPU_TDP_W``
      - ``100.0``
      - CPU TDP for the power model when idle/loaded watts are unknown.

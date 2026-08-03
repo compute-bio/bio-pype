@@ -108,6 +108,11 @@ env_vars = {
     "PYPE_CARBON_COUNTRY": {"default": None, "type": str},
     "PYPE_CARBON_FALLBACK_G_PER_KWH": {"default": 300.0, "type": float},
     "PYPE_CARBON_CPU_TDP_W": {"default": 100.0, "type": float},
+    # "worker" (default), "coordinator", or "follower". Only a cloud queue
+    # sets "follower", on the instance it creates: the carbon cache there is
+    # local to that host and seeded by the coordinator, so a follower must
+    # never call the API itself.
+    "PYPE_CARBON_ROLE": {"default": "worker", "type": str},
     "PYPE_POWER_IDLE_W": {"default": None, "type": float},
     "PYPE_POWER_LOADED_W": {"default": None, "type": float},
     "PYPE_CO2EQ_SRC": {"default": None, "type": str},
@@ -272,6 +277,7 @@ OPENELECTRICITY_API_KEY = env_dict["OPENELECTRICITY_API_KEY"]
 PYPE_CARBON_COUNTRY = env_dict["PYPE_CARBON_COUNTRY"]
 PYPE_CARBON_FALLBACK_G_PER_KWH = env_dict["PYPE_CARBON_FALLBACK_G_PER_KWH"]
 PYPE_CARBON_CPU_TDP_W = env_dict["PYPE_CARBON_CPU_TDP_W"]
+PYPE_CARBON_ROLE = env_dict["PYPE_CARBON_ROLE"]
 PYPE_POWER_IDLE_W = env_dict["PYPE_POWER_IDLE_W"]
 PYPE_POWER_LOADED_W = env_dict["PYPE_POWER_LOADED_W"]
 PYPE_CO2EQ_SRC = env_dict["PYPE_CO2EQ_SRC"]

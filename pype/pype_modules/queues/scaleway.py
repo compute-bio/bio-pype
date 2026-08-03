@@ -29,7 +29,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from pype.__config__ import PYPE_MAX_JOBS_IN_QUEUE, PYPE_QUEUE_POLL_INTERVAL, PYPE_SNAPSHOT_REGISTRY
+from pype.__config__ import (
+    PYPE_CARBON_CACHE,
+    PYPE_CARBON_COUNTRY,
+    PYPE_CO2EQ_SRC,
+    PYPE_MAX_JOBS_IN_QUEUE,
+    PYPE_QUEUE_POLL_INTERVAL,
+    PYPE_SNAPSHOT_REGISTRY,
+)
 from pype.utils.overlay import OverlayVolume
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.queue_base import BaseQueue
@@ -1524,7 +1531,10 @@ class ScalewayQueue(BaseQueue):
 
         if ip and self._ssh_key_path:
             if self._wait_ssh(ip):
-                self._sync_pype_modules(ip)
+                self._seed_worker_home(ip)
+                self._instance_info[run_id]["carbon_pushed_at"] = (
+                    self._carbon_cache_mtime()
+                )
             else:
                 self.log.log.warning(f"SSH not reachable on {ip} after 180s; job will stall waiting for pype_modules_ready")
 
@@ -1567,7 +1577,18 @@ class ScalewayQueue(BaseQueue):
             "PYPE_SCW_PROFILE_SLUG": profile_slug,
             "PYPE_SCW_STEP_LABEL": step_label,
             "PYPE_SCW_RUN_FINGERPRINT": self._run_fingerprint,
+            # The instance's cache is local to it, so the fetch-lock there is
+            # uncontended and would shed nothing: every instance would call
+            # the carbon API for itself. A follower never calls it and reads
+            # only what _seed_worker_home and _refresh_carbon_cache put there.
+            "PYPE_CARBON_ROLE": "follower",
+            "PYPE_HOME": self._WORKER_PYPE_HOME,
         }
+        if PYPE_CARBON_COUNTRY:
+            # Without the zone the follower cannot find its region directory.
+            env_vars["PYPE_CARBON_COUNTRY"] = PYPE_CARBON_COUNTRY
+        if PYPE_CO2EQ_SRC:
+            env_vars["PYPE_CO2EQ_SRC"] = PYPE_CO2EQ_SRC
         if self._project_id:
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
 
@@ -1663,6 +1684,9 @@ class ScalewayQueue(BaseQueue):
                 )
                 # SSH connection succeeded — record last-seen time regardless of exit code.
                 info["last_ssh_ok_at"] = time.time()
+                # Cheap: a local walk every poll, an rsync only when the
+                # coordinator's cache actually gained a new value.
+                self._refresh_carbon_cache(info)
                 if result.returncode == 0 and result.stdout.strip():
                     code = result.stdout.strip()
                     return (
@@ -1790,23 +1814,106 @@ class ScalewayQueue(BaseQueue):
             time.sleep(5)
         return False
 
+    _WORKER_PYPE_HOME = "/home/ubuntu/.bio_pype"
+
+    def _rsync_to_instance(self, ip: str, src: str, dest: str, delete: bool,
+                           label: str, excludes: Tuple[str, ...] = ()) -> bool:
+        """One rsync to an instance.  Failure is a warning, never fatal."""
+        cmd = [
+            "rsync", "-a",
+            "-e", f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
+        ]
+        if delete:
+            cmd.append("--delete")
+        cmd.extend(f"--exclude={pattern}" for pattern in excludes)
+        cmd.extend([f"{src}/", f"ubuntu@{ip}:{dest}/"])
+        try:
+            subprocess.run(cmd, timeout=120, check=True, capture_output=True)
+            self.log.log.info(f"{label} synced to {ip}:{dest}")
+            return True
+        except Exception as e:
+            self.log.log.warning(f"{label} rsync to {ip} failed: {e}")
+            return False
+
+    def _seed_worker_home(self, ip: str) -> None:
+        """Seed a fresh instance and signal that its job may start.
+
+        Two rsyncs.  PYPE_MODULES carries the workflow being developed, and
+        PYPE_HOME carries the registry built by the warm-up step plus the
+        carbon cache, which is what keeps the instance from calling the carbon
+        API for itself: it runs as a follower and reads only what is seeded
+        here (see _build_cloud_init).  ``logs`` is excluded because
+        PYPE_LOGDIR defaults inside PYPE_HOME and grows per run, and no
+        instance has any use for the coordinator's log history.
+
+        No --delete on PYPE_HOME: a pre-built image may already carry config
+        there that this coordinator does not have.
+        """
+        pype_home = os.environ.get("PYPE_HOME") or os.path.join(
+            os.path.expanduser("~"), ".bio_pype"
+        )
+        if os.path.isdir(pype_home):
+            self._rsync_to_instance(
+                ip, pype_home.rstrip("/"), self._WORKER_PYPE_HOME,
+                delete=False, label="PYPE_HOME", excludes=("logs",),
+            )
+        self._sync_pype_modules(ip)
+
+    def _push_carbon_cache(self, ip: str) -> bool:
+        """Re-seed just the carbon cache on a live instance.
+
+        Callers gate this on the local cache having actually changed.  The
+        compute.bio provider publishes no forecast, so an instance seeded at
+        submit has exactly one hour of data; without this a job outliving that
+        hour coasts on a stale value for the rest of its life.
+        """
+        if not self._ssh_key_path or not os.path.isdir(PYPE_CARBON_CACHE):
+            return False
+        return self._rsync_to_instance(
+            ip, PYPE_CARBON_CACHE.rstrip("/"),
+            os.path.join(self._WORKER_PYPE_HOME, "carbon_cache"),
+            delete=False, label="carbon cache",
+        )
+
+    def _carbon_cache_mtime(self) -> float:
+        """Newest mtime in the local carbon cache, or 0.0.
+
+        A put that changes nothing does not rewrite its file, so this moves
+        only when a value really changed: at most three times an hour.
+        """
+        newest = 0.0
+        for root, _dirs, files in os.walk(PYPE_CARBON_CACHE):
+            for name in files:
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    newest = max(newest, os.path.getmtime(os.path.join(root, name)))
+                except OSError:
+                    continue
+        return newest
+
+    def _refresh_carbon_cache(self, info: Dict) -> None:
+        """Push the carbon cache to *info*'s instance if it has moved on."""
+        ip = info.get("ip")
+        if not ip:
+            return
+        try:
+            newest = self._carbon_cache_mtime()
+        except OSError:
+            return
+        if newest <= info.get("carbon_pushed_at", 0.0):
+            return
+        if self._push_carbon_cache(ip):
+            info["carbon_pushed_at"] = newest
+
     def _sync_pype_modules(self, ip: str) -> None:
         """Rsync PYPE_MODULES to the worker; always touch the ready marker so the job starts."""
         pype_modules = os.environ.get("PYPE_MODULES", "").rstrip("/")
         if pype_modules and os.path.isdir(pype_modules):
-            try:
-                subprocess.run(
-                    [
-                        "rsync", "-a", "--delete",
-                        "-e", f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
-                        f"{pype_modules}/",
-                        f"ubuntu@{ip}:/home/ubuntu/pype_modules/",
-                    ],
-                    timeout=120, check=True, capture_output=True,
-                )
-                self.log.log.info(f"PYPE_MODULES synced to {ip}:/home/ubuntu/pype_modules")
-            except Exception as e:
-                self.log.log.warning(f"PYPE_MODULES rsync to {ip} failed: {e}")
+            self._rsync_to_instance(
+                ip, pype_modules, "/home/ubuntu/pype_modules",
+                delete=True, label="PYPE_MODULES",
+            )
         try:
             subprocess.run(
                 [

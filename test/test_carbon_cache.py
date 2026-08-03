@@ -92,11 +92,33 @@ class TestUpgradeNeverPoison(unittest.TestCase):
         )
         self.assertEqual(self.cache.get("FR", self.hour).value, 55.0)
 
-    def test_equal_quality_does_not_churn_the_file(self):
+    def test_the_same_answer_again_does_not_churn_the_file(self):
+        # Equal quality and the same number carries no information, so the
+        # file is left alone. Cloud queues watch its mtime to decide when to
+        # re-seed an instance, so a no-op write is not free.
         self.cache.put("FR", self.hour, IntensityValue(55.0, "estimated"))
         self.assertFalse(
-            self.cache.put("FR", self.hour, IntensityValue(56.0, "estimated"))
+            self.cache.put("FR", self.hour, IntensityValue(55.0, "estimated"))
         )
+
+    def test_a_reissued_forecast_supersedes_an_older_one_of_equal_quality(self):
+        # A forecast issued two days ahead and one issued twenty minutes ago
+        # are both "forecast", so ranking alone leaves the stale one owning
+        # the hour until an estimate arrives — which, on a provider that
+        # publishes late, is not guaranteed to happen at all. A put is always
+        # the newest thing in play, so a moved number wins.
+        self.cache.put("FR", self.hour, IntensityValue(500.0, "forecast"))
+        self.assertTrue(
+            self.cache.put("FR", self.hour, IntensityValue(410.0, "forecast"))
+        )
+        self.assertEqual(self.cache.get("FR", self.hour).value, 410.0)
+
+    def test_a_reissued_forecast_still_loses_to_a_better_label(self):
+        self.cache.put("FR", self.hour, IntensityValue(60.0, "actual"))
+        self.assertFalse(
+            self.cache.put("FR", self.hour, IntensityValue(410.0, "forecast"))
+        )
+        self.assertEqual(self.cache.get("FR", self.hour).kind, "actual")
 
     def test_two_processes_racing_leave_the_better_answer(self):
         # The fetch lock is load shedding, not mutual exclusion: on NFS it can
@@ -246,12 +268,16 @@ class TestRefreshLadder(unittest.TestCase):
         # The old cache memoised the result of ``refresh`` — ``None``
         # included — until the clock hour rolled over, so a process that asked
         # at :00:05 and found nothing had no carbon data until the next hour.
+        before = dt.datetime.now(dt.timezone.utc)
         with mock.patch("pype.utils.carbon.fetch_intensity", return_value=None):
             self.assertIsNone(self.cache.get_current("FR"))
-        end_of_hour = self.now.replace(
-            minute=0, second=0, microsecond=0
-        ) + dt.timedelta(hours=1)
-        self.assertLess(self.cache._memo_until, end_of_hour)
+        # Stated as "at most one checkpoint interval away" rather than
+        # "before the end of the hour": the two are the same claim except in
+        # the last window of the hour, where the next checkpoint *is* the hour
+        # boundary and the stricter form fails on the wall clock alone.
+        self.assertLessEqual(
+            self.cache._memo_until - before, dt.timedelta(minutes=20)
+        )
 
         # Once it expires, whatever another process wrote in the meantime is
         # picked up without another API call.
@@ -462,6 +488,231 @@ class TestValueSerialisation(unittest.TestCase):
         self.assertTrue(
             os.path.abspath(path).startswith(os.path.abspath(cache.cache_dir))
         )
+
+
+class TestWriterProvenance(unittest.TestCase):
+    """Which process wrote an hour, recorded in the hour's own file.
+
+    Diagnostic only, but with one file per hour it is the quickest way to see
+    whether a coordinator, a worker taking over, or a seeded follower produced
+    the value a run was charged at.
+    """
+
+    def _payload(self, cache, region, hour):
+        with open(cache._slot_path(region, hour)) as f:
+            return json.load(f)
+
+    def test_the_role_that_wrote_an_hour_is_recorded(self):
+        cache = CarbonCache(tempfile.mkdtemp(), role="coordinator")
+        hour = dt.datetime.now(dt.timezone.utc)
+        cache.put("FR", hour, IntensityValue(55.0, "forecast"))
+        written = self._payload(cache, "FR", hour)
+        self.assertEqual(written["written_by"], "coordinator")
+        self.assertEqual(written["written_pid"], os.getpid())
+        self.assertTrue(written["written_host"])
+
+    def test_an_upgrade_names_whoever_improved_the_hour(self):
+        shared = tempfile.mkdtemp()
+        coordinator = CarbonCache(shared, role="coordinator")
+        worker = CarbonCache(shared, role="worker")
+        hour = dt.datetime.now(dt.timezone.utc)
+        coordinator.put("FR", hour, IntensityValue(500.0, "forecast"))
+        worker.put("FR", hour, IntensityValue(60.0, "actual"))
+        self.assertEqual(
+            self._payload(coordinator, "FR", hour)["written_by"], "worker"
+        )
+
+    def test_provenance_does_not_disturb_the_value(self):
+        # The stamp is payload-only: it must never reach IntensityValue, or
+        # every caller would have to thread it through.
+        cache = CarbonCache(tempfile.mkdtemp())
+        hour = dt.datetime.now(dt.timezone.utc)
+        cache.put("FR", hour, IntensityValue(55.0, "estimated", source="test"))
+        value = cache.get("FR", hour)
+        self.assertEqual((value.value, value.kind, value.source), (55.0, "estimated", "test"))
+
+
+class TestManyProcessesOneCache(unittest.TestCase):
+    """Coordinators and workers share one directory and one set of rules.
+
+    The run lock is per run, so two pipelines on one host are two
+    coordinators, both with a zero offset, arriving at every checkpoint in the
+    same instant. That is the ordinary case on a login node, not a corner.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.hour = dt.datetime.now(dt.timezone.utc)
+
+    def test_only_one_of_several_coordinators_calls_the_api(self):
+        caches = [CarbonCache(self.dir, role="coordinator") for _ in range(5)]
+        calls = []
+
+        def counted(region, provider=None, **kwargs):
+            calls.append(region)
+            return record(60.0, "actual"), []
+
+        with mock.patch("pype.utils.carbon.fetch_intensity", side_effect=counted):
+            for cache in caches:
+                cache.get_current("FR")
+        self.assertEqual(len(calls), 1)
+
+    def test_a_loser_re_reads_instead_of_serving_a_stale_value(self):
+        # The interleaving that matters, and the only one that exercises the
+        # re-read: the loser looks first and finds nothing, is then denied the
+        # lock, and the winner's value lands while it is being denied. Without
+        # the re-read it drops to stale or nothing and memoises that until the
+        # next checkpoint, with the fresh value already on disk.
+        winner = CarbonCache(self.dir, role="coordinator")
+        loser = CarbonCache(self.dir, role="coordinator")
+        loser.put("FR", self.hour - dt.timedelta(hours=1), IntensityValue(90.0, "actual"))
+
+        def denied_while_the_winner_writes(region, hour):
+            winner.put("FR", self.hour, IntensityValue(60.0, "actual"))
+            return False
+
+        with mock.patch.object(
+            loser, "_try_lock", side_effect=denied_while_the_winner_writes
+        ):
+            with mock.patch(
+                "pype.utils.carbon.fetch_intensity",
+                side_effect=AssertionError("the loser must not call the API"),
+            ):
+                value = loser.get_current("FR")
+
+        self.assertEqual(value.kind, "actual")
+        self.assertEqual(value.value, 60.0)
+
+    def test_several_coordinators_all_end_up_on_the_same_value(self):
+        caches = [CarbonCache(self.dir, role="coordinator") for _ in range(4)]
+        with mock.patch(
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=lambda *a, **k: (record(60.0, "actual"), []),
+        ):
+            results = [cache.get_current("FR") for cache in caches]
+        for value in results:
+            self.assertEqual(value.kind, "actual")
+            self.assertEqual(value.value, 60.0)
+
+    def test_a_worker_takes_over_when_the_coordinator_stops(self):
+        # The coordinator writes one hour and dies. The worker has no way to
+        # learn that and does not look: it simply finds the grace expired at
+        # the next checkpoint and takes the lock.
+        coordinator = CarbonCache(self.dir, role="coordinator")
+        with mock.patch(
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=lambda *a, **k: (record(60.0, "actual"), []),
+        ):
+            coordinator.get_current("FR")
+
+        worker = CarbonCache(self.dir, role="worker")
+        checkpoint = self.hour.replace(minute=20, second=0, microsecond=0)
+        self.assertFalse(worker._may_attempt(checkpoint))
+        grace_expired = checkpoint + dt.timedelta(seconds=61 + 60)
+        self.assertTrue(worker._may_attempt(grace_expired))
+
+        next_hour = self.hour + dt.timedelta(hours=1)
+        with mock.patch(
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=lambda *a, **k: (record(75.0, "actual", hour=next_hour), []),
+        ):
+            self.assertTrue(worker._try_lock("FR", next_hour))
+            worker._release_lock("FR", next_hour)
+            taken_over = worker.refresh("FR")
+        self.assertIsNotNone(taken_over)
+
+    def test_a_write_is_never_seen_half_finished(self):
+        # os.replace onto a temp file in the same directory: a reader opens
+        # either the old inode or the new one. This is why the read path takes
+        # no lock at all.
+        writer = CarbonCache(self.dir, role="coordinator")
+        reader = CarbonCache(self.dir, role="worker")
+        writer.put("FR", self.hour, IntensityValue(500.0, "forecast"))
+        for _ in range(50):
+            writer.put("FR", self.hour, IntensityValue(60.0, "actual"))
+            writer.put("FR", self.hour, IntensityValue(61.0, "actual"))
+            value = reader.get("FR", self.hour)
+            self.assertIsNotNone(value)
+            self.assertIn(value.value, (500.0, 60.0, 61.0))
+
+
+class TestFollower(unittest.TestCase):
+    """A cloud instance reads a seeded cache and never calls the API.
+
+    Its cache is local to its own host, so the fetch-lock there is
+    uncontended: it would shed nothing, and every instance in a run would call
+    the API for itself.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.now = dt.datetime.now(dt.timezone.utc)
+
+    def test_a_follower_never_attempts_whatever_the_time(self):
+        follower = CarbonCache(self.dir, role="follower")
+        for minute in (0, 20, 40, 59):
+            self.assertFalse(
+                follower._may_attempt(self.now.replace(minute=minute, second=59))
+            )
+
+    def test_a_follower_with_an_empty_cache_calls_nothing(self):
+        follower = CarbonCache(self.dir, role="follower")
+        with mock.patch(
+            "pype.utils.carbon.fetch_intensity", side_effect=AssertionError("called")
+        ):
+            self.assertIsNone(follower.get_current("FR"))
+
+    def test_a_follower_reaches_back_further_than_a_worker(self):
+        # compute.bio publishes no forecast, so an instance seeded at submit
+        # has exactly one hour of data. A job outliving it must keep using a
+        # real measurement of that grid rather than dropping to a constant,
+        # and the label says plainly that is what happened.
+        follower = CarbonCache(self.dir, role="follower")
+        worker = CarbonCache(self.dir, role="worker")
+        seeded = self.now - dt.timedelta(hours=6)
+        follower.put("FR", seeded, IntensityValue(60.0, "actual"))
+
+        carried = follower.get_current("FR")
+        self.assertIsNotNone(carried)
+        self.assertEqual(carried.kind, "stale")
+        self.assertEqual(carried.value, 60.0)
+        # A worker in the same directory can fetch, so it must not coast.
+        self.assertIsNone(worker._most_recent("FR", self.now))
+
+    def test_even_a_follower_gives_up_after_a_day(self):
+        follower = CarbonCache(self.dir, role="follower")
+        follower.put(
+            "FR", self.now - dt.timedelta(hours=30), IntensityValue(60.0, "actual")
+        )
+        self.assertIsNone(follower._most_recent("FR", self.now))
+
+    def test_a_follower_does_not_walk_the_directory(self):
+        with mock.patch.object(CarbonCache, "prune") as prune:
+            CarbonCache(tempfile.mkdtemp(), role="follower")
+        prune.assert_not_called()
+
+
+class TestStrayTemporaries(unittest.TestCase):
+    """A process killed between mkstemp and os.replace leaves a file behind."""
+
+    def test_old_strays_are_collected_and_fresh_ones_are_left_alone(self):
+        cache = CarbonCache(tempfile.mkdtemp(), role="coordinator")
+        now = dt.datetime.now(dt.timezone.utc)
+        cache.put("FR", now, IntensityValue(60.0, "actual"))
+        region = cache._region_dir("FR")
+
+        old_stray = os.path.join(region, ".tmp-abandoned.json")
+        fresh_stray = os.path.join(region, ".tmp-inflight.json")
+        for path in (old_stray, fresh_stray):
+            with open(path, "w") as f:
+                f.write("{}")
+        os.utime(old_stray, (0, 0))
+
+        cache.prune(retention_days=7)
+        self.assertFalse(os.path.exists(old_stray))
+        # Another process may be mid-write; its temporary file is not ours.
+        self.assertTrue(os.path.exists(fresh_stray))
+        self.assertIsNotNone(cache.get("FR", now))
 
 
 if __name__ == "__main__":
