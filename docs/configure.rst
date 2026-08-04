@@ -105,7 +105,10 @@ Configuration Variables
    * - PYPE_QUEUE_PARTITION
      - Default partition/queue name for job submission
    * - PYPE_QUEUE_PARTITIONS_CONFIG
-     - Path to a partition configuration file used for resource matching
+     - Path to a partition configuration file used for resource matching.
+       Generate a starting point from the live cluster with
+       ``pype queues slurm partition-config`` or
+       ``pype queues lsf partition-config``, then edit it
    * - PYPE_TRACEBACK
      - Show the full Python traceback on error instead of a one-line message
        (default: unset, meaning off)
