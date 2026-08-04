@@ -357,6 +357,40 @@ class BaseQueue(ABC):
         )
         self.run_lock.acquire(force=force_takeover_requested())
         atexit.register(self.run_lock.release)
+        self._record_coordinator_identity()
+
+    def _record_coordinator_identity(self) -> None:
+        """Mirror the lock holder's identity into __pipeline_metadata__.
+
+        The lock file already names this coordinator, but only something with
+        access to the run directory can read it. __pipeline_metadata__ is
+        uploaded to compute.bio wholesale at registration, so mirroring it here
+        is what puts the scheduler job id, host and pid in front of the UI with
+        no API change on either side. That is enough to find the coordinator in
+        a queue (job id) or in a cloud console (instance id, when the queue
+        knows it).
+
+        Left in place when the coordinator dies: staleness is resolved from the
+        heartbeat compute.bio already receives, not from this entry.
+        """
+        info = getattr(self.run_lock, "info", None)
+        if not info:
+            return
+        # Merge: _stop_coordinator_monitor writes its own keys into the same
+        # entry, and the two must not overwrite each other.
+        metadata = self.runtime.read_metadata()
+        if not metadata:
+            # update_metadata is a no-op without the section, and a silently
+            # missing coordinator entry in the UI is a confusing way to learn
+            # that the runtime was written without one.
+            self.log.log.warning(
+                "No __pipeline_metadata__ section in "
+                f"{self.runtime_file}; coordinator identity not recorded"
+            )
+            return
+        entry = dict(metadata.get("coordinator") or {})
+        entry.update(info)
+        self.runtime.update_metadata(coordinator=entry)
 
     # ===== Runtime changes requested from outside the loop =====
 
@@ -500,12 +534,20 @@ class BaseQueue(ABC):
             with open(self._log_dir().coordinator_resources, "wt") as f:
                 json.dump(samples, f, indent=2)
             summary = estimate_job_co2_from_samples(samples)
-            entry: dict[str, Any] = {
-                "monitored_seconds": stats.get("duration_seconds", 0.0),
-                "sample_count": stats.get("sample_count", 0),
-                "cpu_percent_avg": stats.get("cpu_percent_avg", 0.0),
-                "memory_rss_mb_max": stats.get("memory_rss_mb_max", 0.0),
-            }
+            # Merge rather than replace: _record_coordinator_identity wrote the
+            # job id, host and pid into this same entry at lock time, and the
+            # UI needs both halves.
+            entry: dict[str, Any] = dict(
+                self.runtime.read_metadata().get("coordinator") or {}
+            )
+            entry.update(
+                {
+                    "monitored_seconds": stats.get("duration_seconds", 0.0),
+                    "sample_count": stats.get("sample_count", 0),
+                    "cpu_percent_avg": stats.get("cpu_percent_avg", 0.0),
+                    "memory_rss_mb_max": stats.get("memory_rss_mb_max", 0.0),
+                }
+            )
             if summary:
                 entry["co2"] = summary
             self.runtime.update_metadata(coordinator=entry)

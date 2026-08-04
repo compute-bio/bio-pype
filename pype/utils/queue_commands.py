@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 from pype.utils.logs import QueueLogDir
+from pype.utils.runlock import default_host_info
 from pype.utils.runtime import Runtime, _archive_job_attempt
 
 
@@ -202,6 +203,21 @@ class QueueCommandHandler(ABC):
     # where compute on the login node is not allowed). Empty for queues that
     # run the coordinator locally. See pype.utils.runlock.
     JOB_ID_ENV_VARS: tuple[str, ...] = ()
+
+    def coordinator_host_info(self) -> dict[str, Any]:
+        """Fields identifying the host the coordinator runs on.
+
+        The default is hostname and pid, which is the right answer for any
+        queue whose coordinator runs on a machine the user can already name.
+        Override in a queue that can do better in the terms its provider's
+        console uses, such as a cloud instance id.
+
+        An override need not call super(): the caller merges these defaults
+        underneath whatever it returns (see pype.utils.runlock). Raising is
+        tolerated there too, so an unreachable metadata endpoint costs the
+        extra identity, not the run.
+        """
+        return default_host_info()
 
     # ===== SHARED UTILITIES =====
 

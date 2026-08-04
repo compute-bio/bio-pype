@@ -57,6 +57,50 @@ def force_takeover_requested() -> bool:
     )
 
 
+def default_host_info() -> dict[str, Any]:
+    """Identity of the machine running this process, for any queue.
+
+    The floor that every coordinator records. `QueueCommandHandler
+    .coordinator_host_info` returns exactly this, so a queue that knows nothing
+    special about its hosts (parallel, and anything written later) needs no
+    code at all.
+    """
+    return {"hostname": socket.gethostname(), "pid": os.getpid()}
+
+
+def coordinator_host_info(handler: Any, log: Any = None) -> dict[str, Any]:
+    """Resolve the identity of the host this coordinator runs on.
+
+    Hostname and pid name a coordinator to its own operating system, which is
+    not enough to find it in a cloud provider's console: the instance id is.
+    Queues declare what they know about themselves by overriding
+    ``coordinator_host_info()``, the same way they declare JOB_ID_ENV_VARS.
+
+    The defaults are merged *under* the override rather than left to it, so an
+    override that returns only its own fields still records host and pid, and
+    forgetting ``super()`` costs nothing. A queue that deliberately returns a
+    different ``hostname`` wins, and only makes ``_holder_state``'s same-host
+    check miss, which degrades to 'unknown' and refuses rather than guessing.
+
+    Never fatal: identity is a convenience for the UI, and an unreachable
+    metadata endpoint must not stop a run from taking its lock.
+    """
+    info = default_host_info()
+    getter = getattr(handler, "coordinator_host_info", None)
+    if getter is None:
+        return info
+    try:
+        info.update({k: v for k, v in (getter() or {}).items() if v})
+    except Exception as e:
+        if log is not None:
+            log.log.info(
+                f"Could not read host identity from "
+                f"{handler.__class__.__name__} ({e}); "
+                "recording hostname and pid only"
+            )
+    return info
+
+
 def coordinator_job_id(handler: Any) -> Optional[str]:
     """Return this coordinator's own scheduler job id, or None.
 
@@ -88,6 +132,9 @@ class CoordinatorLock:
         # True when this instance is a nested acquire of a lock the process
         # already holds. Such an instance must not unlink the file on release.
         self.reentrant = False
+        # What we wrote into the lock file, for callers that want to mirror
+        # this coordinator's identity elsewhere. None until acquired.
+        self.info: Optional[dict[str, Any]] = None
 
     # ----- introspection -----
 
@@ -109,12 +156,10 @@ class CoordinatorLock:
             return None
 
     def _payload(self) -> dict[str, Any]:
-        return {
-            "hostname": socket.gethostname(),
-            "pid": os.getpid(),
-            "job_id": coordinator_job_id(self.handler),
-            "acquired_at": datetime.now().isoformat(),
-        }
+        payload = coordinator_host_info(self.handler, self.log)
+        payload["job_id"] = coordinator_job_id(self.handler)
+        payload["acquired_at"] = datetime.now().isoformat()
+        return payload
 
     def _holder_state(self, info: dict[str, Any]) -> tuple[str, str]:
         """Resolve a lock holder to ('alive'|'dead'|'unknown', description)."""
@@ -169,6 +214,9 @@ class CoordinatorLock:
             # We are already the single writer; a nested acquire is a no-op.
             self.held = True
             self.reentrant = True
+            # The outer holder's identity is ours too, so report it rather
+            # than leaving a nested holder looking anonymous.
+            self.info = self._read()
             return
 
         if self._create():
@@ -229,8 +277,10 @@ class CoordinatorLock:
             # A run directory we cannot write to is not a run we can drive, but
             # that failure belongs to the caller, not to the lock.
             raise
+        payload = self._payload()
         with os.fdopen(fd, "wt") as f:
-            json.dump(self._payload(), f, indent=2)
+            json.dump(payload, f, indent=2)
+        self.info = payload
         _HELD_PATHS.add(self.lock_file)
         return True
 

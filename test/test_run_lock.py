@@ -588,6 +588,119 @@ class TestDaemonGating(LockTestCase):
         )
 
 
+class TestCoordinatorIdentityReachesTheUI(LockTestCase):
+    """The lock file names the coordinator, but only locally.
+
+    __pipeline_metadata__ is uploaded to compute.bio wholesale at registration,
+    so mirroring the lock payload there is what lets the UI point at a
+    scheduler job id, a host and a pid. Without it, finding which machine is
+    driving a run means having access to the run directory.
+    """
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(resource_monitor, "PYPE_CARBON_COUNTRY", "")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.run_dir = os.path.join(self.tmp_dir.name, "run")
+        os.makedirs(self.run_dir)
+        self.runtime_file = os.path.join(self.run_dir, "pipeline_runtime.yaml")
+        with open(self.runtime_file, "wt") as f:
+            yaml.dump(
+                {"__pipeline_metadata__": {"queue_system": "parallel"}}, f
+            )
+        self.log = type("L", (), {"log": logging.getLogger("test_run_lock")})()
+
+    def queue(self, handler=None):
+        return NoopQueue(self.log, self.runtime_file, handler=handler)
+
+    def recorded(self, queue):
+        return queue.runtime.read_metadata().get("coordinator") or {}
+
+    def test_host_and_pid_are_recorded(self):
+        queue = self.queue()
+        queue._acquire_run_lock()
+        self.addCleanup(queue.run_lock.release)
+        entry = self.recorded(queue)
+        self.assertEqual(entry["pid"], os.getpid())
+        self.assertEqual(entry["hostname"], socket.gethostname())
+        self.assertIn("acquired_at", entry)
+
+    def test_scheduler_job_id_is_recorded(self):
+        os.environ["FAKE_JOB_ID"] = "5551212"
+        queue = self.queue(handler=FakeHandler())
+        queue._acquire_run_lock()
+        self.addCleanup(queue.run_lock.release)
+        self.assertEqual(self.recorded(queue)["job_id"], "5551212")
+
+    def test_a_queue_can_add_its_own_host_identity(self):
+        class CloudHandler(FakeHandler):
+            def coordinator_host_info(self):
+                return {"instance_id": "scw-abc123"}
+
+        queue = self.queue(handler=CloudHandler())
+        queue._acquire_run_lock()
+        self.addCleanup(queue.run_lock.release)
+        entry = self.recorded(queue)
+        self.assertEqual(entry["instance_id"], "scw-abc123")
+        self.assertEqual(
+            entry["hostname"],
+            socket.gethostname(),
+            "the defaults are the floor, so an override need not call super()",
+        )
+        self.assertEqual(entry["pid"], os.getpid())
+
+    def test_the_base_handler_supplies_the_default_flavour(self):
+        """A queue that knows nothing special about its hosts writes no code."""
+        handler = ParallelCommandHandler(runtime_file=self.runtime_file)
+        self.assertEqual(
+            handler.coordinator_host_info(),
+            {"hostname": socket.gethostname(), "pid": os.getpid()},
+        )
+
+    def test_an_unreachable_metadata_endpoint_does_not_stop_the_run(self):
+        class CloudHandler(FakeHandler):
+            def coordinator_host_info(self):
+                raise RuntimeError("cannot reach 169.254.42.42")
+
+        queue = self.queue(handler=CloudHandler())
+        queue._acquire_run_lock()  # must not raise
+        self.addCleanup(queue.run_lock.release)
+        entry = self.recorded(queue)
+        self.assertNotIn("instance_id", entry)
+        self.assertEqual(entry["pid"], os.getpid())
+
+    def test_identity_survives_the_resource_summary(self):
+        """Both halves share one entry; neither may clobber the other."""
+        queue = self.queue()
+        queue.execute()
+        entry = (
+            Runtime(self.runtime_file).read_metadata().get("coordinator") or {}
+        )
+        self.assertEqual(entry["pid"], os.getpid())
+        self.assertIn(
+            "monitored_seconds",
+            entry,
+            "the resource summary must merge into the identity, not replace it",
+        )
+
+    def test_identity_is_persisted_not_just_held_in_memory(self):
+        self.queue().execute()
+        with open(self.runtime_file) as f:
+            on_disk = yaml.safe_load(f)
+        entry = on_disk["__pipeline_metadata__"]["coordinator"]
+        self.assertEqual(entry["hostname"], socket.gethostname())
+
+    def test_a_runtime_without_a_metadata_section_warns(self):
+        with open(self.runtime_file, "wt") as f:
+            yaml.dump({}, f)
+        queue = self.queue()
+        with self.assertLogs("test_run_lock", level="WARNING") as caught:
+            queue._acquire_run_lock()
+        self.addCleanup(queue.run_lock.release)
+        self.assertIn("coordinator identity not recorded", caught.output[0])
+
+
 class TestResumeTakesTheLockFirst(LockTestCase):
     """`pype resume` must not touch a run it is not allowed to drive.
 

@@ -1795,6 +1795,22 @@ class ScalewayCommandHandler(QueueCommandHandler):
         self._compute_api = compute_api
         self.quota_mgr = ScalewayQuotaManager(max_jobs)
 
+    def coordinator_host_info(self) -> dict[str, Any]:
+        """Name this instance the way the Scaleway console does.
+
+        There is no scheduler job id here, and a hostname does not locate an
+        instance in the console, so without this a cloud coordinator cannot be
+        matched to the machine it is billing. Raises when the metadata endpoint
+        is unreachable, which the caller treats as "no cloud identity" rather
+        than as a failure: the coordinator is provisioned outside pype
+        (_build_cloud_init only ever configures job instances) and need not be
+        a Scaleway instance at all.
+
+        Hostname and pid come from the caller's defaults, so they are recorded
+        either way.
+        """
+        return {"instance_id": _get_instance_id()}
+
     def submit_job(
         self,
         command: str,
