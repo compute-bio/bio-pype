@@ -9,7 +9,7 @@ import time
 import types
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, TextIO, Union
+from typing import Any, ClassVar, Optional, TextIO, Union
 
 from pype import argparse
 from pype.exceptions import CommandError
@@ -50,7 +50,7 @@ def generate_uid(n: int = 4, timestamp: bool = True) -> str:
         return random_str
 
 
-def package_modules(package: types.ModuleType) -> Set[str]:
+def package_modules(package: types.ModuleType) -> set[str]:
     """Get all Python modules in a package directory."""
     modules = set()
     for path_str in package.__path__:
@@ -65,7 +65,7 @@ def package_modules(package: types.ModuleType) -> Set[str]:
     return modules
 
 
-def package_files(package: types.ModuleType, extension: str) -> Set[str]:
+def package_files(package: types.ModuleType, extension: str) -> set[str]:
     """Get all files with specific extension in a package directory."""
     files = set()
     for path_dir in package.__path__:
@@ -113,7 +113,7 @@ def try_import(path: str, module_name: str) -> types.ModuleType:
         ) from e
 
 
-def get_modules(parent: types.ModuleType, subparsers: Any, progs: Dict) -> Dict:
+def get_modules(parent: types.ModuleType, subparsers: Any, progs: dict) -> dict:
     """Get all modules and their parsers."""
     for mod_path in sorted(package_modules(parent)):
         try:
@@ -127,7 +127,7 @@ def get_modules(parent: types.ModuleType, subparsers: Any, progs: Dict) -> Dict:
     return progs
 
 
-def get_modules_names(parent: types.ModuleType) -> List[str]:
+def get_modules_names(parent: types.ModuleType) -> list[str]:
     """Get names of all valid modules in parent."""
     mods = package_modules(parent)
     modules = []
@@ -316,17 +316,14 @@ class Tee:
 # Path templating moved to pype.utils.templates. Re-exported here so external
 # pype_modules importing these from pype.misc keep working.
 from pype.utils.templates import (  # noqa: E402,F401
-    create_template_directories,
-    resolve_templates,
-    template_variables,
-)
+    create_template_directories, resolve_templates, template_variables)
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
     """Custom formatter that groups subcommands by category."""
 
     # Command categories for organized help output
-    CATEGORIES = {
+    CATEGORIES: ClassVar[dict[str, list[str]]] = {
         "Simplified": ["run"],
         "Run": ["pipelines", "snippets", "resume"],
         "Manage": ["profiles", "queues", "registry"],
