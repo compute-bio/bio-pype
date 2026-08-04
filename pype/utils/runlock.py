@@ -18,6 +18,13 @@ Coordinator job ids are read from the scheduler's own environment variables,
 declared per queue by ``QueueCommandHandler.JOB_ID_ENV_VARS``. They are set by
 the scheduler daemon rather than by site configuration, but nothing here
 depends on their presence: an absent job id degrades to case 2 or 3.
+
+One process may take the same lock more than once. ``pype resume`` holds it
+across its reconciliation and then hands off to the queue's ``execute()``,
+which takes it again through ``BaseQueue._acquire_run_lock``. The second
+acquisition is recognised as our own through an in-process registry of held
+paths, never by comparing the pid recorded in the file: a recycled pid would
+otherwise let an unrelated run look like a re-entrant one.
 """
 
 import json
@@ -35,6 +42,10 @@ _LIVE_QUEUE_STATES = ("pending", "submitted", "running")
 # logger, and `pype resume` reaches them through get_module_method(), so the
 # override travels the same way every other cross-module pype setting does.
 FORCE_TAKEOVER_ENV = "PYPE_FORCE_TAKEOVER"
+
+# Lock files this process holds. Consulted so a nested acquire() recognises
+# itself instead of resolving its own lock as a live foreign holder.
+_HELD_PATHS: set = set()
 
 
 def force_takeover_requested() -> bool:
@@ -69,11 +80,14 @@ class CoordinatorLock:
         log: Any = None,
         override_flag: str = "--force-takeover",
     ):
-        self.lock_file = lock_file
+        self.lock_file = os.path.abspath(lock_file)
         self.handler = handler
         self.log = log
         self.override_flag = override_flag
         self.held = False
+        # True when this instance is a nested acquire of a lock the process
+        # already holds. Such an instance must not unlink the file on release.
+        self.reentrant = False
 
     # ----- introspection -----
 
@@ -151,6 +165,12 @@ class CoordinatorLock:
         Raises:
             PipelineRunLockError: another coordinator holds this run.
         """
+        if self.lock_file in _HELD_PATHS:
+            # We are already the single writer; a nested acquire is a no-op.
+            self.held = True
+            self.reentrant = True
+            return
+
         if self._create():
             self.held = True
             return
@@ -164,7 +184,7 @@ class CoordinatorLock:
 
         if state == "alive" and not force:
             raise PipelineRunLockError(
-                described, self.lock_file, self.override_flag
+                described, self.lock_file, self.override_flag, state="alive"
             )
 
         if state == "unknown" and not force:
@@ -172,6 +192,7 @@ class CoordinatorLock:
                 f"{described} (liveness could not be determined from this host)",
                 self.lock_file,
                 self.override_flag,
+                state="unknown",
             )
 
         verb = "Overriding" if state == "alive" else "Clearing stale"
@@ -192,6 +213,7 @@ class CoordinatorLock:
                 "another coordinator acquired this run concurrently",
                 self.lock_file,
                 self.override_flag,
+                state="alive",
             )
         self.held = True
 
@@ -209,6 +231,7 @@ class CoordinatorLock:
             raise
         with os.fdopen(fd, "wt") as f:
             json.dump(self._payload(), f, indent=2)
+        _HELD_PATHS.add(self.lock_file)
         return True
 
     def release(self) -> None:
@@ -216,6 +239,11 @@ class CoordinatorLock:
         if not self.held:
             return
         self.held = False
+        if self.reentrant:
+            # The outer holder is still driving this run; leave its file alone.
+            self.reentrant = False
+            return
+        _HELD_PATHS.discard(self.lock_file)
         try:
             os.unlink(self.lock_file)
         except OSError as e:

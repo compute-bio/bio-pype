@@ -92,7 +92,13 @@ class PipelineRunLockError(PipelineError):
     second one overwrites the first wholesale.
     """
 
-    def __init__(self, holder: str, lock_file: str, override_flag: str):
+    def __init__(
+        self,
+        holder: str,
+        lock_file: str,
+        override_flag: str,
+        state: str = "unknown",
+    ):
         super().__init__(
             f"This pipeline run is already being driven by {holder}. "
             f"Lock: {lock_file}. "
@@ -101,6 +107,12 @@ class PipelineRunLockError(PipelineError):
             holder=holder,
             lock_file=lock_file,
         )
+        # 'alive' when the holder was positively resolved as running, 'unknown'
+        # when liveness could not be determined. Callers that can react
+        # differently to the two (pype resume treats 'alive' as nothing to do)
+        # branch on this rather than on the message.
+        self.state = state
+        self.holder = holder
 
 
 class SnippetError(PypeError):

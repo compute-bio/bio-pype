@@ -26,6 +26,7 @@ from pype.utils import resource_monitor
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import command_needs_run_lock, execute_command
 from pype.utils.runlock import (
+    _HELD_PATHS,
     FORCE_TAKEOVER_ENV,
     CoordinatorLock,
     coordinator_job_id,
@@ -61,11 +62,23 @@ class LockTestCase(unittest.TestCase):
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.lock_file = os.path.join(self.tmp_dir.name, "coordinator.lock")
         os.environ.pop(FORCE_TAKEOVER_ENV, None)
+        _HELD_PATHS.clear()
 
     def tearDown(self):
         self.tmp_dir.cleanup()
         os.environ.pop(FORCE_TAKEOVER_ENV, None)
         os.environ.pop("FAKE_JOB_ID", None)
+        _HELD_PATHS.clear()
+
+    def foreign_holder(self):
+        """Make an already-taken lock look like another process took it.
+
+        A nested acquire is re-entrant by design, resolved through the
+        in-process registry of held paths. A test that wants a genuinely
+        foreign holder has to drop that registration, which is what being a
+        different process amounts to. The lock file itself is left alone.
+        """
+        _HELD_PATHS.clear()
 
     def write_holder(self, **fields):
         info = {
@@ -88,8 +101,41 @@ class TestLockAcquisition(LockTestCase):
 
     def test_live_holder_on_this_host_is_refused(self):
         CoordinatorLock(self.lock_file).acquire()
+        self.foreign_holder()
+        with self.assertRaises(PipelineRunLockError) as ctx:
+            CoordinatorLock(self.lock_file).acquire()
+        self.assertEqual(ctx.exception.state, "alive")
+
+    def test_nested_acquire_in_one_process_is_reentrant(self):
+        """pype resume holds the lock, then execute() takes it again."""
+        outer = CoordinatorLock(self.lock_file)
+        outer.acquire()
+        inner = CoordinatorLock(self.lock_file)
+        inner.acquire()  # must not raise
+        self.assertTrue(inner.held)
+        self.assertTrue(inner.reentrant)
+        self.assertFalse(outer.reentrant)
+
+    def test_reentrant_release_leaves_the_outer_hold_intact(self):
+        outer = CoordinatorLock(self.lock_file)
+        outer.acquire()
+        inner = CoordinatorLock(self.lock_file)
+        inner.acquire()
+        inner.release()
+        self.assertTrue(
+            os.path.exists(self.lock_file),
+            "the nested holder must not unlink the outer holder's lock",
+        )
+        self.foreign_holder()
         with self.assertRaises(PipelineRunLockError):
             CoordinatorLock(self.lock_file).acquire()
+
+    def test_reentrancy_is_keyed_on_the_resolved_path(self):
+        CoordinatorLock(self.lock_file).acquire()
+        indirect = os.path.join(
+            self.tmp_dir.name, ".", os.path.basename(self.lock_file)
+        )
+        CoordinatorLock(indirect).acquire()  # must not raise
 
     def test_release_frees_the_lock(self):
         first = CoordinatorLock(self.lock_file)
@@ -106,6 +152,7 @@ class TestLockAcquisition(LockTestCase):
 
     def test_force_overrides_a_live_holder(self):
         CoordinatorLock(self.lock_file).acquire()
+        self.foreign_holder()
         lock = CoordinatorLock(self.lock_file)
         lock.acquire(force=True)
         self.assertTrue(lock.held)
@@ -214,6 +261,7 @@ class TestBaseQueueIntegration(LockTestCase):
         first = self.queue()
         first._acquire_run_lock()
         try:
+            self.foreign_holder()
             with self.assertRaises(PipelineRunLockError):
                 self.queue()._acquire_run_lock()
         finally:
@@ -504,6 +552,8 @@ class TestDaemonGating(LockTestCase):
         held = CoordinatorLock(os.path.join(run_dir, "coordinator.lock"))
         held.acquire()
         self.addCleanup(held.release)
+        # The coordinator is a separate process from the daemon.
+        self.foreign_holder()
 
         handler = ParallelCommandHandler(runtime_file=runtime_file)
         handler.runtime = Runtime(runtime_file)
@@ -535,6 +585,162 @@ class TestDaemonGating(LockTestCase):
         self.assertFalse(
             os.path.exists(os.path.join(run_dir, "coordinator.lock")),
             "the daemon must release the lock it borrowed",
+        )
+
+
+class TestResumeTakesTheLockFirst(LockTestCase):
+    """`pype resume` must not touch a run it is not allowed to drive.
+
+    Reconciliation, cancellation and force mode all write. The lock used to be
+    checked only at the bottom of the chain, inside BaseQueue.execute(), by
+    which point a resume against a live run had already rewritten its runtime
+    file and, with --cancel-running, killed its jobs. Two resumes racing (a UI
+    button pressed twice) hit the same window: the loser clobbers the winner's
+    state after the winner has started submitting.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.run_dir = os.path.join(self.tmp_dir.name, "run")
+        os.makedirs(self.run_dir)
+        self.runtime_file = os.path.join(self.run_dir, "pipeline_runtime.yaml")
+        with open(self.runtime_file, "wt") as f:
+            yaml.dump(
+                {"__pipeline_metadata__": {"queue_system": "parallel"}}, f
+            )
+        self.lock_file = os.path.join(self.run_dir, "coordinator.lock")
+        self.log = type("L", (), {"log": logging.getLogger("test_run_lock")})()
+
+        self.calls = []
+        for name in (
+            "_sync_runtime_with_queue",
+            "_write_runtime_atomically",
+            "_cancel_running_jobs",
+            "_apply_force_mode",
+        ):
+            patcher = mock.patch(
+                f"pype.modules.resume.{name}",
+                side_effect=lambda *a, _n=name, **kw: self.calls.append(_n),
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.executed = []
+        patcher = mock.patch(
+            "pype.modules.resume.get_module_method",
+            side_effect=lambda *a, **kw: (
+                lambda log: self.executed.append(self.lock_held_now())
+            ),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        # A real handler, so the cancellation path is genuinely reachable:
+        # skipping it for want of a handler would make that test vacuous.
+        patcher = mock.patch(
+            "pype.modules.resume.load_queue_handler",
+            return_value=ParallelCommandHandler(runtime_file=self.runtime_file),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def lock_held_now(self):
+        return os.path.exists(self.lock_file)
+
+    def resume(self, **kwargs):
+        from pype.modules.resume import _execute_resume
+
+        return _execute_resume(self.runtime_file, None, self.log, **kwargs)
+
+    def hold_the_run(self, **fields):
+        """Take the lock as if another process were driving the run."""
+        info = {
+            "hostname": socket.gethostname(),
+            "pid": os.getpid(),
+            "job_id": None,
+        }
+        info.update(fields)
+        with open(self.lock_file, "wt") as f:
+            json.dump(info, f)
+
+    def test_a_live_run_is_left_completely_alone(self):
+        self.hold_the_run()
+        self.assertTrue(
+            self.resume(), "a repeated resume is a no-op, not a failure"
+        )
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.executed, [])
+
+    def test_a_live_run_is_not_cancelled(self):
+        self.hold_the_run()
+        self.resume(cancel_running=True)
+        self.assertNotIn("_cancel_running_jobs", self.calls)
+
+    def test_an_unresolvable_holder_is_an_error_not_a_no_op(self):
+        self.hold_the_run(hostname="some-other-login-node")
+        self.assertFalse(
+            self.resume(),
+            "only a positively live holder means there is nothing to do",
+        )
+        self.assertEqual(self.calls, [])
+
+    def test_force_takeover_drives_a_locked_run(self):
+        self.hold_the_run()
+        os.environ[FORCE_TAKEOVER_ENV] = "1"
+        self.assertTrue(self.resume())
+        self.assertIn("_sync_runtime_with_queue", self.calls)
+
+    def test_the_lock_is_held_before_anything_is_written(self):
+        held_during = []
+        with mock.patch(
+            "pype.modules.resume._sync_runtime_with_queue",
+            side_effect=lambda *a, **kw: held_during.append(
+                self.lock_held_now()
+            ),
+        ):
+            self.assertTrue(self.resume())
+        self.assertEqual(held_during, [True])
+
+    def test_the_lock_is_still_held_while_the_queue_runs(self):
+        self.assertTrue(self.resume())
+        self.assertEqual(
+            self.executed,
+            [True],
+            "execute() re-acquires re-entrantly and must not drop the lock",
+        )
+
+    def test_the_lock_is_released_when_the_resume_finishes(self):
+        self.resume()
+        self.assertFalse(os.path.exists(self.lock_file))
+
+    def test_the_lock_is_released_when_the_resume_fails(self):
+        with mock.patch(
+            "pype.modules.resume._apply_force_mode",
+            side_effect=RuntimeError("boom"),
+        ):
+            self.assertFalse(self.resume())
+        self.assertFalse(os.path.exists(self.lock_file))
+
+    def test_the_second_of_two_racing_resumes_does_nothing(self):
+        """One UI button, pressed twice."""
+        first_calls = []
+
+        def first_resume(*a, **kw):
+            first_calls.append("sync")
+            # The second press lands while the first is still reconciling.
+            self.foreign_holder()
+            self.assertTrue(self.resume(), "the loser reports nothing to do")
+
+        with mock.patch(
+            "pype.modules.resume._sync_runtime_with_queue",
+            side_effect=first_resume,
+        ):
+            self.assertTrue(self.resume())
+        self.assertEqual(first_calls, ["sync"])
+        self.assertEqual(
+            self.calls,
+            ["_write_runtime_atomically", "_apply_force_mode"],
+            "only the winner reconciles",
         )
 
 

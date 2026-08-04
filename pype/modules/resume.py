@@ -24,10 +24,10 @@ import yaml
 
 from pype.__config__ import PYPE_QUEUE_POLL_INTERVAL
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.exceptions import PypeError
+from pype.exceptions import PipelineRunLockError, PypeError
 from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, get_module_method
-from pype.utils.logs import QueueLogDir
+from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import resample_timeline
 from pype.utils.queues import (
     _archive_job_attempt,
@@ -38,7 +38,11 @@ from pype.utils.queues import (
     load_queue_handler,
     read_pipeline_runtime,
 )
-from pype.utils.runlock import FORCE_TAKEOVER_ENV
+from pype.utils.runlock import (
+    FORCE_TAKEOVER_ENV,
+    CoordinatorLock,
+    force_takeover_requested,
+)
 from pype.utils.runtime import JobStatus
 
 _RESAMPLE_INTERVAL: int = (
@@ -385,6 +389,42 @@ def _execute_resume(
                 f"Queue handler loaded: {queue_handler.__class__.__name__}"
             )
 
+        # Take the single-writer lock before touching anything. Reconciliation,
+        # cancellation and force mode all write, and the queue's execute() used
+        # to be the first thing to check the lock, which is far too late: a
+        # resume against a live run would rewrite its runtime file and cancel
+        # its jobs, and only then decline to proceed. Two resumes racing (a UI
+        # button pressed twice) hit the same window, with the loser clobbering
+        # the winner's state after it had already started submitting.
+        lock = CoordinatorLock(
+            PipelineLogDir(
+                os.path.dirname(os.path.abspath(runtime_yaml))
+            ).coordinator_lock,
+            handler=queue_handler,
+            log=log,
+        )
+        lock.acquire(force=force_takeover_requested())
+    except PipelineRunLockError as e:
+        if e.state == "alive":
+            # Nothing to do rather than an error: a repeated resume of a run
+            # that is already being driven is a no-op, not a failure. Only the
+            # unresolved case is worth pointing at --force-takeover.
+            log.log.info(
+                f"This run is already being driven by {e.holder}; nothing to do"
+            )
+            return True
+        log.log.error(str(e))
+        return False
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:
+        import traceback
+
+        log.log.error(f"Error resuming pipeline: {e}")
+        log.log.error(traceback.format_exc())
+        return False
+
+    try:
         if not cancel_running:
             # Reconcile YAML with actual queue/log state — no cancellations
             runtime_data = read_pipeline_runtime(runtime_yaml)
@@ -430,6 +470,11 @@ def _execute_resume(
         log.log.error(f"Error resuming pipeline: {e}")
         log.log.error(traceback.format_exc())
         return False
+    finally:
+        # The queue's own BaseQueue._acquire_run_lock took this same lock
+        # re-entrantly and released it as a no-op, so we are the one that
+        # actually clears it.
+        lock.release()
 
 
 def _cancel_running_jobs(
