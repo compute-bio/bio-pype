@@ -12,6 +12,7 @@ is the sole writer during execution.
 
 import copy
 import json
+import logging
 import os
 import threading
 from datetime import datetime
@@ -21,6 +22,10 @@ from typing import Any, Optional
 import yaml
 
 from pype.utils.logs import QueueLogDir
+
+# Runtime has no PypeLogger of its own; attach_library_loggers routes this into
+# the run's log file so a failed log rotation is traceable rather than silent.
+_log = logging.getLogger("pype.runtime")
 
 
 class JobStatus(str, Enum):
@@ -106,6 +111,22 @@ def _archive_job_attempt(job: dict) -> None:
                 attempt["resource_timeline"] = compressed
         else:
             attempt[field] = job[field]
+    # Keep this attempt's stdout/stderr: the resubmission runs the same command
+    # with the same --log directory and would truncate them. Never fatal, since
+    # losing the record of a failed attempt must not also lose the job.
+    qlog = QueueLogDir.from_command(job.get("command", "") or "")
+    if qlog is not None:
+        try:
+            kept = qlog.rotate_streams(attempt["attempt"])
+        except OSError as e:
+            _log.warning(
+                f"Could not keep the logs of attempt {attempt['attempt']} in "
+                f"{qlog.path} ({e}); the next attempt will overwrite them"
+            )
+        else:
+            if kept:
+                attempt["logs"] = kept
+
     job.setdefault("previous_attempts", []).append(attempt)
     for field in EXECUTION_FIELDS:
         job.pop(field, None)
@@ -299,12 +320,10 @@ class Runtime:
 
     def _attach_resource_data(self, job: dict) -> None:
         """Read resource JSON files from the job's snippet log dir."""
-        command = job.get("command", "")
-        if "--log" not in command:
+        qlog = QueueLogDir.from_command(job.get("command", "") or "")
+        if qlog is None:
             return
-        parts = command.split()
-        log_dir = parts[parts.index("--log") + 1]
-        snippet_log = QueueLogDir(log_dir).find_snippet_log()
+        snippet_log = qlog.find_snippet_log()
         if snippet_log is None:
             return
         for field, reader in [

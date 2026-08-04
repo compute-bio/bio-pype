@@ -29,7 +29,7 @@ class ExtLog:
 # reach logging's last-resort stderr handler at WARNING and their info
 # messages are dropped entirely, which is how a month of runs reported the
 # flat carbon default with nothing in any log to say so.
-_LIBRARY_LOGGERS = ("pype.carbon", "carbon_intensity")
+_LIBRARY_LOGGERS = ("pype.carbon", "carbon_intensity", "pype.runtime")
 
 
 def attach_library_loggers(ext_log, level=logging.INFO):

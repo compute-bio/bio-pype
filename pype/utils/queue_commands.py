@@ -473,6 +473,7 @@ class QueueCommandHandler(ABC):
         task_id: str,
         log_type: str,
         log_lines: Optional[int] = 500,
+        attempt: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:
         """Read logs for a snippet run from filesystem.
 
@@ -482,6 +483,8 @@ class QueueCommandHandler(ABC):
             runtime_file: Path to pipeline_runtime.yaml
             task_id: ID of the snippet run to get logs for
             log_lines: Optional limit on number of lines to return
+            attempt: Which run of the job to read, counting from 1. Omitted
+                     means the current one, which is what an older UI sends.
 
         Returns:
             Dict with stdout and stderr content, or None if not found
@@ -494,8 +497,11 @@ class QueueCommandHandler(ABC):
 
             job_data = runtime_data[task_id]
 
-            command = job_data.get("command", "")
-            if not command or "--log" not in command.split():
+            # from_command rather than a third hand-rolled split-and-index of
+            # the same '--log' argument. logs.py owns the hierarchy; this only
+            # consumes it.
+            qlog = QueueLogDir.from_command(job_data.get("command", "") or "")
+            if qlog is None:
                 return {
                     "logs": "",
                     "status": "not_found",
@@ -503,27 +509,34 @@ class QueueCommandHandler(ABC):
                     "file_size": 0,
                     "message": "No --log path in command",
                 }
-            command_parts = command.split()
-            log_index = command_parts.index("--log")
-            if log_index + 1 >= len(command_parts):
-                return {
-                    "logs": "",
-                    "status": "not_found",
-                    "lines": 0,
-                    "file_size": 0,
-                    "message": "Invalid --log path",
-                }
-            log_dir = command_parts[log_index + 1]
+            log_dir = qlog.path
 
-            if not log_dir or not Path(log_dir).exists():
+            if not Path(log_dir).exists():
                 return None
 
             if log_type not in ["stdout", "stderr"]:
                 return None
-            qlog = QueueLogDir(log_dir)
-            std_log_file = Path(
-                qlog.stdout if log_type == "stdout" else qlog.stderr
-            )
+            if attempt is not None and attempt != self.current_attempt(
+                job_data
+            ):
+                # An earlier attempt, kept by _archive_job_attempt when the job
+                # was resubmitted. Absent for a run from before rotation
+                # existed, or one that produced no output on that attempt.
+                std_log_file = Path(qlog.attempt_stream(log_type, attempt))
+                if not std_log_file.is_file():
+                    return {
+                        "logs": "",
+                        "status": "not_found",
+                        "lines": 0,
+                        "file_size": 0,
+                        "message": (
+                            f"No {log_type} kept for attempt {attempt}"
+                        ),
+                    }
+            else:
+                std_log_file = Path(
+                    qlog.stdout if log_type == "stdout" else qlog.stderr
+                )
             std_log_content = ""
 
             if std_log_file.exists():
@@ -598,6 +611,11 @@ class QueueCommandHandler(ABC):
                 - task_id: Job identifier
                 - log_type: "stdout" or "stderr" (default: "stderr")
                 - log_lines or tail_lines (optional): Number of lines to return
+                - attempt (optional): Which run of the job to read, counting
+                  from 1. Omitted means the current one. Unlike the
+                  state-changing commands, an attempt that is not the current
+                  one is the *point* here rather than a stale request, so this
+                  does not go through _validated_attempt.
 
         Returns:
             Dict with log content or error
@@ -606,6 +624,11 @@ class QueueCommandHandler(ABC):
         task_id = data.get("task_id")
         log_type = data.get("log_type", "stderr")
         log_lines = data.get("log_lines") or data.get("tail_lines")
+        attempt = data.get("attempt")
+        if attempt is not None and (
+            isinstance(attempt, bool) or not isinstance(attempt, int)
+        ):
+            return {"success": False, "error": f"Invalid attempt: {attempt!r}"}
 
         if not runtime_file or not task_id:
             return {
@@ -625,15 +648,21 @@ class QueueCommandHandler(ABC):
             }
 
         result = self._read_snippet_logs(
-            runtime_file, task_id, log_type, log_lines
+            runtime_file, task_id, log_type, log_lines, attempt=attempt
         )
         if result:
-            return {
+            payload = {
                 "success": True,
                 "logs": result.get("content", ""),
                 "log_type": log_type,
                 "timestamp": result.get("timestamp"),
             }
+            # _read_snippet_logs explains an empty answer here (no --log in the
+            # command, nothing kept for that attempt). The caller used to drop
+            # it, leaving the UI unable to tell "empty" from "not there".
+            if result.get("message"):
+                payload["message"] = result["message"]
+            return payload
         else:
             return {"success": False, "error": "Logs not found"}
 

@@ -202,6 +202,37 @@ class QueueLogDir:
     def pid_file(self) -> str:
         return os.path.join(self.path, ".pid")
 
+    def attempt_stream(self, stream: str, attempt: int) -> str:
+        """Path holding *stream* as it was left by a given attempt.
+
+        The live attempt keeps the plain name, so every existing reader is
+        unaffected and only a caller that asks for an earlier attempt needs to
+        know these exist. The suffix cannot collide with LSF's `.lsf` banner
+        sidecars, which are named after the stream too.
+        """
+        return os.path.join(self.path, f"{stream}.{attempt}")
+
+    def rotate_streams(self, attempt: int) -> list[str]:
+        """Move stdout/stderr aside so the next attempt cannot overwrite them.
+
+        A resubmitted job runs the same command with the same --log directory,
+        so without this the only record of why the previous attempt failed is
+        truncated the moment the next one starts. Returns the streams actually
+        kept, which is empty for a job whose attempt produced no output.
+
+        Rename only, no compression: this runs under Runtime's lock, where a
+        directory metadata operation is free and gzipping a large stderr would
+        not be.
+        """
+        kept = []
+        for stream in ("stdout", "stderr"):
+            source = os.path.join(self.path, stream)
+            if not os.path.isfile(source):
+                continue
+            os.replace(source, self.attempt_stream(stream, attempt))
+            kept.append(stream)
+        return kept
+
     @property
     def pipeline_log(self) -> "PipelineLogDir":
         return PipelineLogDir(os.path.dirname(self.path))
