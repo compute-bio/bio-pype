@@ -15,7 +15,7 @@ Classes:
 
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +51,9 @@ class SnippetRegistry:
         self.root = Path(workflow_root)
         self.git_info = get_git_info(self.root)
         self.extractor = SnippetMetadataExtractor(git_info=self.git_info)
-        self._profiles: Dict[str, ProfileMetadata] = {}
+        self._profiles: dict[str, ProfileMetadata] = {}
         self._local_snippets = local_snippets or {}
-        self._tracked_files: Optional[Set[Path]] = None  # cached on first call
+        self._tracked_files: Optional[set[Path]] = None  # cached on first call
 
     def generate_manifest(
         self, name: str = None, version: str = "0.0.0"
@@ -94,7 +94,7 @@ class SnippetRegistry:
 
         return manifest
 
-    def _git_tracked_files(self) -> Set[Path]:
+    def _git_tracked_files(self) -> set[Path]:
         """Return the set of files tracked by git at HEAD in this module.
 
         Used to skip untracked files when building raw_url references: a file
@@ -128,7 +128,7 @@ class SnippetRegistry:
 
         return self._tracked_files
 
-    def _parse_snippets(self) -> List[SnippetMetadata]:
+    def _parse_snippets(self) -> list[SnippetMetadata]:
         """Parse all snippets (both .md and .py).
 
         Only includes files tracked by git so that raw_url references are valid.
@@ -174,7 +174,7 @@ class SnippetRegistry:
 
         return snippets
 
-    def _parse_profiles(self) -> List[ProfileMetadata]:
+    def _parse_profiles(self) -> list[ProfileMetadata]:
         """Parse all profile YAML files using existing Profile class.
 
         Returns:
@@ -267,7 +267,7 @@ class SnippetRegistry:
         genome_build: str,
         programs_load: str,
         namespace_types: set,
-    ) -> List[str]:
+    ) -> list[str]:
         """Extract distinctive tags from profile for search/filtering.
 
         Tags include:
@@ -321,7 +321,7 @@ class SnippetRegistry:
 
         return sorted(tags)
 
-    def _resolve_references(self, snippets: List[SnippetMetadata]):
+    def _resolve_references(self, snippets: list[SnippetMetadata]):
         """Resolve profile references for each snippet.
 
         For each snippet:
@@ -365,7 +365,7 @@ class SnippetRegistry:
                     unique_tools.append(t)
             snippet.tools = unique_tools if unique_tools else snippet.tools
 
-    def _parse_pipelines(self) -> List[PipelineMetadata]:
+    def _parse_pipelines(self) -> list[PipelineMetadata]:
         """Parse all pipeline YAML files using existing Pipeline class.
 
         Returns:
@@ -458,7 +458,7 @@ class SnippetRegistry:
             raw_url=raw_url,
         )
 
-    def _resolve_pipeline_total_steps(self, pipelines: List[PipelineMetadata]):
+    def _resolve_pipeline_total_steps(self, pipelines: list[PipelineMetadata]):
         """Resolve total_steps for pipelines with nested pipeline references.
 
         For each pipeline:

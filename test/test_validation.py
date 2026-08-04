@@ -9,12 +9,21 @@ import unittest
 from pathlib import Path
 
 from pype.utils.snippets import find_unescaped_percent
-from pype.validation.core import (Diagnostic, DiagnosticSeverity, Location,
-                                  ParsedSection, ValidationContext,
-                                  ValidationResult, VariableInfo)
-from pype.validation.parsers import (CodeChunkHeaderParser,
-                                     IODeclarationParser,
-                                     MarkdownSectionParser, VariableTracker)
+from pype.validation.core import (
+    Diagnostic,
+    DiagnosticSeverity,
+    Location,
+    ParsedSection,
+    ValidationContext,
+    ValidationResult,
+    VariableInfo,
+)
+from pype.validation.parsers import (
+    CodeChunkHeaderParser,
+    IODeclarationParser,
+    MarkdownSectionParser,
+    VariableTracker,
+)
 
 
 class TestLocation(unittest.TestCase):
@@ -36,7 +45,7 @@ class TestDiagnostic(unittest.TestCase):
             severity=DiagnosticSeverity.ERROR,
             location=loc,
             message="Test error message",
-            code="test-error"
+            code="test-error",
         )
         self.assertEqual(diag.severity, DiagnosticSeverity.ERROR)
         self.assertEqual(diag.message, "Test error message")
@@ -49,7 +58,7 @@ class TestDiagnostic(unittest.TestCase):
             location=loc,
             message="Warning message",
             code="test-warning",
-            suggestion="Fix this"
+            suggestion="Fix this",
         )
         d = diag.to_dict()
         self.assertEqual(d["severity"], "warning")
@@ -65,7 +74,7 @@ class TestDiagnostic(unittest.TestCase):
         diag = Diagnostic(
             severity=DiagnosticSeverity.INFO,
             location=loc,
-            message="Info message"
+            message="Info message",
         )
         self.assertIsNone(diag.code)
         self.assertIsNone(diag.suggestion)
@@ -85,8 +94,7 @@ class TestValidationResult(unittest.TestCase):
 
     def test_basic_result(self):
         result = ValidationResult(
-            file_path=Path("/test/file.md"),
-            file_type="snippet"
+            file_path=Path("/test/file.md"), file_type="snippet"
         )
         self.assertEqual(result.file_path, Path("/test/file.md"))
         self.assertEqual(result.file_type, "snippet")
@@ -96,28 +104,24 @@ class TestValidationResult(unittest.TestCase):
     def test_is_valid_with_error(self):
         loc = Location(0, 0, 10)
         diag = Diagnostic(
-            severity=DiagnosticSeverity.ERROR,
-            location=loc,
-            message="Error"
+            severity=DiagnosticSeverity.ERROR, location=loc, message="Error"
         )
         result = ValidationResult(
             file_path=Path("/test/file.md"),
             file_type="snippet",
-            diagnostics=[diag]
+            diagnostics=[diag],
         )
         self.assertFalse(result.is_valid)
 
     def test_is_valid_with_warning_only(self):
         loc = Location(0, 0, 10)
         diag = Diagnostic(
-            severity=DiagnosticSeverity.WARNING,
-            location=loc,
-            message="Warning"
+            severity=DiagnosticSeverity.WARNING, location=loc, message="Warning"
         )
         result = ValidationResult(
             file_path=Path("/test/file.md"),
             file_type="snippet",
-            diagnostics=[diag]
+            diagnostics=[diag],
         )
         self.assertTrue(result.is_valid)
 
@@ -125,7 +129,7 @@ class TestValidationResult(unittest.TestCase):
         result = ValidationResult(
             file_path=Path("/test/file.md"),
             file_type="pipeline",
-            parsed_arguments={"input": "Input file"}
+            parsed_arguments={"input": "Input file"},
         )
         d = result.to_dict()
         self.assertEqual(d["file_path"], "/test/file.md")
@@ -142,7 +146,7 @@ class TestParsedSection(unittest.TestCase):
             name="description",
             content="This is a description",
             start_line=0,
-            end_line=2
+            end_line=2,
         )
         self.assertEqual(section.name, "description")
         self.assertEqual(section.content, "This is a description")
@@ -309,7 +313,9 @@ class TestCodeChunkHeaderParserSnippet(unittest.TestCase):
     """Tests for CodeChunkHeaderParser.parse_snippet_chunk_header."""
 
     def test_basic_header(self):
-        result = CodeChunkHeaderParser.parse_snippet_chunk_header("@python, main")
+        result = CodeChunkHeaderParser.parse_snippet_chunk_header(
+            "@python, main"
+        )
         self.assertTrue(result["is_valid"])
         self.assertEqual(result["interpreter"], "python")
         self.assertEqual(result["chunk_name"], "main")
@@ -325,7 +331,9 @@ class TestCodeChunkHeaderParserSnippet(unittest.TestCase):
         self.assertEqual(result["options"]["namespace"], "samtools")
 
     def test_missing_at_symbol(self):
-        result = CodeChunkHeaderParser.parse_snippet_chunk_header("python, main")
+        result = CodeChunkHeaderParser.parse_snippet_chunk_header(
+            "python, main"
+        )
         self.assertFalse(result["is_valid"])
         self.assertIn("start with @", result["errors"][0])
 
@@ -335,7 +343,9 @@ class TestCodeChunkHeaderParserSnippet(unittest.TestCase):
         self.assertIn("chunk_name", result["errors"][0])
 
     def test_invalid_chunk_name(self):
-        result = CodeChunkHeaderParser.parse_snippet_chunk_header("@python, 123invalid")
+        result = CodeChunkHeaderParser.parse_snippet_chunk_header(
+            "@python, 123invalid"
+        )
         self.assertFalse(result["is_valid"])
         self.assertIn("Invalid chunk name", result["errors"][0])
 
@@ -351,19 +361,25 @@ class TestCodeChunkHeaderParserResults(unittest.TestCase):
     """Tests for CodeChunkHeaderParser.parse_results_chunk_header."""
 
     def test_json_parser(self):
-        result = CodeChunkHeaderParser.parse_results_chunk_header("@python, json")
+        result = CodeChunkHeaderParser.parse_results_chunk_header(
+            "@python, json"
+        )
         self.assertTrue(result["is_valid"])
         self.assertEqual(result["interpreter"], "python")
         self.assertEqual(result["parser_format"], "json")
         self.assertTrue(result["check_results"])
 
     def test_yaml_parser(self):
-        result = CodeChunkHeaderParser.parse_results_chunk_header("@python, yaml")
+        result = CodeChunkHeaderParser.parse_results_chunk_header(
+            "@python, yaml"
+        )
         self.assertTrue(result["is_valid"])
         self.assertEqual(result["parser_format"], "yaml")
 
     def test_invalid_parser_format(self):
-        result = CodeChunkHeaderParser.parse_results_chunk_header("@python, xml")
+        result = CodeChunkHeaderParser.parse_results_chunk_header(
+            "@python, xml"
+        )
         self.assertFalse(result["is_valid"])
         self.assertIn("Invalid parser format", result["errors"][0])
 
@@ -463,7 +479,7 @@ class TestValidationContext(unittest.TestCase):
             workspace_root=Path("/test"),
             snippet_paths=[Path("/test/snippet.md")],
             profile_paths=[],
-            pipeline_paths=[]
+            pipeline_paths=[],
         )
         self.assertEqual(context.workspace_root, Path("/test"))
         self.assertEqual(len(context.snippet_paths), 1)
@@ -474,7 +490,7 @@ class TestValidationContext(unittest.TestCase):
             snippet_paths=[],
             profile_paths=[],
             pipeline_paths=[],
-            loaded_profiles={"profile1": {}, "profile2": {}}
+            loaded_profiles={"profile1": {}, "profile2": {}},
         )
         names = context.get_available_profile_names()
         self.assertEqual(names, {"profile1", "profile2"})
@@ -485,7 +501,7 @@ class TestValidationContext(unittest.TestCase):
             snippet_paths=[],
             profile_paths=[],
             pipeline_paths=[],
-            loaded_snippets={"snippet1": {}, "snippet2": {}}
+            loaded_snippets={"snippet1": {}, "snippet2": {}},
         )
         names = context.get_available_snippet_names()
         self.assertEqual(names, {"snippet1", "snippet2"})
@@ -497,14 +513,14 @@ class TestValidationContext(unittest.TestCase):
             profile_paths=[],
             pipeline_paths=[],
             loaded_profiles={"p": {}},
-            loaded_snippets={"s": {}}
+            loaded_snippets={"s": {}},
         )
         context.clear_cache()
         self.assertEqual(context.loaded_profiles, {})
         self.assertEqual(context.loaded_snippets, {})
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()
 
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from dataclasses import fields as dc_fields
 from dataclasses import is_dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Optional, Union
 
 import yaml
 
@@ -85,7 +85,7 @@ class ProfileProgram:
     environment: Optional[dict] = None
 
 
-def check_profile_files(profile: "Profile") -> Dict[str, Dict[str, Any]]:
+def check_profile_files(profile: "Profile") -> dict[str, dict[str, Any]]:
     """Validate all file paths in profile.
 
     Args:
@@ -108,7 +108,7 @@ def check_profile_files(profile: "Profile") -> Dict[str, Dict[str, Any]]:
 
 def validate_program(
     program: ProfileProgram, profile: "Profile", log: Any = None
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Validate a program by executing it with the 'echo' command.
 
     Uses Command class which handles all namespace setup and validation:
@@ -200,7 +200,7 @@ def validate_program(
 
 def validate_all_programs(
     profile: "Profile", log: Any = None
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """Validate all programs in profile.
 
     Uses Command class to validate each program's namespace setup and availability:
@@ -225,7 +225,7 @@ def validate_all_programs(
     return check_dict
 
 
-def print_checks(check: Dict[str, Any], profile_dict: Dict[str, Any]) -> None:
+def print_checks(check: dict[str, Any], profile_dict: dict[str, Any]) -> None:
     """Print the results of profile checks.
 
     Args:
@@ -266,8 +266,8 @@ def print_checks(check: Dict[str, Any], profile_dict: Dict[str, Any]) -> None:
 
 
 def get_profiles_specs(
-    profs_specs: Dict[str, "ProfileSpec"],
-) -> Dict[str, "ProfileSpec"]:
+    profs_specs: dict[str, "ProfileSpec"],
+) -> dict[str, "ProfileSpec"]:
     """Load available profile specifications.
 
     Args:
@@ -291,7 +291,7 @@ def get_profiles_specs(
     return profs_specs
 
 
-def get_profiles(profs: Dict[str, "Profile"]) -> Dict[str, "Profile"]:
+def get_profiles(profs: dict[str, "Profile"]) -> dict[str, "Profile"]:
     """Load available profile configurations.
 
     Args:
@@ -332,9 +332,9 @@ class Profile:
         """
         self.__path__ = path
         self.__name__ = name
-        self.files: Dict[str, str] = {}
-        self.variables: Dict[str, str] = {}
-        self.programs: Dict[str, ProfileProgram] = {}
+        self.files: dict[str, str] = {}
+        self.variables: dict[str, str] = {}
+        self.programs: dict[str, ProfileProgram] = {}
         self.info: ProfileInfo
 
         try:
@@ -382,14 +382,14 @@ class Profile:
                 f"Failed to load profile {name}", profile_name=name
             ) from e
 
-    def to_dict(self) -> Dict[str, str]:
+    def to_dict(self) -> dict[str, str]:
         """Return a flat dict of all profile values for use in snippet templates.
 
         Keys follow the profile_<key> convention used in SnippetMd templates.
         Both files and variables use the same prefix; the distinction is in the
         YAML structure, not in the template namespace.
         """
-        d: Dict[str, str] = {"profile_name": self.__name__}
+        d: dict[str, str] = {"profile_name": self.__name__}
         d.update({"profile_%s" % k: v for k, v in self.files.items()})
         d.update({"profile_%s" % k: v for k, v in self.variables.items()})
         try:
@@ -441,14 +441,14 @@ class ProfileSpec(Profile):
     def __init__(self, path: Union[str, Path], name: str):
         super().__init__(path, name)
         # All files entries in a spec are build specs (dicts), never plain paths
-        self.spec_files: Dict[str, Any] = self.files
+        self.spec_files: dict[str, Any] = self.files
         self.files = {}
 
-    def _build_entries(self) -> Dict[str, Any]:
+    def _build_entries(self) -> dict[str, Any]:
         """Return all spec file entries (every entry is a build spec)."""
         return self.spec_files
 
-    def user_arguments(self) -> List[str]:
+    def user_arguments(self) -> list[str]:
         """Discover user-provided CLI argument names by scanning %(key)s refs.
 
         Scans build.args values and variables values for %(key)s patterns, then
@@ -505,7 +505,7 @@ class ProfileSpec(Profile):
         )
         return sorted(all_refs - spec_defined)
 
-    def build_order(self) -> List[str]:
+    def build_order(self) -> list[str]:
         """Return build entry keys sorted in topological dependency order."""
         # lazy import: pipeline.py → modules/snippets → modules/profiles → utils/profiles (circular)
         from pype.utils.pipeline import topological_sort
@@ -518,8 +518,8 @@ class ProfileSpec(Profile):
 
     def write_profile(
         self,
-        built_files: Dict[str, str],
-        template_vars: Optional[Dict[str, str]] = None,
+        built_files: dict[str, str],
+        template_vars: Optional[dict[str, str]] = None,
     ) -> str:
         """Write the output .yaml profile combining static and built file paths.
 
@@ -543,7 +543,7 @@ class ProfileSpec(Profile):
             if isinstance(value, str):
                 try:
                     return value % tv
-                except KeyError, TypeError:
+                except (KeyError, TypeError):
                     return value
             return value
 
@@ -554,7 +554,7 @@ class ProfileSpec(Profile):
         )
         info.pop("arguments", None)
 
-        profile_data: Dict[str, Any] = {"info": info}
+        profile_data: dict[str, Any] = {"info": info}
         if hasattr(self, "genome_build"):
             profile_data["genome_build"] = self.genome_build
 
@@ -565,7 +565,7 @@ class ProfileSpec(Profile):
             }
 
         if getattr(self, "programs", {}):
-            progs: Dict[str, Any] = {}
+            progs: dict[str, Any] = {}
             for k, v in self.programs.items():
                 if is_dataclass(v):
                     prog_dict = {
@@ -596,7 +596,7 @@ def pull_singularity_image(
     docker: DockerConfig,
     tmp: str = "/tmp",
     log: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Pull a Singularity image for a docker-namespace program.
 
     Converts Docker namespace format to proper singularity pull command using
@@ -731,7 +731,7 @@ def pull_singularity_image(
 
 def pull_docker_image(
     namespace: Namespace, docker: DockerConfig, log: Any = None
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Pull a Docker image for a docker-namespace program.
 
     Pulls Docker images directly using the docker or podman runtime. Only processes
@@ -849,7 +849,7 @@ def check_conda_environment(
     program: ProfileProgram,
     conda_exec: str,
     log: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Check if conda environment exists.
 
     Args:
@@ -1012,7 +1012,7 @@ def create_conda_environment(
     conda_exec: str,
     tmp: str = "/tmp",
     log: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Create conda environment from embedded specification.
 
     Args:
@@ -1147,7 +1147,7 @@ def pull_profile_images(
     conda_exec: str = None,
     create_conda_envs: bool = False,
     storage_backend: Any = None,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """Pull container images and check/create conda environments for a profile.
 
     Iterates through all programs in the profile and:

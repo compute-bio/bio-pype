@@ -25,8 +25,12 @@ from pype.pype_modules.queues.parallel import ParallelCommandHandler
 from pype.utils import resource_monitor
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import command_needs_run_lock, execute_command
-from pype.utils.runlock import (FORCE_TAKEOVER_ENV, CoordinatorLock,
-                                coordinator_job_id, force_takeover_requested)
+from pype.utils.runlock import (
+    FORCE_TAKEOVER_ENV,
+    CoordinatorLock,
+    coordinator_job_id,
+    force_takeover_requested,
+)
 from pype.utils.runtime import Runtime
 
 
@@ -64,7 +68,11 @@ class LockTestCase(unittest.TestCase):
         os.environ.pop("FAKE_JOB_ID", None)
 
     def write_holder(self, **fields):
-        info = {"hostname": socket.gethostname(), "pid": os.getpid(), "job_id": None}
+        info = {
+            "hostname": socket.gethostname(),
+            "pid": os.getpid(),
+            "job_id": None,
+        }
         info.update(fields)
         with open(self.lock_file, "wt") as f:
             json.dump(info, f)
@@ -121,7 +129,9 @@ class TestLivenessResolution(LockTestCase):
     def test_foreign_host_with_running_job_is_refused(self):
         self.write_holder(hostname="some-other-node", pid=123, job_id="5551212")
         with self.assertRaises(PipelineRunLockError):
-            CoordinatorLock(self.lock_file, handler=FakeHandler("running")).acquire()
+            CoordinatorLock(
+                self.lock_file, handler=FakeHandler("running")
+            ).acquire()
 
     def test_foreign_host_with_finished_job_is_taken_over(self):
         """The case the scheduler job id exists for: coordinator died on
@@ -185,16 +195,16 @@ class TestBaseQueueIntegration(LockTestCase):
         # execute() starts the coordinator ResourceMonitor. With a carbon region
         # configured its first sample blocks on a live provider fetch, and
         # monitor.stop() then burns its full 2s join timeout per run.
-        patcher = mock.patch.object(
-            resource_monitor, "PYPE_CARBON_COUNTRY", ""
-        )
+        patcher = mock.patch.object(resource_monitor, "PYPE_CARBON_COUNTRY", "")
         patcher.start()
         self.addCleanup(patcher.stop)
         self.run_dir = os.path.join(self.tmp_dir.name, "20260731_abc_pipeline")
         os.makedirs(self.run_dir)
         self.runtime_file = os.path.join(self.run_dir, "pipeline_runtime.yaml")
         with open(self.runtime_file, "wt") as f:
-            yaml.dump({"__pipeline_metadata__": {"queue_system": "parallel"}}, f)
+            yaml.dump(
+                {"__pipeline_metadata__": {"queue_system": "parallel"}}, f
+            )
         self.log = type("L", (), {"log": logging.getLogger("test_run_lock")})()
 
     def queue(self):
@@ -333,7 +343,9 @@ class TestMainLoopIsSoleWriter(LockTestCase):
             )
         self.log = type("L", (), {"log": logging.getLogger("test_run_lock")})()
         self.handler = ParallelCommandHandler(runtime_file=self.runtime_file)
-        self.queue = NoopQueue(self.log, self.runtime_file, handler=self.handler)
+        self.queue = NoopQueue(
+            self.log, self.runtime_file, handler=self.handler
+        )
 
     def edit_in_background(self, resources):
         """Fire edit_job_resources on another thread, as CommandWatcher would."""
@@ -357,7 +369,8 @@ class TestMainLoopIsSoleWriter(LockTestCase):
 
     def test_handler_seam_is_redirected_to_the_loop(self):
         self.assertEqual(
-            self.handler.apply_runtime_change, self.queue._enqueue_runtime_change
+            self.handler.apply_runtime_change,
+            self.queue._enqueue_runtime_change,
         )
 
     def test_change_is_not_applied_until_the_loop_applies_it(self):
@@ -368,7 +381,9 @@ class TestMainLoopIsSoleWriter(LockTestCase):
                 self.queue.runtime.read()["AAAAAAAAAA"].get("requirements"),
                 "the requesting thread must not have written anything itself",
             )
-            self.assertTrue(thread.is_alive(), "caller waits for the real outcome")
+            self.assertTrue(
+                thread.is_alive(), "caller waits for the real outcome"
+            )
 
             self.queue._apply_pending_commands()
             thread.join(timeout=5)
@@ -376,7 +391,8 @@ class TestMainLoopIsSoleWriter(LockTestCase):
             thread.join(timeout=5)
 
         self.assertEqual(
-            self.queue.runtime.read()["AAAAAAAAAA"]["requirements"], {"ncpu": 16}
+            self.queue.runtime.read()["AAAAAAAAAA"]["requirements"],
+            {"ncpu": 16},
         )
         self.assertTrue(box["success"])
 
@@ -386,7 +402,9 @@ class TestMainLoopIsSoleWriter(LockTestCase):
         self.queue._apply_pending_commands()
         thread.join(timeout=5)
         with open(self.runtime_file) as f:
-            self.assertEqual(yaml.safe_load(f)["AAAAAAAAAA"]["requirements"], {"ncpu": 4})
+            self.assertEqual(
+                yaml.safe_load(f)["AAAAAAAAAA"]["requirements"], {"ncpu": 4}
+            )
 
     def test_waiters_are_released_when_the_loop_stops(self):
         """A caller must not block for the full timeout on a dying coordinator."""
@@ -419,13 +437,16 @@ class TestCommandWakeKeepsTheCycle(LockTestCase):
         with open(runtime_file, "wt") as f:
             yaml.dump({"__pipeline_metadata__": {}}, f)
         self.queue = NoopQueue(
-            type("L", (), {"log": logging.getLogger("test_run_lock")})(), runtime_file
+            type("L", (), {"log": logging.getLogger("test_run_lock")})(),
+            runtime_file,
         )
         self.queue.poll_interval = 2
 
     def test_many_wakes_still_take_one_interval(self):
         applied = []
-        self.queue._apply_pending_commands = lambda: applied.append(time.monotonic())
+        self.queue._apply_pending_commands = lambda: applied.append(
+            time.monotonic()
+        )
 
         def fire():
             for _ in range(4):
@@ -438,7 +459,9 @@ class TestCommandWakeKeepsTheCycle(LockTestCase):
         self.queue._wait_for_next_cycle()
         elapsed = time.monotonic() - start
 
-        self.assertEqual(len(applied), 4, "every wake should apply pending changes")
+        self.assertEqual(
+            len(applied), 4, "every wake should apply pending changes"
+        )
         self.assertGreater(elapsed, 1.9, "the cycle must not be cut short")
         self.assertLess(elapsed, 2.6, "nor extended by the wakes")
 
@@ -461,7 +484,11 @@ class TestDaemonGating(LockTestCase):
 
     def test_read_only_commands_are_not_marked(self):
         handler = ParallelCommandHandler(runtime_file=self.lock_file)
-        for command_type in ("get_snippet_logs", "push_progress", "unknown_thing"):
+        for command_type in (
+            "get_snippet_logs",
+            "push_progress",
+            "unknown_thing",
+        ):
             self.assertFalse(
                 command_needs_run_lock(handler, {"command_type": command_type}),
                 command_type,

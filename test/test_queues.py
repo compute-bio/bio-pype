@@ -108,7 +108,10 @@ class TestYamlRuntimeTracking(unittest.TestCase):
         self._create_runtime({"job1": {"status": JobStatus.RUNNING.value}})
 
         update_job_status(
-            self.runtime_file, "job1", JobStatus.FAILED.value, error_msg="Test error"
+            self.runtime_file,
+            "job1",
+            JobStatus.FAILED.value,
+            error_msg="Test error",
         )
 
         with open(self.runtime_file, "rt") as f:
@@ -135,7 +138,6 @@ class TestYamlRuntimeTracking(unittest.TestCase):
             runtime = yaml.safe_load(f)
         self.assertIn("job1", runtime)
         self.assertEqual(runtime["job1"]["status"], "submitted")
-
 
 
 class TestSnippetRuntime(unittest.TestCase):
@@ -167,13 +169,17 @@ class TestSnippetRuntime(unittest.TestCase):
         # runtime_dir is the parent of log.__path__ (one level up)
         self.assertIsNotNone(runtime.runtime_dir)
         # runtime_file should be in the runtime_dir
-        self.assertEqual(os.path.dirname(runtime.runtime_file), runtime.runtime_dir)
+        self.assertEqual(
+            os.path.dirname(runtime.runtime_file), runtime.runtime_dir
+        )
         self.assertTrue(runtime.runtime_file.endswith("pipeline_runtime.yaml"))
 
     def test_get_runtime(self):
         """Test initializing runtime."""
         runtime = SnippetRuntime("echo test", self.log, "test_profile")
-        runtime.get_runtime(requirements={"ncpu": 4, "mem": "8gb"}, dependencies=[])
+        runtime.get_runtime(
+            requirements={"ncpu": 4, "mem": "8gb"}, dependencies=[]
+        )
         runtime.commit_runtime()
 
         # Check YAML file was created
@@ -185,7 +191,9 @@ class TestSnippetRuntime(unittest.TestCase):
 
         self.assertIn(runtime.run_id, data)
         self.assertEqual(data[runtime.run_id]["requirements"]["ncpu"], 4)
-        self.assertEqual(data[runtime.run_id]["status"], JobStatus.PENDING.value)
+        self.assertEqual(
+            data[runtime.run_id]["status"], JobStatus.PENDING.value
+        )
 
     def test_should_skip_completed_job(self):
         """Test should_skip for already completed job."""
@@ -214,7 +222,9 @@ class TestSnippetRuntime(unittest.TestCase):
 
         runtime.mark_submitted("queue_12345")
 
-        self.assertEqual(runtime.runtime[runtime.run_id]["queue_id"], "queue_12345")
+        self.assertEqual(
+            runtime.runtime[runtime.run_id]["queue_id"], "queue_12345"
+        )
         self.assertEqual(
             runtime.runtime[runtime.run_id]["status"], JobStatus.SUBMITTED.value
         )
@@ -242,7 +252,9 @@ class TestSnippetRuntime(unittest.TestCase):
         self.assertEqual(
             runtime.runtime[runtime.run_id]["status"], JobStatus.FAILED.value
         )
-        self.assertEqual(runtime.runtime[runtime.run_id]["error_msg"], "Test failure")
+        self.assertEqual(
+            runtime.runtime[runtime.run_id]["error_msg"], "Test failure"
+        )
         self.assertIsNotNone(runtime.runtime[runtime.run_id]["completed_at"])
 
     def test_add_queue_id(self):
@@ -252,7 +264,9 @@ class TestSnippetRuntime(unittest.TestCase):
 
         runtime.add_queue_id("slurm_12345")
 
-        self.assertEqual(runtime.runtime[runtime.run_id]["queue_id"], "slurm_12345")
+        self.assertEqual(
+            runtime.runtime[runtime.run_id]["queue_id"], "slurm_12345"
+        )
 
     def test_resume_with_existing_completed_job(self):
         """Test resume logic skips already completed jobs."""
@@ -271,7 +285,8 @@ class TestSnippetRuntime(unittest.TestCase):
 
         # Should not reinitialize since job is completed
         self.assertEqual(
-            runtime2.runtime[runtime2.run_id]["status"], JobStatus.COMPLETED.value
+            runtime2.runtime[runtime2.run_id]["status"],
+            JobStatus.COMPLETED.value,
         )
 
 

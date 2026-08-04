@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING, Optional
 
 import yaml
 
@@ -34,12 +34,12 @@ class Interface:
     and what it produces (result files, outputs).
     """
 
-    arguments: List[ArgumentInfo] = field(default_factory=list)
-    results: List[str] = field(default_factory=list)
-    profile_vars: List[str] = field(default_factory=list)
-    namespaces: List[str] = field(default_factory=list)
-    inputs: List[str] = field(default_factory=list)
-    outputs: List[str] = field(default_factory=list)
+    arguments: list[ArgumentInfo] = field(default_factory=list)
+    results: list[str] = field(default_factory=list)
+    profile_vars: list[str] = field(default_factory=list)
+    namespaces: list[str] = field(default_factory=list)
+    inputs: list[str] = field(default_factory=list)
+    outputs: list[str] = field(default_factory=list)
 
     def to_canonical(self) -> str:
         """Convert to canonical JSON representation for hashing."""
@@ -77,9 +77,9 @@ class SnippetMetadata:
     semantic_hash: str = ""
     interface_hash: str = ""
     interface: Interface = field(default_factory=Interface)
-    references: List[str] = field(default_factory=list)
-    tools: List[str] = field(default_factory=list)
-    keywords_auto: List[str] = field(default_factory=list)
+    references: list[str] = field(default_factory=list)
+    tools: list[str] = field(default_factory=list)
+    keywords_auto: list[str] = field(default_factory=list)
     git_info: Optional[GitInfo] = None
     canonical_url: str = ""  # Browser view URL
     raw_url: str = ""  # Raw download URL
@@ -204,12 +204,12 @@ class PipelineMetadata:
     description: str = ""
     step_count: int = 0
     total_steps: Optional[int] = None
-    nested_pipelines: List[str] = field(default_factory=list)
-    snippets_used: List[str] = field(default_factory=list)
-    arguments: List[ArgumentInfo] = field(
+    nested_pipelines: list[str] = field(default_factory=list)
+    snippets_used: list[str] = field(default_factory=list)
+    arguments: list[ArgumentInfo] = field(
         default_factory=list
     )  # Full argument interface
-    batches: List[str] = field(default_factory=list)
+    batches: list[str] = field(default_factory=list)
     canonical_url: str = ""
     raw_url: str = ""
 
@@ -259,10 +259,10 @@ class WorkflowManifest:
     name: str
     version: str
     description: str = ""
-    snippets: List[SnippetMetadata] = field(default_factory=list)
-    profiles: List[ProfileMetadata] = field(default_factory=list)
-    pipelines: List[PipelineMetadata] = field(default_factory=list)
-    dependencies: List[dict] = field(default_factory=list)
+    snippets: list[SnippetMetadata] = field(default_factory=list)
+    profiles: list[ProfileMetadata] = field(default_factory=list)
+    pipelines: list[PipelineMetadata] = field(default_factory=list)
+    dependencies: list[dict] = field(default_factory=list)
 
     def save(self, path: str, lean: bool = True):
         """Save manifest to YAML file."""

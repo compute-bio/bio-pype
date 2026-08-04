@@ -7,7 +7,7 @@ This is a special feature that shows users what command will be executed.
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from pype.utils.snippets import SnippetMd
 
@@ -33,8 +33,8 @@ class PipelineCommandBuilder:
     def build_step_command(
         self,
         step_name: str,
-        step_args: Dict[str, str],
-        pipeline_args: Dict[str, str],
+        step_args: dict[str, str],
+        pipeline_args: dict[str, str],
     ) -> Optional[str]:
         """Build command line for a pipeline step.
 
@@ -103,7 +103,7 @@ class PipelineCommandBuilder:
             return None
 
     def get_step_preview(
-        self, step_name: str, step_args: Dict[str, str]
+        self, step_name: str, step_args: dict[str, str]
     ) -> Optional[str]:
         """Get a short preview of what a step does.
 
@@ -169,8 +169,8 @@ class PipelineCommandBuilder:
         return None
 
     def _substitute_variables(
-        self, args: Dict[str, str], pipeline_args: Dict[str, str]
-    ) -> Dict[str, str]:
+        self, args: dict[str, str], pipeline_args: dict[str, str]
+    ) -> dict[str, str]:
         """Substitute variables in arguments.
 
         Replaces %(var)s patterns with actual values from pipeline_args.
@@ -193,7 +193,7 @@ class PipelineCommandBuilder:
         return substituted
 
     def _substitute_variables_in_text(
-        self, text: str, pipeline_args: Dict[str, str]
+        self, text: str, pipeline_args: dict[str, str]
     ) -> str:
         """Substitute variables in text.
 

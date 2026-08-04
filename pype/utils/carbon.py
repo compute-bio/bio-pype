@@ -50,7 +50,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import carbon_intensity
 from carbon_intensity import IntensityRecord, ProviderConfig, resolve_zone
@@ -76,7 +76,7 @@ _IDLE_TDP_FRACTION: float = (
 # takes time, so a single attempt at :00 locks in the day-ahead forecast for
 # the whole hour.  Deliberately a module constant and not a config knob: it is
 # "hourly, with two chances to improve", not a tuning surface.
-_CHECKPOINT_MINUTES: Tuple[int, ...] = (0, 20, 40)
+_CHECKPOINT_MINUTES: tuple[int, ...] = (0, 20, 40)
 
 # A worker waits this long past a checkpoint before fetching, which is how the
 # coordinator gets first refusal without anybody checking whether a
@@ -131,7 +131,7 @@ _CACHE_RETENTION_DAYS: int = 7
 
 # Quality vocabulary, ordered.  ``kind`` comes from carbon_intensity's
 # IntensityRecord; the three rungs below "forecast" are pype's own.
-_QUALITY_RANK: Dict[str, int] = {
+_QUALITY_RANK: dict[str, int] = {
     "actual": 5,  # measured
     "estimated": 4,  # modelled for an hour not yet published
     "forecast": 3,  # day-ahead
@@ -171,10 +171,10 @@ _OWN_NAMESPACE_PROVIDERS = {"entsoe", "uk", "au"}
 
 
 def find_green_window(
-    forecast: List[Dict[str, Any]],
+    forecast: list[dict[str, Any]],
     duration_hours: float = 1.0,
     deadline: Optional[dt.datetime] = None,
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """Return the lowest-carbon contiguous window in *forecast*.
 
     Args:
@@ -189,7 +189,7 @@ def find_green_window(
     if not forecast:
         return None
     n_slots = max(1, round(duration_hours))
-    best: Optional[Dict[str, Any]] = None
+    best: Optional[dict[str, Any]] = None
     for i in range(len(forecast) - n_slots + 1):
         window = forecast[i : i + n_slots]
         if deadline is not None and window[-1]["timestamp"] > deadline:
@@ -239,7 +239,7 @@ def _provider_config(
     )
 
 
-def _records_to_slots(records: List[IntensityRecord]) -> List[Dict[str, Any]]:
+def _records_to_slots(records: list[IntensityRecord]) -> list[dict[str, Any]]:
     """Convert IntensityRecords to the forecast slot dicts used by
     ``CarbonCache.put_forecast`` and ``find_green_window``.
 
@@ -269,7 +269,7 @@ def fetch_intensity(
     provider: Optional[str] = None,
     entsoe_api_key: Optional[str] = None,
     electricity_maps_api_key: Optional[str] = None,
-) -> Optional[Tuple[IntensityRecord, List[Dict[str, Any]]]]:
+) -> Optional[tuple[IntensityRecord, list[dict[str, Any]]]]:
     """Fetch current carbon intensity from the configured provider.
 
     ``provider`` empty/None means auto-route by zone via the carbon_intensity
@@ -350,7 +350,7 @@ class IntensityValue:
         """True when the number describes the hour it is used for."""
         return self.kind in MEASURED_KINDS
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "co2_g_per_kwh": self.value,
             "kind": self.kind,
@@ -360,10 +360,10 @@ class IntensityValue:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> Optional["IntensityValue"]:
+    def from_dict(cls, data: dict[str, Any]) -> Optional["IntensityValue"]:
         try:
             value = float(data["co2_g_per_kwh"])
-        except KeyError, TypeError, ValueError:
+        except (KeyError, TypeError, ValueError):
             return None
         hour = data.get("hour")
         parsed: Optional[dt.datetime] = None
@@ -576,7 +576,7 @@ class CarbonCache:
             return False
         return True
 
-    def put_forecast(self, region: str, forecast: List[Dict[str, Any]]) -> None:
+    def put_forecast(self, region: str, forecast: list[dict[str, Any]]) -> None:
         """Store forecast slots, one file per hour.
 
         Written at forecast quality, so the current hour's real value replaces
@@ -945,9 +945,9 @@ def _unlink_quietly(path: str) -> None:
 
 
 def estimate_power_w(
-    resource_consumption: Dict[str, Any],
+    resource_consumption: dict[str, Any],
     cpu_tdp_w: float = 100.0,
-    partition_config: Optional[Dict[str, Any]] = None,
+    partition_config: Optional[dict[str, Any]] = None,
 ) -> float:
     """Estimate mean power draw (W) from resource consumption stats.
 
@@ -981,11 +981,11 @@ def estimate_power_w(
 
 
 def estimate_job_co2(
-    resource_consumption: Dict[str, Any],
+    resource_consumption: dict[str, Any],
     carbon_intensity_g_per_kwh: float,
     cpu_tdp_w: float = 100.0,
-    partition_config: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    partition_config: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """Estimate CO2eq for a single job from its resource summary."""
     duration_s = resource_consumption.get("duration_seconds", 0.0)
     power_w = estimate_power_w(
@@ -1003,11 +1003,11 @@ def estimate_job_co2(
 
 
 def estimate_job_co2_from_samples(
-    resource_samples: List[Dict[str, Any]],
+    resource_samples: list[dict[str, Any]],
     fallback_intensity: Optional[float] = None,
     cpu_tdp_w: float = 100.0,
-    partition_config: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    partition_config: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """Timeline-matched CO2 estimate using per-sample carbon intensity.
 
     Uses the ``co2_g_per_kwh`` field embedded in each sample (written at
@@ -1034,7 +1034,7 @@ def estimate_job_co2_from_samples(
     total_intensity_sum = 0.0
     n_intervals = 0
     n_with_intensity = 0
-    coverage_s: Dict[str, float] = {}
+    coverage_s: dict[str, float] = {}
 
     for i in range(len(resource_samples) - 1):
         s0 = resource_samples[i]
@@ -1099,7 +1099,7 @@ def estimate_job_co2_from_samples(
     return result
 
 
-def measured_fraction(coverage_s: Dict[str, float]) -> float:
+def measured_fraction(coverage_s: dict[str, float]) -> float:
     """Share of covered time whose intensity describes the hour it was used in.
 
     ``stale``, ``forecast``, ``fallback`` and ``unknown`` are all real answers
@@ -1114,15 +1114,15 @@ def measured_fraction(coverage_s: Dict[str, float]) -> float:
 
 
 def estimate_workflow_co2(
-    runtime: Dict[str, Any],
+    runtime: dict[str, Any],
     carbon_intensity_g_per_kwh: float,
     cpu_tdp_w: float = 100.0,
-    partition_config: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    partition_config: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """Aggregate CO2eq across all jobs in a pipeline runtime dict."""
     total_co2_g = 0.0
     total_energy_kwh = 0.0
-    jobs: Dict[str, Any] = {}
+    jobs: dict[str, Any] = {}
     for run_id, job in runtime.items():
         rc = job.get("resource_consumption")
         if not rc:
@@ -1143,10 +1143,10 @@ def estimate_workflow_co2(
 
 
 def pipeline_power_curve(
-    pipeline_runtime: Dict[str, Any],
+    pipeline_runtime: dict[str, Any],
     bin_minutes: float = 30.0,
     default_cpu_tdp_w: float = 100.0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Binned power (W) and energy (Wh) estimate across all pipeline jobs.
 
     Uses cpu_tdp_w / power_idle_w / power_loaded_w stored in each job's
@@ -1168,7 +1168,7 @@ def pipeline_power_curve(
         timeline = job.get("resource_timeline", [])
         rc = job.get("resource_consumption") or {}
         cpu_tdp_w = rc.get("cpu_tdp_w", default_cpu_tdp_w)
-        partition_config: Optional[Dict[str, Any]] = None
+        partition_config: Optional[dict[str, Any]] = None
         if "power_idle_w" in rc and "power_loaded_w" in rc:
             partition_config = {
                 "power_idle_w": rc["power_idle_w"],
@@ -1191,7 +1191,7 @@ def pipeline_power_curve(
                         sample_rc, cpu_tdp_w, partition_config
                     )
                     intervals.append((ts0, ts1, power_w))
-                except KeyError, ValueError, TypeError:
+                except (KeyError, ValueError, TypeError):
                     continue
         elif rc.get("duration_seconds", 0.0) > 0:
             # Job ran too fast for a second timeline point — synthesise a single
@@ -1211,7 +1211,7 @@ def pipeline_power_curve(
                     sample_rc, cpu_tdp_w, partition_config
                 )
                 intervals.append((ts0, ts1, power_w))
-            except KeyError, ValueError, TypeError:
+            except (KeyError, ValueError, TypeError):
                 continue
 
     if not intervals:
@@ -1276,7 +1276,7 @@ def _read_rapl_energy_uj() -> Optional[float]:
                 with open(energy_file) as f:
                     total += float(f.read().strip())
                 found = True
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return None
     return total if found else None
 
@@ -1299,7 +1299,7 @@ def _cpu_tdp_from_proc() -> Optional[float]:
     return 65.0
 
 
-def benchmark_partition_power(duration_s: float = 20.0) -> Dict[str, Any]:
+def benchmark_partition_power(duration_s: float = 20.0) -> dict[str, Any]:
     """Measure idle and loaded CPU power using RAPL; falls back to TDP estimate.
 
     Args:
@@ -1309,7 +1309,7 @@ def benchmark_partition_power(duration_s: float = 20.0) -> Dict[str, Any]:
         Dict with ``power_idle_w``, ``power_loaded_w``, ``method``
         (``"rapl"`` or ``"tdp_estimate"``), and optional ``cpu_model``.
     """
-    result: Dict[str, Any] = {}
+    result: dict[str, Any] = {}
 
     try:
         with open("/proc/cpuinfo") as f:

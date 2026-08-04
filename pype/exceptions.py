@@ -4,13 +4,13 @@ Provides a hierarchy of custom exceptions for better error context and handling.
 Each exception type includes contextual information specific to its domain.
 """
 
-from typing import Dict, Optional
+from typing import Optional
 
 
 class PypeError(Exception):
     """Base exception for all pype errors."""
 
-    def __init__(self, message: str, context: Optional[Dict] = None):
+    def __init__(self, message: str, context: Optional[dict] = None):
         self.context = context or {}
         super().__init__(message)
 

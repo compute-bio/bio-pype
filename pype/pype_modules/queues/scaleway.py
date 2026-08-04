@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Optional
 
 from pype.__config__ import (
     PYPE_CARBON_CACHE,
@@ -155,7 +155,7 @@ echo "[pype-init] done $(date -u)"
 touch /var/lib/cloud/pype-worker-ready
 """
 
-SSH_KEY_CANDIDATES: Tuple[str, ...] = (
+SSH_KEY_CANDIDATES: tuple[str, ...] = (
     "~/.ssh/id_ed25519.pub",
     "~/.ssh/id_rsa.pub",
 )
@@ -290,13 +290,13 @@ class SnapshotRegistry:
 
     def __init__(self, path: Path):
         self.path = path
-        self._data: Dict[str, Dict] = self._load()
+        self._data: dict[str, dict] = self._load()
 
-    def _load(self) -> Dict:
+    def _load(self) -> dict:
         if self.path.exists():
             try:
                 return json.loads(self.path.read_text())
-            except json.JSONDecodeError, OSError:
+            except (json.JSONDecodeError, OSError):
                 return {}
         return {}
 
@@ -304,7 +304,7 @@ class SnapshotRegistry:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self._data, indent=2))
 
-    def get(self, key: str) -> Optional[Dict]:
+    def get(self, key: str) -> Optional[dict]:
         return self._data.get(key)
 
     def put(
@@ -314,7 +314,7 @@ class SnapshotRegistry:
         in_snapshot_path: str,
         bind_path: Optional[str] = None,
     ) -> None:
-        entry: Dict = {
+        entry: dict = {
             "snapshot_id": snapshot_id,
             "in_snapshot_path": in_snapshot_path,
         }
@@ -323,11 +323,11 @@ class SnapshotRegistry:
         self._data[key] = entry
         self.save()
 
-    def merge(self, other: Dict) -> None:
+    def merge(self, other: dict) -> None:
         self._data.update(other)
         self.save()
 
-    def data(self) -> Dict:
+    def data(self) -> dict:
         return dict(self._data)
 
 
@@ -346,15 +346,15 @@ class ScalewayStorageAPI:
         self.zone = zone
         self.project_id = project_id
 
-    def _headers(self) -> Dict:
+    def _headers(self) -> dict:
         return {
             "X-Auth-Token": self.secret_key,
             "Content-Type": "application/json",
         }
 
     def _block_request(
-        self, method: str, path: str, body: Optional[Dict] = None
-    ) -> Dict:
+        self, method: str, path: str, body: Optional[dict] = None
+    ) -> dict:
         url = f"{SCW_BLOCK_BASE}/{self.zone}/{path}"
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(
@@ -371,8 +371,8 @@ class ScalewayStorageAPI:
             ) from exc
 
     def _instance_request(
-        self, method: str, path: str, body: Optional[Dict] = None
-    ) -> Dict:
+        self, method: str, path: str, body: Optional[dict] = None
+    ) -> dict:
         url = f"{SCW_INSTANCE_BASE}/{self.zone}/{path}"
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(
@@ -393,8 +393,8 @@ class ScalewayStorageAPI:
         snapshot_id: str,
         retries: int = 5,
         retry_delay: float = 10.0,
-    ) -> Dict:
-        body: Dict = {
+    ) -> dict:
+        body: dict = {
             "name": name,
             "perf_iops": 5000,
             "from_snapshot": {"snapshot_id": snapshot_id},
@@ -410,8 +410,8 @@ class ScalewayStorageAPI:
                 else:
                     raise
 
-    def create_empty_volume(self, name: str, size_bytes: int) -> Dict:
-        body: Dict = {
+    def create_empty_volume(self, name: str, size_bytes: int) -> dict:
+        body: dict = {
             "name": name,
             "perf_iops": 5000,
             "from_empty": {"size": size_bytes},
@@ -420,13 +420,13 @@ class ScalewayStorageAPI:
             body["project_id"] = self.project_id
         return self._block_request("POST", "volumes", body)
 
-    def get_volume(self, volume_id: str) -> Dict:
+    def get_volume(self, volume_id: str) -> dict:
         return self._block_request("GET", f"volumes/{volume_id}")
 
     def delete_volume(self, volume_id: str) -> None:
         self._block_request("DELETE", f"volumes/{volume_id}")
 
-    def _get_server_volumes(self, server_id: str) -> Dict:
+    def _get_server_volumes(self, server_id: str) -> dict:
         server = self._instance_request("GET", f"servers/{server_id}")["server"]
         return server.get("volumes", {})
 
@@ -452,9 +452,9 @@ class ScalewayStorageAPI:
 
     def wait_volume(
         self, volume_id: str, target: str = "available", timeout: int = 300
-    ) -> Dict:
+    ) -> dict:
         deadline = time.time() + timeout
-        vol: Dict = {}
+        vol: dict = {}
         while time.time() < deadline:
             vol = self.get_volume(volume_id)
             status = vol.get("status", "")
@@ -467,21 +467,21 @@ class ScalewayStorageAPI:
             f"Volume {volume_id}: status={vol.get('status')!r}, waited {timeout}s for {target!r}"
         )
 
-    def create_snapshot(self, volume_id: str, name: str) -> Dict:
-        body: Dict = {"name": name, "volume_id": volume_id}
+    def create_snapshot(self, volume_id: str, name: str) -> dict:
+        body: dict = {"name": name, "volume_id": volume_id}
         if self.project_id:
             body["project_id"] = self.project_id
         return self._block_request("POST", "snapshots", body)
 
-    def get_snapshot(self, snapshot_id: str) -> Dict:
+    def get_snapshot(self, snapshot_id: str) -> dict:
         return self._block_request("GET", f"snapshots/{snapshot_id}")
 
     def delete_snapshot(self, snapshot_id: str) -> None:
         self._block_request("DELETE", f"snapshots/{snapshot_id}")
 
-    def wait_snapshot(self, snapshot_id: str, timeout: int = 600) -> Dict:
+    def wait_snapshot(self, snapshot_id: str, timeout: int = 600) -> dict:
         deadline = time.time() + timeout
-        snap: Dict = {}
+        snap: dict = {}
         while time.time() < deadline:
             snap = self.get_snapshot(snapshot_id)
             status = snap.get("status", "")
@@ -508,8 +508,8 @@ class ScalewayComputeAPI:
         self.project_id = project_id
 
     def _request(
-        self, method: str, path: str, body: Optional[Dict] = None
-    ) -> Dict:
+        self, method: str, path: str, body: Optional[dict] = None
+    ) -> dict:
         url = f"{SCW_INSTANCE_BASE}/{self.zone}/{path}"
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(
@@ -531,8 +531,8 @@ class ScalewayComputeAPI:
             ) from exc
 
     def _marketplace_request(
-        self, path: str, params: Optional[Dict] = None
-    ) -> Dict:
+        self, path: str, params: Optional[dict] = None
+    ) -> dict:
         from urllib.parse import urlencode
 
         qs = ("?" + urlencode(params)) if params else ""
@@ -549,11 +549,11 @@ class ScalewayComputeAPI:
                 f"{exc.read().decode(errors='replace')}"
             ) from exc
 
-    def list_server_types(self) -> Dict[str, Dict]:
+    def list_server_types(self) -> dict[str, dict]:
         """Return dict of instance-type-name → specs (ncpus, ram, gpu, hourly_price, ...)."""
         return self._request("GET", "products/servers").get("servers", {})
 
-    def get_server_availability(self) -> Dict[str, str]:
+    def get_server_availability(self) -> dict[str, str]:
         """Return dict of instance-type-name → availability string.
 
         Possible values: 'available', 'scarce', 'shortage', 'unknown'.
@@ -564,7 +564,7 @@ class ScalewayComputeAPI:
             for name, info in data.get("servers", {}).items()
         }
 
-    def find_worker_image(self, name: str) -> Optional[Dict]:
+    def find_worker_image(self, name: str) -> Optional[dict]:
         """Return the first private image with exactly this name, or None."""
         from urllib.parse import quote
 
@@ -574,7 +574,7 @@ class ScalewayComputeAPI:
         ]
         return images[0] if images else None
 
-    def find_image(self, label: str, arch: str = "x86_64") -> Dict:
+    def find_image(self, label: str, arch: str = "x86_64") -> dict:
         data = self._marketplace_request(
             "local-images",
             params={
@@ -597,8 +597,8 @@ class ScalewayComputeAPI:
         server_type: str,
         image_id: str,
         user_data: Optional[str] = None,
-    ) -> Dict:
-        body: Dict = {
+    ) -> dict:
+        body: dict = {
             "name": name,
             "commercial_type": server_type,
             "image": image_id,
@@ -624,7 +624,7 @@ class ScalewayComputeAPI:
     def server_action(self, server_id: str, action: str) -> None:
         self._request("POST", f"servers/{server_id}/action", {"action": action})
 
-    def get_server(self, server_id: str) -> Dict:
+    def get_server(self, server_id: str) -> dict:
         return self._request("GET", f"servers/{server_id}")["server"]
 
     def delete_server(self, server_id: str) -> None:
@@ -632,9 +632,9 @@ class ScalewayComputeAPI:
 
     def wait_server(
         self, server_id: str, target: str = "running", timeout: int = 300
-    ) -> Dict:
+    ) -> dict:
         deadline = time.time() + timeout
-        server: Dict = {}
+        server: dict = {}
         while time.time() < deadline:
             server = self.get_server(server_id)
             if server["state"] == target:
@@ -648,7 +648,7 @@ class ScalewayComputeAPI:
 
     def _wait_available(
         self, path: str, key: str, what: str, timeout: int
-    ) -> Dict:
+    ) -> dict:
         """Poll an instance-API resource until its state is 'available'."""
         deadline = time.time() + timeout
         state = None
@@ -665,7 +665,7 @@ class ScalewayComputeAPI:
         )
 
     def _detach_extra_volumes(
-        self, server_id: str, volumes: Dict, log: Any
+        self, server_id: str, volumes: dict, log: Any
     ) -> None:
         """Leave only the root volume attached; imaging fails otherwise."""
         extra = {idx: vol for idx, vol in volumes.items() if idx != "0"}
@@ -712,7 +712,7 @@ class ScalewayComputeAPI:
             self._detach_extra_volumes(server_id, volumes, log)
 
             log.info(f"Snapshotting root volume {root_vol['id']}")
-            snap_body: Dict = {"name": name, "volume_id": root_vol["id"]}
+            snap_body: dict = {"name": name, "volume_id": root_vol["id"]}
             if self.project_id:
                 snap_body["project"] = self.project_id
             snap_id = self._request("POST", "snapshots", snap_body)["snapshot"][
@@ -726,7 +726,7 @@ class ScalewayComputeAPI:
             )
 
             log.info(f"Creating image {name!r} from snapshot {snap_id}")
-            img_body: Dict = {
+            img_body: dict = {
                 "name": name,
                 "arch": arch,
                 "root_volume": snap_id,
@@ -775,7 +775,7 @@ class ScalewayComputeAPI:
 
 def _slug(s: str, maxlen: int = 20) -> str:
     """Lowercase hyphen-separated slug safe for cloud resource names."""
-    out: List[str] = []
+    out: list[str] = []
     prev_sep = True
     for ch in s.lower():
         if ch.isalnum():
@@ -794,8 +794,8 @@ def _pype_ts() -> str:
 
 
 def _select_instance_type(
-    server_types: Dict[str, Dict],
-    requirements: Dict[str, Any],
+    server_types: dict[str, dict],
+    requirements: dict[str, Any],
     fallback: str,
 ) -> str:
     """Return the cheapest Scaleway instance type that satisfies requirements.
@@ -813,7 +813,7 @@ def _select_instance_type(
     mem_gb_req = parse_mem_to_gb(str(requirements.get("mem", "1G")))
     gpu_req = int(requirements.get("gpu", 0))
 
-    candidates: List[Tuple] = []
+    candidates: list[tuple] = []
     for type_name, specs in server_types.items():
         ncpus = int(specs.get("ncpus", 0))
         ram_gib = specs.get("ram", 0) / (1024**3)
@@ -829,7 +829,7 @@ def _select_instance_type(
     return candidates[0][3]
 
 
-def _sudo(cmd: List[str]) -> List[str]:
+def _sudo(cmd: list[str]) -> list[str]:
     """Prepend sudo when not running as root."""
     return cmd if os.getuid() == 0 else ["sudo"] + cmd
 
@@ -841,7 +841,7 @@ def _volume_size(data_bytes: int, buffer: float = 0.15) -> int:
     return max(_scw_min, math.ceil(data_bytes * (1 + buffer) / _100mb) * _100mb)
 
 
-def _get_disk_devices() -> Set[str]:
+def _get_disk_devices() -> set[str]:
     result = subprocess.run(
         ["lsblk", "-J", "-d", "-o", "NAME,TYPE"],
         capture_output=True,
@@ -855,7 +855,7 @@ def _get_disk_devices() -> Set[str]:
     }
 
 
-def _wait_new_device(before: Set[str], timeout: int = 60) -> str:
+def _wait_new_device(before: set[str], timeout: int = 60) -> str:
     deadline = time.time() + timeout
     while time.time() < deadline:
         new = _get_disk_devices() - before
@@ -871,7 +871,7 @@ def _restore_and_mount(
     snapshot_id: str,
     vol_name: str,
     mountpoint: Path,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """CoW-restore snapshot → volume → attach → mount read-only. Returns (volume_id, device)."""
     vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
     vol_id = vol["id"]
@@ -892,7 +892,7 @@ def _provision_and_mount(
     vol_name: str,
     size_bytes: int,
     mountpoint: Path,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """Create empty volume → attach → format ext4 → mount rw. Returns (volume_id, device)."""
     vol = api.create_empty_volume(vol_name, size_bytes)
     vol_id = vol["id"]
@@ -994,18 +994,18 @@ class StorageBackend:
         )
         self._registry = SnapshotRegistry(registry_path)
 
-        self._lower_dirs: List[str] = (
+        self._lower_dirs: list[str] = (
             []
         )  # accumulated across prepare_inputs + restore_program
-        self._mounts: List[str] = (
+        self._mounts: list[str] = (
             []
         )  # dirs to umount in cleanup (reverse order)
-        self._vol_ids: List[str] = []  # CoW volumes to detach+delete in cleanup
+        self._vol_ids: list[str] = []  # CoW volumes to detach+delete in cleanup
         self._upper_dir: Optional[str] = None
         self._work_dir: Optional[str] = None
         # Original paths of snapshotted programs.  The merged-side path is computed
         # in prepare_outputs once we know where the overlayfs is mounted.
-        self._bind_paths: List[str] = []
+        self._bind_paths: list[str] = []
         # Scratch block volume — holds upper/, work/, merged/ for the overlayfs.
         self._scratch_vol_id: Optional[str] = None
         self._scratch_mount: Optional[Path] = None
@@ -1053,20 +1053,20 @@ class StorageBackend:
         except OSError as e:
             self.log.log.warning(f"Failed to write volume manifest: {e}")
 
-    def _manifest_read(self) -> Dict:
+    def _manifest_read(self) -> dict:
         path = self._manifest_path()
         if path is None or not path.exists():
             return {}
         try:
             return json.loads(path.read_text())
-        except json.JSONDecodeError, OSError:
+        except (json.JSONDecodeError, OSError):
             return {}
 
     def prepare_inputs(
-        self, inputs: List[str], overlay_volumes: List[OverlayVolume]
+        self, inputs: list[str], overlay_volumes: list[OverlayVolume]
     ) -> None:
         """Restore input snapshots as read-only lower dirs; add input OverlayVolumes."""
-        snap_to_inputs: Dict[str, List[str]] = {}
+        snap_to_inputs: dict[str, list[str]] = {}
         for inp in inputs:
             entry = self._registry.get(inp)
             if entry is None:
@@ -1137,9 +1137,9 @@ class StorageBackend:
 
     def prepare_outputs(
         self,
-        outputs: List[str],
-        output_harvest: Dict[str, bool],
-        overlay_volumes: List[OverlayVolume],
+        outputs: list[str],
+        output_harvest: dict[str, bool],
+        overlay_volumes: list[OverlayVolume],
     ) -> None:
         """Provision scratch volume; mount overlayfs; build OverlayVolumes.
 
@@ -1149,7 +1149,7 @@ class StorageBackend:
         descendant of /tmp, so /tmp can be overlaid without string-replacement
         conflicts (large tool temp files go to scratch too).
         """
-        dir_to_outputs: Dict[str, List[str]] = {}
+        dir_to_outputs: dict[str, list[str]] = {}
         for out in outputs:
             if not output_harvest.get(out, True):
                 continue
@@ -1234,7 +1234,7 @@ class StorageBackend:
 
         # Create per-odir scratch subdirs so add_volume can derive the correct
         # container bind path as /var/lib/pype/RANDOM/odir_{i}/{output_name}.
-        odir_to_scratch: Dict[str, str] = {}
+        odir_to_scratch: dict[str, str] = {}
         for odir in dir_to_outputs:
             idx = len(odir_to_scratch)
             scratch_subdir = upper_dir / f"odir_{idx}"
@@ -1331,7 +1331,7 @@ class StorageBackend:
         # when the snapshot is later restored as a lower dir the merged view exposes
         # the file at merged_dir/home/ubuntu/data/ref/.../filename — exactly where
         # the input bind-mount code looks for it.
-        path_map: Dict[str, str] = {}  # original_path → in_snap_path
+        path_map: dict[str, str] = {}  # original_path → in_snap_path
         for f in output_files:
             rel = f.relative_to(upper)
             original_path = str(original_dir / rel)
@@ -1351,7 +1351,7 @@ class StorageBackend:
         )
         self._manifest_remove(vol_id)
 
-        entries: Dict[str, Dict] = {
+        entries: dict[str, dict] = {
             original_path: {"snapshot_id": snap_id, "in_snapshot_path": in_snap}
             for original_path, in_snap in path_map.items()
         }
@@ -1368,7 +1368,7 @@ class StorageBackend:
             snap_reg_path = Path(
                 SnippetLogDir(str(self.log.__path__)).snapshot_registry
             )
-            existing: Dict = {}
+            existing: dict = {}
             if snap_reg_path.exists():
                 try:
                     existing = json.loads(snap_reg_path.read_text())
@@ -1383,15 +1383,15 @@ class StorageBackend:
             f"Harvested {len(entries)} output file(s) → snapshot {snap_id}"
         )
 
-    def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
+    def check_outputs(self, paths: list[str]) -> dict[str, Optional[int]]:
         """Return {path: size_in_bytes} for files found in snapshots, {path: None} for missing.
 
         Groups paths by snapshot_id so each snapshot is mounted at most once.
         """
         from collections import defaultdict
 
-        snap_to_paths: Dict[str, List[str]] = defaultdict(list)
-        result: Dict[str, Optional[int]] = {}
+        snap_to_paths: dict[str, list[str]] = defaultdict(list)
+        result: dict[str, Optional[int]] = {}
         for path in paths:
             entry = self._registry.get(path)
             if entry is None:
@@ -1499,7 +1499,7 @@ class StorageBackend:
         self._scratch_mount = None
 
     def prepare_build(
-        self, paths: List[str], program_keys: Optional[List[str]] = None
+        self, paths: list[str], program_keys: Optional[list[str]] = None
     ) -> None:
         """Provision scratch volume; restore known program snapshots as lower dirs.
 
@@ -1517,7 +1517,7 @@ class StorageBackend:
         # Restore already-staged program snapshots as read-only lower dirs.
         # These are accumulated locally; they must not mix into self._lower_dirs
         # which is reserved for snippet-execution input lower dirs.
-        prog_lower_dirs: List[str] = []
+        prog_lower_dirs: list[str] = []
         for prog_key in program_keys or []:
             entry = self._registry.get(prog_key)
             if entry is None:
@@ -1707,7 +1707,7 @@ class InstanceLogStream:
     def stop(self) -> None:
         self._stop.set()
 
-    def recent(self, n: int = 200) -> List[str]:
+    def recent(self, n: int = 200) -> list[str]:
         return list(self._lines)[-n:]
 
     def _tail(self) -> None:
@@ -1771,7 +1771,7 @@ class ScalewayQuotaManager(ResourceManager):
         with self._lock:
             self._current = max(0, self._current - 1)
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         current = self.get_current_queue_count()
         return {
             "current_jobs": current,
@@ -1798,18 +1798,18 @@ class ScalewayCommandHandler(QueueCommandHandler):
     def submit_job(
         self,
         command: str,
-        requirements: Dict[str, Any],
+        requirements: dict[str, Any],
         run_id: Optional[str] = None,
-        queue_deps: Optional[List[str]] = None,
+        queue_deps: Optional[list[str]] = None,
     ) -> Optional[str]:
         raise NotImplementedError("Use ScalewayQueue._submit_job directly")
 
-    def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
+    def check_job_status(self, queue_id: str) -> tuple[str, Optional[str]]:
         return ("unknown", None)
 
     def get_all_job_states(
-        self, queue_ids: List[str]
-    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        self, queue_ids: list[str]
+    ) -> dict[str, tuple[str, Optional[str]]]:
         return {qid: ("unknown", None) for qid in queue_ids}
 
     def _cancel_job_impl(self, queue_id: str) -> bool:
@@ -1819,7 +1819,7 @@ class ScalewayCommandHandler(QueueCommandHandler):
         except Exception:
             return False
 
-    def cancel_jobs(self, queue_ids: List[str]) -> bool:
+    def cancel_jobs(self, queue_ids: list[str]) -> bool:
         return all(self._cancel_job_impl(qid) for qid in queue_ids)
 
     def get_queue_load(self) -> int:
@@ -1856,26 +1856,26 @@ class ScalewayQueue(BaseQueue):
         )
 
         # run_id → {server_id, ip, log_path, local_log_dir, last_ssh_ok_at}
-        self._instance_info: Dict[str, Dict] = {}
-        self._log_streams: Dict[str, InstanceLogStream] = {}
-        self._stderr_log_streams: Dict[str, InstanceLogStream] = {}
+        self._instance_info: dict[str, dict] = {}
+        self._log_streams: dict[str, InstanceLogStream] = {}
+        self._stderr_log_streams: dict[str, InstanceLogStream] = {}
         # Working registry: snapshot IDs accumulated from completed steps; persisted
         # alongside pipeline_runtime.yaml so resume picks up where it left off.
         self._working_registry_path = os.path.join(
             root_dir, "snapshot_registry.json"
         )
-        self._working_registry: Dict = self._load_working_registry()
+        self._working_registry: dict = self._load_working_registry()
         self._ssh_key_path: Optional[str] = None
         self._ssh_pub_key: Optional[str] = None
         self._image_id: Optional[str] = None
         self._using_prebuilt_image: bool = False
         # Fetched at _initialize_queue time.
-        self._server_types: Dict[str, Dict] = {}
+        self._server_types: dict[str, dict] = {}
         # Computed at _initialize_queue time.
         self._workflow_slug: str = "default"
         self._run_fingerprint: str = "000000"
 
-    def _load_working_registry(self) -> Dict:
+    def _load_working_registry(self) -> dict:
         if os.path.exists(self._working_registry_path):
             try:
                 return json.loads(Path(self._working_registry_path).read_text())
@@ -1989,7 +1989,7 @@ class ScalewayQueue(BaseQueue):
         self._cleanup_api_watchers()
 
     def _submit_job(
-        self, run_id: str, job_data: Dict[str, Any]
+        self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[str]:
         command = job_data.get("command", "")
         local_log_dir = self.handler.extract_log_path(command)
@@ -2102,7 +2102,7 @@ class ScalewayQueue(BaseQueue):
     ) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
 
-        env_vars: Dict[str, str] = {
+        env_vars: dict[str, str] = {
             "PYPE_OVERLAY_MODE": "scaleway",
             "SCW_SECRET_KEY": self._secret_key,
             "SCW_DEFAULT_ZONE": self._zone,
@@ -2194,8 +2194,8 @@ class ScalewayQueue(BaseQueue):
         return "\n".join(parts)
 
     def _check_job_status(
-        self, run_id: str, job_data: Dict[str, Any]
-    ) -> Tuple[JobStatus, Optional[str]]:
+        self, run_id: str, job_data: dict[str, Any]
+    ) -> tuple[JobStatus, Optional[str]]:
         """SSH-poll /tmp/pype_exit_code; track responsiveness; fall back to Scaleway API."""
         info = self._instance_info.get(run_id)
         if not info:
@@ -2281,7 +2281,7 @@ class ScalewayQueue(BaseQueue):
         self._cleanup_stranded_volumes(info)
         self._finalize_instance(run_id, info)
 
-    def _cleanup_stranded_volumes(self, info: Dict) -> None:
+    def _cleanup_stranded_volumes(self, info: dict) -> None:
         """Read the worker's volume manifest and delete any volumes left behind."""
         local_log_dir = info.get("local_log_dir")
         if not local_log_dir:
@@ -2290,8 +2290,8 @@ class ScalewayQueue(BaseQueue):
         if not manifest_path.exists():
             return
         try:
-            manifest: Dict = json.loads(manifest_path.read_text())
-        except json.JSONDecodeError, OSError:
+            manifest: dict = json.loads(manifest_path.read_text())
+        except (json.JSONDecodeError, OSError):
             return
         if not manifest:
             return
@@ -2314,7 +2314,7 @@ class ScalewayQueue(BaseQueue):
                     f"Could not clean up stranded volume {vol_id}: {e}"
                 )
 
-    def _rsync_logs(self, info: Dict) -> None:
+    def _rsync_logs(self, info: dict) -> None:
         ip = info.get("ip")
         log_path = info.get("log_path")
         local_log_dir = info.get("local_log_dir")
@@ -2337,7 +2337,7 @@ class ScalewayQueue(BaseQueue):
         except Exception as e:
             self.log.log.warning(f"Log rsync failed for {ip}: {e}")
 
-    def _finalize_instance(self, run_id: str, info: Dict) -> None:
+    def _finalize_instance(self, run_id: str, info: dict) -> None:
         stream = self._log_streams.pop(run_id, None)
         if stream:
             stream.stop()
@@ -2367,7 +2367,7 @@ class ScalewayQueue(BaseQueue):
         dest: str,
         delete: bool,
         label: str,
-        excludes: Tuple[str, ...] = (),
+        excludes: tuple[str, ...] = (),
     ) -> bool:
         """One rsync to an instance.  Failure is a warning, never fatal."""
         cmd = [
@@ -2453,7 +2453,7 @@ class ScalewayQueue(BaseQueue):
                     continue
         return newest
 
-    def _refresh_carbon_cache(self, info: Dict) -> None:
+    def _refresh_carbon_cache(self, info: dict) -> None:
         """Push the carbon cache to *info*'s instance if it has moved on."""
         ip = info.get("ip")
         if not ip:
@@ -2509,7 +2509,7 @@ class ScalewayQueue(BaseQueue):
 
 
 def get_handler(
-    runtime_data: Optional[Dict[str, Any]] = None,
+    runtime_data: Optional[dict[str, Any]] = None,
 ) -> ScalewayCommandHandler:
     """Return a configured ScalewayCommandHandler for cancel/resubmit operations."""
     secret_key = os.environ["SCW_SECRET_KEY"]

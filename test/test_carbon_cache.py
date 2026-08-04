@@ -24,9 +24,13 @@ from unittest import mock
 
 from carbon_intensity import IntensityRecord
 
-from pype.utils.carbon import (CarbonCache, IntensityValue,
-                               estimate_job_co2_from_samples,
-                               measured_fraction, quality_rank)
+from pype.utils.carbon import (
+    CarbonCache,
+    IntensityValue,
+    estimate_job_co2_from_samples,
+    measured_fraction,
+    quality_rank,
+)
 
 
 def record(value, kind, hour=None, source="test", accounting="production"):
@@ -58,7 +62,9 @@ class TestQualityLadder(unittest.TestCase):
         # A sample written before labels existed, or by a provider that grows
         # a new vocabulary word, must not outrank a real forecast.
         self.assertEqual(quality_rank(None), quality_rank("unknown"))
-        self.assertEqual(quality_rank("brand_new_thing"), quality_rank("unknown"))
+        self.assertEqual(
+            quality_rank("brand_new_thing"), quality_rank("unknown")
+        )
         self.assertLess(quality_rank("unknown"), quality_rank("forecast"))
 
 
@@ -157,7 +163,9 @@ class TestBrokenCacheIsLoud(unittest.TestCase):
         # Still answers, still never raises; it just cannot share.
         self.assertIsNone(cache.get("FR", dt.datetime.now(dt.timezone.utc)))
         self.assertFalse(
-            cache.put("FR", dt.datetime.now(dt.timezone.utc), IntensityValue(1.0))
+            cache.put(
+                "FR", dt.datetime.now(dt.timezone.utc), IntensityValue(1.0)
+            )
         )
 
     def test_unusable_cache_holds_its_memo_for_the_whole_hour(self):
@@ -185,7 +193,9 @@ class TestCheckpointsAndRoles(unittest.TestCase):
     def test_coordinator_may_attempt_immediately_at_a_checkpoint(self):
         coordinator = CarbonCache(self.dir, role="coordinator")
         for minute in (0, 20, 40):
-            self.assertTrue(coordinator._may_attempt(self.now.replace(minute=minute)))
+            self.assertTrue(
+                coordinator._may_attempt(self.now.replace(minute=minute))
+            )
 
     def test_worker_waits_out_the_grace_so_the_coordinator_goes_first(self):
         worker = CarbonCache(self.dir, role="worker")
@@ -207,7 +217,8 @@ class TestCheckpointsAndRoles(unittest.TestCase):
         second = CarbonCache(self.dir, role="coordinator")
         self.assertTrue(first._try_lock("FR", self.now))
         with mock.patch(
-            "pype.utils.carbon.fetch_intensity", side_effect=AssertionError("called")
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=AssertionError("called"),
         ):
             self.assertIsNone(second.refresh("FR"))
 
@@ -231,7 +242,8 @@ class TestRefreshLadder(unittest.TestCase):
     def test_a_good_cached_value_costs_no_api_call(self):
         self.cache.put("FR", self.now, IntensityValue(55.0, "estimated"))
         with mock.patch(
-            "pype.utils.carbon.fetch_intensity", side_effect=AssertionError("called")
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=AssertionError("called"),
         ):
             value = self.cache.get_current("FR")
         self.assertEqual(value.value, 55.0)
@@ -255,7 +267,8 @@ class TestRefreshLadder(unittest.TestCase):
         # Targeting "actual" would retry at every checkpoint all hour.
         self.cache.put("FR", self.now, IntensityValue(55.0, "estimated"))
         with mock.patch(
-            "pype.utils.carbon.fetch_intensity", side_effect=AssertionError("called")
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=AssertionError("called"),
         ) as fetch:
             self.cache.get_current("FR")
         fetch.assert_not_called()
@@ -280,7 +293,8 @@ class TestRefreshLadder(unittest.TestCase):
         self.cache._memo_until = None
         self.cache.put("FR", self.now, IntensityValue(55.0, "estimated"))
         with mock.patch(
-            "pype.utils.carbon.fetch_intensity", side_effect=AssertionError("called")
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=AssertionError("called"),
         ):
             self.assertEqual(self.cache.get_current("FR").value, 55.0)
 
@@ -288,9 +302,9 @@ class TestRefreshLadder(unittest.TestCase):
         # The AU and Electricity Maps providers can both return the last
         # settled interval, which may be hours old. One rule in the cache
         # covers every provider instead of auditing each one.
-        old = self.now.replace(minute=0, second=0, microsecond=0) - dt.timedelta(
-            hours=2
-        )
+        old = self.now.replace(
+            minute=0, second=0, microsecond=0
+        ) - dt.timedelta(hours=2)
         with mock.patch(
             "pype.utils.carbon.fetch_intensity",
             return_value=(record(70.0, "actual", hour=old), []),
@@ -304,7 +318,9 @@ class TestRefreshLadder(unittest.TestCase):
 
     def test_a_recent_past_hour_beats_having_nothing(self):
         self.cache.put(
-            "FR", self.now - dt.timedelta(hours=1), IntensityValue(70.0, "actual")
+            "FR",
+            self.now - dt.timedelta(hours=1),
+            IntensityValue(70.0, "actual"),
         )
         with mock.patch("pype.utils.carbon.fetch_intensity", return_value=None):
             value = self.cache.get_current("FR")
@@ -318,9 +334,9 @@ class TestRefreshLadder(unittest.TestCase):
             self.assertIsNone(self.cache.get_current("FR"))
 
     def test_forecast_slots_are_stored_at_forecast_quality(self):
-        future = self.now.replace(minute=0, second=0, microsecond=0) + dt.timedelta(
-            hours=3
-        )
+        future = self.now.replace(
+            minute=0, second=0, microsecond=0
+        ) + dt.timedelta(hours=3)
         slots = [
             {
                 "timestamp": future,
@@ -337,14 +353,19 @@ class TestRefreshLadder(unittest.TestCase):
             self.cache.get_current("FR")
         self.assertEqual(self.cache.get("FR", future).kind, "forecast")
         # ... and the forecast for an hour can still be corrected later.
-        self.assertTrue(self.cache.put("FR", future, IntensityValue(90.0, "actual")))
+        self.assertTrue(
+            self.cache.put("FR", future, IntensityValue(90.0, "actual"))
+        )
 
     def test_accounting_travels_with_the_value(self):
         # Production and consumption intensities are different answers for the
         # same zone and hour; a consumer must be able to tell them apart.
         with mock.patch(
             "pype.utils.carbon.fetch_intensity",
-            return_value=(record(55.0, "estimated", accounting="consumption"), []),
+            return_value=(
+                record(55.0, "estimated", accounting="consumption"),
+                [],
+            ),
         ):
             value = self.cache.get_current("FR")
         self.assertEqual(value.accounting, "consumption")
@@ -382,13 +403,18 @@ class TestCoverageAccounting(unittest.TestCase):
     def test_old_samples_without_a_label_are_not_counted_as_measured(self):
         # A resumed run mixes samples written before and after the label
         # existed, so this is the common case, not an edge one.
-        result = estimate_job_co2_from_samples(self.samples(None, None),
-                                               fallback_intensity=None)
+        result = estimate_job_co2_from_samples(
+            self.samples(None, None), fallback_intensity=None
+        )
         self.assertEqual(result["measured_fraction"], 0.0)
 
         legacy = [
             {"elapsed_seconds": 0, "cpu_percent": 50.0, "co2_g_per_kwh": 100.0},
-            {"elapsed_seconds": 60, "cpu_percent": 50.0, "co2_g_per_kwh": 100.0},
+            {
+                "elapsed_seconds": 60,
+                "cpu_percent": 50.0,
+                "co2_g_per_kwh": 100.0,
+            },
         ]
         result = estimate_job_co2_from_samples(legacy)
         self.assertEqual(result["intensity_coverage"], {"unknown": 60.0})
@@ -480,7 +506,9 @@ class TestValueSerialisation(unittest.TestCase):
 
     def test_zone_ids_with_separators_stay_inside_the_cache_directory(self):
         cache = CarbonCache(tempfile.mkdtemp())
-        path = cache._slot_path("../../etc/FR", dt.datetime.now(dt.timezone.utc))
+        path = cache._slot_path(
+            "../../etc/FR", dt.datetime.now(dt.timezone.utc)
+        )
         self.assertTrue(
             os.path.abspath(path).startswith(os.path.abspath(cache.cache_dir))
         )
@@ -525,7 +553,9 @@ class TestWriterProvenance(unittest.TestCase):
         hour = dt.datetime.now(dt.timezone.utc)
         cache.put("FR", hour, IntensityValue(55.0, "estimated", source="test"))
         value = cache.get("FR", hour)
-        self.assertEqual((value.value, value.kind, value.source), (55.0, "estimated", "test"))
+        self.assertEqual(
+            (value.value, value.kind, value.source), (55.0, "estimated", "test")
+        )
 
 
 class TestManyProcessesOneCache(unittest.TestCase):
@@ -548,7 +578,9 @@ class TestManyProcessesOneCache(unittest.TestCase):
             calls.append(region)
             return record(60.0, "actual"), []
 
-        with mock.patch("pype.utils.carbon.fetch_intensity", side_effect=counted):
+        with mock.patch(
+            "pype.utils.carbon.fetch_intensity", side_effect=counted
+        ):
             for cache in caches:
                 cache.get_current("FR")
         self.assertEqual(len(calls), 1)
@@ -561,7 +593,11 @@ class TestManyProcessesOneCache(unittest.TestCase):
         # next checkpoint, with the fresh value already on disk.
         winner = CarbonCache(self.dir, role="coordinator")
         loser = CarbonCache(self.dir, role="coordinator")
-        loser.put("FR", self.hour - dt.timedelta(hours=1), IntensityValue(90.0, "actual"))
+        loser.put(
+            "FR",
+            self.hour - dt.timedelta(hours=1),
+            IntensityValue(90.0, "actual"),
+        )
 
         def denied_while_the_winner_writes(region, hour):
             winner.put("FR", self.hour, IntensityValue(60.0, "actual"))
@@ -610,7 +646,10 @@ class TestManyProcessesOneCache(unittest.TestCase):
         next_hour = self.hour + dt.timedelta(hours=1)
         with mock.patch(
             "pype.utils.carbon.fetch_intensity",
-            side_effect=lambda *a, **k: (record(75.0, "actual", hour=next_hour), []),
+            side_effect=lambda *a, **k: (
+                record(75.0, "actual", hour=next_hour),
+                [],
+            ),
         ):
             self.assertTrue(worker._try_lock("FR", next_hour))
             worker._release_lock("FR", next_hour)
@@ -648,13 +687,16 @@ class TestFollower(unittest.TestCase):
         follower = CarbonCache(self.dir, role="follower")
         for minute in (0, 20, 40, 59):
             self.assertFalse(
-                follower._may_attempt(self.now.replace(minute=minute, second=59))
+                follower._may_attempt(
+                    self.now.replace(minute=minute, second=59)
+                )
             )
 
     def test_a_follower_with_an_empty_cache_calls_nothing(self):
         follower = CarbonCache(self.dir, role="follower")
         with mock.patch(
-            "pype.utils.carbon.fetch_intensity", side_effect=AssertionError("called")
+            "pype.utils.carbon.fetch_intensity",
+            side_effect=AssertionError("called"),
         ):
             self.assertIsNone(follower.get_current("FR"))
 
@@ -678,7 +720,9 @@ class TestFollower(unittest.TestCase):
     def test_even_a_follower_gives_up_after_a_day(self):
         follower = CarbonCache(self.dir, role="follower")
         follower.put(
-            "FR", self.now - dt.timedelta(hours=30), IntensityValue(60.0, "actual")
+            "FR",
+            self.now - dt.timedelta(hours=30),
+            IntensityValue(60.0, "actual"),
         )
         self.assertIsNone(follower._most_recent("FR", self.now))
 

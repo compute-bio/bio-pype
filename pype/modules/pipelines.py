@@ -16,7 +16,7 @@ Example:
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import yaml
 
@@ -32,7 +32,7 @@ from pype.utils.logs import PipelineLogDir
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 
 
-def _get_queue_system() -> tuple[List[str], str]:
+def _get_queue_system() -> tuple[list[str], str]:
     """Get available queue systems and default queue.
 
     Returns:
@@ -54,7 +54,7 @@ def _get_queue_system() -> tuple[List[str], str]:
 
 
 def _add_common_pipeline_args(
-    parser: ArgumentParser, queues: List[str], default_q: str
+    parser: ArgumentParser, queues: list[str], default_q: str
 ) -> None:
     """Add common pipeline arguments to parser.
 
@@ -106,7 +106,7 @@ def _get_profile_object(profile: str) -> Any:
     Returns:
         Profile object
     """
-    profile_dict: Dict[str, Any] = get_profiles({})
+    profile_dict: dict[str, Any] = get_profiles({})
     try:
         return profile_dict[profile]
     except KeyError:
@@ -297,7 +297,7 @@ def add_parser(
 
 
 def pipelines_args(
-    parser: ArgumentParser, argv: List[str], profile: str
+    parser: ArgumentParser, argv: list[str], profile: str
 ) -> Optional[Any]:
     """Process pipeline command arguments.
 
@@ -318,7 +318,7 @@ def pipelines_args(
 
     _add_common_pipeline_args(parser, queues, default_q)
 
-    pipelines_list: Dict[str, Any] = get_pipelines(lastparsers, {})
+    pipelines_list: dict[str, Any] = get_pipelines(lastparsers, {})
     args, extra = parser.parse_known_args(argv)
     try:
         used_pipeline = args.pipeline

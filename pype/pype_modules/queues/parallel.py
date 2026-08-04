@@ -17,7 +17,7 @@ import shlex
 import signal
 import subprocess
 from concurrent.futures import CancelledError, ProcessPoolExecutor
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 
 from psutil import cpu_count, virtual_memory
 
@@ -66,7 +66,7 @@ class LocalResourceManager(ResourceManager):
         self.max_mem = max_mem
         self.max_gpus = max_gpus
         self.max_npus = max_npus
-        self.allocated: Dict[str, Tuple[int, int, int, int]] = {}
+        self.allocated: dict[str, tuple[int, int, int, int]] = {}
 
     def can_allocate(
         self, cpus: int, mem: int, gpus: int = 0, npus: int = 0
@@ -97,7 +97,7 @@ class LocalResourceManager(ResourceManager):
     def release(self, task_id: str) -> None:
         self.allocated.pop(task_id, None)
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         used_cpu = sum(c for c, m, g, n in self.allocated.values())
         used_mem = sum(m for c, m, g, n in self.allocated.values())
         stats = {
@@ -149,7 +149,7 @@ class ParallelCommandHandler(QueueCommandHandler):
     def submit_job(self, command, requirements, run_id=None, queue_deps=None):
         raise NotImplementedError("ParallelCommandHandler is for cancel only")
 
-    def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
+    def check_job_status(self, queue_id: str) -> tuple[str, Optional[str]]:
         raise NotImplementedError("ParallelCommandHandler is for cancel only")
 
     def _cancel_job_impl(self, queue_id: str) -> bool:
@@ -234,24 +234,24 @@ def _run_command(run_id: str, command: str, log_dir: str) -> int:
 
 
 def _parse_requirements(
-    requirements: Dict[str, Any],
-) -> Tuple[int, int, int, int]:
+    requirements: dict[str, Any],
+) -> tuple[int, int, int, int]:
     """Return (cpus, mem_bytes, gpus, npus) from a requirements dict."""
     try:
         cpus = int(requirements.get("ncpu", 1))
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         cpus = 1
     try:
         mem = bases_format(requirements.get("mem", "1gb"), 1024)
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         mem = 1024**3
     try:
         gpus = int(requirements.get("gpu", 0))
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         gpus = 0
     try:
         npus = int(requirements.get("npu", 0))
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         npus = 0
     return cpus, mem, gpus, npus
 
@@ -280,8 +280,8 @@ class ParallelQueue(BaseQueue):
         self._executor = ProcessPoolExecutor(max_workers=MAX_CPU)
         # future -> (run_id, submission_id, cpus, mem, gpus, npus, log_dir)
         # submission_id serves as queue_id_guard — unique per submission attempt
-        self._futures: Dict[Any, Tuple[str, str, int, int, int, int, str]] = {}
-        self._pids: Dict[str, int] = {}  # run_id -> pid (for cancel)
+        self._futures: dict[Any, tuple[str, str, int, int, int, int, str]] = {}
+        self._pids: dict[str, int] = {}  # run_id -> pid (for cancel)
 
         handler = ParallelCommandHandler(runtime_file=runtime_file, log=log)
         super().__init__(
@@ -322,7 +322,7 @@ class ParallelQueue(BaseQueue):
         return self.scheduler.get_ready_jobs()
 
     def _submit_job(
-        self, run_id: str, job_data: Dict[str, Any]
+        self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[str]:
         """Allocate resources, submit to executor, return submission_id as queue_id."""
         requirements = job_data.get("requirements", {})
@@ -366,7 +366,7 @@ class ParallelQueue(BaseQueue):
         Draining pid files before checking futures ensures we don't write RUNNING
         after a job has already been marked COMPLETED/FAILED.
         """
-        resource_points: Dict[str, dict] = {}
+        resource_points: dict[str, dict] = {}
 
         # Step 1: running transitions — check for .pid file appearance in log_dir.
         # The worker writes the PID to disk right after spawning its subprocess.
@@ -514,7 +514,7 @@ class ParallelQueue(BaseQueue):
 
 
 def get_handler(
-    runtime_data: Optional[Dict[str, Any]] = None,
+    runtime_data: Optional[dict[str, Any]] = None,
     runtime_file: Optional[str] = None,
 ) -> ParallelCommandHandler:
     """Get a handler for API/resume cancel operations."""

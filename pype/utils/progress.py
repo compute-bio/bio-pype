@@ -7,7 +7,7 @@ Provides:
 
 import hashlib
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from rich import box
 from rich.console import Console
@@ -31,7 +31,7 @@ _COVERAGE_LABELS = {
 }
 
 
-def _coverage_note(carbon: Dict[str, Any]) -> str:
+def _coverage_note(carbon: dict[str, Any]) -> str:
     """Render ``intensity_coverage`` as ``(68% measured, 32% forecast)``.
 
     Empty when the run has no coverage data, which is the case for pipelines
@@ -40,7 +40,7 @@ def _coverage_note(carbon: Dict[str, Any]) -> str:
     coverage = carbon.get("intensity_coverage")
     if not isinstance(coverage, dict) or not coverage:
         return ""
-    grouped: Dict[str, float] = {}
+    grouped: dict[str, float] = {}
     for kind, seconds in coverage.items():
         label = _COVERAGE_LABELS.get(kind, kind)
         grouped[label] = grouped.get(label, 0.0) + float(seconds)
@@ -111,9 +111,9 @@ class ProgressDisplay:
 
     def show_pipeline_status(
         self,
-        jobs: List[tuple],
-        stats: Dict[str, int],
-        resource_stats: Optional[Dict[str, Any]] = None,
+        jobs: list[tuple],
+        stats: dict[str, int],
+        resource_stats: Optional[dict[str, Any]] = None,
     ) -> str:
         """Display pipeline execution status.
 
@@ -217,7 +217,7 @@ class ProgressDisplay:
 
         return summary
 
-    def _format_resource_stats(self, stats: Dict[str, Any]) -> str:
+    def _format_resource_stats(self, stats: dict[str, Any]) -> str:
         """Format resource statistics for display."""
         lines = ["RESOURCE USAGE:"]
 
@@ -291,7 +291,7 @@ class ProgressDisplay:
         self.console.print(result)
         return result
 
-    def show_carbon_summary(self, carbon: Dict[str, Any]) -> None:
+    def show_carbon_summary(self, carbon: dict[str, Any]) -> None:
         """Print pipeline-level carbon and stall summary to the console.
 
         Args:

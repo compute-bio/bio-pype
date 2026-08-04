@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Optional
 
 from pype.__config__ import PYPE_OVERLAY_MODE, PYPE_OVERLAY_SCRATCH, PYPE_QUEUES
 from pype.misc import generate_uid, get_module_method
@@ -49,7 +49,7 @@ class DirectStorageBackend:
         self._log = log.log
 
     def prepare_inputs(
-        self, inputs: List[str], overlay_volumes: List[OverlayVolume]
+        self, inputs: list[str], overlay_volumes: list[OverlayVolume]
     ) -> None:
         pass
 
@@ -58,9 +58,9 @@ class DirectStorageBackend:
 
     def prepare_outputs(
         self,
-        outputs: List[str],
-        output_harvest: Dict[str, bool],
-        overlay_volumes: List[OverlayVolume],
+        outputs: list[str],
+        output_harvest: dict[str, bool],
+        overlay_volumes: list[OverlayVolume],
     ) -> None:
         pass
 
@@ -70,13 +70,13 @@ class DirectStorageBackend:
     def cleanup(self) -> None:
         pass
 
-    def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
+    def check_outputs(self, paths: list[str]) -> dict[str, Optional[int]]:
         return {
             p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
         }
 
     def prepare_build(
-        self, paths: List[str], program_keys: Optional[List[str]] = None
+        self, paths: list[str], program_keys: Optional[list[str]] = None
     ) -> None:
         pass
 
@@ -96,11 +96,11 @@ class OverlayStorageBackend:
 
     def __init__(self, log):
         self._log = log.log
-        self._inputs: List[str] = []
+        self._inputs: list[str] = []
         self._scratch_base: Optional[Path] = None
 
     def prepare_inputs(
-        self, inputs: List[str], overlay_volumes: List[OverlayVolume]
+        self, inputs: list[str], overlay_volumes: list[OverlayVolume]
     ) -> None:
         self._inputs = [
             item
@@ -113,9 +113,9 @@ class OverlayStorageBackend:
 
     def prepare_outputs(
         self,
-        outputs: List[str],
-        output_harvest: Dict[str, bool],
-        overlay_volumes: List[OverlayVolume],
+        outputs: list[str],
+        output_harvest: dict[str, bool],
+        overlay_volumes: list[OverlayVolume],
     ) -> None:
         if not outputs:
             return
@@ -126,7 +126,7 @@ class OverlayStorageBackend:
             parent = str(p.parent)
             input_dirs.add(str(p) if parent in ("/", "") else parent)
 
-        dir_to_scratch: Dict[str, Optional[str]] = {}
+        dir_to_scratch: dict[str, Optional[str]] = {}
         for out in outputs:
             p = Path(out)
             parent = str(p.parent)
@@ -191,13 +191,13 @@ class OverlayStorageBackend:
             shutil.rmtree(self._scratch_base, ignore_errors=True)
             self._scratch_base = None
 
-    def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
+    def check_outputs(self, paths: list[str]) -> dict[str, Optional[int]]:
         return {
             p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
         }
 
     def prepare_build(
-        self, paths: List[str], program_keys: Optional[List[str]] = None
+        self, paths: list[str], program_keys: Optional[list[str]] = None
     ) -> None:
         pass
 

@@ -10,7 +10,7 @@ This module defines the fundamental data structures used throughout the validati
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Optional
 
 
 class DiagnosticSeverity(Enum):
@@ -56,7 +56,7 @@ class Diagnostic:
     code: Optional[str] = None
     suggestion: Optional[str] = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert diagnostic to dictionary for JSON serialization."""
         return {
             "severity": self.severity.value,
@@ -90,16 +90,16 @@ class ValidationResult:
 
     file_path: Path
     file_type: str
-    diagnostics: List[Diagnostic] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
     is_valid: bool = True
-    parsed_arguments: Dict[str, str] = field(default_factory=dict)
-    parsed_results: Dict[str, str] = field(default_factory=dict)
-    parsed_requirements: Dict[str, Any] = field(default_factory=dict)
-    available_profiles: List[str] = field(default_factory=list)
-    available_snippets: Dict[str, str] = field(default_factory=dict)
-    profile_files: Dict[str, str] = field(default_factory=dict)
-    profile_programs: Dict[str, str] = field(default_factory=dict)
-    parsed_pipeline_arguments: Dict[str, str] = field(default_factory=dict)
+    parsed_arguments: dict[str, str] = field(default_factory=dict)
+    parsed_results: dict[str, str] = field(default_factory=dict)
+    parsed_requirements: dict[str, Any] = field(default_factory=dict)
+    available_profiles: list[str] = field(default_factory=list)
+    available_snippets: dict[str, str] = field(default_factory=dict)
+    profile_files: dict[str, str] = field(default_factory=dict)
+    profile_programs: dict[str, str] = field(default_factory=dict)
+    parsed_pipeline_arguments: dict[str, str] = field(default_factory=dict)
     friendly_name: Optional[str] = None
 
     def __post_init__(self) -> None:
@@ -108,7 +108,7 @@ class ValidationResult:
             d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
         )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert validation result to dictionary for JSON serialization."""
         return {
             "file_path": str(self.file_path),
@@ -150,7 +150,7 @@ class VariableInfo:
     """
 
     name: str
-    locations: List[Location] = field(default_factory=list)
+    locations: list[Location] = field(default_factory=list)
 
 
 @dataclass
@@ -170,11 +170,11 @@ class ValidationContext:
     """
 
     workspace_root: Optional[Path] = None
-    snippet_paths: List[Path] = field(default_factory=list)
-    profile_paths: List[Path] = field(default_factory=list)
-    pipeline_paths: List[Path] = field(default_factory=list)
-    loaded_profiles: Dict[str, Any] = field(default_factory=dict)
-    loaded_snippets: Dict[str, Any] = field(default_factory=dict)
+    snippet_paths: list[Path] = field(default_factory=list)
+    profile_paths: list[Path] = field(default_factory=list)
+    pipeline_paths: list[Path] = field(default_factory=list)
+    loaded_profiles: dict[str, Any] = field(default_factory=dict)
+    loaded_snippets: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Initialize workspace_root and discover modules if not already populated."""
@@ -193,11 +193,11 @@ class ValidationContext:
             self.profile_paths = profile_paths
             self.pipeline_paths = pipeline_paths
 
-    def get_available_profile_names(self) -> Set[str]:
+    def get_available_profile_names(self) -> set[str]:
         """Get names of all available profiles."""
         return set(self.loaded_profiles.keys())
 
-    def get_available_snippet_names(self) -> Set[str]:
+    def get_available_snippet_names(self) -> set[str]:
         """Get names of all available snippets."""
         return set(self.loaded_snippets.keys())
 
@@ -215,7 +215,7 @@ class DiagnosticCollector:
     gives them somewhere to share future common behaviour.
     """
 
-    diagnostics: List[Diagnostic]
+    diagnostics: list[Diagnostic]
 
     def _add_diagnostic(
         self,

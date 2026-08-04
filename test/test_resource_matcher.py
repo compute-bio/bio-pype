@@ -7,8 +7,11 @@ import io
 import sys
 import unittest
 
-from pype.utils.resource_matcher import (ComputeTargetConfig,
-                                         ComputeTargetLimits, ResourceMatcher)
+from pype.utils.resource_matcher import (
+    ComputeTargetConfig,
+    ComputeTargetLimits,
+    ResourceMatcher,
+)
 
 
 def _make_config(partitions_dict):
@@ -106,11 +109,18 @@ class TestGPUPartitionSelection(unittest.TestCase):
                 },
             }
         )
-        self.matcher = ResourceMatcher(self.config, default_partition="no_job_limit")
+        self.matcher = ResourceMatcher(
+            self.config, default_partition="no_job_limit"
+        )
 
     def test_gpu_job_selects_gpu_partition(self):
         """GPU job should select the 'gpu' partition."""
-        requirements = {"ncpu": 16, "mem": "250G", "time": "1-00:00:00", "gpu": 1}
+        requirements = {
+            "ncpu": 16,
+            "mem": "250G",
+            "time": "1-00:00:00",
+            "gpu": 1,
+        }
 
         captured = io.StringIO()
         sys.stdout = captured
@@ -156,7 +166,12 @@ class TestFallbackGPUDegradation(unittest.TestCase):
         )
         matcher = ResourceMatcher(config, default_partition="normal_prio")
 
-        requirements = {"ncpu": 16, "mem": "250G", "time": "1-00:00:00", "gpu": 1}
+        requirements = {
+            "ncpu": 16,
+            "mem": "250G",
+            "time": "1-00:00:00",
+            "gpu": 1,
+        }
 
         captured = io.StringIO()
         sys.stdout = captured
@@ -186,7 +201,12 @@ class TestFallbackGPUDegradation(unittest.TestCase):
         )
         matcher = ResourceMatcher(config, default_partition="gpu")
 
-        requirements = {"ncpu": 16, "mem": "250G", "time": "1-00:00:00", "gpu": 4}
+        requirements = {
+            "ncpu": 16,
+            "mem": "250G",
+            "time": "1-00:00:00",
+            "gpu": 4,
+        }
 
         captured = io.StringIO()
         sys.stdout = captured
@@ -224,7 +244,9 @@ class TestFromFileLogging(unittest.TestCase):
         captured = io.StringIO()
         sys.stdout = captured
         try:
-            matcher.select_partition({"ncpu": 1, "mem": "1G", "time": "01:00:00"})
+            matcher.select_partition(
+                {"ncpu": 1, "mem": "1G", "time": "01:00:00"}
+            )
         finally:
             sys.stdout = sys.__stdout__
 

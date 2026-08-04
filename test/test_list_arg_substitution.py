@@ -96,43 +96,43 @@ class TestWriteCodeListNormalization(unittest.TestCase):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _chunk(self, template_line):
-        chunk = CodeChunk('test_snippet', '@/bin/sh, test_id', self.tmpdir)
+        chunk = CodeChunk("test_snippet", "@/bin/sh, test_id", self.tmpdir)
         chunk.add_code(template_line)
         return chunk
 
     def test_scalar_string_passes_through(self):
-        chunk = self._chunk('echo %(input)s')
-        chunk.write_code({'input': 'val1'})
+        chunk = self._chunk("echo %(input)s")
+        chunk.write_code({"input": "val1"})
         with open(chunk.code_file) as f:
             content = f.read()
-        self.assertIn('echo val1', content)
+        self.assertIn("echo val1", content)
 
     def test_list_joined_with_spaces(self):
         """Core behavior: ['val1', 'val2'] → 'val1 val2' in template."""
-        chunk = self._chunk('echo %(input)s')
-        chunk.write_code({'input': ['val1', 'val2']})
+        chunk = self._chunk("echo %(input)s")
+        chunk.write_code({"input": ["val1", "val2"]})
         with open(chunk.code_file) as f:
             content = f.read()
-        self.assertIn('echo val1 val2', content)
-        self.assertNotIn('[', content)
+        self.assertIn("echo val1 val2", content)
+        self.assertNotIn("[", content)
 
     def test_single_item_list_no_brackets(self):
         """['val1'] → 'val1', not "['val1']"."""
-        chunk = self._chunk('echo %(input)s')
-        chunk.write_code({'input': ['val1']})
+        chunk = self._chunk("echo %(input)s")
+        chunk.write_code({"input": ["val1"]})
         with open(chunk.code_file) as f:
             content = f.read()
-        self.assertIn('echo val1', content)
-        self.assertNotIn('[', content)
+        self.assertIn("echo val1", content)
+        self.assertNotIn("[", content)
 
     def test_list_of_nonstrings_raises(self):
         """KNOWN GAP: join assumes all list elements are str.
         A list of ints (e.g. from nargs with type=int) raises TypeError.
         The fix for return_args should use str(v) per element, not just join.
         """
-        chunk = self._chunk('echo %(input)s')
+        chunk = self._chunk("echo %(input)s")
         with self.assertRaises(TypeError):
-            chunk.write_code({'input': [1, 2, 3]})
+            chunk.write_code({"input": [1, 2, 3]})
 
 
 class TestReturnArgs(unittest.TestCase):
@@ -146,7 +146,7 @@ class TestReturnArgs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmpfile = tempfile.NamedTemporaryFile(
-            mode='w', suffix='.md', delete=False
+            mode="w", suffix=".md", delete=False
         )
         cls.tmpfile.write(_FIXTURE_MD)
         cls.tmpfile.close()
@@ -157,28 +157,28 @@ class TestReturnArgs(unittest.TestCase):
 
     def setUp(self):
         # Fresh instance per test to avoid cached_results contamination
-        self.snippet = SnippetMd(None, 'test_fixture', self.tmpfile.name)
+        self.snippet = SnippetMd(None, "test_fixture", self.tmpfile.name)
 
     def test_dest_style_keys_returned_unchanged(self):
         """If no key starts with '-', return_args is a no-op (returns same object)."""
-        args = {'input': 'val1', 'outdir': '/dir'}
+        args = {"input": "val1", "outdir": "/dir"}
         result = self.snippet.return_args(args)
         self.assertIs(result, args)
 
     def test_dash_keys_scalar_remapped_correctly(self):
         """Scalar values with '--' keys are remapped to dest names."""
-        args = {'--input': 'val1', '--outdir': '/dir'}
+        args = {"--input": "val1", "--outdir": "/dir"}
         result = self.snippet.return_args(args)
-        self.assertEqual(result['input'], 'val1')
-        self.assertEqual(result['outdir'], '/dir')
-        self.assertNotIn('--input', result)
-        self.assertNotIn('--outdir', result)
+        self.assertEqual(result["input"], "val1")
+        self.assertEqual(result["outdir"], "/dir")
+        self.assertNotIn("--input", result)
+        self.assertNotIn("--outdir", result)
 
     def test_store_true_action_type_none_passthrough(self):
         """action.type is None for store_true → value is not coerced."""
-        args = {'--exome': True, '--outdir': '/dir'}
+        args = {"--exome": True, "--outdir": "/dir"}
         result = self.snippet.return_args(args)
-        self.assertEqual(result['exome'], True)
+        self.assertEqual(result["exome"], True)
 
     def test_KNOWN_BUG_list_value_becomes_str_repr(self):
         """KNOWN BUG: action.type applied to a list produces str(list).
@@ -190,9 +190,9 @@ class TestReturnArgs(unittest.TestCase):
         After fix: result['input'] should be ['val1', 'val2'] (keep list),
         so write_code can join it to 'val1 val2'.
         """
-        args = {'--input': ['val1', 'val2'], '--outdir': '/dir'}
+        args = {"--input": ["val1", "val2"], "--outdir": "/dir"}
         result = self.snippet.return_args(args)
-        self.assertEqual(result['input'], ['val1', 'val2'])
+        self.assertEqual(result["input"], ["val1", "val2"])
 
     def test_KNOWN_BUG_single_item_list_also_broken(self):
         """KNOWN BUG: single-element list also produces bracketed str repr.
@@ -202,9 +202,9 @@ class TestReturnArgs(unittest.TestCase):
 
         After fix: result['input'] should be ['val1'] (or 'val1' after join).
         """
-        args = {'--input': ['val1'], '--outdir': '/dir'}
+        args = {"--input": ["val1"], "--outdir": "/dir"}
         result = self.snippet.return_args(args)
-        self.assertEqual(result['input'], ['val1'])
+        self.assertEqual(result["input"], ["val1"])
 
 
 class TestToDictAccumulationTypeSwitch(unittest.TestCase):
@@ -218,10 +218,12 @@ class TestToDictAccumulationTypeSwitch(unittest.TestCase):
     def test_single_entry_yields_string(self):
         """Single '--input' entry (germline: 1 BAM) → string value."""
         args = PipelineItemArguments()
-        args.add_argument({'prefix': '--input', 'pipeline_arg': '%(bam_normal)s'})
-        result = args.to_dict({'bam_normal': 'normal.bam'})
-        self.assertIsInstance(result['--input'], str)
-        self.assertEqual(result['--input'], 'normal.bam')
+        args.add_argument(
+            {"prefix": "--input", "pipeline_arg": "%(bam_normal)s"}
+        )
+        result = args.to_dict({"bam_normal": "normal.bam"})
+        self.assertIsInstance(result["--input"], str)
+        self.assertEqual(result["--input"], "normal.bam")
 
     def test_two_entries_yields_list(self):
         """Two '--input' entries (somatic: normal + tumor BAM) → list value.
@@ -235,11 +237,17 @@ class TestToDictAccumulationTypeSwitch(unittest.TestCase):
         The second one triggers the accumulation branch in to_dict.
         """
         args = PipelineItemArguments()
-        args.add_argument({'prefix': '--input', 'pipeline_arg': '%(bam_normal)s'})
-        args.add_argument({'prefix': '--input', 'pipeline_arg': '%(bam_tumor)s'})
-        result = args.to_dict({'bam_normal': 'normal.bam', 'bam_tumor': 'tumor.bam'})
-        self.assertIsInstance(result['--input'], list)
-        self.assertEqual(result['--input'], ['normal.bam', 'tumor.bam'])
+        args.add_argument(
+            {"prefix": "--input", "pipeline_arg": "%(bam_normal)s"}
+        )
+        args.add_argument(
+            {"prefix": "--input", "pipeline_arg": "%(bam_tumor)s"}
+        )
+        result = args.to_dict(
+            {"bam_normal": "normal.bam", "bam_tumor": "tumor.bam"}
+        )
+        self.assertIsInstance(result["--input"], list)
+        self.assertEqual(result["--input"], ["normal.bam", "tumor.bam"])
 
     def test_nargs_list_from_pipeline_stays_list(self):
         """When the pipeline argument itself is a list (nargs='+' at pipeline
@@ -249,10 +257,10 @@ class TestToDictAccumulationTypeSwitch(unittest.TestCase):
         not because of multiple entries but because argparse returned one.
         """
         args = PipelineItemArguments()
-        args.add_argument({'prefix': '--input', 'pipeline_arg': '%(bam)s'})
-        result = args.to_dict({'bam': ['normal.bam']})
-        self.assertIsInstance(result['--input'], list)
-        self.assertEqual(result['--input'], ['normal.bam'])
+        args.add_argument({"prefix": "--input", "pipeline_arg": "%(bam)s"})
+        result = args.to_dict({"bam": ["normal.bam"]})
+        self.assertIsInstance(result["--input"], list)
+        self.assertEqual(result["--input"], ["normal.bam"])
 
 
 class TestExpandListValuesGuard(unittest.TestCase):
@@ -268,58 +276,79 @@ class TestExpandListValuesGuard(unittest.TestCase):
         )
 
     def test_scalars_only_returns_original_as_single_item(self):
-        d = {'--input': 'val1', '--out': '/dir'}
+        d = {"--input": "val1", "--out": "/dir"}
         result = self.expand(d)
         self.assertEqual(result, [d])
 
     def test_plain_list_is_not_expanded(self):
         """Plain list (explicit YAML multi-value arg) → passed as-is, one dict."""
-        result = self.expand({'--input': ['n.bam', 't.bam'], '--out': '/dir'})
+        result = self.expand({"--input": ["n.bam", "t.bam"], "--out": "/dir"})
         self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]['--input'], ['n.bam', 't.bam'])
+        self.assertEqual(result[0]["--input"], ["n.bam", "t.bam"])
 
     def test_single_item_expandable_list_expands_to_scalar(self):
         """ExpandableList with 1 item → one dict with scalar value."""
         from pype.utils.arguments import ExpandableList
-        result = self.expand({'--input': ExpandableList(['val1']), '--out': '/dir'})
+
+        result = self.expand(
+            {"--input": ExpandableList(["val1"]), "--out": "/dir"}
+        )
         self.assertEqual(len(result), 1)
-        self.assertNotIsInstance(result[0]['--input'], list)
-        self.assertEqual(result[0]['--input'], 'val1')
+        self.assertNotIsInstance(result[0]["--input"], list)
+        self.assertEqual(result[0]["--input"], "val1")
 
     def test_two_item_expandable_list_expands_to_two_dicts(self):
         """ExpandableList with 2 items (e.g. interval files) → 2 scalar dicts."""
         from pype.utils.arguments import ExpandableList
-        result = self.expand({'--input': ExpandableList(['a.interval', 'b.interval']), '--out': '/dir'})
+
+        result = self.expand(
+            {
+                "--input": ExpandableList(["a.interval", "b.interval"]),
+                "--out": "/dir",
+            }
+        )
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]['--input'], 'a.interval')
-        self.assertEqual(result[1]['--input'], 'b.interval')
-        self.assertEqual(result[0]['--out'], '/dir')
-        self.assertEqual(result[1]['--out'], '/dir')
+        self.assertEqual(result[0]["--input"], "a.interval")
+        self.assertEqual(result[1]["--input"], "b.interval")
+        self.assertEqual(result[0]["--out"], "/dir")
+        self.assertEqual(result[1]["--out"], "/dir")
 
     def test_nested_expandable_list_flattened(self):
         """ExpandableList([[a,b]]) is flattened to [a,b] then expanded to 2 dicts."""
         from pype.utils.arguments import ExpandableList
-        result = self.expand({'--input': ExpandableList([['val1', 'val2']]), '--out': '/dir'})
+
+        result = self.expand(
+            {"--input": ExpandableList([["val1", "val2"]]), "--out": "/dir"}
+        )
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]['--input'], 'val1')
-        self.assertEqual(result[1]['--input'], 'val2')
+        self.assertEqual(result[0]["--input"], "val1")
+        self.assertEqual(result[1]["--input"], "val2")
 
     def test_multiple_expandable_lists_zipped(self):
         """Multiple ExpandableList keys are zipped together."""
         from pype.utils.arguments import ExpandableList
-        result = self.expand({
-            '--input': ExpandableList(['a.bam', 'b.bam']),
-            '--output': ExpandableList(['a.vcf', 'b.vcf']),
-        })
+
+        result = self.expand(
+            {
+                "--input": ExpandableList(["a.bam", "b.bam"]),
+                "--output": ExpandableList(["a.vcf", "b.vcf"]),
+            }
+        )
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[0], {'--input': 'a.bam', '--output': 'a.vcf'})
-        self.assertEqual(result[1], {'--input': 'b.bam', '--output': 'b.vcf'})
+        self.assertEqual(result[0], {"--input": "a.bam", "--output": "a.vcf"})
+        self.assertEqual(result[1], {"--input": "b.bam", "--output": "b.vcf"})
 
     def test_mismatched_expandable_lengths_raises(self):
         from pype.exceptions import ArgumentError
         from pype.utils.arguments import ExpandableList
+
         with self.assertRaises(ArgumentError):
-            self.expand({'--input': ExpandableList(['a', 'b']), '--output': ExpandableList(['x'])})
+            self.expand(
+                {
+                    "--input": ExpandableList(["a", "b"]),
+                    "--output": ExpandableList(["x"]),
+                }
+            )
 
 
 class TestCurrentStrelkaWorkaround(unittest.TestCase):
@@ -345,23 +374,23 @@ class TestCurrentStrelkaWorkaround(unittest.TestCase):
         """str(['val1', 'val2']) is valid Python literal syntax — the
         workaround accidentally works for the 2-BAM case because
         write_code inserts the string repr directly into the script."""
-        list_repr = str(['val1', 'val2'])
+        list_repr = str(["val1", "val2"])
         # Can be eval'd back to a list
-        self.assertEqual(eval(list_repr), ['val1', 'val2'])
+        self.assertEqual(eval(list_repr), ["val1", "val2"])
 
     def test_scalar_str_iterates_over_characters(self):
         """When return_args produces a plain string ('val1') and the results
         chunk does 'for bam in bams', it iterates over characters."""
-        bams = 'val1'
+        bams = "val1"
         chars = list(bams)
         # This is the bug: ['v', 'a', 'l', '1'], not ['val1']
-        self.assertEqual(chars, ['v', 'a', 'l', '1'])
+        self.assertEqual(chars, ["v", "a", "l", "1"])
 
     def test_correct_pattern_split_handles_both_cases(self):
         """The fix for the results chunk: '%(input)s'.split() works for both
         space-separated (post-join) and single values."""
-        self.assertEqual('val1 val2'.split(), ['val1', 'val2'])
-        self.assertEqual('val1'.split(), ['val1'])
+        self.assertEqual("val1 val2".split(), ["val1", "val2"])
+        self.assertEqual("val1".split(), ["val1"])
 
 
 class TestParseArgsToDictNargsGap(unittest.TestCase):
@@ -371,22 +400,24 @@ class TestParseArgsToDictNargsGap(unittest.TestCase):
     """
 
     def test_single_value_captured(self):
-        result = parse_args_to_dict(['--input', 'val1', '--output', '/dir'])
-        self.assertEqual(result['--input'], 'val1')
+        result = parse_args_to_dict(["--input", "val1", "--output", "/dir"])
+        self.assertEqual(result["--input"], "val1")
 
     def test_KNOWN_GAP_nargs_second_value_silently_dropped(self):
         """KNOWN GAP: '--input val1 val2' → only val1 captured.
         val2 is not '--'-prefixed so it falls to the 'skip positional' branch.
         """
-        result = parse_args_to_dict(['--input', 'val1', 'val2', '--output', '/dir'])
-        self.assertEqual(result['--input'], 'val1')
-        self.assertNotIn('val2', result)
+        result = parse_args_to_dict(
+            ["--input", "val1", "val2", "--output", "/dir"]
+        )
+        self.assertEqual(result["--input"], "val1")
+        self.assertNotIn("val2", result)
         # val2 was silently dropped — no error raised
 
     def test_flag_without_value_is_true(self):
-        result = parse_args_to_dict(['--exome', '--output', '/dir'])
-        self.assertIs(result['--exome'], True)
+        result = parse_args_to_dict(["--exome", "--output", "/dir"])
+        self.assertIs(result["--exome"], True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

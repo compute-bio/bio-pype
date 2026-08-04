@@ -301,7 +301,7 @@ class Command:
             try:
                 with open(manifest_path, "r") as f:
                     data = json.load(f)
-            except OSError, ValueError:
+            except (OSError, ValueError):
                 data = {"inputs": [], "outputs": []}
         paths = set(data.get(key, []))
         paths.add(path)

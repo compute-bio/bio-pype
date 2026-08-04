@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -322,9 +322,9 @@ class ComputeBioAPIClient:
         self,
         method: str,
         endpoint: str,
-        data: Optional[Dict[str, Any]] = None,
+        data: Optional[dict[str, Any]] = None,
         full_response: bool = False,
-    ) -> Optional[Dict[str, Any]]:
+    ) -> Optional[dict[str, Any]]:
         """
         Make HTTP request to compute.bio API.
 
@@ -438,7 +438,7 @@ class ComputeBioAPIClient:
 
     def _collect_worker_context(
         self, runtime_file: Optional[Path] = None
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         """
         Collect worker environment context for pipeline resubmission support.
 
@@ -563,7 +563,7 @@ class ComputeBioAPIClient:
         command_id: int,
         success: bool = True,
         message: str = "",
-        result: Optional[Dict[str, Any]] = None,
+        result: Optional[dict[str, Any]] = None,
     ) -> bool:
         """
         Report command completion.
@@ -734,7 +734,7 @@ class CommandWatcher(threading.Thread):
         # command_id -> result, for commands this session already ran. In memory
         # only: after a coordinator restart the state has moved on anyway, and a
         # replayed command is then indistinguishable from a fresh request.
-        self._handled: Dict[Any, Dict[str, Any]] = {}
+        self._handled: dict[Any, dict[str, Any]] = {}
 
         handler_info = ""
         if queue_handler:
@@ -826,7 +826,7 @@ class CommandWatcher(threading.Thread):
                 time.sleep(5)
 
     @staticmethod
-    def _replay_key(cmd: Dict[str, Any]) -> Optional[tuple]:
+    def _replay_key(cmd: dict[str, Any]) -> Optional[tuple]:
         """Identify a command for replay detection, or None if it may always run.
 
         Only commands that change the run are deduplicated. Reads (log retrieval,
@@ -845,13 +845,13 @@ class CommandWatcher(threading.Thread):
             return None
         return (cmd.get("id"), cmd_type, str(cmd.get("message", "")))
 
-    def _remember(self, key: tuple, result: Dict[str, Any]) -> None:
+    def _remember(self, key: tuple, result: dict[str, Any]) -> None:
         """Record a command as run, capping the history so it cannot grow forever."""
         self._handled[key] = result
         while len(self._handled) > _HANDLED_HISTORY:
             self._handled.pop(next(iter(self._handled)))
 
-    def _report(self, cmd_id: Any, result: Dict[str, Any]) -> None:
+    def _report(self, cmd_id: Any, result: dict[str, Any]) -> None:
         """Acknowledge and complete a command. Safe to repeat after a lost ack."""
         self.api_client.acknowledge_command(cmd_id)
         self.api_client.complete_command(

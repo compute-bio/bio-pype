@@ -10,7 +10,7 @@ Other validators (profile, pipeline) follow the same structure.
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Optional
 
 from pype.exceptions import SnippetResultsTemplateSobstitutionError
 from pype.utils.snippets import ArgumentList, SnippetMd, find_unescaped_percent
@@ -84,20 +84,20 @@ class SnippetValidator(DiagnosticCollector):
             context: ValidationContext for workspace information
         """
         self.context = context
-        self.diagnostics: List[Diagnostic] = []
+        self.diagnostics: list[Diagnostic] = []
         self.snippet: Optional[SnippetMd] = None
-        self.results_dict: Dict = {}
-        self.requirements_dict: Dict = {}
-        self.arguments_dict: Dict = {}
-        self.arguments_types: Dict = (
+        self.results_dict: dict = {}
+        self.requirements_dict: dict = {}
+        self.arguments_dict: dict = {}
+        self.arguments_types: dict = (
             {}
         )  # Store argument types for dummy value creation
-        self.arguments_long_names: Set[str] = (
+        self.arguments_long_names: set[str] = (
             set()
         )  # Only long names for snippet template validation
         self.friendly_name: str = ""
-        self.profile_files_dict: Dict = {}
-        self.profile_programs_dict: Dict = {}
+        self.profile_files_dict: dict = {}
+        self.profile_programs_dict: dict = {}
 
     def _find_raw_line(self, text: str, from_line: int = 0) -> int:
         """0-based file line index of ``text``, searching from ``from_line``.
@@ -235,7 +235,7 @@ class SnippetValidator(DiagnosticCollector):
             friendly_name=self.friendly_name,
         )
 
-    def _validate_required_sections(self, sections: Dict) -> None:
+    def _validate_required_sections(self, sections: dict) -> None:
         """Validate that all required sections are present."""
         for required in self.REQUIRED_SECTIONS:
             if required not in sections:
@@ -620,7 +620,7 @@ class SnippetValidator(DiagnosticCollector):
                 f"Could not validate arguments using ArgumentList: {e}"
             )
 
-    def _validate_argument(self, arg: Dict) -> None:
+    def _validate_argument(self, arg: dict) -> None:
         """Validate a single argument.
 
         Args:
@@ -780,7 +780,7 @@ class SnippetValidator(DiagnosticCollector):
                     "unescaped-percent",
                 )
 
-    def _validate_variables(self, content: str, sections: Dict) -> None:
+    def _validate_variables(self, content: str, sections: dict) -> None:
         """Validate variable definitions and usage.
 
         Args:
@@ -860,7 +860,7 @@ class SnippetValidator(DiagnosticCollector):
                 sections["snippet"],
             )
 
-    def _validate_cross_references(self, content: str, sections: Dict) -> None:
+    def _validate_cross_references(self, content: str, sections: dict) -> None:
         """Validate cross-references to profiles (namespaces and profile variables).
 
         Args:
@@ -997,7 +997,7 @@ class SnippetValidator(DiagnosticCollector):
                     )
 
     def _validate_io_declarations(
-        self, snippet_content: str, defined_variables: Set[str], section
+        self, snippet_content: str, defined_variables: set[str], section
     ) -> None:
         """Validate I/O declarations against defined variables.
 

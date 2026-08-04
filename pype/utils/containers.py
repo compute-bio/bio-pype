@@ -10,10 +10,9 @@ enabling portable profiles that work on any system.
 """
 
 from pathlib import Path
-from typing import Tuple
 
 
-def parse_container_reference(namespace_item: str) -> Tuple[str, str]:
+def parse_container_reference(namespace_item: str) -> tuple[str, str]:
     """Parse container reference into registry and image path.
 
     Handles various container reference formats:

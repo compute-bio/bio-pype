@@ -158,7 +158,7 @@ def get_modules_names(parent: types.ModuleType) -> list[str]:
                     setattr(parent, mod_name, loaded_mod)
                     modules.append(mod_name)
                     break  # Successfully loaded, stop searching
-            except ModuleNotFoundError, ImportError, AttributeError:
+            except (ModuleNotFoundError, ImportError, AttributeError):
                 continue  # This path failed, try next (e.g. fall back to default)
 
     return modules
@@ -206,7 +206,7 @@ def get_module_method(
                 return None
 
         return getattr(mod, method)
-    except AttributeError, ImportError, ModuleNotFoundError:
+    except (AttributeError, ImportError, ModuleNotFoundError):
         return None
 
 

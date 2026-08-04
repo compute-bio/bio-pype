@@ -2601,7 +2601,7 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
             raise ArgumentError(action, msg)
 
         # TypeErrors or ValueErrors also indicate errors
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             name = getattr(action.type, "__name__", repr(action.type))
             args = {"type": name, "value": arg_string}
             msg = _("invalid %(type)s value: %(value)r")

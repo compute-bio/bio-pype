@@ -16,7 +16,7 @@ Registry-specific work retained here:
 import hashlib
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from pype.registry.git_utils import GitInfo
 from pype.registry.metadata import Interface, SnippetMetadata
@@ -164,7 +164,7 @@ class SnippetMetadataExtractor:
             outputs = output_match.group(1).split()
         return inputs, outputs
 
-    def _extract_tools(self, content: str, namespaces: List[str]) -> List[str]:
+    def _extract_tools(self, content: str, namespaces: list[str]) -> list[str]:
         """Detect tool names from content and namespaces."""
         tools = set(namespaces)
         known_tools = [
@@ -245,11 +245,11 @@ class SnippetMetadataExtractor:
         self,
         path: Path,
         title: str,
-        tools: List[str],
-        namespaces: List[str],
+        tools: list[str],
+        namespaces: list[str],
         arguments: list = None,
-        results: List[str] = None,
-    ) -> List[str]:
+        results: list[str] = None,
+    ) -> list[str]:
         """Extract searchable keywords from path, title, tools, namespaces, args and results."""
         stopwords = {
             # generic English

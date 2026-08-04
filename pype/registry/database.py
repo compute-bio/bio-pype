@@ -7,7 +7,7 @@ their versions and registry information.
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Optional
 
 
 class PackageDatabase:
@@ -71,7 +71,7 @@ class PackageDatabase:
         )
         self.conn.commit()
 
-    def get_installed_packages(self) -> List[Dict]:
+    def get_installed_packages(self) -> list[dict]:
         """Get list of all installed package versions."""
         cursor = self.conn.cursor()
         cursor.execute(
@@ -81,7 +81,7 @@ class PackageDatabase:
 
     def get_package(
         self, name: str, registry_name: str = "", category: str = ""
-    ) -> Optional[Dict]:
+    ) -> Optional[dict]:
         """Get the most recently installed version of a package.
 
         If registry_name or category are given, filter to that specific atom.
@@ -102,7 +102,7 @@ class PackageDatabase:
 
     def get_package_versions(
         self, name: str, registry_name: str = "", category: str = ""
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Get all installed versions of a package.
 
         If registry_name or category are given, filter to that specific atom.
@@ -122,7 +122,7 @@ class PackageDatabase:
 
     def find_package_matches(
         self, name: str, registry_name: str = "", category: str = ""
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Return all distinct (registry_name, category) combinations for a package name.
 
         Used to detect ambiguity when an unqualified atom matches multiple installs.

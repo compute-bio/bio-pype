@@ -28,7 +28,7 @@ Example usage:
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -53,16 +53,16 @@ class ComputeTargetLimits:
     max_time_seconds: float
     max_gpus: int
     raw_max_time: str  # Original time string for display/sbatch
-    accounts: List[str] = field(
+    accounts: list[str] = field(
         default_factory=list
     )  # Valid billing accounts for this target
     node_count: int = (
         0  # Number of nodes in this partition (used as availability tiebreaker)
     )
-    nodes: List[str] = field(
+    nodes: list[str] = field(
         default_factory=list
     )  # Explicit host list; empty means "no restriction"
-    extra: Dict[str, Any] = field(default_factory=dict)  # Queue-specific extras
+    extra: dict[str, Any] = field(default_factory=dict)  # Queue-specific extras
 
 
 class ComputeTargetConfig:
@@ -75,14 +75,14 @@ class ComputeTargetConfig:
     """
 
     def __init__(
-        self, partitions: Optional[Dict[str, ComputeTargetLimits]] = None
+        self, partitions: Optional[dict[str, ComputeTargetLimits]] = None
     ):
         """Initialize partition config.
 
         Args:
             partitions: Dict mapping partition name to ComputeTargetLimits
         """
-        self.partitions: Dict[str, ComputeTargetLimits] = partitions or {}
+        self.partitions: dict[str, ComputeTargetLimits] = partitions or {}
 
     @classmethod
     def from_file(cls, config_path: Optional[str]) -> "ComputeTargetConfig":
@@ -194,7 +194,7 @@ class ComputeTargetConfig:
 
     @classmethod
     def _parse_raw_config(
-        cls, raw_config: Dict[str, Dict]
+        cls, raw_config: dict[str, dict]
     ) -> "ComputeTargetConfig":
         """Parse raw config dict into ComputeTargetLimits objects.
 
@@ -285,8 +285,8 @@ class ResourceMatcher:
         self.default_partition = default_partition
 
         # Pre-compute GPU vs non-GPU partition lists for fast filtering
-        self._gpu_partitions: List[str] = []
-        self._cpu_partitions: List[str] = []
+        self._gpu_partitions: list[str] = []
+        self._cpu_partitions: list[str] = []
 
         for name, limits in config.items():
             if limits.max_gpus > 0:
@@ -296,8 +296,8 @@ class ResourceMatcher:
 
     def select_partition(
         self,
-        requirements: Dict[str, Any],
-    ) -> Tuple[Optional[str], Dict[str, Any]]:
+        requirements: dict[str, Any],
+    ) -> tuple[Optional[str], dict[str, Any]]:
         """Select best partition and adjust requirements if needed.
 
         Strategy:
@@ -399,8 +399,8 @@ class ResourceMatcher:
     def validate_for_partition(
         self,
         partition: str,
-        requirements: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        requirements: dict[str, Any],
+    ) -> dict[str, Any]:
         """Validate and adjust requirements for a specific partition.
 
         Use this when the partition is already chosen (e.g., via env var)
@@ -466,8 +466,8 @@ class ResourceMatcher:
         self,
         req: "ParsedRequirements",
         limits: ComputeTargetLimits,
-        original: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        original: dict[str, Any],
+    ) -> dict[str, Any]:
         """Adjust requirements to fit within partition limits.
 
         Returns a copy of the original requirements with capped values.
@@ -510,8 +510,8 @@ class ResourceMatcher:
     def _fallback_selection(
         self,
         req: "ParsedRequirements",
-        original: Dict[str, Any],
-    ) -> Tuple[Optional[str], Dict[str, Any]]:
+        original: dict[str, Any],
+    ) -> tuple[Optional[str], dict[str, Any]]:
         """Handle fallback when no compatible partitions found."""
         fallback = self.default_partition
 
@@ -541,7 +541,7 @@ class ParsedRequirements:
     gpus: int
 
     @classmethod
-    def from_dict(cls, requirements: Dict[str, Any]) -> "ParsedRequirements":
+    def from_dict(cls, requirements: dict[str, Any]) -> "ParsedRequirements":
         """Parse requirements dict into canonical values."""
         return cls(
             cpus=int(requirements.get("ncpu", 1)),

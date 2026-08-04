@@ -33,24 +33,45 @@ class TestSnippets(unittest.TestCase):
         snippets.snippets(
             self.subparsers,
             None,
-            ["--log", tmp_path, "test_base", "--input", input_a, "--output", output_b],
+            [
+                "--log",
+                tmp_path,
+                "test_base",
+                "--input",
+                input_a,
+                "--output",
+                output_b,
+            ],
             "test_path",
         )
         with open(output_b, "rt") as file_out:
-            self.assertEqual(file_out.read(), "%sthis is a dummy file!\n" % a.lower())
+            self.assertEqual(
+                file_out.read(), "%sthis is a dummy file!\n" % a.lower()
+            )
         snippets.snippets(
             self.subparsers,
             None,
-            ["--log", tmp_path, "test_adv", "--input", input_a, "--output", output_c],
+            [
+                "--log",
+                tmp_path,
+                "test_adv",
+                "--input",
+                input_a,
+                "--output",
+                output_c,
+            ],
             "test_path",
         )
-        with open(output_b, "rt") as file_out1, open(output_c, "rt") as file_out2:
+        with (
+            open(output_b, "rt") as file_out1,
+            open(output_c, "rt") as file_out2,
+        ):
             self.assertEqual(file_out1.read(), file_out2.read())
 
     def test_friendly_name(self):
-        friendly_name = snippets.PYPE_SNIPPETS_MODULES["reverse_fa"].friendly_name(
-            {"--input": "test_file.txt"}
-        )
+        friendly_name = snippets.PYPE_SNIPPETS_MODULES[
+            "reverse_fa"
+        ].friendly_name({"--input": "test_file.txt"})
         self.assertEqual(friendly_name, "reverse_fa_test_file")
 
     def test_argument_choices_int_type_cast(self):
@@ -346,9 +367,14 @@ class TestSnippetLogDir(unittest.TestCase):
             f.write("x")
 
         with self.assertRaises(SystemExit):
-            self._run("test_fail_exit_code", ["--input", input_f, "--output", output_f])
+            self._run(
+                "test_fail_exit_code",
+                ["--input", input_f, "--output", output_f],
+            )
 
-        log_dir = SnippetLogDir(os.path.join(self.tmp_path, "test_fail_exit_code"))
+        log_dir = SnippetLogDir(
+            os.path.join(self.tmp_path, "test_fail_exit_code")
+        )
         self.assertFalse(log_dir.completed_successfully())
 
         for p in (input_f, output_f):
@@ -365,7 +391,8 @@ class TestSnippetLogDir(unittest.TestCase):
             os.remove(output_f)
 
         self._run(
-            "test_skip_check_results_md", ["--input", input_f, "--output", output_f]
+            "test_skip_check_results_md",
+            ["--input", input_f, "--output", output_f],
         )
 
         log_dir = SnippetLogDir(

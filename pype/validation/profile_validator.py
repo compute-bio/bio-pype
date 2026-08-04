@@ -6,7 +6,7 @@ The Profile class handles all YAML loading, parsing, and structure validation.
 
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Optional
 
 from pype.exceptions import CommandNamespaceError, ProfileError
 from pype.process import Namespace
@@ -43,12 +43,12 @@ class ProfileValidator(DiagnosticCollector):
             context: ValidationContext for workspace information
         """
         self.context = context
-        self.diagnostics: List[Diagnostic] = []
-        self.file_lines: List[str] = []
+        self.diagnostics: list[Diagnostic] = []
+        self.file_lines: list[str] = []
         self.profile: Optional[Profile] = None
-        self.profile_files: Dict[str, str] = {}
-        self.profile_variables: Dict[str, str] = {}
-        self.profile_programs: Dict[str, str] = {}
+        self.profile_files: dict[str, str] = {}
+        self.profile_variables: dict[str, str] = {}
+        self.profile_programs: dict[str, str] = {}
 
     def _load_file_lines(self, file_path: Path) -> None:
         """Load file into memory for line number lookup."""
@@ -56,7 +56,7 @@ class ProfileValidator(DiagnosticCollector):
             with open(file_path, "rt") as f:
                 self.file_lines = f.readlines()
 
-    def _get_line_nr(self, words_match: List[str]) -> int:
+    def _get_line_nr(self, words_match: list[str]) -> int:
         """Find line number for a section, using pre-loaded file lines.
 
         Args:
@@ -221,7 +221,7 @@ class ProfileValidator(DiagnosticCollector):
 
     def load_profile(
         self, file_path: Path
-    ) -> tuple[Optional[Profile], List[Diagnostic]]:
+    ) -> tuple[Optional[Profile], list[Diagnostic]]:
         """Load a profile and return it with any diagnostics.
 
         This method uses cached data if available (from a previous validate() call),
@@ -243,7 +243,7 @@ class ProfileValidator(DiagnosticCollector):
 
         return self.profile, self.diagnostics
 
-    def extract_profile_files(self, profile_path: Path) -> Dict[str, str]:
+    def extract_profile_files(self, profile_path: Path) -> dict[str, str]:
         """Extract profile files from a loaded Profile object.
 
         Uses cached data if available (from a previous validate() or load_profile() call).
@@ -262,7 +262,7 @@ class ProfileValidator(DiagnosticCollector):
 
         return self.profile_files
 
-    def extract_profile_variables(self, profile_path: Path) -> Dict[str, str]:
+    def extract_profile_variables(self, profile_path: Path) -> dict[str, str]:
         """Extract profile variables from a loaded Profile object.
 
         Uses cached data if available (from a previous validate() or load_profile() call).
@@ -281,7 +281,7 @@ class ProfileValidator(DiagnosticCollector):
 
         return self.profile_variables
 
-    def extract_profile_programs(self, profile_path: Path) -> Dict[str, str]:
+    def extract_profile_programs(self, profile_path: Path) -> dict[str, str]:
         """Extract profile programs from a loaded Profile object.
 
         Uses cached data if available (from a previous validate() or load_profile() call).

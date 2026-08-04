@@ -26,7 +26,7 @@ Probe findings folded in:
 import os
 import re
 import subprocess
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -56,7 +56,7 @@ USER = os.environ.get("USER", "unknown")
 # LSF has fewer distinct states than SLURM. The granularity that SLURM expresses
 # via state codes (boot fail, node fail, deadline, ...) LSF expresses as a reason
 # string on PEND/EXIT, so most nuance is recovered from the reason column, not here.
-LSF_STATES: Dict[str, Tuple[str, Optional[str]]] = {
+LSF_STATES: dict[str, tuple[str, Optional[str]]] = {
     "PEND": ("pending", None),
     "PROV": ("pending", "Provisioning"),
     "WAIT": ("pending", "Waiting (chunk job)"),
@@ -76,16 +76,16 @@ _RESOURCE_MATCHER: Optional["LsfResourceMatcher"] = None
 # Queue name -> its real current host set, queried once at queue init.
 # Used to tell a hand-trimmed 'nodes:' list (submit with -m) apart from the
 # untouched auto-generated full list (no -m; -q already covers it).
-_LIVE_NODES: Dict[str, set] = {}
+_LIVE_NODES: dict[str, set] = {}
 
 
 # ===== Queue (partition) config auto-generation =====
 
 
-def _bhosts_resource(host_line_kv: Dict[str, str], key: str) -> int:
+def _bhosts_resource(host_line_kv: dict[str, str], key: str) -> int:
     try:
         return int(float(host_line_kv.get(key, 0)))
-    except ValueError, TypeError:
+    except (ValueError, TypeError):
         return 0
 
 
@@ -115,7 +115,7 @@ def _gpus_from_resources(resources: str) -> int:
     return 0
 
 
-def _query_live_partition_data() -> Optional[Dict[str, Any]]:
+def _query_live_partition_data() -> Optional[dict[str, Any]]:
     """Query bqueues + lshosts, derive per-queue limits and real host sets.
 
     LSF model (vs SLURM): queues and hosts are decoupled. A queue's HOSTS:
@@ -151,12 +151,12 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
             timeout=15,
             stderr=subprocess.DEVNULL,
         )
-    except subprocess.SubprocessError, FileNotFoundError:
+    except (subprocess.SubprocessError, FileNotFoundError):
         return None
 
     # Parse lshosts. Confirmed GEL header:
     #   HOST_NAME type model cpuf ncpus maxmem maxswp server RESOURCES
-    host_limits: Dict[str, Dict] = {}
+    host_limits: dict[str, dict] = {}
     lines = hosts_raw.strip().splitlines()
     if not lines:
         return None
@@ -213,8 +213,8 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
     all_hosts = sorted(host_limits.keys())
 
     # Parse bqueues for queue names; pull limits per queue from bqueues -l.
-    config: Dict[str, Any] = {}
-    comments: Dict[str, str] = {}  # queue -> HOSTS: raw, for the file header
+    config: dict[str, Any] = {}
+    comments: dict[str, str] = {}  # queue -> HOSTS: raw, for the file header
     qlines = queues_raw.strip().splitlines()
     if not qlines:
         return None
@@ -307,7 +307,7 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
     return _write_partition_yaml(log_dir, live)
 
 
-def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
+def _write_partition_yaml(log_dir: str, live: dict[str, Any]) -> str:
     """Serialise a _query_live_partition_data() result to lsf_queues.yaml."""
     config = live["config"]
     comments = live["comments"]
@@ -337,7 +337,7 @@ def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
     return out_path
 
 
-def _queue_details(qname: str) -> Dict[str, Any]:
+def _queue_details(qname: str) -> dict[str, Any]:
     """Pull RUNLIMIT, MEMLIMIT and HOSTS from `bqueues -l <q>`.
 
     Confirmed GEL layout (only DEFAULT LIMITS carries a MEMLIMIT):
@@ -363,7 +363,7 @@ def _queue_details(qname: str) -> Dict[str, Any]:
 
     Returns {} on failure; individual keys may be missing.
     """
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     try:
         raw = subprocess.check_output(
             ["bqueues", "-l", qname],
@@ -371,7 +371,7 @@ def _queue_details(qname: str) -> Dict[str, Any]:
             timeout=10,
             stderr=subprocess.DEVNULL,
         )
-    except subprocess.SubprocessError, FileNotFoundError:
+    except (subprocess.SubprocessError, FileNotFoundError):
         return out
 
     # RUNLIMIT: "<n> min" possibly on the line after the RUNLIMIT label.
@@ -401,7 +401,7 @@ def _queue_details(qname: str) -> Dict[str, Any]:
     return out
 
 
-def _expand_hostgroup(token: str) -> Optional[List[str]]:
+def _expand_hostgroup(token: str) -> Optional[list[str]]:
     """Expand an LSF HOSTS token into concrete host names.
 
     Handles the forms seen on GEL doublehelix and DKFZ:
@@ -421,7 +421,7 @@ def _expand_hostgroup(token: str) -> Optional[List[str]]:
     if not token or token.lower() == "all":
         return None
 
-    names: List[str] = []
+    names: list[str] = []
     for piece in token.split():
         piece = piece.strip()
         if not piece:
@@ -442,7 +442,7 @@ def _expand_hostgroup(token: str) -> Optional[List[str]]:
     return names or None
 
 
-def _bmgroup_members(group: str) -> List[str]:
+def _bmgroup_members(group: str) -> list[str]:
     """Return the host members of an LSF hostgroup via `bmgroup <group>`.
 
     bmgroup output: 'GROUP_NAME  HOSTS' with hosts space-separated on the
@@ -457,10 +457,10 @@ def _bmgroup_members(group: str) -> List[str]:
             timeout=10,
             stderr=subprocess.DEVNULL,
         )
-    except subprocess.SubprocessError, FileNotFoundError:
+    except (subprocess.SubprocessError, FileNotFoundError):
         return []
 
-    members: List[str] = []
+    members: list[str] = []
     for line in raw.strip().splitlines():
         parts = line.split()
         if not parts or parts[0] == "GROUP_NAME":
@@ -552,7 +552,7 @@ class LsfQuotaManager(ResourceManager):
             )
             # "No unfinished job found" goes to stderr; stdout is empty then.
             return len([l for l in result.stdout.split("\n") if l.strip()])
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return self.max_jobs  # fail-safe: assume at quota
 
     def can_allocate(self, job_count: int = 1) -> bool:
@@ -564,7 +564,7 @@ class LsfQuotaManager(ResourceManager):
     def release(self, *args, **kwargs) -> None:
         pass
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         current = self.get_current_queue_count()
         return {
             "current_jobs": current,
@@ -616,9 +616,9 @@ class LsfCommandHandler(QueueCommandHandler):
     def submit_job(
         self,
         command: str,
-        requirements: Dict[str, Any],
+        requirements: dict[str, Any],
         run_id: Optional[str] = None,
-        queue_deps: Optional[List[str]] = None,
+        queue_deps: Optional[list[str]] = None,
     ) -> Optional[str]:
         requirements = dict(requirements)
         if "name" not in requirements:
@@ -628,14 +628,14 @@ class LsfCommandHandler(QueueCommandHandler):
         )
         return self._submit_to_lsf(bsub_cmd, script)
 
-    def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
+    def check_job_status(self, queue_id: str) -> tuple[str, Optional[str]]:
         return self.get_all_job_states([queue_id]).get(
             queue_id, ("unknown", None)
         )
 
     def get_all_job_states(
-        self, queue_ids: List[str]
-    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        self, queue_ids: list[str]
+    ) -> dict[str, tuple[str, Optional[str]]]:
         """Query all tracked jobs.
 
         bjobs -a shows active + recently-finished jobs (the live + short-term
@@ -648,7 +648,7 @@ class LsfCommandHandler(QueueCommandHandler):
             return {}
 
         tracked = set(queue_ids)
-        states: Dict[str, Tuple[str, Optional[str]]] = {}
+        states: dict[str, tuple[str, Optional[str]]] = {}
 
         # 1. bjobs -a — active + recently completed, with exit code and reason.
         try:
@@ -704,7 +704,7 @@ class LsfCommandHandler(QueueCommandHandler):
 
         return states
 
-    def _bhist_state(self, job_id: str) -> Optional[Tuple[str, Optional[str]]]:
+    def _bhist_state(self, job_id: str) -> Optional[tuple[str, Optional[str]]]:
         """Resolve a single job's terminal state from bhist -l."""
         try:
             raw = subprocess.run(
@@ -713,7 +713,7 @@ class LsfCommandHandler(QueueCommandHandler):
                 text=True,
                 timeout=10,
             ).stdout
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return None
         if not raw.strip():
             return None
@@ -737,10 +737,10 @@ class LsfCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return False
 
-    def cancel_jobs(self, queue_ids: List[str]) -> bool:
+    def cancel_jobs(self, queue_ids: list[str]) -> bool:
         if not queue_ids:
             return True
         try:
@@ -750,7 +750,7 @@ class LsfCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return False
 
     def get_queue_load(self) -> int:
@@ -761,9 +761,9 @@ class LsfCommandHandler(QueueCommandHandler):
     def _build_bsub_command(
         self,
         command: str,
-        requirements: Dict[str, Any],
-        queue_deps: Optional[List[str]] = None,
-    ) -> Tuple[List[str], str]:
+        requirements: dict[str, Any],
+        queue_deps: Optional[list[str]] = None,
+    ) -> tuple[list[str], str]:
         resource_matcher = get_resource_matcher(self.partition)
         if self.partition:
             selected_partition = self.partition
@@ -796,9 +796,9 @@ class LsfCommandHandler(QueueCommandHandler):
         #   select[mem>N]   -> only hosts that HAVE at least N MB free
         #   rusage[mem=N]   -> reserve N MB (total job memory) for the scheduler
         #   span[hosts=1]   -> keep all slots on one host (single-node)
-        select_clauses: List[str] = []
-        rusage_clauses: List[str] = []
-        span_clauses: List[str] = []
+        select_clauses: list[str] = []
+        rusage_clauses: list[str] = []
+        span_clauses: list[str] = []
 
         ncpu = int(adjusted.get("ncpu", 0)) if "ncpu" in adjusted else 0
         if ncpu > 0:
@@ -858,7 +858,7 @@ class LsfCommandHandler(QueueCommandHandler):
             args.extend(["-gpu", gpu_spec])
 
         # Assemble the -R string from whatever clauses apply.
-        r_parts: List[str] = []
+        r_parts: list[str] = []
         if select_clauses:
             r_parts.append("select[" + " ".join(select_clauses) + "]")
         if rusage_clauses:
@@ -958,7 +958,7 @@ class LsfCommandHandler(QueueCommandHandler):
         return args, wrapped
 
     def _submit_to_lsf(
-        self, bsub_cmd: List[str], script: str = ""
+        self, bsub_cmd: list[str], script: str = ""
     ) -> Optional[str]:
         try:
             result = subprocess.run(
@@ -1155,7 +1155,7 @@ class LsfQueue(BaseQueue):
         self._cleanup_api_watchers()
 
     def _submit_job(
-        self, run_id: str, job_data: Dict[str, Any]
+        self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[str]:
         """Translate pype dep run_ids → LSF job IDs for -w 'done(...)'."""
         command = job_data.get("command")
@@ -1177,7 +1177,7 @@ class LsfQueue(BaseQueue):
 
     def _get_ready_jobs_queue_specific(
         self,
-    ) -> List[Tuple[str, Dict[str, Any]]]:
+    ) -> list[tuple[str, dict[str, Any]]]:
         """Jobs are ready when all deps are submitted, running, or completed.
 
         LSF enforces ordering natively via -w 'done(<id>)', so a dependent can
@@ -1197,8 +1197,8 @@ class LsfQueue(BaseQueue):
         return ready
 
     def _get_all_job_statuses(
-        self, jobs: List[Tuple[str, Dict[str, Any]]]
-    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        self, jobs: list[tuple[str, dict[str, Any]]]
+    ) -> dict[str, tuple[str, Optional[str]]]:
         """Bulk LSF status query: one bjobs call (+ bhist fallback) for all jobs."""
         queue_id_to_run_id = {
             job_data["queue_id"]: run_id
@@ -1231,7 +1231,7 @@ class LsfQueue(BaseQueue):
 
 
 def get_handler(
-    runtime_data: Optional[Dict[str, Any]] = None,
+    runtime_data: Optional[dict[str, Any]] = None,
 ) -> LsfCommandHandler:
     """Get a configured LsfCommandHandler, optionally restoring settings from metadata."""
     if runtime_data:

@@ -27,8 +27,10 @@ from pype.pype_modules.queues.parallel import ParallelCommandHandler
 from pype.pype_modules.queues.slurm import SlurmCommandHandler
 from pype.utils import compute_bio_api
 from pype.utils.compute_bio_api import CommandWatcher, ComputeBioAPIClient
-from pype.utils.queue_commands import (_update_command_requirements,
-                                       execute_command)
+from pype.utils.queue_commands import (
+    _update_command_requirements,
+    execute_command,
+)
 from pype.utils.runtime import Runtime
 
 
@@ -53,7 +55,7 @@ class APICommandTestCase(unittest.TestCase):
                 "queue_id": "2",
                 "submitted_at": "t",
                 "command": (
-                    "PYPE_SNIPPET_REQUIREMENTS='{\"mem\": \"8G\"}' "
+                    'PYPE_SNIPPET_REQUIREMENTS=\'{"mem": "8G"}\' '
                     "pype snippets --log /x foo"
                 ),
             },
@@ -70,7 +72,10 @@ class APICommandTestCase(unittest.TestCase):
         """Execute a command exactly as CommandWatcher would."""
         return execute_command(
             handler or self.handler,
-            {"command_type": command_type, "message": json.dumps(message or {})},
+            {
+                "command_type": command_type,
+                "message": json.dumps(message or {}),
+            },
             self.runtime_file,
         )
 
@@ -98,7 +103,11 @@ class TestDispatchAllowlist(APICommandTestCase):
 
     def test_unmarked_queue_methods_are_unreachable(self):
         """Internal cancel helpers act on any job of this user, not just ours."""
-        for command_type in ("cancel_jobs", "_cancel_job_impl", "get_queue_load"):
+        for command_type in (
+            "cancel_jobs",
+            "_cancel_job_impl",
+            "get_queue_load",
+        ):
             result = self.call(command_type, {"99999": 0})
             self.assertFalse(result["success"])
             self.assertIn("Unknown command", result["error"])
@@ -165,13 +174,15 @@ class TestIdentifierValidation(APICommandTestCase):
         ]
         for resources in bad:
             result = self.call(
-                "edit_job_resources", {"run_id": "BBBBBBBBBB", "resources": resources}
+                "edit_job_resources",
+                {"run_id": "BBBBBBBBBB", "resources": resources},
             )
             self.assertFalse(result["success"], resources)
 
     def test_invalid_log_type_is_rejected(self):
         result = self.call(
-            "get_snippet_logs", {"task_id": "BBBBBBBBBB", "log_type": "../../etc/passwd"}
+            "get_snippet_logs",
+            {"task_id": "BBBBBBBBBB", "log_type": "../../etc/passwd"},
         )
         self.assertFalse(result["success"])
         self.assertIn("Invalid log_type", result["error"])
@@ -193,18 +204,22 @@ class TestLegitimateOperationsUnaffected(APICommandTestCase):
 
     def test_repeated_resubmit_is_still_rejected(self):
         """Double tap on the UI must not reset an already-pending job."""
-        self.assertTrue(self.call("resubmit_job", {"run_id": "BBBBBBBBBB"})["success"])
+        self.assertTrue(
+            self.call("resubmit_job", {"run_id": "BBBBBBBBBB"})["success"]
+        )
         second = self.call("resubmit_job", {"run_id": "BBBBBBBBBB"})
         self.assertFalse(second["success"])
         self.assertIn("expected failed or cancelled", second["error"])
 
     def test_edit_job_resources(self):
         result = self.call(
-            "edit_job_resources", {"run_id": "AAAAAAAAAA", "resources": {"ncpu": 16}}
+            "edit_job_resources",
+            {"run_id": "AAAAAAAAAA", "resources": {"ncpu": 16}},
         )
         self.assertTrue(result["success"])
         self.assertEqual(
-            self.handler.runtime.read()["AAAAAAAAAA"]["requirements"], {"ncpu": 16}
+            self.handler.runtime.read()["AAAAAAAAAA"]["requirements"],
+            {"ncpu": 16},
         )
 
 
@@ -213,7 +228,7 @@ class TestCommandRequirementsRewrite(unittest.TestCase):
     the job, so it has to survive values that mean something to re.sub."""
 
     COMMAND = (
-        "PYPE_SNIPPET_REQUIREMENTS='{\"mem\": \"8G\"}' "
+        'PYPE_SNIPPET_REQUIREMENTS=\'{"mem": "8G"}\' '
         "pype snippets --log /x foo"
     )
 
@@ -222,13 +237,15 @@ class TestCommandRequirementsRewrite(unittest.TestCase):
         return json.loads(token.split("=", 1)[1])
 
     def test_override_reaches_the_command(self):
-        out = _update_command_requirements(self.COMMAND, {"mem": "32G", "ncpu": 8})
-        self.assertEqual(
-            self.requirements_of(out), {"mem": "32G", "ncpu": 8}
+        out = _update_command_requirements(
+            self.COMMAND, {"mem": "32G", "ncpu": 8}
         )
+        self.assertEqual(self.requirements_of(out), {"mem": "32G", "ncpu": 8})
 
     def test_variable_is_injected_when_absent(self):
-        out = _update_command_requirements("pype snippets --log /x foo", {"ncpu": 4})
+        out = _update_command_requirements(
+            "pype snippets --log /x foo", {"ncpu": 4}
+        )
         self.assertEqual(self.requirements_of(out), {"ncpu": 4})
 
     def test_backslash_values_are_not_reinterpreted(self):
@@ -246,7 +263,9 @@ class TestCommandRequirementsRewrite(unittest.TestCase):
             )
 
     def test_invalid_group_reference_does_not_break_the_command(self):
-        out = _update_command_requirements(self.COMMAND, {"nodelist": r"\g<99>"})
+        out = _update_command_requirements(
+            self.COMMAND, {"nodelist": r"\g<99>"}
+        )
         self.assertEqual(self.requirements_of(out)["nodelist"], r"\g<99>")
 
     def test_existing_requirements_are_preserved(self):
@@ -280,7 +299,10 @@ class TestAttemptTargeting(APICommandTestCase):
 
     def test_current_attempt_counts_from_one(self):
         self.assertEqual(
-            self.handler.current_attempt(self.handler.runtime.read()["BBBBBBBBBB"]), 3
+            self.handler.current_attempt(
+                self.handler.runtime.read()["BBBBBBBBBB"]
+            ),
+            3,
         )
         self.assertEqual(self.handler.current_attempt({}), 1)
 
@@ -322,7 +344,11 @@ class TestAttemptTargeting(APICommandTestCase):
         for bad in ("3", 3.0, True, [3]):
             result = self.call(
                 "edit_job_resources",
-                {"run_id": "BBBBBBBBBB", "attempt": bad, "resources": {"mem": "1G"}},
+                {
+                    "run_id": "BBBBBBBBBB",
+                    "attempt": bad,
+                    "resources": {"mem": "1G"},
+                },
             )
             self.assertFalse(result["success"], repr(bad))
 
@@ -340,9 +366,14 @@ class TestAttemptTargeting(APICommandTestCase):
 
     def test_a_resubmit_advances_the_attempt(self):
         """So the same command replayed afterwards no longer applies."""
-        self.assertTrue(self.call("resubmit_job", {"run_id": "BBBBBBBBBB",
-                                                   "attempt": 3})["success"])
-        again = self.call("resubmit_job", {"run_id": "BBBBBBBBBB", "attempt": 3})
+        self.assertTrue(
+            self.call("resubmit_job", {"run_id": "BBBBBBBBBB", "attempt": 3})[
+                "success"
+            ]
+        )
+        again = self.call(
+            "resubmit_job", {"run_id": "BBBBBBBBBB", "attempt": 3}
+        )
         self.assertFalse(again["success"])
 
 
@@ -362,14 +393,18 @@ class TestCommandReplay(unittest.TestCase):
         self.completed = []
 
         watcher = CommandWatcher.__new__(CommandWatcher)
-        watcher.queuelog = type("L", (), {"log": logging.getLogger("test_replay")})()
+        watcher.queuelog = type(
+            "L", (), {"log": logging.getLogger("test_replay")}
+        )()
         watcher._handled = {}
         watcher.progress_watcher = None
         watcher.runtime_file = None
         watcher.queue_handler = object()
 
         client = mock.Mock()
-        client.acknowledge_command.side_effect = lambda cid: self.acked.append(cid)
+        client.acknowledge_command.side_effect = lambda cid: self.acked.append(
+            cid
+        )
         client.complete_command.side_effect = (
             lambda cid, **kw: self.completed.append((cid, kw.get("success")))
         )
@@ -408,19 +443,41 @@ class TestCommandReplay(unittest.TestCase):
         """compute.bio keeps one WorkerCommand row per (pipeline, command_type)
         and rewrites its message, so a second resubmit for a different job
         arrives carrying the previous request's id."""
-        self.deliver([{"id": 9, "command_type": "resubmit_job",
-                       "message": '{"run_id": "AAAAAAAAAA"}'}])
-        self.deliver([{"id": 9, "command_type": "resubmit_job",
-                       "message": '{"run_id": "BBBBBBBBBB"}'}])
-        self.assertEqual(len(self.executed), 2, "the second job must be resubmitted")
+        self.deliver(
+            [
+                {
+                    "id": 9,
+                    "command_type": "resubmit_job",
+                    "message": '{"run_id": "AAAAAAAAAA"}',
+                }
+            ]
+        )
+        self.deliver(
+            [
+                {
+                    "id": 9,
+                    "command_type": "resubmit_job",
+                    "message": '{"run_id": "BBBBBBBBBB"}',
+                }
+            ]
+        )
+        self.assertEqual(
+            len(self.executed), 2, "the second job must be resubmitted"
+        )
 
     def test_reads_are_never_deduplicated(self):
         """The reported regression: asking for stdout after stderr reused the
         same command id, so the log request was answered from cache."""
-        stderr = {"id": 3, "command_type": "get_snippet_logs",
-                  "message": '{"task_id": "X", "log_type": "stderr"}'}
-        stdout = {"id": 3, "command_type": "get_snippet_logs",
-                  "message": '{"task_id": "X", "log_type": "stdout"}'}
+        stderr = {
+            "id": 3,
+            "command_type": "get_snippet_logs",
+            "message": '{"task_id": "X", "log_type": "stderr"}',
+        }
+        stdout = {
+            "id": 3,
+            "command_type": "get_snippet_logs",
+            "message": '{"task_id": "X", "log_type": "stdout"}',
+        }
         self.deliver([stderr])
         self.deliver([stdout])
         self.deliver([stderr])  # a refresh must refetch, not echo
@@ -429,7 +486,10 @@ class TestCommandReplay(unittest.TestCase):
 
     def test_distinct_commands_all_run(self):
         self.deliver(
-            [{"id": i, "command_type": "cancel", "message": "{}"} for i in range(3)]
+            [
+                {"id": i, "command_type": "cancel", "message": "{}"}
+                for i in range(3)
+            ]
         )
         self.assertEqual(len(self.executed), 3)
 
@@ -467,17 +527,27 @@ class TestPlaintextWarning(unittest.TestCase):
         client, log = self.client("http://127.0.0.1:8000/api")
         # urlopen is stubbed so the test never leaves the machine; the warning
         # is emitted before the request is attempted either way.
-        with mock.patch.object(compute_bio_api, "urlopen", side_effect=OSError("no")):
+        with mock.patch.object(
+            compute_bio_api, "urlopen", side_effect=OSError("no")
+        ):
             for _ in range(3):
                 client._make_request("GET", "health/")
-        insecure = [c for c in log.warning.call_args_list if "INSECURE" in str(c)]
-        self.assertEqual(len(insecure), 3, "one warning per request, not once at startup")
+        insecure = [
+            c for c in log.warning.call_args_list if "INSECURE" in str(c)
+        ]
+        self.assertEqual(
+            len(insecure), 3, "one warning per request, not once at startup"
+        )
 
     def test_https_does_not_warn(self):
         client, log = self.client("https://example.org/api")
-        with mock.patch.object(compute_bio_api, "urlopen", side_effect=OSError("no")):
+        with mock.patch.object(
+            compute_bio_api, "urlopen", side_effect=OSError("no")
+        ):
             client._make_request("GET", "health/")
-        self.assertFalse([c for c in log.warning.call_args_list if "INSECURE" in str(c)])
+        self.assertFalse(
+            [c for c in log.warning.call_args_list if "INSECURE" in str(c)]
+        )
 
 
 if __name__ == "__main__":

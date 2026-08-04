@@ -19,7 +19,7 @@ import os
 import re
 from pathlib import Path
 from subprocess import PIPE, Popen
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import yaml
 
@@ -77,7 +77,7 @@ def find_unescaped_percent(code: str):
     return None
 
 
-def get_requirements(base: Dict[str, Any]) -> Dict[str, Any]:
+def get_requirements(base: dict[str, Any]) -> dict[str, Any]:
     """Return base requirements with any PYPE_SNIPPET_REQUIREMENTS overrides applied.
 
     Set PYPE_SNIPPET_REQUIREMENTS to a JSON dict to override individual keys at
@@ -89,13 +89,13 @@ def get_requirements(base: Dict[str, Any]) -> Dict[str, Any]:
         return base
     try:
         return {**(base or {}), **json.loads(override_str)}
-    except json.JSONDecodeError, TypeError:
+    except (json.JSONDecodeError, TypeError):
         return base
 
 
 def snippets_modules_list(
-    snippets_dict: Dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
-) -> Dict[str, Any]:
+    snippets_dict: dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
+) -> dict[str, Any]:
     """Load Python snippet modules.
 
     Args:
@@ -119,8 +119,8 @@ def snippets_modules_list(
 
 
 def snippets_md_list(
-    snippets_dict: Dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
-) -> Dict[str, Any]:
+    snippets_dict: dict[str, Any], pype_snippets: Any = PYPE_SNIPPETS
+) -> dict[str, Any]:
     """Load Markdown snippet modules.
 
     Args:
@@ -192,18 +192,18 @@ class Snippet:
         except AttributeError:
             return True
 
-    def requirements(self) -> Dict[str, Any]:
+    def requirements(self) -> dict[str, Any]:
         """Get snippet requirements."""
         return get_requirements(self.mod.requirements())
 
-    def friendly_name(self, args: Dict[str, Any]) -> str:
+    def friendly_name(self, args: dict[str, Any]) -> str:
         """Get friendly name for the snippet."""
         try:
             return self.mod.friendly_name(args)
         except AttributeError:
             return self.module_name
 
-    def results(self, args: Dict[str, Any]) -> Any:
+    def results(self, args: dict[str, Any]) -> Any:
         """Get results from the snippet."""
         try:
             return self.mod.results(args)
@@ -222,7 +222,7 @@ class Snippet:
         return self.mod.add_parser(subparsers, self.module_name)
 
     def snippet(
-        self, parser: Any, args: Dict[str, Any], profile: Any, log: Any
+        self, parser: Any, args: dict[str, Any], profile: Any, log: Any
     ) -> Any:
         """Execute the snippet."""
         program = getattr(self.mod, self.module_name)
@@ -256,7 +256,7 @@ class SnippetMd:
         self.cached_results = None
         self.cached_name = None
 
-    def requirements(self) -> Dict[str, Any]:
+    def requirements(self) -> dict[str, Any]:
         """Get snippet requirements."""
         requirements_chunk = self.mod["requirements"].strip().split("\n")
         requirements = None
@@ -286,11 +286,11 @@ class SnippetMd:
             self.parse_results_chunks(PYPE_TMP)
             if self.results_chunk is not None:
                 return self.results_chunk.check_results
-        except KeyError, AttributeError:
+        except (KeyError, AttributeError):
             pass
         return True
 
-    def friendly_name(self, args: Dict[str, Any]) -> str:
+    def friendly_name(self, args: dict[str, Any]) -> str:
         """Get friendly name for the snippet."""
         if self.cached_name is None:
             args = self.return_args(args)
@@ -302,7 +302,7 @@ class SnippetMd:
                 self.cached_name = self.module_name
         return self.cached_name
 
-    def results(self, args: Dict[str, Any]) -> Any:
+    def results(self, args: dict[str, Any]) -> Any:
         """Get results from the snippet."""
         if self.cached_results is None:
             args = self.return_args(args)
@@ -326,7 +326,7 @@ class SnippetMd:
         return arguments.add_to_parser(self.add_parser(parser))
 
     def snippet(
-        self, parser: Any, args: Dict[str, Any], profile: Any, log: Any
+        self, parser: Any, args: dict[str, Any], profile: Any, log: Any
     ) -> None:
         """Execute the snippet."""
         self.parse_snippet_chunks(log.__path__)
@@ -430,7 +430,7 @@ class SnippetMd:
             elif open_chunk is True:
                 self.name_chunk.add_code(line)
 
-    def return_args(self, args: Dict[str, Any]) -> Dict[str, Any]:
+    def return_args(self, args: dict[str, Any]) -> dict[str, Any]:
         """Return arguments for the snippet."""
         if any(k.startswith("-") for k in args.keys()):
             matching_args = {}
@@ -518,7 +518,7 @@ class CodeChunk:
             )
 
     def write_code(
-        self, args: Dict[str, Any], log: Optional[Any] = None
+        self, args: dict[str, Any], log: Optional[Any] = None
     ) -> None:
         """Write code to the file."""
         args_replace = {}
@@ -576,7 +576,7 @@ class CodeChunk:
                 "Write chunk %s code into %s" % (self.id, self.code_file)
             )
 
-    def set_io(self, args: Dict[str, Any]) -> None:
+    def set_io(self, args: dict[str, Any]) -> None:
         """Set input/output for the chunk."""
         self.input = []
         self.output = []
@@ -813,10 +813,10 @@ class ChunksCommands:
 
     def add_chunks(
         self,
-        chunks: List[CodeChunk],
-        args: Dict[str, Any],
-        results: Dict[str, Any],
-        requirements: Dict[str, Any],
+        chunks: list[CodeChunk],
+        args: dict[str, Any],
+        results: dict[str, Any],
+        requirements: dict[str, Any],
     ) -> None:
         """Add chunks to the commands.
 

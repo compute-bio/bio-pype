@@ -12,7 +12,7 @@ Example:
 """
 
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
 from pype.argparse import ArgumentParser, _SubParsersAction
@@ -60,7 +60,7 @@ def add_parser(
 
 
 def queues_args(
-    parser: ArgumentParser, argv: List[str], profile: str
+    parser: ArgumentParser, argv: list[str], profile: str
 ) -> Optional[Any]:
     """Process queues command arguments.
 
@@ -83,7 +83,7 @@ def queues_args(
         default=PYPE_LOGDIR,
         help=(f"Path used for the queue commands logs. Default: {PYPE_LOGDIR}"),
     )
-    queue_list: Dict[str, Any] = _get_queue_commands(lastparsers)
+    queue_list: dict[str, Any] = _get_queue_commands(lastparsers)
     args, extra = parser.parse_known_args(argv)
     try:
         used_queue = args.queue

@@ -7,7 +7,7 @@ All orchestration logic is in BaseQueue (queue_base.py).
 import os
 import re
 import subprocess
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -33,7 +33,7 @@ USER = os.environ.get("USER", "unknown")
 
 # Exhaustive SLURM state table — short codes (squeue %t) and long names (sacct State).
 # Value: (pype_status, default_reason)
-SLURM_STATES: Dict[str, Tuple[str, Optional[str]]] = {
+SLURM_STATES: dict[str, tuple[str, Optional[str]]] = {
     # Short codes
     "BF": ("failed", "Boot fail"),
     "CA": ("cancelled", None),
@@ -84,13 +84,13 @@ _RESOURCE_MATCHER: Optional["SlurmResourceMatcher"] = None
 # Used to tell a hand-trimmed 'nodes:' list (submit with --nodelist) apart
 # from the untouched auto-generated full list (no --nodelist; --partition
 # already covers it). Mirrors LSF's _LIVE_NODES (see queue_lsf.py).
-_LIVE_NODES: Dict[str, set] = {}
+_LIVE_NODES: dict[str, set] = {}
 
 
 # ===== Partition config auto-generation =====
 
 
-def _parse_scontrol_kv(line: str) -> Dict[str, str]:
+def _parse_scontrol_kv(line: str) -> dict[str, str]:
     result = {}
     for m in re.finditer(r"(\w+)=(\S*)", line):
         result[m.group(1)] = m.group(2)
@@ -108,7 +108,7 @@ def _gres_gpu_count(gres: str) -> int:
     return count
 
 
-def _query_live_partition_data() -> Optional[Dict[str, Any]]:
+def _query_live_partition_data() -> Optional[dict[str, Any]]:
     """Query scontrol, derive per-partition limits and real node sets.
 
     Returns None on query failure, else a dict with key "config" (the
@@ -130,12 +130,12 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
             timeout=15,
             stderr=subprocess.DEVNULL,
         )
-    except subprocess.SubprocessError, FileNotFoundError:
+    except (subprocess.SubprocessError, FileNotFoundError):
         return None
 
     # Build node limits and partition membership from node records
-    node_limits: Dict[str, Dict] = {}
-    partition_nodes: Dict[str, List[str]] = {}
+    node_limits: dict[str, dict] = {}
+    partition_nodes: dict[str, list[str]] = {}
     for line in nodes_raw.strip().splitlines():
         kv = _parse_scontrol_kv(line)
         name = kv.get("NodeName")
@@ -158,7 +158,7 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
             if part:
                 partition_nodes.setdefault(part, []).append(name)
 
-    config: Dict[str, Any] = {}
+    config: dict[str, Any] = {}
     for line in parts_raw.strip().splitlines():
         kv = _parse_scontrol_kv(line)
         part_name = kv.get("PartitionName")
@@ -210,7 +210,7 @@ def _generate_partition_config(log_dir: str) -> Optional[str]:
     return _write_partition_yaml(log_dir, live)
 
 
-def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
+def _write_partition_yaml(log_dir: str, live: dict[str, Any]) -> str:
     """Serialise a _query_live_partition_data() result to slurm_partitions.yaml."""
     config = live["config"]
     out_path = os.path.join(log_dir, "slurm_partitions.yaml")
@@ -232,7 +232,7 @@ def _write_partition_yaml(log_dir: str, live: Dict[str, Any]) -> str:
 # ===== Resource management =====
 
 
-def get_user_fairshare(username: str) -> Dict[str, float]:
+def get_user_fairshare(username: str) -> dict[str, float]:
     """Query sshare for per-account fairshare scores. Returns {} if unavailable."""
     try:
         result = subprocess.run(
@@ -268,7 +268,7 @@ class SlurmResourceMatcher(ResourceMatcher):
 
     def __init__(self, config, default_partition=None, username=None):
         super().__init__(config, default_partition)
-        self._fairshare: Dict[str, float] = (
+        self._fairshare: dict[str, float] = (
             get_user_fairshare(username) if username else {}
         )
 
@@ -303,7 +303,7 @@ class SlurmQuotaManager(ResourceManager):
                 timeout=5,
             )
             return len([l for l in result.stdout.split("\n") if l.strip()])
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return self.max_jobs  # fail-safe: assume at quota
 
     def can_allocate(self, job_count: int = 1) -> bool:
@@ -315,7 +315,7 @@ class SlurmQuotaManager(ResourceManager):
     def release(self, *args, **kwargs) -> None:
         pass
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         current = self.get_current_queue_count()
         return {
             "current_jobs": current,
@@ -368,9 +368,9 @@ class SlurmCommandHandler(QueueCommandHandler):
     def submit_job(
         self,
         command: str,
-        requirements: Dict[str, Any],
+        requirements: dict[str, Any],
         run_id: Optional[str] = None,
-        queue_deps: Optional[List[str]] = None,
+        queue_deps: Optional[list[str]] = None,
     ) -> Optional[str]:
         requirements = dict(requirements)
         if "name" not in requirements:
@@ -380,14 +380,14 @@ class SlurmCommandHandler(QueueCommandHandler):
         )
         return self._submit_to_slurm(sbatch_cmd)
 
-    def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
+    def check_job_status(self, queue_id: str) -> tuple[str, Optional[str]]:
         return self.get_all_job_states([queue_id]).get(
             queue_id, ("unknown", None)
         )
 
     def get_all_job_states(
-        self, queue_ids: List[str]
-    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        self, queue_ids: list[str]
+    ) -> dict[str, tuple[str, Optional[str]]]:
         """Query all tracked jobs in one sacct + squeue call.
 
         sacct provides terminal/historic states (base layer).
@@ -398,7 +398,7 @@ class SlurmCommandHandler(QueueCommandHandler):
             return {}
 
         tracked = set(queue_ids)
-        states: Dict[str, Tuple[str, Optional[str]]] = {}
+        states: dict[str, tuple[str, Optional[str]]] = {}
 
         # 1. sacct — terminal/historic states
         try:
@@ -488,10 +488,10 @@ class SlurmCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return False
 
-    def cancel_jobs(self, queue_ids: List[str]) -> bool:
+    def cancel_jobs(self, queue_ids: list[str]) -> bool:
         if not queue_ids:
             return True
         try:
@@ -501,7 +501,7 @@ class SlurmCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return False
 
     def get_queue_load(self) -> int:
@@ -512,9 +512,9 @@ class SlurmCommandHandler(QueueCommandHandler):
     def _build_sbatch_command(
         self,
         command: str,
-        requirements: Dict[str, Any],
-        queue_deps: Optional[List[str]] = None,
-    ) -> List[str]:
+        requirements: dict[str, Any],
+        queue_deps: Optional[list[str]] = None,
+    ) -> list[str]:
         resource_matcher = get_resource_matcher(self.partition)
         if self.partition:
             selected_partition = self.partition
@@ -585,7 +585,7 @@ class SlurmCommandHandler(QueueCommandHandler):
         args.extend(["--wrap", command])
         return args
 
-    def _submit_to_slurm(self, sbatch_cmd: List[str]) -> Optional[str]:
+    def _submit_to_slurm(self, sbatch_cmd: list[str]) -> Optional[str]:
         try:
             result = subprocess.run(
                 sbatch_cmd,
@@ -601,7 +601,7 @@ class SlurmCommandHandler(QueueCommandHandler):
                 if len(parts) >= 4:
                     return parts[3]
             return None
-        except subprocess.TimeoutExpired, FileNotFoundError:
+        except (subprocess.TimeoutExpired, FileNotFoundError):
             return None
 
     def _format_time(self, time_str: str) -> str:
@@ -736,7 +736,7 @@ class SlurmQueue(BaseQueue):
         self._cleanup_api_watchers()
 
     def _submit_job(
-        self, run_id: str, job_data: Dict[str, Any]
+        self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[str]:
         """Translate pype dep run_ids → SLURM job IDs for --dependency=afterok:."""
         command = job_data.get("command")
@@ -758,7 +758,7 @@ class SlurmQueue(BaseQueue):
 
     def _get_ready_jobs_queue_specific(
         self,
-    ) -> List[Tuple[str, Dict[str, Any]]]:
+    ) -> list[tuple[str, dict[str, Any]]]:
         """Jobs are ready when all deps are submitted, running, or completed."""
         ready = []
         for run_id, job_data in self.scheduler.get_pending_jobs():
@@ -773,8 +773,8 @@ class SlurmQueue(BaseQueue):
         return ready
 
     def _get_all_job_statuses(
-        self, jobs: List[Tuple[str, Dict[str, Any]]]
-    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        self, jobs: list[tuple[str, dict[str, Any]]]
+    ) -> dict[str, tuple[str, Optional[str]]]:
         """Bulk SLURM status query: one sacct + one squeue call for all tracked jobs."""
         queue_id_to_run_id = {
             job_data["queue_id"]: run_id
@@ -807,7 +807,7 @@ class SlurmQueue(BaseQueue):
 
 
 def get_handler(
-    runtime_data: Optional[Dict[str, Any]] = None,
+    runtime_data: Optional[dict[str, Any]] = None,
 ) -> SlurmCommandHandler:
     """Get a configured SlurmCommandHandler, optionally restoring settings from metadata."""
     if runtime_data:

@@ -21,9 +21,11 @@ class TestGracefulShutdownDetection(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.runtime_file = os.path.join(self.tmp_dir.name, 'pipeline_runtime.yaml')
+        self.runtime_file = os.path.join(
+            self.tmp_dir.name, "pipeline_runtime.yaml"
+        )
         # Create a simple logger for tests
-        self.log = logging.getLogger('test')
+        self.log = logging.getLogger("test")
 
     def tearDown(self):
         """Clean up test fixtures."""
@@ -37,15 +39,17 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         """
         runtime = {}
         for job in jobs:
-            runtime[job['run_id']] = {
-                'command': job.get('command', 'echo test'),
-                'status': job.get('status', JobStatus.PENDING.value),
-                'name': job.get('name', job['run_id']),
-                'requirements': job.get('requirements', {'ncpu': 1, 'mem': '1gb'}),
-                'dependencies': job.get('dependencies', []),
+            runtime[job["run_id"]] = {
+                "command": job.get("command", "echo test"),
+                "status": job.get("status", JobStatus.PENDING.value),
+                "name": job.get("name", job["run_id"]),
+                "requirements": job.get(
+                    "requirements", {"ncpu": 1, "mem": "1gb"}
+                ),
+                "dependencies": job.get("dependencies", []),
             }
 
-        with open(self.runtime_file, 'wt') as f:
+        with open(self.runtime_file, "wt") as f:
             yaml.dump(runtime, f)
 
         return runtime
@@ -53,20 +57,22 @@ class TestGracefulShutdownDetection(unittest.TestCase):
     def test_blocked_by_failed_dependency(self):
         """Test detection of jobs blocked by failed dependencies."""
         # Create runtime with one failed job and one pending job that depends on it
-        runtime = self._create_runtime([
-            {
-                'run_id': 'job1',
-                'name': 'failing_job',
-                'status': JobStatus.FAILED.value,
-                'dependencies': [],
-            },
-            {
-                'run_id': 'job2',
-                'name': 'blocked_job',
-                'status': JobStatus.PENDING.value,
-                'dependencies': ['job1'],
-            },
-        ])
+        runtime = self._create_runtime(
+            [
+                {
+                    "run_id": "job1",
+                    "name": "failing_job",
+                    "status": JobStatus.FAILED.value,
+                    "dependencies": [],
+                },
+                {
+                    "run_id": "job2",
+                    "name": "blocked_job",
+                    "status": JobStatus.PENDING.value,
+                    "dependencies": ["job1"],
+                },
+            ]
+        )
 
         # Load scheduler
         scheduler = Scheduler(Runtime(self.runtime_file).read())
@@ -77,8 +83,8 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         # Verify job2 is blocked by job1
         self.assertEqual(len(blocked), 1)
         run_id, job_data, failed_deps = blocked[0]
-        self.assertEqual(run_id, 'job2')
-        self.assertIn('job1', failed_deps)
+        self.assertEqual(run_id, "job2")
+        self.assertIn("job1", failed_deps)
 
     def test_candidate_job_detection(self):
         """Test candidate job calculation for stall detection."""
@@ -86,36 +92,38 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         # - 1 running job
         # - 1 ready job
         # - 2 pending jobs blocked by failed dependencies
-        runtime = self._create_runtime([
-            {
-                'run_id': 'job1',
-                'name': 'running',
-                'status': JobStatus.RUNNING.value,
-            },
-            {
-                'run_id': 'job2',
-                'name': 'ready',
-                'status': JobStatus.PENDING.value,
-                'dependencies': [],
-            },
-            {
-                'run_id': 'job3',
-                'name': 'blocked1',
-                'status': JobStatus.PENDING.value,
-                'dependencies': ['job_failed'],
-            },
-            {
-                'run_id': 'job4',
-                'name': 'blocked2',
-                'status': JobStatus.PENDING.value,
-                'dependencies': ['job_failed'],
-            },
-            {
-                'run_id': 'job_failed',
-                'name': 'failed',
-                'status': JobStatus.FAILED.value,
-            },
-        ])
+        runtime = self._create_runtime(
+            [
+                {
+                    "run_id": "job1",
+                    "name": "running",
+                    "status": JobStatus.RUNNING.value,
+                },
+                {
+                    "run_id": "job2",
+                    "name": "ready",
+                    "status": JobStatus.PENDING.value,
+                    "dependencies": [],
+                },
+                {
+                    "run_id": "job3",
+                    "name": "blocked1",
+                    "status": JobStatus.PENDING.value,
+                    "dependencies": ["job_failed"],
+                },
+                {
+                    "run_id": "job4",
+                    "name": "blocked2",
+                    "status": JobStatus.PENDING.value,
+                    "dependencies": ["job_failed"],
+                },
+                {
+                    "run_id": "job_failed",
+                    "name": "failed",
+                    "status": JobStatus.FAILED.value,
+                },
+            ]
+        )
 
         scheduler = Scheduler(Runtime(self.runtime_file).read())
         resources = LocalResourceManager(4, 1024**3)
@@ -129,31 +137,33 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         self.assertTrue(has_blocked)
         self.assertIsNotNone(reason)
         self.assertEqual(len(blocked_ids), 2)
-        self.assertIn('job3', blocked_ids)
-        self.assertIn('job4', blocked_ids)
+        self.assertIn("job3", blocked_ids)
+        self.assertIn("job4", blocked_ids)
 
     def test_no_blocked_when_all_ready(self):
         """Test that no jobs are blocked when all pending jobs are ready."""
         # Create runtime with pending jobs that can run
-        runtime = self._create_runtime([
-            {
-                'run_id': 'job1',
-                'name': 'completed',
-                'status': JobStatus.COMPLETED.value,
-            },
-            {
-                'run_id': 'job2',
-                'name': 'ready1',
-                'status': JobStatus.PENDING.value,
-                'dependencies': ['job1'],
-            },
-            {
-                'run_id': 'job3',
-                'name': 'ready2',
-                'status': JobStatus.PENDING.value,
-                'dependencies': [],
-            },
-        ])
+        runtime = self._create_runtime(
+            [
+                {
+                    "run_id": "job1",
+                    "name": "completed",
+                    "status": JobStatus.COMPLETED.value,
+                },
+                {
+                    "run_id": "job2",
+                    "name": "ready1",
+                    "status": JobStatus.PENDING.value,
+                    "dependencies": ["job1"],
+                },
+                {
+                    "run_id": "job3",
+                    "name": "ready2",
+                    "status": JobStatus.PENDING.value,
+                    "dependencies": [],
+                },
+            ]
+        )
 
         scheduler = Scheduler(Runtime(self.runtime_file).read())
         resources = LocalResourceManager(4, 1024**3)
@@ -177,14 +187,16 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         This is expected - the scheduler should attempt to run it.
         """
         # Create job requiring more memory than available
-        runtime = self._create_runtime([
-            {
-                'run_id': 'job1',
-                'name': 'too_much_memory',
-                'status': JobStatus.PENDING.value,
-                'requirements': {'ncpu': 1, 'mem': '2gb'},
-            },
-        ])
+        runtime = self._create_runtime(
+            [
+                {
+                    "run_id": "job1",
+                    "name": "too_much_memory",
+                    "status": JobStatus.PENDING.value,
+                    "requirements": {"ncpu": 1, "mem": "2gb"},
+                },
+            ]
+        )
 
         scheduler = Scheduler(Runtime(self.runtime_file).read())
         resources = LocalResourceManager(4, 1024**3)  # 1GB max
@@ -203,24 +215,26 @@ class TestGracefulShutdownDetection(unittest.TestCase):
         # Verify scheduler correctly identifies the resource issue
         blocked_by_res = scheduler.get_blocked_by_resources(resources)
         self.assertEqual(len(blocked_by_res), 1)
-        self.assertEqual(blocked_by_res[0][0], 'job1')
+        self.assertEqual(blocked_by_res[0][0], "job1")
 
     def test_cancelled_status_is_terminal(self):
         """Test that CANCELLED status is treated as terminal."""
-        runtime = self._create_runtime([
-            {
-                'run_id': 'job1',
-                'status': JobStatus.COMPLETED.value,
-            },
-            {
-                'run_id': 'job2',
-                'status': JobStatus.FAILED.value,
-            },
-            {
-                'run_id': 'job3',
-                'status': JobStatus.CANCELLED.value,
-            },
-        ])
+        runtime = self._create_runtime(
+            [
+                {
+                    "run_id": "job1",
+                    "status": JobStatus.COMPLETED.value,
+                },
+                {
+                    "run_id": "job2",
+                    "status": JobStatus.FAILED.value,
+                },
+                {
+                    "run_id": "job3",
+                    "status": JobStatus.CANCELLED.value,
+                },
+            ]
+        )
 
         scheduler = Scheduler(Runtime(self.runtime_file).read())
 
@@ -229,35 +243,40 @@ class TestGracefulShutdownDetection(unittest.TestCase):
 
         # Stats should include cancelled count
         stats = scheduler.get_stats()
-        self.assertEqual(stats['cancelled'], 1)
-        self.assertEqual(stats['completed'], 1)
-        self.assertEqual(stats['failed'], 1)
+        self.assertEqual(stats["cancelled"], 1)
+        self.assertEqual(stats["completed"], 1)
+        self.assertEqual(stats["failed"], 1)
 
     def test_graceful_shutdown_updates_cancelled_status(self):
         """Test that Runtime.update can set jobs to CANCELLED."""
         # Create initial runtime with pending job
-        self._create_runtime([
-            {
-                'run_id': 'job1',
-                'status': JobStatus.PENDING.value,
-            },
-        ])
+        self._create_runtime(
+            [
+                {
+                    "run_id": "job1",
+                    "status": JobStatus.PENDING.value,
+                },
+            ]
+        )
 
         # Update status to CANCELLED
         rt = Runtime(self.runtime_file)
-        rt.update('job1', JobStatus.CANCELLED.value, error_msg='Blocked by pipeline stall')
+        rt.update(
+            "job1",
+            JobStatus.CANCELLED.value,
+            error_msg="Blocked by pipeline stall",
+        )
         rt.flush()
 
         # Verify status was updated
-        with open(self.runtime_file, 'rt') as f:
+        with open(self.runtime_file, "rt") as f:
             updated_runtime = yaml.safe_load(f)
 
         self.assertEqual(
-            updated_runtime['job1']['status'],
-            JobStatus.CANCELLED.value
+            updated_runtime["job1"]["status"], JobStatus.CANCELLED.value
         )
-        self.assertIn('error_msg', updated_runtime['job1'])
+        self.assertIn("error_msg", updated_runtime["job1"])
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

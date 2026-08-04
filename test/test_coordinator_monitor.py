@@ -88,7 +88,9 @@ class TestResumeAccumulation(unittest.TestCase):
 
     def setUp(self):
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.path = os.path.join(self.tmp_dir.name, "coordinator_resources.json")
+        self.path = os.path.join(
+            self.tmp_dir.name, "coordinator_resources.json"
+        )
 
     def tearDown(self):
         self.tmp_dir.cleanup()
@@ -96,7 +98,10 @@ class TestResumeAccumulation(unittest.TestCase):
     def _segment(self, seconds, previous=None):
         monitor = offline_monitor(flush_path=self.path, flush_interval=0.5)
         monitor.start(
-            os.getpid(), interval=0.3, track_tree=False, previous_samples=previous
+            os.getpid(),
+            interval=0.3,
+            track_tree=False,
+            previous_samples=previous,
         )
         time.sleep(seconds)
         stats, samples = monitor.stop()
@@ -117,8 +122,10 @@ class TestResumeAccumulation(unittest.TestCase):
 
         self.assertGreater(len(second), len(first), "samples must accumulate")
         self.assertTrue(
-            all(a["elapsed_seconds"] <= b["elapsed_seconds"]
-                for a, b in zip(second, second[1:])),
+            all(
+                a["elapsed_seconds"] <= b["elapsed_seconds"]
+                for a, b in zip(second, second[1:])
+            ),
             "elapsed_seconds must stay monotonic across the resume boundary",
         )
 
@@ -134,7 +141,9 @@ class TestResumeAccumulation(unittest.TestCase):
             previous = json.load(f)
         _, second = self._segment(3, previous=previous)
 
-        estimate = estimate_job_co2_from_samples(second, fallback_intensity=300.0)
+        estimate = estimate_job_co2_from_samples(
+            second, fallback_intensity=300.0
+        )
         wall = second[-1]["timestamp"] - second[0]["timestamp"]
         self.assertLess(
             estimate["duration_seconds"],
@@ -149,7 +158,9 @@ class TestResumeAccumulation(unittest.TestCase):
         monitor.start(os.getpid(), interval=0.3)
         time.sleep(1)
         _, samples = monitor.stop()
-        self.assertLess(samples[0]["elapsed_seconds"], first[-1]["elapsed_seconds"])
+        self.assertLess(
+            samples[0]["elapsed_seconds"], first[-1]["elapsed_seconds"]
+        )
 
 
 if __name__ == "__main__":

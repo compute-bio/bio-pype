@@ -18,7 +18,7 @@ Example:
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -51,11 +51,11 @@ def _extract_log_dir(command: str) -> Optional[str]:
     parts = command.split()
     try:
         return parts[parts.index("--log") + 1]
-    except ValueError, IndexError:
+    except (ValueError, IndexError):
         return None
 
 
-def _reset_to_pending(job_data: Dict) -> None:
+def _reset_to_pending(job_data: dict) -> None:
     """Archive current execution fields and reset job to pending.
 
     Used by _apply_force_mode and _sync_runtime_with_queue so the archival
@@ -67,7 +67,7 @@ def _reset_to_pending(job_data: Dict) -> None:
 
 
 def _sync_runtime_with_queue(
-    runtime_data: Dict,
+    runtime_data: dict,
     handler: Any,
     log: Any,
 ) -> None:
@@ -94,7 +94,7 @@ def _sync_runtime_with_queue(
     }
 
     # --- Layer 1: bulk queue query (handler.get_all_job_states returns {} if not implemented) ---
-    queue_states: Dict[str, Tuple[str, Optional[str]]] = {}
+    queue_states: dict[str, tuple[str, Optional[str]]] = {}
     queue_ids = [
         job_data.get("queue_id")
         for job_id, job_data in runtime_data.items()
@@ -303,7 +303,7 @@ def _print_pipeline_status(runtime_yaml: str, log: Any) -> None:
         sys.exit(1)
 
 
-def _write_runtime_atomically(runtime_yaml: str, runtime_data: Dict) -> None:
+def _write_runtime_atomically(runtime_yaml: str, runtime_data: dict) -> None:
     """Write the runtime YAML through a temp file, as Runtime.flush() does.
 
     ProgressWatcher re-reads this file on a timer, so a plain truncate-and-write

@@ -23,7 +23,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import deque
 from datetime import datetime
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -61,13 +61,13 @@ class NoOpResourceManager(ResourceManager):
     def release(self, *args, **kwargs) -> None:
         pass
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         return {}
 
 
 def samples_to_point(
-    samples: List[Dict[str, Any]], t: Any = None
-) -> Dict[str, Any]:
+    samples: list[dict[str, Any]], t: Any = None
+) -> dict[str, Any]:
     """Average a list of raw resource samples into one compact timeline point.
 
     Used both by the live coordinator (one point per poll interval) and by
@@ -93,7 +93,7 @@ def samples_to_point(
         for dev in s.get("gpu_devices", [])
         if "power_w" in dev
     ]
-    point: Dict[str, Any] = {
+    point: dict[str, Any] = {
         "t": t if t is not None else datetime.now().isoformat(),
         "cpu": round(sum(cpu) / len(cpu), 1) if cpu else 0,
         "mem_gb": round((sum(mem) / len(mem)) / 1024, 3) if mem else 0,
@@ -108,8 +108,8 @@ def samples_to_point(
 
 
 def resample_timeline(
-    samples: List[Dict[str, Any]], poll_interval: int
-) -> List[Dict[str, Any]]:
+    samples: list[dict[str, Any]], poll_interval: int
+) -> list[dict[str, Any]]:
     """Resample raw resource_samples.json entries into compact timeline points.
 
     Buckets samples by elapsed_seconds // poll_interval, averages each bucket
@@ -118,7 +118,7 @@ def resample_timeline(
     """
     if not samples:
         return []
-    buckets: Dict[int, List[Dict[str, Any]]] = {}
+    buckets: dict[int, list[dict[str, Any]]] = {}
     for s in samples:
         key = int(s.get("elapsed_seconds", 0) // poll_interval)
         buckets.setdefault(key, []).append(s)
@@ -143,7 +143,7 @@ class _RuntimeChange:
     def __init__(self, change):
         self.change = change
         self.done = threading.Event()
-        self.result: Dict[str, Any] = {}
+        self.result: dict[str, Any] = {}
 
 
 class BaseQueue(ABC):
@@ -212,7 +212,7 @@ class BaseQueue(ABC):
         # Changes requested by the API arrive on the CommandWatcher thread, but
         # only this loop may mutate the runtime. The handler's seam is redirected
         # here so those changes are queued and applied by the loop instead.
-        self._pending_changes: Deque[_RuntimeChange] = deque()
+        self._pending_changes: deque[_RuntimeChange] = deque()
         self._pending_lock = threading.Lock()
         self._command_event = threading.Event()
         if handler is not None:
@@ -229,7 +229,7 @@ class BaseQueue(ABC):
         # File-offset cache for incremental resource_timeline updates.
         # Keyed by (run_id, queue_id) so a resubmission (new queue_id) starts
         # from offset 0 without any explicit reset logic.
-        self._last_resource_sample_idx: Dict[Tuple[str, Optional[str]], int] = (
+        self._last_resource_sample_idx: dict[tuple[str, Optional[str]], int] = (
             {}
         )
         # Tracks (run_id, queue_id) pairs whose terminal transition has been
@@ -360,7 +360,7 @@ class BaseQueue(ABC):
 
     # ===== Runtime changes requested from outside the loop =====
 
-    def _enqueue_runtime_change(self, change) -> Dict[str, Any]:
+    def _enqueue_runtime_change(self, change) -> dict[str, Any]:
         """Hand an API-requested change to the main loop and wait for the result.
 
         Replaces QueueCommandHandler.apply_runtime_change while a coordinator is
@@ -459,7 +459,7 @@ class BaseQueue(ABC):
         nothing, which is exactly right.
         """
         samples_path = self._log_dir().coordinator_resources
-        previous: List[Dict[str, Any]] = []
+        previous: list[dict[str, Any]] = []
         if os.path.isfile(samples_path):
             try:
                 with open(samples_path) as f:
@@ -500,7 +500,7 @@ class BaseQueue(ABC):
             with open(self._log_dir().coordinator_resources, "wt") as f:
                 json.dump(samples, f, indent=2)
             summary = estimate_job_co2_from_samples(samples)
-            entry: Dict[str, Any] = {
+            entry: dict[str, Any] = {
                 "monitored_seconds": stats.get("duration_seconds", 0.0),
                 "sample_count": stats.get("sample_count", 0),
                 "cpu_percent_avg": stats.get("cpu_percent_avg", 0.0),
@@ -642,7 +642,7 @@ class BaseQueue(ABC):
 
     def _get_ready_jobs_queue_specific(
         self,
-    ) -> List[Tuple[str, Dict[str, Any]]]:
+    ) -> list[tuple[str, dict[str, Any]]]:
         """Get jobs ready to submit.
 
         Default: a job is ready when all its dependencies are completed.
@@ -655,8 +655,8 @@ class BaseQueue(ABC):
 
     def _get_all_job_statuses(
         self,
-        jobs: List[Tuple[str, Dict[str, Any]]],
-    ) -> Dict[str, Tuple[str, Optional[str]]]:
+        jobs: list[tuple[str, dict[str, Any]]],
+    ) -> dict[str, tuple[str, Optional[str]]]:
         """Get status for all monitored jobs.
 
         Default: per-job calls to _check_job_status.
@@ -673,7 +673,7 @@ class BaseQueue(ABC):
     def _submit_job(
         self,
         run_id: str,
-        job_data: Dict[str, Any],
+        job_data: dict[str, Any],
     ) -> Optional[str]:
         """Submit a single job to queue system.
 
@@ -708,8 +708,8 @@ class BaseQueue(ABC):
     def _check_job_status(
         self,
         run_id: str,
-        job_data: Dict[str, Any],
-    ) -> Tuple[str, Optional[str]]:
+        job_data: dict[str, Any],
+    ) -> tuple[str, Optional[str]]:
         """Check if a submitted job completed/failed.
 
         Called for each submitted job to determine its current state.
@@ -761,7 +761,7 @@ class BaseQueue(ABC):
 
     def _detect_blocked_jobs(
         self,
-    ) -> Tuple[bool, Optional[str], Optional[List[str]]]:
+    ) -> tuple[bool, Optional[str], Optional[list[str]]]:
         """Detect blocked jobs using common utility function."""
         return check_for_blocked_jobs(
             self.scheduler,
@@ -779,7 +779,7 @@ class BaseQueue(ABC):
     def _handle_shutdown(
         self,
         has_blocked: bool,
-        blocked_ids: Optional[List[str]],
+        blocked_ids: Optional[list[str]],
     ) -> bool:
         """Handle graceful shutdown.
 
@@ -830,7 +830,7 @@ class BaseQueue(ABC):
         if submitted_count > 0:
             self.log.log.debug(f"Submitted {submitted_count} job(s)")
 
-    def _get_jobs_to_monitor(self) -> List[Tuple[str, Dict[str, Any]]]:
+    def _get_jobs_to_monitor(self) -> list[tuple[str, dict[str, Any]]]:
         """Return jobs to inspect this poll cycle.
 
         Default: submitted and running jobs (appropriate for remote queues like
@@ -854,7 +854,7 @@ class BaseQueue(ABC):
         pass
 
     def _poll_running_job_resources(
-        self, run_id: str, job_data: Dict[str, Any]
+        self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[dict]:
         """Read resource_samples.json and return a timeline point if new samples exist.
 
@@ -913,7 +913,7 @@ class BaseQueue(ABC):
 
         # Collect resource points for all jobs — written in one batch at the end
         # instead of one write per job, reducing N read-modify-write cycles to one.
-        resource_points: Dict[str, dict] = {}
+        resource_points: dict[str, dict] = {}
 
         for run_id, job_data in jobs:
             status, reason = statuses.get(run_id, ("unknown", None))
@@ -1060,7 +1060,7 @@ class BaseQueue(ABC):
         self.progress_display.show_pipeline_status(jobs, stats, resource_stats)
 
     def _on_pipeline_complete(
-        self, manifest_path: str, runtime_data: Dict[str, Any]
+        self, manifest_path: str, runtime_data: dict[str, Any]
     ) -> None:
         """Post-pipeline hook: integrity check on declared final outputs.
 
@@ -1091,7 +1091,7 @@ class BaseQueue(ABC):
         self._on_pipeline_complete(manifest_path, runtime_data)
 
     def _write_power_profile(
-        self, log_dir: PipelineLogDir, runtime_data: Dict[str, Any]
+        self, log_dir: PipelineLogDir, runtime_data: dict[str, Any]
     ) -> None:
 
         try:

@@ -5,7 +5,7 @@ used in bio_pype configuration.
 """
 
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional
 
 from pype.validation.core import Location, ParsedSection, VariableInfo
 
@@ -19,7 +19,7 @@ class MarkdownSectionParser:
     """
 
     @staticmethod
-    def parse_sections(content: str) -> Dict[str, ParsedSection]:
+    def parse_sections(content: str) -> dict[str, ParsedSection]:
         """Parse Markdown content into sections by ## headers.
 
         Args:
@@ -42,9 +42,9 @@ class MarkdownSectionParser:
             #     'arguments': ParsedSection('arguments', '1. arg1', 4, 4)
             # }
         """
-        sections: Dict[str, ParsedSection] = {}
+        sections: dict[str, ParsedSection] = {}
         current_section: Optional[str] = None
-        current_content: List[str] = []
+        current_content: list[str] = []
         start_line: int = 0
         in_code_block: bool = False
 
@@ -84,7 +84,7 @@ class MarkdownSectionParser:
         return sections
 
     @staticmethod
-    def parse_code_chunks(content: str) -> List[Dict[str, any]]:
+    def parse_code_chunks(content: str) -> list[dict[str, any]]:
         """Extract code chunks (``` blocks) from content.
 
         Returns a list of code chunks with their headers and content.
@@ -146,7 +146,7 @@ class VariableTracker:
     VARIABLE_PATTERN = re.compile(r"%\((\w+)\)[sif]")
 
     @staticmethod
-    def find_variables(content: str) -> Dict[str, VariableInfo]:
+    def find_variables(content: str) -> dict[str, VariableInfo]:
         """Find all Python-style variables in content.
 
         Args:
@@ -165,7 +165,7 @@ class VariableTracker:
             #     'count': VariableInfo('count', [Location(1, 8, 17)])
             # }
         """
-        variables: Dict[str, VariableInfo] = {}
+        variables: dict[str, VariableInfo] = {}
 
         for line_num, line in enumerate(content.split("\n")):
             for match in VariableTracker.VARIABLE_PATTERN.finditer(line):
@@ -184,7 +184,7 @@ class VariableTracker:
         return variables
 
     @staticmethod
-    def get_defined_variables(arguments_section: str) -> Set[str]:
+    def get_defined_variables(arguments_section: str) -> set[str]:
         """Extract variable names defined in arguments section.
 
         Parses numbered argument format:
@@ -221,7 +221,7 @@ class CodeChunkHeaderParser:
     """
 
     @staticmethod
-    def parse_snippet_chunk_header(header: str) -> Dict[str, any]:
+    def parse_snippet_chunk_header(header: str) -> dict[str, any]:
         """Parse a snippet code chunk header.
 
         Format: @interpreter, chunk_name [, namespace=prog] [, stdout=chunk]
@@ -284,7 +284,7 @@ class CodeChunkHeaderParser:
         return result
 
     @staticmethod
-    def parse_results_chunk_header(header: str) -> Dict[str, any]:
+    def parse_results_chunk_header(header: str) -> dict[str, any]:
         """Parse a results code chunk header.
 
         Format: @interpreter, parser_format [, check_results=true/false]
@@ -345,7 +345,7 @@ class CodeChunkHeaderParser:
         return result
 
     @staticmethod
-    def parse_name_chunk_header(header: str) -> Dict[str, any]:
+    def parse_name_chunk_header(header: str) -> dict[str, any]:
         """Parse a name code chunk header.
 
         Format: @interpreter (optional, defaults to /bin/sh)
@@ -391,7 +391,7 @@ class IODeclarationParser:
     OUTPUT_PATTERN = re.compile(r"_output_\s*:\s*(.+)")
 
     @staticmethod
-    def parse_io_declarations(content: str) -> Tuple[List[str], List[str]]:
+    def parse_io_declarations(content: str) -> tuple[list[str], list[str]]:
         """Parse input and output declarations from blockquote content.
 
         Handles wildcards:

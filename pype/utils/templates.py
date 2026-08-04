@@ -21,7 +21,7 @@ referencing only scalars resolve to a single string exactly as before.
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Union
+from typing import Any, Union
 
 # Matches a Python %-format reference like %(name)s / %(count)i / %(ratio)f.
 # Superset of the previously-duplicated patterns in run.py (%(name)s only) and
@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Union
 _TEMPLATE_VAR_RE = re.compile(r"%\((\w+)\)[sif]")
 
 
-def template_variables(template_str: str) -> List[str]:
+def template_variables(template_str: str) -> list[str]:
     """Return the variable names referenced by a %-format template string.
 
     Order-preserving and de-duplicated, so the first occurrence order is kept.
@@ -40,15 +40,15 @@ def template_variables(template_str: str) -> List[str]:
     Returns:
         List of unique variable names in first-seen order
     """
-    seen: Dict[str, None] = {}
+    seen: dict[str, None] = {}
     for name in _TEMPLATE_VAR_RE.findall(template_str or ""):
         seen.setdefault(name, None)
     return list(seen.keys())
 
 
 def resolve_templates(
-    pipeline: Any, vars_dict: Dict[str, Any]
-) -> Dict[str, Union[str, List[str]]]:
+    pipeline: Any, vars_dict: dict[str, Any]
+) -> dict[str, Union[str, list[str]]]:
     """Resolve template strings using provided variables.
 
     When a template references one or more list-valued variables (batch
@@ -70,7 +70,7 @@ def resolve_templates(
         ValueError: If template substitution fails or referenced list variables
             have mismatched lengths
     """
-    resolved_args: Dict[str, Union[str, List[str]]] = {}
+    resolved_args: dict[str, Union[str, list[str]]] = {}
 
     if not hasattr(pipeline, "info") or "template_paths" not in pipeline.info:
         return resolved_args
@@ -127,8 +127,8 @@ def resolve_templates(
 
 
 def create_template_directories(
-    resolved_args: Dict[str, Union[str, List[str]]],
-    template_paths: Dict[str, Any],
+    resolved_args: dict[str, Union[str, list[str]]],
+    template_paths: dict[str, Any],
 ) -> None:
     """Create directories for templated paths.
 

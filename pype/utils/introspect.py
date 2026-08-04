@@ -23,7 +23,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from io import StringIO
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from pype.argparse import ArgumentParser
 from pype.utils.pipeline import pipeline_argparse_ui
@@ -46,7 +46,7 @@ class ArgumentInfo:
     required: bool = False
     help: str = ""
     default: Any = None
-    choices: Optional[List] = None  # valid values, e.g. ["a", "b"] or None
+    choices: Optional[list] = None  # valid values, e.g. ["a", "b"] or None
     nargs: Optional[Any] = None  # e.g. "*", "+", "?", int, or None
 
     @property
@@ -67,19 +67,19 @@ class SnippetInterface:
 
     name: str
     description: str = ""
-    arguments: List[ArgumentInfo] = field(default_factory=list)
-    results: List[str] = field(default_factory=list)  # result dict keys
-    requirements: Dict[str, Any] = field(default_factory=dict)
-    namespaces: List[str] = field(
+    arguments: list[ArgumentInfo] = field(default_factory=list)
+    results: list[str] = field(default_factory=list)  # result dict keys
+    requirements: dict[str, Any] = field(default_factory=dict)
+    namespaces: list[str] = field(
         default_factory=list
     )  # profile program keys referenced
-    profile_vars: List[str] = field(
+    profile_vars: list[str] = field(
         default_factory=list
     )  # profile file/variable keys referenced
-    inputs: List[str] = field(
+    inputs: list[str] = field(
         default_factory=list
     )  # _input_ declaration keys (bare, no wildcards)
-    outputs: List[str] = field(
+    outputs: list[str] = field(
         default_factory=list
     )  # _output_ declaration keys
 
@@ -90,7 +90,7 @@ class PipelineInterface:
 
     name: str
     description: str = ""
-    arguments: List[ArgumentInfo] = field(default_factory=list)
+    arguments: list[ArgumentInfo] = field(default_factory=list)
 
 
 @dataclass
@@ -100,11 +100,11 @@ class ProfileInterface:
     description: str = ""
     genome_build: str = ""
     programs_load: str = ""
-    provides_vars: List[str] = field(default_factory=list)
-    programs: Dict[str, dict] = field(
+    provides_vars: list[str] = field(default_factory=list)
+    programs: dict[str, dict] = field(
         default_factory=dict
     )  # {name: {type, tool, dependencies}}
-    tools: List[str] = field(default_factory=list)
+    tools: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def _get_mod(snippet_module):
 
 def _scan_body(
     snippet_module, md_patterns: list, py_patterns: list
-) -> List[str]:
+) -> list[str]:
     """Scan the snippet code body with regex patterns and return sorted unique matches.
 
     For SnippetMd: scans the raw text of the ## snippet section.
@@ -218,7 +218,7 @@ def _create_temp_parser():
     return parser, subparsers
 
 
-def _extract_arguments_from_parser(parser) -> List[ArgumentInfo]:
+def _extract_arguments_from_parser(parser) -> list[ArgumentInfo]:
     """Build an ArgumentInfo list by inspecting parser._actions.
 
     This is the single place in the project that touches _actions directly.
@@ -337,15 +337,15 @@ def _extract_snippet_description(snippet_module, name: str) -> str:
 
 
 def _extract_snippet_results(
-    snippet_module, arguments: List[ArgumentInfo]
-) -> List[str]:
+    snippet_module, arguments: list[ArgumentInfo]
+) -> list[str]:
     """Extract result keys by calling snippet_module.results() with typed dummy args.
 
     Builds dummy values matching each argument's declared type so that
     template substitution in results() succeeds. Falls back to source
     inspection only if results() raises.
     """
-    dummy_args: Dict[str, Any] = {}
+    dummy_args: dict[str, Any] = {}
     for arg in arguments:
         if arg.type == "int":
             value: Any = 1
@@ -375,7 +375,7 @@ def _extract_snippet_results(
     return []
 
 
-def _extract_snippet_io(snippet_module) -> "tuple[List[str], List[str]]":
+def _extract_snippet_io(snippet_module) -> "tuple[list[str], list[str]]":
     """Extract bare _input_ and _output_ key names from a SnippetMd snippet section.
 
     Returns (inputs, outputs). Both are empty lists for Python snippets (which
@@ -389,8 +389,8 @@ def _extract_snippet_io(snippet_module) -> "tuple[List[str], List[str]]":
         return [], []
 
     text = snippet_module.mod.get("snippet", "") or ""
-    inputs: List[str] = []
-    outputs: List[str] = []
+    inputs: list[str] = []
+    outputs: list[str] = []
     for line in text.splitlines():
         line = line.strip().lstrip(">").strip()
         m = _IO_INPUT_PATTERN.match(line)
@@ -404,7 +404,7 @@ def _extract_snippet_io(snippet_module) -> "tuple[List[str], List[str]]":
     return inputs, outputs
 
 
-def _extract_snippet_namespaces(snippet_module) -> List[str]:
+def _extract_snippet_namespaces(snippet_module) -> list[str]:
     """Extract program namespace keys referenced in the snippet code body."""
     return _scan_body(
         snippet_module,
@@ -413,7 +413,7 @@ def _extract_snippet_namespaces(snippet_module) -> List[str]:
     )
 
 
-def _extract_profile_vars(snippet_module) -> List[str]:
+def _extract_profile_vars(snippet_module) -> list[str]:
     """Extract profile file/variable keys referenced in the snippet code body."""
     return _scan_body(
         snippet_module,
@@ -423,8 +423,8 @@ def _extract_profile_vars(snippet_module) -> List[str]:
 
 
 def _extract_py_inputs(
-    snippet_module, arguments: List[ArgumentInfo], profile_vars: List[str]
-) -> List[str]:
+    snippet_module, arguments: list[ArgumentInfo], profile_vars: list[str]
+) -> list[str]:
     """Find which arguments and profile_vars are fed into add_input() calls.
 
     Two-pass approach:
@@ -441,7 +441,7 @@ def _extract_py_inputs(
         return []
 
     # Pass 1: assignment map  local_var → (kind, source_name)
-    assign_map: Dict[str, tuple] = {}
+    assign_map: dict[str, tuple] = {}
     for m in re.finditer(
         r'(\w+)\s*=\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]', source
     ):
@@ -574,8 +574,8 @@ def get_profile_interface(profile) -> ProfileInterface:
 
     provides_vars = list((getattr(profile, "files", None) or {}).keys())
 
-    programs: Dict[str, dict] = {}
-    tools: List[str] = []
+    programs: dict[str, dict] = {}
+    tools: list[str] = []
     for prog_name, prog_info in (
         getattr(profile, "programs", None) or {}
     ).items():

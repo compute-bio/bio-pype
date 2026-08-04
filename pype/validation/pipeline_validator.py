@@ -11,7 +11,7 @@ import os
 import re
 from copy import copy
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from pype.__config__ import reload_pype_snippets
 from pype.argparse import ArgumentParser
@@ -44,7 +44,7 @@ from pype.validation.core import (
 logger = logging.getLogger("bio_pype_lsp.validation")
 
 
-def _argument_flags(arg: Any) -> List[str]:
+def _argument_flags(arg: Any) -> list[str]:
     """Every flag spelling an introspected argument accepts, e.g. ['-i', '--input'].
 
     ArgumentInfo.flags renders these for display; validation needs them as a
@@ -87,8 +87,8 @@ class PipelineValidator(DiagnosticCollector):
                 - 'snippet_args': Cache for parsed snippet arguments
         """
         self.context = context
-        self.diagnostics: List[Diagnostic] = []
-        self.file_lines: List[str] = []
+        self.diagnostics: list[Diagnostic] = []
+        self.file_lines: list[str] = []
         self.pipeline: Optional[Pipeline] = None
         self.workspace_index = WorkspaceIndex(self.context)
         self.pype_snippets_modules: Optional[dict] = None
@@ -106,8 +106,8 @@ class PipelineValidator(DiagnosticCollector):
             self._server_snippet_args_cache = {}
 
         # Instance-level caches (for backwards compatibility)
-        self._snippet_args_cache: Dict[str, Dict[str, Any]] = {}
-        self._results_cache: Dict[str, Dict[str, Any]] = {}
+        self._snippet_args_cache: dict[str, dict[str, Any]] = {}
+        self._results_cache: dict[str, dict[str, Any]] = {}
 
         # Reusable dummy objects for argument extraction
         self._dummy_log = _DummyLog()
@@ -417,7 +417,7 @@ class PipelineValidator(DiagnosticCollector):
 
     def _extract_snippet_arguments(
         self, snippet_module: Any, item_name: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Expected arguments of a snippet, keyed by every accepted flag.
 
         Delegates to :func:`pype.utils.introspect.get_snippet_interface`, which
@@ -450,7 +450,7 @@ class PipelineValidator(DiagnosticCollector):
             self._server_snippet_args_cache[item_name] = {}
             return {}
 
-        snippet_expected_args: Dict[str, Any] = {}
+        snippet_expected_args: dict[str, Any] = {}
         for arg in interface.arguments:
             for flag in _argument_flags(arg):
                 snippet_expected_args[flag] = arg
@@ -459,7 +459,7 @@ class PipelineValidator(DiagnosticCollector):
         self._server_snippet_args_cache[item_name] = snippet_expected_args
         return snippet_expected_args
 
-    def _extract_pipeline_arguments(self) -> Dict[str, str]:
+    def _extract_pipeline_arguments(self) -> dict[str, str]:
         """Extract all pipeline arguments using pipeline_argparse_ui.
 
         This function uses the pipeline's own argument parsing logic to get all

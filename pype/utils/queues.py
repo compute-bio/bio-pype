@@ -25,7 +25,7 @@ import sys
 from datetime import datetime
 from inspect import signature
 from time import sleep
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -44,14 +44,14 @@ from pype.utils.runtime import (  # noqa: F401 — re-exported for backward comp
     read_json_from_log_subdirs,
 )
 
-_SNIPPET_MODULES: Optional[Dict[str, Any]] = None
+_SNIPPET_MODULES: Optional[dict[str, Any]] = None
 
 
 def register(
     command: str,
     snippet_name: str,
-    requirements: Dict[str, Any],
-    dependencies: List[str],
+    requirements: dict[str, Any],
+    dependencies: list[str],
     log: Any,
     profile: str,
     batch_id: Optional[str] = None,
@@ -87,8 +87,8 @@ def register(
 def yaml_dump(
     command: str,
     snippet_name: str,
-    requirements: Dict[str, Any],
-    dependencies: List[str],
+    requirements: dict[str, Any],
+    dependencies: list[str],
     log: Any,
     profile: str,
     batch_id: Optional[str] = None,
@@ -300,7 +300,7 @@ def is_metadata_key(key: str) -> bool:
     return Runtime.is_metadata_key(key)
 
 
-def read_pipeline_runtime(yaml_file: str) -> Dict[str, Any]:
+def read_pipeline_runtime(yaml_file: str) -> dict[str, Any]:
     """Read pipeline_runtime.yaml from disk and return as a plain dict.
 
     For read-only callers (API progress reporting, resume). Does not construct
@@ -315,7 +315,7 @@ def read_pipeline_runtime(yaml_file: str) -> Dict[str, Any]:
     return PipelineLogDir(os.path.dirname(yaml_file)).read_runtime()
 
 
-def get_job_entries(runtime_data: Dict[str, Any]) -> Dict[str, Any]:
+def get_job_entries(runtime_data: dict[str, Any]) -> dict[str, Any]:
     """Get only job entries from runtime data, excluding metadata.
 
     Metadata entries are keys starting with '__' (e.g., '__pipeline_metadata__').
@@ -332,7 +332,7 @@ def get_job_entries(runtime_data: Dict[str, Any]) -> Dict[str, Any]:
 def load_queue_handler(
     queue_module: Any,
     queue_name: str,
-    runtime_data: Dict[str, Any],
+    runtime_data: dict[str, Any],
     runtime_file: Optional[str] = None,
 ) -> Optional[Any]:
     """Load a queue command handler from a queue module.
@@ -441,7 +441,7 @@ class SnippetRuntime:
         self.sleep = 1
 
     def get_runtime(
-        self, requirements: Dict[str, Any], dependencies: List[str]
+        self, requirements: dict[str, Any], dependencies: list[str]
     ) -> None:
         """Load or initialize the runtime configuration.
 
@@ -507,7 +507,7 @@ class SnippetRuntime:
 
         self.runtime[self.run_id]["queue_id"] = queue_id
 
-    def add_queue_commands(self, commands: List[str]) -> None:
+    def add_queue_commands(self, commands: list[str]) -> None:
         """Register the queue submission commands for this job.
 
         The commands will be executed in a pipeline, where the output of each
@@ -603,7 +603,7 @@ class SnippetRuntime:
 
         self.sleep = sleep_sec
 
-    def should_skip(self) -> Tuple[bool, str]:
+    def should_skip(self) -> tuple[bool, str]:
         """Check if this job should be skipped (already completed).
 
         Used for resume functionality - allows pipelines to skip jobs
@@ -771,7 +771,7 @@ class ResourceManager:
             f"{self.__class__.__name__} must implement release()"
         )
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """Return current resource utilization statistics.
 
         Used for logging and progress reporting.
@@ -792,7 +792,7 @@ def check_for_blocked_jobs(
     scheduler: Any,
     log: Any,
     resource_manager: Optional[ResourceManager] = None,
-) -> Tuple[bool, Optional[str], Optional[List[str]]]:
+) -> tuple[bool, Optional[str], Optional[list[str]]]:
     """Check if pipeline has jobs that cannot make progress.
 
     Uses candidate job detection:
@@ -904,7 +904,7 @@ def check_for_blocked_jobs(
 def handle_graceful_shutdown(
     runtime: Any,
     log: Any,
-    blocked_ids: Optional[List[str]] = None,
+    blocked_ids: Optional[list[str]] = None,
 ) -> None:
     """Handle graceful shutdown when pipeline is blocked.
 
@@ -925,10 +925,10 @@ def handle_graceful_shutdown(
 
 
 def cascade_cancel_dependents(
-    runtime_data: Dict[str, Any],
+    runtime_data: dict[str, Any],
     failed_job_id: str,
     log: Any,
-) -> List[Tuple[str, str, str]]:
+) -> list[tuple[str, str, str]]:
     """Find all jobs that depend on a failed job (transitively) for cancellation.
 
     Builds a reverse dependency graph and finds all jobs that transitively
@@ -991,7 +991,7 @@ def cascade_cancel_dependents(
 
 
 def _accumulate_coverage(
-    coverage_s: Dict[str, float], co2: Dict[str, Any]
+    coverage_s: dict[str, float], co2: dict[str, Any]
 ) -> None:
     """Add one job's ``intensity_coverage`` into the pipeline-wide tally.
 
@@ -1004,7 +1004,7 @@ def _accumulate_coverage(
         for kind, seconds in coverage.items():
             try:
                 coverage_s[kind] = coverage_s.get(kind, 0.0) + float(seconds)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
         return
     duration = co2.get("duration_seconds")
@@ -1014,10 +1014,10 @@ def _accumulate_coverage(
 
 def _write_pipeline_carbon_summary(
     runtime_file: str,
-    runtime: Dict[str, Any],
+    runtime: dict[str, Any],
     log: Any,
     runtime_obj: Any,
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """Compute pipeline-level carbon and stall summary and write into __pipeline_metadata__.
 
     Rolls up per-job ``resource_consumption.co2`` and stall metrics across all job entries.
@@ -1047,7 +1047,7 @@ def _write_pipeline_carbon_summary(
 
     # Seconds of run time per intensity quality label, so the pipeline can
     # report how much of its footprint was measured rather than guessed.
-    coverage_s: Dict[str, float] = {}
+    coverage_s: dict[str, float] = {}
 
     for key, job in runtime.items():
         if Runtime.is_metadata_key(key):
@@ -1096,7 +1096,7 @@ def _write_pipeline_carbon_summary(
         total_energy_kwh += coordinator_co2.get("energy_kwh", 0.0)
         _accumulate_coverage(coverage_s, coordinator_co2)
 
-    summary: Dict[str, Any] = {}
+    summary: dict[str, Any] = {}
 
     if jobs_with_co2 > 0 or coordinator_co2_g:
         summary["total_co2_g"] = round(total_co2_g, 4)
@@ -1190,7 +1190,7 @@ def show_final_summary(
 
 
 def check_final_outputs(
-    manifest_path: str, runtime_data: Dict[str, Any], log: Any
+    manifest_path: str, runtime_data: dict[str, Any], log: Any
 ) -> None:
     """Check existence of declared final outputs against runtime state.
 
@@ -1213,7 +1213,7 @@ def check_final_outputs(
     runtime = runtime_data
 
     # Map job friendly name -> terminal status from runtime YAML
-    name_to_status: Dict[str, str] = {}
+    name_to_status: dict[str, str] = {}
     for run_id, job_data in runtime.items():
         if is_metadata_key(run_id) or not isinstance(job_data, dict):
             continue

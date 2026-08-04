@@ -429,7 +429,7 @@ def build_profiles(parser, profiles_specs_list, argv):
         if isinstance(v, str):
             try:
                 spec_vars[k] = v % cli_vars
-            except KeyError, TypeError:
+            except (KeyError, TypeError):
                 spec_vars[k] = v
         else:
             spec_vars[k] = v

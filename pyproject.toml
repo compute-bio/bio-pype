@@ -59,6 +59,30 @@ docs = [
 [project.scripts]
 pype = "pype.commands:main"
 
+[tool.black]
+# Must track requires-python, NOT the interpreter you happen to develop on.
+# With py314 black rewrites `except (A, B):` into PEP 758 `except A, B:`,
+# which is a SyntaxError on 3.12 and 3.13, so the package no longer imports
+# on the declared floor. Keeping it here means any black, in any editor or
+# CI, formats identically.
+line-length = 80
+target-version = ["py312"]
+
+[tool.ruff]
+# The vendored argparse is a copy of the stdlib module and is deliberately
+# not reformatted or modernised; keeping it byte-comparable to upstream is
+# what makes it reviewable.
+extend-exclude = ["pype/argparse.py"]
+line-length = 80
+target-version = "py312"
+
+[tool.ruff.lint]
+# Deliberately narrow: this is a policy gate, not a general linter run.
+# UP006/UP035 keep builtin generics (dict, list, tuple) in place of the
+# deprecated typing.Dict, typing.List, typing.Tuple.  `ruff check` is expected
+# to exit 0 on a clean tree, so widen this only together with the fixes.
+select = ["UP006", "UP035"]
+
 [tool.pytest.ini_options]
 addopts = "-ra -v"
 testpaths = ["test"]

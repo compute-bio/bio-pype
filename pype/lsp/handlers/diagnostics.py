@@ -7,7 +7,6 @@ text change events.
 import asyncio
 import logging
 from pathlib import Path
-from typing import Dict
 
 from lsprotocol import types
 
@@ -37,7 +36,7 @@ class DiagnosticsHandler:
         """
         self.server = server
         self.debounce_delay = debounce_delay
-        self.pending_validations: Dict[str, asyncio.Task] = {}
+        self.pending_validations: dict[str, asyncio.Task] = {}
 
     async def validate_document_debounced(self, uri: str) -> None:
         """Validate document with debouncing.

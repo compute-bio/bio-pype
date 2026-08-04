@@ -7,7 +7,7 @@ for querying package metadata, versions, and categories.
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Optional
 
 import yaml
 
@@ -50,7 +50,7 @@ class RegistryManager:
         name = name.split("/")[-1].split(":")[-1]
         return name or "default"
 
-    def sync(self) -> Dict[str, List[str]]:
+    def sync(self) -> dict[str, list[str]]:
         """Sync registry using git clone/pull.
 
         Returns:
@@ -77,7 +77,7 @@ class RegistryManager:
         changes = self._analyze_changes()
         return changes
 
-    def _analyze_changes(self) -> Dict[str, List[str]]:
+    def _analyze_changes(self) -> dict[str, list[str]]:
         """Detect new and updated packages.
 
         Returns:
@@ -104,7 +104,7 @@ class RegistryManager:
         latest = self.get_latest_version(package_name)
         return latest and latest != installed["version"]
 
-    def list_packages(self, category: Optional[str] = None) -> List[str]:
+    def list_packages(self, category: Optional[str] = None) -> list[str]:
         """List available packages in registry.
 
         Args:
@@ -140,7 +140,7 @@ class RegistryManager:
 
     def get_package_metadata(
         self, package_name: str, version: Optional[str] = None
-    ) -> Optional[Dict]:
+    ) -> Optional[dict]:
         """Get metadata for a package version.
 
         Args:
@@ -207,7 +207,7 @@ class RegistryManager:
             package_name, f"{package_name}-{version}.yaml"
         )
 
-    def get_manifest(self, package_name: str) -> Optional[Dict]:
+    def get_manifest(self, package_name: str) -> Optional[dict]:
         """Get full manifest dict for a package."""
         manifest = self._find_manifest(package_name)
         if not manifest:

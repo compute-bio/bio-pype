@@ -23,7 +23,7 @@ from pype.exceptions import PipelineDependencyError, PipelineItemError
 from pype.modules.pipelines import pipelines
 from pype.utils.pipeline import Pipeline, _normalize_batch_align
 
-LOG_ROOT = 'test/data/tmp/batch_align'
+LOG_ROOT = "test/data/tmp/batch_align"
 
 
 def _run(subparsers, pipeline_name, argv):
@@ -34,24 +34,30 @@ def _run(subparsers, pipeline_name, argv):
     command — to tell the iterations apart.
     """
     pipelines(
-        subparsers, None,
-        ['--queue', 'dry_run', '--log', LOG_ROOT, pipeline_name] + argv,
-        'test_path')
+        subparsers,
+        None,
+        ["--queue", "dry_run", "--log", LOG_ROOT, pipeline_name] + argv,
+        "test_path",
+    )
     runs = sorted(os.listdir(LOG_ROOT))
-    runtime = os.path.join(LOG_ROOT, runs[-1], 'pipeline_runtime.yaml')
-    with open(runtime, 'rt') as handle:
+    runtime = os.path.join(LOG_ROOT, runs[-1], "pipeline_runtime.yaml")
+    with open(runtime, "rt") as handle:
         data = yaml.safe_load(handle)
     labels = {}
     for run_id, job in data.items():
-        if run_id.startswith('__'):
+        if run_id.startswith("__"):
             continue
-        output = re.search(r'-o (\S+)', job.get('command', ''))
-        labels[run_id] = '%s:%s' % (
-            job['name'], output.group(1) if output else '?')
+        output = re.search(r"-o (\S+)", job.get("command", ""))
+        labels[run_id] = "%s:%s" % (
+            job["name"],
+            output.group(1) if output else "?",
+        )
     return {
         labels[run_id]: sorted(
-            labels.get(dep, dep) for dep in (job.get('dependencies') or []))
-        for run_id, job in data.items() if not run_id.startswith('__')
+            labels.get(dep, dep) for dep in (job.get("dependencies") or [])
+        )
+        for run_id, job in data.items()
+        if not run_id.startswith("__")
     }
 
 
@@ -64,13 +70,15 @@ class TestNormalizeBatchAlign(unittest.TestCase):
 
     def test_list_form_is_positional(self):
         self.assertEqual(
-            _normalize_batch_align(['step_a', 'step_b.sub']),
-            {'step_a': None, 'step_b.sub': None})
+            _normalize_batch_align(["step_a", "step_b.sub"]),
+            {"step_a": None, "step_b.sub": None},
+        )
 
     def test_dict_form_strips_dashes(self):
         self.assertEqual(
-            _normalize_batch_align({'step_a': '--sample_name'}),
-            {'step_a': 'sample_name'})
+            _normalize_batch_align({"step_a": "--sample_name"}),
+            {"step_a": "sample_name"},
+        )
 
 
 class TestBatchAlignValidation(unittest.TestCase):
@@ -83,49 +91,78 @@ class TestBatchAlignValidation(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _pipeline(self, steps):
-        path = os.path.join(self.tmp, 'aligned.yaml')
-        with open(path, 'wt') as handle:
+        path = os.path.join(self.tmp, "aligned.yaml")
+        with open(path, "wt") as handle:
             yaml.safe_dump(
-                {'info': {'description': 'x', 'api': '2.1.0'}, 'steps': steps},
-                handle)
-        return Pipeline(path, 'aligned')
+                {"info": {"description": "x", "api": "2.1.0"}, "steps": steps},
+                handle,
+            )
+        return Pipeline(path, "aligned")
 
     def test_align_on_non_batch_step_rejected(self):
         with self.assertRaises(PipelineDependencyError):
-            self._pipeline({
-                'a': {'name': 'lower_fa', 'type': 'batch_snippet',
-                      'arguments': {}},
-                'b': {'name': 'complement_fa', 'type': 'snippet',
-                      'arguments': {}, 'depends_on': ['a'],
-                      'batch_align': ['a']},
-            })
+            self._pipeline(
+                {
+                    "a": {
+                        "name": "lower_fa",
+                        "type": "batch_snippet",
+                        "arguments": {},
+                    },
+                    "b": {
+                        "name": "complement_fa",
+                        "type": "snippet",
+                        "arguments": {},
+                        "depends_on": ["a"],
+                        "batch_align": ["a"],
+                    },
+                }
+            )
 
     def test_align_dep_must_be_declared(self):
         with self.assertRaises(PipelineDependencyError):
-            self._pipeline({
-                'a': {'name': 'lower_fa', 'type': 'batch_snippet',
-                      'arguments': {}},
-                'b': {'name': 'complement_fa', 'type': 'batch_snippet',
-                      'arguments': {}, 'depends_on': [],
-                      'batch_align': ['a']},
-            })
+            self._pipeline(
+                {
+                    "a": {
+                        "name": "lower_fa",
+                        "type": "batch_snippet",
+                        "arguments": {},
+                    },
+                    "b": {
+                        "name": "complement_fa",
+                        "type": "batch_snippet",
+                        "arguments": {},
+                        "depends_on": [],
+                        "batch_align": ["a"],
+                    },
+                }
+            )
 
     def test_align_producer_must_be_a_batch_step(self):
         with self.assertRaises(PipelineDependencyError):
-            self._pipeline({
-                'a': {'name': 'lower_fa', 'type': 'snippet', 'arguments': {}},
-                'b': {'name': 'complement_fa', 'type': 'batch_snippet',
-                      'arguments': {}, 'depends_on': ['a'],
-                      'batch_align': ['a']},
-            })
+            self._pipeline(
+                {
+                    "a": {
+                        "name": "lower_fa",
+                        "type": "snippet",
+                        "arguments": {},
+                    },
+                    "b": {
+                        "name": "complement_fa",
+                        "type": "batch_snippet",
+                        "arguments": {},
+                        "depends_on": ["a"],
+                        "batch_align": ["a"],
+                    },
+                }
+            )
 
 
 class TestBatchAlignRuntime(unittest.TestCase):
 
     def setUp(self):
         self.held, sys.stdout = sys.stdout, StringIO()
-        self.parser = argparse.ArgumentParser(prog='pype', description='Test')
-        self.subparsers = self.parser.add_subparsers(dest='modules')
+        self.parser = argparse.ArgumentParser(prog="pype", description="Test")
+        self.subparsers = self.parser.add_subparsers(dest="modules")
         shutil.rmtree(LOG_ROOT, ignore_errors=True)
         os.makedirs(LOG_ROOT)
 
@@ -134,59 +171,148 @@ class TestBatchAlignRuntime(unittest.TestCase):
         shutil.rmtree(LOG_ROOT, ignore_errors=True)
 
     def test_keyed_alignment_narrows_dependencies(self):
-        dag = _run(self.subparsers, 'batch_align_test', [
-            '--input_fa', 'a.fa', 'b.fa', 'c.fa',
-            '--lower_fa', 'a.low', 'b.low', 'c.low',
-            '--compl_fa', 'a.cpl', 'b.cpl', 'c.cpl'])
-        for tag in ('a', 'b', 'c'):
+        dag = _run(
+            self.subparsers,
+            "batch_align_test",
+            [
+                "--input_fa",
+                "a.fa",
+                "b.fa",
+                "c.fa",
+                "--lower_fa",
+                "a.low",
+                "b.low",
+                "c.low",
+                "--compl_fa",
+                "a.cpl",
+                "b.cpl",
+                "c.cpl",
+            ],
+        )
+        for tag in ("a", "b", "c"):
             self.assertEqual(
-                dag['complement_fa:%s.cpl' % tag], ['lower_fa:%s.low' % tag],
-                'complement_fa for %s should wait only on its own lower_fa' % tag)
+                dag["complement_fa:%s.cpl" % tag],
+                ["lower_fa:%s.low" % tag],
+                "complement_fa for %s should wait only on its own lower_fa"
+                % tag,
+            )
 
     def test_positional_alignment_narrows_dependencies(self):
-        dag = _run(self.subparsers, 'batch_align_positional_test', [
-            '--input_fa', 'a.fa', 'b.fa', 'c.fa',
-            '--lower_fa', 'a.low', 'b.low', 'c.low',
-            '--compl_fa', 'a.cpl', 'b.cpl', 'c.cpl'])
-        for tag in ('a', 'b', 'c'):
+        dag = _run(
+            self.subparsers,
+            "batch_align_positional_test",
+            [
+                "--input_fa",
+                "a.fa",
+                "b.fa",
+                "c.fa",
+                "--lower_fa",
+                "a.low",
+                "b.low",
+                "c.low",
+                "--compl_fa",
+                "a.cpl",
+                "b.cpl",
+                "c.cpl",
+            ],
+        )
+        for tag in ("a", "b", "c"):
             self.assertEqual(
-                dag['complement_fa:%s.cpl' % tag], ['lower_fa:%s.low' % tag])
+                dag["complement_fa:%s.cpl" % tag], ["lower_fa:%s.low" % tag]
+            )
 
     def test_alignment_through_batch_pipeline_sub_step(self):
-        dag = _run(self.subparsers, 'batch_align_dotted_test', [
-            '--input_fa', 'a.fa', 'b.fa', 'c.fa',
-            '--lower_fa', 'a.low', 'b.low', 'c.low',
-            '--compl_fa', 'a.cpl', 'b.cpl', 'c.cpl'])
-        for tag in ('a', 'b', 'c'):
+        dag = _run(
+            self.subparsers,
+            "batch_align_dotted_test",
+            [
+                "--input_fa",
+                "a.fa",
+                "b.fa",
+                "c.fa",
+                "--lower_fa",
+                "a.low",
+                "b.low",
+                "c.low",
+                "--compl_fa",
+                "a.cpl",
+                "b.cpl",
+                "c.cpl",
+            ],
+        )
+        for tag in ("a", "b", "c"):
             self.assertEqual(
-                dag['complement_fa:%s.cpl' % tag], ['lower_fa:%s.low' % tag])
+                dag["complement_fa:%s.cpl" % tag], ["lower_fa:%s.low" % tag]
+            )
 
     def test_without_batch_align_every_iteration_fans_in(self):
         """The default is unchanged: no batch_align means a full barrier."""
-        dag = _run(self.subparsers, 'batch_align_baseline_test', [
-            '--input_fa', 'a.fa', 'b.fa',
-            '--lower_fa', 'a.low', 'b.low',
-            '--mid_fa', 'x.fa', 'y.fa',
-            '--compl_fa', 'x.cpl', 'y.cpl'])
+        dag = _run(
+            self.subparsers,
+            "batch_align_baseline_test",
+            [
+                "--input_fa",
+                "a.fa",
+                "b.fa",
+                "--lower_fa",
+                "a.low",
+                "b.low",
+                "--mid_fa",
+                "x.fa",
+                "y.fa",
+                "--compl_fa",
+                "x.cpl",
+                "y.cpl",
+            ],
+        )
         self.assertEqual(
-            dag['complement_fa:x.cpl'], ['lower_fa:a.low', 'lower_fa:b.low'])
+            dag["complement_fa:x.cpl"], ["lower_fa:a.low", "lower_fa:b.low"]
+        )
 
     def test_keyed_alignment_without_a_match_fails_loudly(self):
         with self.assertRaises(PipelineItemError):
-            _run(self.subparsers, 'batch_align_nomatch_test', [
-                '--input_fa', 'a.fa', 'b.fa',
-                '--lower_fa', 'a.low', 'b.low',
-                '--mid_fa', 'x.fa', 'y.fa',
-                '--compl_fa', 'x.cpl', 'y.cpl'])
+            _run(
+                self.subparsers,
+                "batch_align_nomatch_test",
+                [
+                    "--input_fa",
+                    "a.fa",
+                    "b.fa",
+                    "--lower_fa",
+                    "a.low",
+                    "b.low",
+                    "--mid_fa",
+                    "x.fa",
+                    "y.fa",
+                    "--compl_fa",
+                    "x.cpl",
+                    "y.cpl",
+                ],
+            )
 
     def test_positional_alignment_length_mismatch_fails_loudly(self):
         with self.assertRaises(PipelineItemError):
-            _run(self.subparsers, 'batch_align_lenmismatch_test', [
-                '--input_fa', 'a.fa', 'b.fa', 'c.fa',
-                '--lower_fa', 'a.low', 'b.low', 'c.low',
-                '--mid_fa', 'x.fa', 'y.fa',
-                '--compl_fa', 'x.cpl', 'y.cpl'])
+            _run(
+                self.subparsers,
+                "batch_align_lenmismatch_test",
+                [
+                    "--input_fa",
+                    "a.fa",
+                    "b.fa",
+                    "c.fa",
+                    "--lower_fa",
+                    "a.low",
+                    "b.low",
+                    "c.low",
+                    "--mid_fa",
+                    "x.fa",
+                    "y.fa",
+                    "--compl_fa",
+                    "x.cpl",
+                    "y.cpl",
+                ],
+            )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

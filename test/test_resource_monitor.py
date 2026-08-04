@@ -7,8 +7,11 @@ import time
 import unittest
 from unittest.mock import MagicMock, Mock, mock_open, patch
 
-from pype.utils.resource_monitor import (GPUMonitor, ProcessTreeTracker,
-                                         ResourceMonitor)
+from pype.utils.resource_monitor import (
+    GPUMonitor,
+    ProcessTreeTracker,
+    ResourceMonitor,
+)
 
 
 class TestProcessTreeTracker(unittest.TestCase):
@@ -54,7 +57,9 @@ class TestProcessTreeTracker(unittest.TestCase):
         self.assertIn("total_time", stats)
         self.assertGreaterEqual(stats["user_time"], 0)
         self.assertGreaterEqual(stats["system_time"], 0)
-        self.assertEqual(stats["total_time"], stats["user_time"] + stats["system_time"])
+        self.assertEqual(
+            stats["total_time"], stats["user_time"] + stats["system_time"]
+        )
 
     def test_get_cpu_stats_nonexistent(self):
         """Test getting CPU stats for non-existent PID."""
@@ -236,9 +241,15 @@ class TestResourceMonitor(unittest.TestCase):
         self.assertIn("memory_vms_mb_max", stats)
 
         # Verify relationships
-        self.assertGreaterEqual(stats["cpu_percent_max"], stats["cpu_percent_avg"])
-        self.assertGreaterEqual(stats["memory_rss_mb_max"], stats["memory_rss_mb_avg"])
-        self.assertGreaterEqual(stats["memory_vms_mb_max"], stats["memory_vms_mb_avg"])
+        self.assertGreaterEqual(
+            stats["cpu_percent_max"], stats["cpu_percent_avg"]
+        )
+        self.assertGreaterEqual(
+            stats["memory_rss_mb_max"], stats["memory_rss_mb_avg"]
+        )
+        self.assertGreaterEqual(
+            stats["memory_vms_mb_max"], stats["memory_vms_mb_avg"]
+        )
 
     def test_json_serialization(self):
         """Test that results can be serialized to JSON."""

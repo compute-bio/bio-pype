@@ -5,7 +5,7 @@ across validation operations.
 """
 
 from pathlib import Path
-from typing import Dict, Optional, Set
+from typing import Optional
 
 from pype.validation.core import ValidationContext
 
@@ -115,9 +115,9 @@ class WorkspaceIndex:
         Args:
             context: ValidationContext with discovered modules
         """
-        self._snippet_map: Dict[str, Path] = {}
-        self._profile_map: Dict[str, Path] = {}
-        self._pipeline_map: Dict[str, Path] = {}
+        self._snippet_map: dict[str, Path] = {}
+        self._profile_map: dict[str, Path] = {}
+        self._pipeline_map: dict[str, Path] = {}
 
         # Build maps from paths
         for path in context.snippet_paths:
@@ -165,7 +165,7 @@ class WorkspaceIndex:
         """
         return self._pipeline_map.get(name)
 
-    def all_snippet_names(self) -> Set[str]:
+    def all_snippet_names(self) -> set[str]:
         """Get all snippet names in workspace.
 
         Returns:
@@ -173,7 +173,7 @@ class WorkspaceIndex:
         """
         return set(self._snippet_map.keys())
 
-    def all_profile_names(self) -> Set[str]:
+    def all_profile_names(self) -> set[str]:
         """Get all profile names in workspace.
 
         Returns:
@@ -181,7 +181,7 @@ class WorkspaceIndex:
         """
         return set(self._profile_map.keys())
 
-    def all_pipeline_names(self) -> Set[str]:
+    def all_pipeline_names(self) -> set[str]:
         """Get all pipeline names in workspace.
 
         Returns:

@@ -16,9 +16,16 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, call, patch
 
 from pype.exceptions import CommandNamespaceError, EnvModulesError
-from pype.process import (Command, DockerConfig, Namespace, Volume,
-                          get_module_cmd, has_same_basedir, is_direct_child_of,
-                          program_string)
+from pype.process import (
+    Command,
+    DockerConfig,
+    Namespace,
+    Volume,
+    get_module_cmd,
+    has_same_basedir,
+    is_direct_child_of,
+    program_string,
+)
 from pype.utils.profiles import ProfileProgram
 
 
@@ -27,7 +34,9 @@ class TestDockerConfig(unittest.TestCase):
 
     def test_docker_config_creation(self):
         """Test DockerConfig initialization."""
-        config = DockerConfig(exec_path=Path("/usr/bin/docker"), runtime="docker")
+        config = DockerConfig(
+            exec_path=Path("/usr/bin/docker"), runtime="docker"
+        )
 
         self.assertEqual(config.runtime, "docker")
         self.assertEqual(config.exec_path, Path("/usr/bin/docker"))
@@ -160,7 +169,10 @@ class TestCommand(unittest.TestCase):
     def test_command_creation(self):
         """Test Command initialization."""
         cmd = Command(
-            "echo hello world", self.mock_log, self.mock_profile, name="test_cmd"
+            "echo hello world",
+            self.mock_log,
+            self.mock_profile,
+            name="test_cmd",
         )
 
         self.assertEqual(cmd.name, "test_cmd")
@@ -230,7 +242,9 @@ class TestCommand(unittest.TestCase):
 
         cmd.add_volume("/data/file1.txt")
         cmd.add_volume("/data/file2.txt")
-        cmd.add_volume("/data/file1.txt")  # Duplicate — deduplicated at insertion
+        cmd.add_volume(
+            "/data/file1.txt"
+        )  # Duplicate — deduplicated at insertion
 
         unique_volumes = cmd.normalize_volumes()
 
@@ -317,7 +331,7 @@ class TestCommand(unittest.TestCase):
             "/path/to/tables/recal.txt",
             "/path/to/tables/dup_metrics.txt",
         ]
-        
+
         substituted_paths = test_paths.copy()
         for volume in cmd.volumes:
             for i in range(len(substituted_paths)):
@@ -338,11 +352,15 @@ class TestCommand(unittest.TestCase):
         """Regression: output dir arg + file args in subdirs must not share a bind mount."""
         cmd = Command("test", self.mock_log, self.mock_profile)
 
-        cmd.add_volume("/path/to/qc/bam", output=True)           # directory (like --qc)
-        cmd.add_volume("/path/to/qc/bam/bqsr/recal.tsv", output=True)  # --base-recal
-        cmd.add_volume("/path/to/qc/bam/dups/dups.tsv", output=True)   # --dup-metrics
+        cmd.add_volume("/path/to/qc/bam", output=True)  # directory (like --qc)
+        cmd.add_volume(
+            "/path/to/qc/bam/bqsr/recal.tsv", output=True
+        )  # --base-recal
+        cmd.add_volume(
+            "/path/to/qc/bam/dups/dups.tsv", output=True
+        )  # --dup-metrics
 
-        qc_vol   = cmd.volumes[0]
+        qc_vol = cmd.volumes[0]
         bqsr_vol = cmd.volumes[1]
         dups_vol = cmd.volumes[2]
 
@@ -363,7 +381,10 @@ class TestCommand(unittest.TestCase):
     def test_add_namespace(self):
         """Test adding namespace."""
         cmd = Command("test", self.mock_log, self.mock_profile)
-        namespace_dict = {"namespace": "docker@ubuntu:latest", "version": "20.04"}
+        namespace_dict = {
+            "namespace": "docker@ubuntu:latest",
+            "version": "20.04",
+        }
 
         with patch("pype.process.Namespace") as mock_ns:
             cmd.add_namespace(namespace_dict)
@@ -397,7 +418,9 @@ class TestCommand(unittest.TestCase):
         cmd = Command("test", self.mock_log, self.mock_profile, "parent")
         cmd.procin = MagicMock()
         cmd.procin.stdout = MagicMock()
-        cmd.procin.procin = None  # terminate the chain, like a real Command's default
+        cmd.procin.procin = (
+            None  # terminate the chain, like a real Command's default
+        )
 
         cmd.child_close()
 
@@ -431,7 +454,9 @@ class TestCommand(unittest.TestCase):
         cmd.procin.stdout = MagicMock()
         cmd.procin.proc = MagicMock()
         cmd.procin.proc.returncode = 0
-        cmd.procin.procin = None  # terminate the chain, like a real Command's default
+        cmd.procin.procin = (
+            None  # terminate the chain, like a real Command's default
+        )
 
         result, returncode = cmd.close()
 
@@ -450,7 +475,11 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_docker(self):
         """Test Docker namespace initialization."""
-        program = ProfileProgram(namespace="docker@ubuntu:latest", version="20.04", program_name="ubuntu")
+        program = ProfileProgram(
+            namespace="docker@ubuntu:latest",
+            version="20.04",
+            program_name="ubuntu",
+        )
 
         with patch("pype.process.PYPE_DOCKER", "/usr/bin/docker"):
             ns = Namespace(program, self.mock_log, self.mock_profile)
@@ -461,7 +490,11 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_path(self):
         """Test path-based namespace."""
-        program = ProfileProgram(namespace="path@/usr/bin/python3", version="3.9", program_name="python3")
+        program = ProfileProgram(
+            namespace="path@/usr/bin/python3",
+            version="3.9",
+            program_name="python3",
+        )
 
         ns = Namespace(program, self.mock_log, self.mock_profile)
 
@@ -470,7 +503,9 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_path_implicit(self):
         """Test implicit path namespace (no @)."""
-        program = ProfileProgram(namespace="/usr/bin/python3", version="3.9", program_name="python3")
+        program = ProfileProgram(
+            namespace="/usr/bin/python3", version="3.9", program_name="python3"
+        )
 
         ns = Namespace(program, self.mock_log, self.mock_profile)
 
@@ -478,7 +513,9 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_env_module(self):
         """Test environment module namespace."""
-        program = ProfileProgram(namespace="env_module@gcc", version="9.3.0", program_name="gcc")
+        program = ProfileProgram(
+            namespace="env_module@gcc", version="9.3.0", program_name="gcc"
+        )
 
         ns = Namespace(program, self.mock_log, self.mock_profile)
 
@@ -508,21 +545,33 @@ class TestNamespace(unittest.TestCase):
 
     def test_namespace_invalid_format(self):
         """Test invalid namespace format raises error."""
-        program = ProfileProgram(namespace="docker@ubuntu@extra", version="20.04", program_name="ubuntu")
+        program = ProfileProgram(
+            namespace="docker@ubuntu@extra",
+            version="20.04",
+            program_name="ubuntu",
+        )
 
         with self.assertRaises(CommandNamespaceError):
             Namespace(program, self.mock_log, self.mock_profile)
 
     def test_namespace_unsupported_type(self):
         """Test unsupported namespace type raises error."""
-        program = ProfileProgram(namespace="invalid@something", version="1.0", program_name="something")
+        program = ProfileProgram(
+            namespace="invalid@something",
+            version="1.0",
+            program_name="something",
+        )
 
         with self.assertRaises(CommandNamespaceError):
             Namespace(program, self.mock_log, self.mock_profile)
 
     def test_namespace_first(self):
         """Test first() method returns first item."""
-        program = ProfileProgram(namespace="path@/usr/bin/python3", version="3.9", program_name="python3")
+        program = ProfileProgram(
+            namespace="path@/usr/bin/python3",
+            version="3.9",
+            program_name="python3",
+        )
 
         ns = Namespace(program, self.mock_log, self.mock_profile)
         first_item = ns.first()
@@ -644,16 +693,26 @@ class TestVolumeComprehensive(unittest.TestCase):
         return Command("test", self.mock_log, self.mock_profile)
 
     def _assert_separate(self, v1, v2, msg=""):
-        self.assertNotEqual(v1.bind_volume, v2.bind_volume,
-            msg or f"Expected separate bind_volumes but both are {v1.bind_volume!r}")
+        self.assertNotEqual(
+            v1.bind_volume,
+            v2.bind_volume,
+            msg
+            or f"Expected separate bind_volumes but both are {v1.bind_volume!r}",
+        )
 
     def _assert_shared(self, v1, v2, msg=""):
-        self.assertEqual(v1.bind_volume, v2.bind_volume,
-            msg or f"Expected shared bind_volume but got {v1.bind_volume!r} vs {v2.bind_volume!r}")
+        self.assertEqual(
+            v1.bind_volume,
+            v2.bind_volume,
+            msg
+            or f"Expected shared bind_volume but got {v1.bind_volume!r} vs {v2.bind_volume!r}",
+        )
 
     def _assert_bind_file_ends(self, vol, suffix):
-        self.assertTrue(vol.bind_file.endswith(suffix),
-            f"bind_file {vol.bind_file!r} should end with {suffix!r}")
+        self.assertTrue(
+            vol.bind_file.endswith(suffix),
+            f"bind_file {vol.bind_file!r} should end with {suffix!r}",
+        )
 
     # ------------------------------------------------------------------
     # Group 1: Input volumes (mode=ro)
@@ -688,7 +747,9 @@ class TestVolumeComprehensive(unittest.TestCase):
         # But both sit under the same container parent directory
         parent0 = cmd.volumes[0].bind_file.rsplit("/", 1)[0]
         parent1 = cmd.volumes[1].bind_file.rsplit("/", 1)[0]
-        self.assertEqual(parent0, parent1, "Sibling inputs should share container parent dir")
+        self.assertEqual(
+            parent0, parent1, "Sibling inputs should share container parent dir"
+        )
 
     def test_input_dir_then_child_file(self):
         """Input directory + child file: file's bind_volume is under dir's bind_volume."""
@@ -698,8 +759,10 @@ class TestVolumeComprehensive(unittest.TestCase):
         dir_bv = cmd.volumes[0].bind_volume
         file_bv = cmd.volumes[1].bind_volume
         # File bind is placed under the dir's container path
-        self.assertTrue(file_bv.startswith(dir_bv),
-            f"File bind_volume {file_bv!r} should be under dir bind_volume {dir_bv!r}")
+        self.assertTrue(
+            file_bv.startswith(dir_bv),
+            f"File bind_volume {file_bv!r} should be under dir bind_volume {dir_bv!r}",
+        )
 
     def test_input_file_then_parent_dir(self):
         """Input file + its parent directory: file gets remapped under the dir's bind."""
@@ -709,8 +772,10 @@ class TestVolumeComprehensive(unittest.TestCase):
         dir_bv = cmd.volumes[1].bind_volume
         file_bv = cmd.volumes[0].bind_volume
         # File was remapped to be under the dir's container path
-        self.assertTrue(file_bv.startswith(dir_bv),
-            f"File bind_volume {file_bv!r} should be under dir bind_volume {dir_bv!r}")
+        self.assertTrue(
+            file_bv.startswith(dir_bv),
+            f"File bind_volume {file_bv!r} should be under dir bind_volume {dir_bv!r}",
+        )
 
     def test_input_files_different_dirs(self):
         """Input files in completely different directories get separate binds."""
@@ -739,8 +804,12 @@ class TestVolumeComprehensive(unittest.TestCase):
         cmd.add_volume("/data/b.fastq.gz", output=False)
         cmd.add_volume("/data/c.fastq.gz", output=False)
         parents = [v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes]
-        self.assertEqual(parents[0], parents[1], "Siblings should share container parent dir")
-        self.assertEqual(parents[1], parents[2], "Siblings should share container parent dir")
+        self.assertEqual(
+            parents[0], parents[1], "Siblings should share container parent dir"
+        )
+        self.assertEqual(
+            parents[1], parents[2], "Siblings should share container parent dir"
+        )
 
     # ------------------------------------------------------------------
     # Group 2: Output volumes (mode=rw)
@@ -790,8 +859,8 @@ class TestVolumeComprehensive(unittest.TestCase):
         the same parent bind and are addressed as subpaths within it.
         """
         cmd = self._cmd()
-        cmd.add_volume("/a/b/bam", output=True)   # to_bind=/a/b
-        cmd.add_volume("/a/b/qc", output=True)    # to_bind=/a/b  (same parent!)
+        cmd.add_volume("/a/b/bam", output=True)  # to_bind=/a/b
+        cmd.add_volume("/a/b/qc", output=True)  # to_bind=/a/b  (same parent!)
         # They share the same parent (to_bind) so they DO share a bind — that's correct.
         # What matters: both bind_files are distinct and reachable.
         self._assert_bind_file_ends(cmd.volumes[0], "/bam")
@@ -807,20 +876,24 @@ class TestVolumeComprehensive(unittest.TestCase):
         Bug: bqsr and dups incorrectly inherited qc's bind_volume.
         """
         cmd = self._cmd()
-        cmd.add_volume("/proj/qc/bam",            output=True)   # dir, to_bind=/proj/qc
-        cmd.add_volume("/proj/qc/bam/bqsr/r.tsv", output=True)   # to_bind=/proj/qc/bam/bqsr
-        cmd.add_volume("/proj/qc/bam/dups/d.tsv", output=True)   # to_bind=/proj/qc/bam/dups
+        cmd.add_volume("/proj/qc/bam", output=True)  # dir, to_bind=/proj/qc
+        cmd.add_volume(
+            "/proj/qc/bam/bqsr/r.tsv", output=True
+        )  # to_bind=/proj/qc/bam/bqsr
+        cmd.add_volume(
+            "/proj/qc/bam/dups/d.tsv", output=True
+        )  # to_bind=/proj/qc/bam/dups
 
         qc_dir, bqsr, dups = cmd.volumes
         self.assertEqual(qc_dir.to_bind, "/proj/qc")
-        self.assertEqual(bqsr.to_bind,   "/proj/qc/bam/bqsr")
-        self.assertEqual(dups.to_bind,   "/proj/qc/bam/dups")
+        self.assertEqual(bqsr.to_bind, "/proj/qc/bam/bqsr")
+        self.assertEqual(dups.to_bind, "/proj/qc/bam/dups")
 
         self._assert_separate(qc_dir, bqsr)
         self._assert_separate(qc_dir, dups)
         self._assert_bind_file_ends(qc_dir, "/bam")
-        self._assert_bind_file_ends(bqsr,   "/r.tsv")
-        self._assert_bind_file_ends(dups,   "/d.tsv")
+        self._assert_bind_file_ends(bqsr, "/r.tsv")
+        self._assert_bind_file_ends(dups, "/d.tsv")
 
     def test_output_file_at_root(self):
         """Output file directly under /: to_bind is the file itself (root special-case)."""
@@ -842,11 +915,16 @@ class TestVolumeComprehensive(unittest.TestCase):
         cmd.add_volume("/scratch", output=True)
         v = cmd.volumes[0]
         # bind_file must equal bind_volume (the dir IS the mount point)
-        self.assertEqual(v.bind_file, v.bind_volume,
+        self.assertEqual(
+            v.bind_file,
+            v.bind_volume,
             f"bind_file {v.bind_file!r} should equal bind_volume {v.bind_volume!r}, "
-            f"not have a duplicated path component")
-        self.assertFalse(v.bind_file.endswith("/scratch/scratch"),
-            f"bind_file {v.bind_file!r} must not end with /scratch/scratch")
+            f"not have a duplicated path component",
+        )
+        self.assertFalse(
+            v.bind_file.endswith("/scratch/scratch"),
+            f"bind_file {v.bind_file!r} must not end with /scratch/scratch",
+        )
 
     def test_output_dir_at_root_path_substitution(self):
         """Regression: a script arg of /scratch must translate to bind_file, not /scratch/scratch."""
@@ -859,7 +937,9 @@ class TestVolumeComprehensive(unittest.TestCase):
         self.assertEqual(translated, v.bind_file)
         self.assertNotIn("/scratch/scratch", translated)
 
-    def test_output_dir_at_root_duplicate_volume_buggy_loop_documents_corruption(self):
+    def test_output_dir_at_root_duplicate_volume_buggy_loop_documents_corruption(
+        self,
+    ):
         """add_volume deduplicates at insertion, so /scratch added twice produces a
         single volume — the double-substitution corruption is prevented before it
         can happen."""
@@ -875,9 +955,14 @@ class TestVolumeComprehensive(unittest.TestCase):
 
         pype_prefix = "/var/lib/pype/"
         first = line.find(pype_prefix)
-        self.assertNotEqual(first, -1, f"Expected a container path in: {line!r}")
-        self.assertNotIn(pype_prefix, line[first + 1:],
-            f"Unexpected double substitution in: {line!r}")
+        self.assertNotEqual(
+            first, -1, f"Expected a container path in: {line!r}"
+        )
+        self.assertNotIn(
+            pype_prefix,
+            line[first + 1 :],
+            f"Unexpected double substitution in: {line!r}",
+        )
 
     def test_output_dir_at_root_duplicate_volume_script_substitution(self):
         """Regression: /scratch added twice (PYPE_TMP + --tmp_dir) must not produce
@@ -898,9 +983,14 @@ class TestVolumeComprehensive(unittest.TestCase):
         # Must contain exactly one /var/lib/pype/ segment
         pype_prefix = "/var/lib/pype/"
         first = line.find(pype_prefix)
-        self.assertNotEqual(first, -1, f"Expected a container path in: {line!r}")
-        self.assertNotIn(pype_prefix, line[first + 1:],
-            f"Double substitution detected in: {line!r}")
+        self.assertNotEqual(
+            first, -1, f"Expected a container path in: {line!r}"
+        )
+        self.assertNotIn(
+            pype_prefix,
+            line[first + 1 :],
+            f"Double substitution detected in: {line!r}",
+        )
 
     def test_output_file_in_root_dir(self):
         """Output file inside /scratch: to_bind=/scratch, single unique mount."""
@@ -935,7 +1025,11 @@ class TestVolumeComprehensive(unittest.TestCase):
         self.assertEqual(len(cmd.volumes), 4)
         bv = cmd.volumes[0].bind_volume
         for v in cmd.volumes[1:]:
-            self.assertEqual(v.bind_volume, bv, "All files in same dir must share bind_volume")
+            self.assertEqual(
+                v.bind_volume,
+                bv,
+                "All files in same dir must share bind_volume",
+            )
         self.assertEqual(len(cmd.normalize_volumes()), 1)
 
     # ------------------------------------------------------------------
@@ -954,15 +1048,15 @@ class TestVolumeComprehensive(unittest.TestCase):
     def test_mixed_input_file_inside_output_dir(self):
         """Input file inside an output directory: different modes → separate binds."""
         cmd = self._cmd()
-        cmd.add_volume("/a/b", output=True)        # rw, to_bind=/a
-        cmd.add_volume("/a/b/f.txt", output=False) # ro, to_bind=/a/b/f.txt
+        cmd.add_volume("/a/b", output=True)  # rw, to_bind=/a
+        cmd.add_volume("/a/b/f.txt", output=False)  # ro, to_bind=/a/b/f.txt
         self._assert_separate(cmd.volumes[0], cmd.volumes[1])
 
     def test_mixed_sibling_files_different_modes(self):
         """Input and output files in the same dir: mode mismatch → separate binds."""
         cmd = self._cmd()
         cmd.add_volume("/a/f.txt", output=False)  # ro
-        cmd.add_volume("/a/g.txt", output=True)   # rw
+        cmd.add_volume("/a/g.txt", output=True)  # rw
         self._assert_separate(cmd.volumes[0], cmd.volumes[1])
 
     def test_mixed_many_inputs_many_outputs(self):
@@ -975,14 +1069,16 @@ class TestVolumeComprehensive(unittest.TestCase):
         cmd = self._cmd()
         cmd.add_volume("/in/a.fastq", output=False)
         cmd.add_volume("/in/b.fastq", output=False)
-        cmd.add_volume("/out/a.bam",  output=True)
-        cmd.add_volume("/out/b.bam",  output=True)
+        cmd.add_volume("/out/a.bam", output=True)
+        cmd.add_volume("/out/b.bam", output=True)
 
         in1, in2, out1, out2 = cmd.volumes
         # inputs share container parent dir (but separate bind_volumes per file)
         in1_parent = in1.bind_file.rsplit("/", 1)[0]
         in2_parent = in2.bind_file.rsplit("/", 1)[0]
-        self.assertEqual(in1_parent, in2_parent, "Sibling inputs share container parent dir")
+        self.assertEqual(
+            in1_parent, in2_parent, "Sibling inputs share container parent dir"
+        )
         # outputs share bind_volume (one rw mount covers the directory)
         self._assert_shared(out1, out2)
         # no cross-mode sharing
@@ -1012,7 +1108,7 @@ class TestVolumeComprehensive(unittest.TestCase):
     def test_normalize_sibling_outputs_one_mount(self):
         """Three output files in same dir: 3 volumes but 1 unique mount."""
         cmd = self._cmd()
-        cmd.add_volume("/bam/out.bam",     output=True)
+        cmd.add_volume("/bam/out.bam", output=True)
         cmd.add_volume("/bam/out.bam.bai", output=True)
         cmd.add_volume("/bam/out.bam.md5", output=True)
         self.assertEqual(len(cmd.volumes), 3)
@@ -1022,7 +1118,7 @@ class TestVolumeComprehensive(unittest.TestCase):
         """Input and output in separate dirs: 2 unique mounts."""
         cmd = self._cmd()
         cmd.add_volume("/in/f.fastq", output=False)
-        cmd.add_volume("/out/f.bam",  output=True)
+        cmd.add_volume("/out/f.bam", output=True)
         self.assertEqual(len(cmd.normalize_volumes()), 2)
 
     def test_normalize_all_separate_outputs(self):
@@ -1037,11 +1133,15 @@ class TestVolumeComprehensive(unittest.TestCase):
     def test_normalize_preserves_all_volumes_for_substitution(self):
         """normalize_volumes must not remove entries from self.volumes."""
         cmd = self._cmd()
-        cmd.add_volume("/bam/a.bam",     output=True)
+        cmd.add_volume("/bam/a.bam", output=True)
         cmd.add_volume("/bam/a.bam.bai", output=True)
         before = len(cmd.volumes)
         cmd.normalize_volumes()
-        self.assertEqual(len(cmd.volumes), before, "normalize_volumes must not mutate self.volumes")
+        self.assertEqual(
+            len(cmd.volumes),
+            before,
+            "normalize_volumes must not mutate self.volumes",
+        )
 
     # ------------------------------------------------------------------
     # Group 5: bind_file correctness and path substitution invariants
@@ -1070,9 +1170,10 @@ class TestVolumeComprehensive(unittest.TestCase):
 
     def test_bindfile_reachable_via_unique_mount(self):
         """Every bind_file must be prefixed by the bind_volume of the unique mount
-        that covers it (i.e. the bind_file is reachable inside the container)."""
+        that covers it (i.e. the bind_file is reachable inside the container).
+        """
         cmd = self._cmd()
-        cmd.add_volume("/bam/a.bam",     output=True)
+        cmd.add_volume("/bam/a.bam", output=True)
         cmd.add_volume("/bam/a.bam.bai", output=True)
 
         unique = cmd.normalize_volumes()
@@ -1111,13 +1212,17 @@ class TestVolumeComprehensive(unittest.TestCase):
         cmd.add_volume("/a/b/f.txt", output=False)
         v = cmd.volumes[0]
         unrelated = "/other/path/x.txt"
-        result = v.bind_file if unrelated == v.path or unrelated == v.to_bind else unrelated
+        result = (
+            v.bind_file
+            if unrelated == v.path or unrelated == v.to_bind
+            else unrelated
+        )
         self.assertEqual(result, unrelated)
 
     def test_sibling_bind_files_differ(self):
         """Sibling files sharing a bind_volume must have distinct bind_files."""
         cmd = self._cmd()
-        cmd.add_volume("/bam/a.bam",     output=True)
+        cmd.add_volume("/bam/a.bam", output=True)
         cmd.add_volume("/bam/a.bam.bai", output=True)
         self.assertNotEqual(cmd.volumes[0].bind_file, cmd.volumes[1].bind_file)
 
@@ -1150,8 +1255,11 @@ class TestVolumeComprehensive(unittest.TestCase):
 
         # Every bind_file must share the same container parent directory
         parents = {v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes}
-        self.assertEqual(len(parents), 1,
-            f"All (*)-expanded siblings should share one container parent, got: {parents}")
+        self.assertEqual(
+            len(parents),
+            1,
+            f"All (*)-expanded siblings should share one container parent, got: {parents}",
+        )
 
     def test_wildcard_star_bind_files_are_distinct(self):
         """(*) expansion: each expanded file gets a unique bind_file path."""
@@ -1165,8 +1273,11 @@ class TestVolumeComprehensive(unittest.TestCase):
             cmd.add_volume(f, output=False)
 
         bind_files = [v.bind_file for v in cmd.volumes]
-        self.assertEqual(len(bind_files), len(set(bind_files)),
-            "Each expanded file must have a distinct bind_file")
+        self.assertEqual(
+            len(bind_files),
+            len(set(bind_files)),
+            "Each expanded file must have a distinct bind_file",
+        )
 
     def test_wildcard_star_each_file_gets_own_mount(self):
         """(*) expansion: each input file gets its own bind mount (one per file)."""
@@ -1176,8 +1287,11 @@ class TestVolumeComprehensive(unittest.TestCase):
             cmd.add_volume(f, output=False)
 
         unique = cmd.normalize_volumes()
-        self.assertEqual(len(unique), len(files),
-            "Each input file from (*) expansion gets its own bind mount")
+        self.assertEqual(
+            len(unique),
+            len(files),
+            "Each input file from (*) expansion gets its own bind mount",
+        )
 
     def test_wildcard_tilde_directory_input(self):
         """(~) expansion: directory-level input binds the directory itself."""
@@ -1210,8 +1324,11 @@ class TestVolumeComprehensive(unittest.TestCase):
             cmd.add_volume(f, output=False)
 
         parents = {v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes}
-        self.assertEqual(len(parents), 1,
-            "All (..)-expanded siblings should share one container parent")
+        self.assertEqual(
+            len(parents),
+            1,
+            "All (..)-expanded siblings should share one container parent",
+        )
 
     def test_wildcard_dotdot_each_file_gets_own_mount(self):
         """(..) expansion: each stem-expanded input file gets its own bind mount."""
@@ -1221,8 +1338,11 @@ class TestVolumeComprehensive(unittest.TestCase):
             cmd.add_volume(f, output=False)
 
         unique = cmd.normalize_volumes()
-        self.assertEqual(len(unique), len(files),
-            "Each (..) input file gets its own bind mount")
+        self.assertEqual(
+            len(unique),
+            len(files),
+            "Each (..) input file gets its own bind mount",
+        )
 
     @patch("pype.process.glob")
     def test_add_input_recursive_volumes(self, mock_glob):
@@ -1244,7 +1364,9 @@ class TestVolumeComprehensive(unittest.TestCase):
         parents = {v.bind_file.rsplit("/", 1)[0] for v in cmd.volumes}
         self.assertEqual(len(parents), 1)
 
-    def test_wildcard_star_files_from_two_different_dirs_separate_container_parents(self):
+    def test_wildcard_star_files_from_two_different_dirs_separate_container_parents(
+        self,
+    ):
         """(*) on two different dirs: each group shares its own container parent prefix."""
         cmd = self._cmd()
         # genome index files
@@ -1259,15 +1381,22 @@ class TestVolumeComprehensive(unittest.TestCase):
 
         # Files within /ref share a container parent prefix
         ref_parents = {v.bind_file.rsplit("/", 1)[0] for v in ref_vols}
-        self.assertEqual(len(ref_parents), 1, "ref files share container parent")
+        self.assertEqual(
+            len(ref_parents), 1, "ref files share container parent"
+        )
 
         # Files within /annot share a container parent prefix
         annot_parents = {v.bind_file.rsplit("/", 1)[0] for v in annot_vols}
-        self.assertEqual(len(annot_parents), 1, "annot files share container parent")
+        self.assertEqual(
+            len(annot_parents), 1, "annot files share container parent"
+        )
 
         # But the two groups have different container parent prefixes
-        self.assertNotEqual(ref_parents, annot_parents,
-            "Files from different host dirs must not share container parent prefix")
+        self.assertNotEqual(
+            ref_parents,
+            annot_parents,
+            "Files from different host dirs must not share container parent prefix",
+        )
 
     def test_wildcard_star_mixed_with_output_no_cross_merge(self):
         """(*)-expanded input files do not merge with output files in the same dir."""
@@ -1283,8 +1412,11 @@ class TestVolumeComprehensive(unittest.TestCase):
         out_vols = [v for v in cmd.volumes if v.mode == "rw"]
         self.assertEqual(len(out_vols), 1)
         for iv in in_vols:
-            self.assertNotEqual(iv.bind_volume, out_vols[0].bind_volume,
-                "Input and output volumes must never share bind_volume")
+            self.assertNotEqual(
+                iv.bind_volume,
+                out_vols[0].bind_volume,
+                "Input and output volumes must never share bind_volume",
+            )
 
 
 if __name__ == "__main__":

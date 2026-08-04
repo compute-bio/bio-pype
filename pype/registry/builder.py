@@ -26,7 +26,7 @@ Classes:
 
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 import yaml
 
@@ -250,7 +250,7 @@ class RegistryBuilder:
             }
         return None
 
-    def list_packages(self) -> List[dict]:
+    def list_packages(self) -> list[dict]:
         """List all packages in the registry."""
         packages = []
         for category_dir in sorted(self.registry_path.iterdir()):
@@ -359,7 +359,7 @@ class RegistryBuilder:
 
         return manifest_file
 
-    def _find_all_package_dirs(self) -> List[Path]:
+    def _find_all_package_dirs(self) -> list[Path]:
         """Find all package directories by scanning for version YAML files."""
         package_dirs = []
         for category_dir in sorted(self.registry_path.iterdir()):

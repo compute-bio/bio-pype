@@ -12,7 +12,6 @@ Example:
 import json
 import sys
 from pathlib import Path
-from typing import List
 
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
@@ -39,7 +38,7 @@ def add_parser(
     )
 
 
-def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
+def validate_args(parser: ArgumentParser, argv: list[str]) -> None:
     """Add validate subcommands and handle dispatch.
 
     Args:
@@ -182,7 +181,7 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
 def validate(
     subparsers: _SubParsersAction,
     module_name: str,
-    argv: List[str],
+    argv: list[str],
     profile: str,
 ) -> None:
     """Main validate command entry point.
@@ -196,7 +195,7 @@ def validate(
     validate_args(add_parser(subparsers, module_name), argv)
 
 
-def _handle_validation(args, extra: List[str]) -> None:
+def _handle_validation(args, extra: list[str]) -> None:
     """Handle validation dispatch based on command.
 
     Args:
@@ -435,7 +434,7 @@ def _start_lsp_server(args) -> None:
 
 
 def _print_results(
-    results: List, format_type: str, no_warnings: bool = False
+    results: list, format_type: str, no_warnings: bool = False
 ) -> None:
     """Print validation results.
 
@@ -451,7 +450,7 @@ def _print_results(
         _print_text_results(results, no_warnings)
 
 
-def _print_text_results(results: List, no_warnings: bool = False) -> None:
+def _print_text_results(results: list, no_warnings: bool = False) -> None:
     """Print validation results in human-readable text format.
 
     Args:

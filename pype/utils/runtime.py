@@ -16,7 +16,7 @@ import os
 import threading
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import yaml
 
@@ -48,7 +48,7 @@ EXECUTION_FIELDS = [
 
 def read_json_from_log_subdirs(
     log_base_dir: str, filename: str
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """Read a JSON file from subdirectories of a log directory."""
     if not os.path.isdir(log_base_dir):
         return None
@@ -61,8 +61,8 @@ def read_json_from_log_subdirs(
 
 
 def _compress_timeline(
-    timeline: List[Dict[str, Any]],
-) -> Optional[Dict[str, Any]]:
+    timeline: list[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
     """Reduce a resource_timeline list to a single averaged summary.
 
     Replaces thousands of per-poll-cycle points with one dict containing
@@ -76,7 +76,7 @@ def _compress_timeline(
     io_w = [p.get("io_w", 0) for p in timeline]
     gpu = [p["gpu"] for p in timeline if "gpu" in p]
     n = len(timeline)
-    summary: Dict[str, Any] = {
+    summary: dict[str, Any] = {
         "t_start": timeline[0].get("t"),
         "t_end": timeline[-1].get("t"),
         "cpu": round(sum(cpu) / n, 1),
@@ -93,7 +93,7 @@ def _archive_job_attempt(job: dict) -> None:
     """Archive current execution fields to previous_attempts before resetting."""
     if "submitted_at" not in job and "queue_id" not in job:
         return
-    attempt: Dict[str, Any] = {
+    attempt: dict[str, Any] = {
         "status": job.get("status"),
         "attempt": len(job.get("previous_attempts", [])) + 1,
     }
@@ -121,12 +121,12 @@ class Runtime:
     def __init__(self, path):
         self._path = str(path)
         self._lock = threading.Lock()
-        self._data: Dict[str, Any] = {}
+        self._data: dict[str, Any] = {}
         if os.path.isfile(self._path):
             with open(self._path, "rt") as f:
                 self._data = yaml.safe_load(f) or {}
 
-    def read(self) -> Dict[str, Any]:
+    def read(self) -> dict[str, Any]:
         """Return a deep copy of current in-memory state.
 
         Used to build a Scheduler snapshot or pass to functions that need an
@@ -168,7 +168,7 @@ class Runtime:
             if "__pipeline_metadata__" in self._data:
                 self._data["__pipeline_metadata__"].update(fields)
 
-    def read_metadata(self) -> Dict[str, Any]:
+    def read_metadata(self) -> dict[str, Any]:
         """Return a copy of __pipeline_metadata__."""
         with self._lock:
             return dict(self._data.get("__pipeline_metadata__", {}))
@@ -244,7 +244,7 @@ class Runtime:
                     point
                 )
 
-    def batch_update_resources(self, points: Dict[str, dict]) -> None:
+    def batch_update_resources(self, points: dict[str, dict]) -> None:
         """Append resource timeline points for multiple jobs in a single lock acquisition."""
         if not points:
             return
@@ -256,7 +256,7 @@ class Runtime:
                     ).append(point)
 
     def cancel_many(
-        self, run_ids: List[str], error_msg: str = "Cancelled"
+        self, run_ids: list[str], error_msg: str = "Cancelled"
     ) -> None:
         """Mark multiple jobs as cancelled in one lock acquisition."""
         with self._lock:
@@ -267,9 +267,9 @@ class Runtime:
 
     def reset_to_pending(
         self,
-        run_ids: List[str],
+        run_ids: list[str],
         target_run_id: Optional[str] = None,
-        resources_override: Optional[Dict[str, Any]] = None,
+        resources_override: Optional[dict[str, Any]] = None,
     ) -> None:
         """Reset jobs to pending, archiving their previous execution data."""
         with self._lock:
@@ -287,8 +287,8 @@ class Runtime:
                 )
 
     def job_entries(
-        self, snap: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        self, snap: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """Return only job entries (excluding __ metadata keys)."""
         data = snap if snap is not None else self.read()
         return {k: v for k, v in data.items() if not Runtime.is_metadata_key(k)}

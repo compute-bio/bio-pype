@@ -31,7 +31,7 @@ import json
 import os
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import yaml
 
@@ -156,19 +156,19 @@ class SnippetLogDir:
             pass
         return None
 
-    def read_resource_consumption(self) -> Optional[Dict[str, Any]]:
+    def read_resource_consumption(self) -> Optional[dict[str, Any]]:
         return _read_json(self.resource_consumption)
 
-    def read_resource_samples(self) -> Optional[List[Dict[str, Any]]]:
+    def read_resource_samples(self) -> Optional[list[dict[str, Any]]]:
         return _read_json(self.resource_samples)
 
-    def read_data_sizes(self) -> Optional[Dict[str, Any]]:
+    def read_data_sizes(self) -> Optional[dict[str, Any]]:
         return _read_json(self.data_sizes)
 
-    def read_input_manifest(self) -> Optional[Dict[str, List[str]]]:
+    def read_input_manifest(self) -> Optional[dict[str, list[str]]]:
         return _read_json(self.input_manifest)
 
-    def read_snapshot_registry(self) -> Optional[Dict[str, Any]]:
+    def read_snapshot_registry(self) -> Optional[dict[str, Any]]:
         return _read_json(self.snapshot_registry)
 
 
@@ -271,7 +271,7 @@ class PipelineLogDir:
     def pype_log(self) -> str:
         return os.path.join(self.path, f"{self.name}.log")
 
-    def read_runtime(self) -> Dict[str, Any]:
+    def read_runtime(self) -> dict[str, Any]:
         """Read and return pipeline_runtime.yaml as a plain dict.
 
         For read-only callers that need current state from disk (e.g. API
@@ -298,7 +298,7 @@ def _read_json(path: str) -> Optional[Any]:
     try:
         with open(path, "r") as f:
             return json.load(f)
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
 
 

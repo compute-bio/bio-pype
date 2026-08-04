@@ -17,7 +17,7 @@ Key components:
 
 import re
 from copy import copy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Optional, Union
 
 
 class ExpandableList(list):
@@ -37,7 +37,7 @@ from pype.modules.snippets import PYPE_SNIPPETS_MODULES
 
 
 def compose_batch_description(
-    batch_description: Dict[str, Any], str_description: str
+    batch_description: dict[str, Any], str_description: str
 ) -> str:
     """Create help text for batch arguments describing file format and columns.
 
@@ -105,7 +105,7 @@ def compose_batch_description(
     return "%s\n%s" % (str_description, description)
 
 
-def get_arg_from_string(arg_string: str) -> Dict[str, Optional[str]]:
+def get_arg_from_string(arg_string: str) -> dict[str, Optional[str]]:
     """Extract argument name and type from format string.
 
     Args:
@@ -147,10 +147,10 @@ class PipelineItemArguments:
     """
 
     def __init__(self):
-        self.arguments: List[Any] = []
+        self.arguments: list[Any] = []
 
     def add_argument(
-        self, argument: Dict[str, Any], argument_type: str = "argv_arg"
+        self, argument: dict[str, Any], argument_type: str = "argv_arg"
     ) -> None:
         """Add argument of specified type.
 
@@ -169,8 +169,8 @@ class PipelineItemArguments:
             raise ArgumentError(f"Invalid argument type: {argument_type}")
 
     def to_dict(
-        self, args_dict: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        self, args_dict: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """Convert arguments to dictionary format.
 
         Args:
@@ -218,7 +218,7 @@ class PipelineItemArguments:
 
 
 class Argument:
-    def __init__(self, argument: Dict[str, Any]):
+    def __init__(self, argument: dict[str, Any]):
         self.argument = argument
         self.type = "argv_arg"
         self.value = argument["pipeline_arg"]
@@ -293,8 +293,8 @@ class Argument:
                 )
 
     def to_argv(
-        self, args_dict: Optional[Dict[str, Any]] = None
-    ) -> List[Union[str, Any]]:
+        self, args_dict: Optional[dict[str, Any]] = None
+    ) -> list[Union[str, Any]]:
         if args_dict is None:
             return [self.key, self.value]
 
@@ -329,7 +329,7 @@ class CompositeArgument(Argument):
         value: None (not displayed in help)
     """
 
-    def __init__(self, argument: Dict[str, Any]):
+    def __init__(self, argument: dict[str, Any]):
         super().__init__(argument)
         self.arguments = PipelineItemArguments()
         for argument_i in self.argument["pipeline_arg"]["result_arguments"]:
@@ -345,8 +345,8 @@ class CompositeArgument(Argument):
         self.value = None
 
     def to_argv(
-        self, args_dict: Optional[Dict[str, Any]] = None
-    ) -> List[Union[str, Any]]:
+        self, args_dict: Optional[dict[str, Any]] = None
+    ) -> list[Union[str, Any]]:
         snippet = self.argument["pipeline_arg"]["snippet_name"]
         res_key = self.argument["pipeline_arg"]["result_key"]
         if args_dict is None:
@@ -366,8 +366,8 @@ class CompositeArgument(Argument):
         return [self.key, value]
 
     def _expand_list_values(
-        self, arg_dict: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
+        self, arg_dict: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         """Expand dict with ExpandableList values into multiple dicts (zip lists together).
 
         Only ExpandableList values (produced by composite_arg resolution) are expanded.
@@ -429,7 +429,7 @@ class BatchFileArgument(Argument):
     step that only needs the fastq paths).
     """
 
-    def __init__(self, argument: Dict[str, Any]):
+    def __init__(self, argument: dict[str, Any]):
         super().__init__(argument)
         self.type = "batch_arg"
         columns = argument.get("columns")
@@ -438,8 +438,8 @@ class BatchFileArgument(Argument):
         self.columns = columns
 
     def to_argv(
-        self, args_dict: Optional[Dict[str, Any]] = None
-    ) -> Optional[List[Dict[str, str]]]:
+        self, args_dict: Optional[dict[str, Any]] = None
+    ) -> Optional[list[dict[str, str]]]:
         if args_dict is None:
             batch_values = None
         else:
@@ -480,7 +480,7 @@ class BatchListArgument(Argument):
     For dict format, if any argument returns a list, all lists are zipped together.
     """
 
-    def __init__(self, argument: Dict[str, Any]):
+    def __init__(self, argument: dict[str, Any]):
         super().__init__(argument)
         self.type = "batch_arg"
         self.value = "batch_list"
@@ -517,8 +517,8 @@ class BatchListArgument(Argument):
             )
 
     def to_argv(
-        self, args_dict: Optional[Dict[str, Any]] = None
-    ) -> Optional[List[Dict[str, str]]]:
+        self, args_dict: Optional[dict[str, Any]] = None
+    ) -> Optional[list[dict[str, str]]]:
         if args_dict is None:
             return None
 
@@ -566,13 +566,13 @@ class ConstantArgument(Argument):
     included in command-line arguments, regardless of runtime inputs.
     """
 
-    def __init__(self, argument: Dict[str, Any]):
+    def __init__(self, argument: dict[str, Any]):
         super().__init__(argument)
         self.type = "str_arg"
         self.action = "store"
         self.nargs = None
 
     def to_argv(
-        self, args_dict: Optional[Dict[str, Any]] = None
-    ) -> List[Union[str, Any]]:
+        self, args_dict: Optional[dict[str, Any]] = None
+    ) -> list[Union[str, Any]]:
         return [self.key, self.value]

@@ -24,7 +24,7 @@ import json
 import os
 import socket
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 
 from pype.exceptions import PipelineRunLockError
 
@@ -82,7 +82,7 @@ class CoordinatorLock:
         if self.log is not None:
             getattr(self.log.log, level)(message)
 
-    def _read(self) -> Optional[Dict[str, Any]]:
+    def _read(self) -> Optional[dict[str, Any]]:
         try:
             with open(self.lock_file, "rt") as f:
                 return json.load(f)
@@ -94,7 +94,7 @@ class CoordinatorLock:
             )
             return None
 
-    def _payload(self) -> Dict[str, Any]:
+    def _payload(self) -> dict[str, Any]:
         return {
             "hostname": socket.gethostname(),
             "pid": os.getpid(),
@@ -102,7 +102,7 @@ class CoordinatorLock:
             "acquired_at": datetime.now().isoformat(),
         }
 
-    def _holder_state(self, info: Dict[str, Any]) -> Tuple[str, str]:
+    def _holder_state(self, info: dict[str, Any]) -> tuple[str, str]:
         """Resolve a lock holder to ('alive'|'dead'|'unknown', description)."""
         job_id = info.get("job_id")
         host = info.get("hostname", "unknown host")

@@ -10,7 +10,6 @@ import shutil
 import time
 import urllib.request
 from pathlib import Path
-from typing import Dict
 
 from pype import __config__
 
@@ -43,7 +42,7 @@ class PackageInstaller:
 
     def install(
         self,
-        metadata: Dict,
+        metadata: dict,
         version: str,
         force: bool = False,
         category: str = None,

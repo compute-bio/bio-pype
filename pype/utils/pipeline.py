@@ -24,7 +24,7 @@ import shlex
 from copy import copy
 from pathlib import Path
 from pydoc import locate
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import yaml
 
@@ -56,9 +56,9 @@ class PipelineRegistry:
     """Per-run registry for deduplication and manifest tracking."""
 
     def __init__(self):
-        self.manifest: List[Dict] = []
-        self.jobs_by_hash: Dict[str, Optional[str]] = {}  # hash -> run_id
-        self.jobs_by_path: Dict[str, str] = {}  # path -> hash
+        self.manifest: list[dict] = []
+        self.jobs_by_hash: dict[str, Optional[str]] = {}  # hash -> run_id
+        self.jobs_by_path: dict[str, str] = {}  # path -> hash
         # Qualified step paths whose finals are present. Qualified, not bare
         # step ids: one registry is shared by the whole pipeline tree, so a
         # sub-pipeline step must not be confused with a parent step of the
@@ -69,11 +69,11 @@ class PipelineRegistry:
         # promoting on the first one would prune feeders that the remaining
         # iterations still need. Promotion happens in Pipeline.submit, which
         # knows the iteration count.
-        self.finalized_iterations: Dict[str, int] = {}
+        self.finalized_iterations: dict[str, int] = {}
         # Stack of enclosing step ids, pushed by exec_pipeline_unit around a
         # sub-pipeline run. Registration is sequential, so a plain stack is
         # enough; nothing here is touched once jobs are executing.
-        self.step_path: List[str] = []
+        self.step_path: list[str] = []
 
     def qualified(self, step_id: str) -> str:
         """Return ``step_id`` prefixed with the enclosing sub-pipeline steps.
@@ -109,11 +109,11 @@ def _results_hash(snippet_name: str, results_dict: dict) -> str:
     return hashlib.md5(payload.encode()).hexdigest()
 
 
-def get_visible_pipelines() -> List[str]:
+def get_visible_pipelines() -> list[str]:
     """Get list of available pipeline names.
 
     Returns:
-        List of pipeline names, excluding those starting with __
+        list of pipeline names, excluding those starting with __
 
     Raises:
         PipelineError: If pipeline directory cannot be read
@@ -132,7 +132,7 @@ def get_visible_pipelines() -> List[str]:
         raise PipelineError(f"Failed to list pipelines: {str(e)}") from e
 
 
-def get_pipelines(subparsers, pipes: Dict[str, Any]) -> Dict[str, Any]:
+def get_pipelines(subparsers, pipes: dict[str, Any]) -> dict[str, Any]:
     """Get all available pipelines and add them to parser."""
     pipelines = package_files(PYPE_PIPELINES, ".yaml")
     for pipeline in sorted(pipelines):
@@ -163,7 +163,7 @@ def cmp(a: Any, b: Any) -> int:
 
 
 def compare_version(version1: str, version2: str) -> int:
-    def normalize(v: str) -> List[int]:
+    def normalize(v: str) -> list[int]:
         return [int(x) for x in re.sub(r"(\.0+)*$", "", v).split(".")]
 
     return cmp(normalize(version1), normalize(version2))
@@ -185,7 +185,7 @@ def normalize_arg_spec(arg_spec: Any) -> Any:
     return arg_spec
 
 
-def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
+def normalize_arguments(arg_dict: dict[str, Any]) -> list[dict[str, Any]]:
     """
     Convert compact arguments format into 2.0.0 API compatible
     list of objects. Supports recursive composite arguments.
@@ -270,14 +270,14 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
     return result
 
 
-def topological_sort(steps_dict: Dict[str, Any]) -> List[str]:
+def topological_sort(steps_dict: dict[str, Any]) -> list[str]:
     """Perform topological sort on pipeline steps.
 
     Args:
         steps_dict: Dictionary of step_id -> step definition
 
     Returns:
-        List of step IDs in execution order (dependencies before dependents)
+        list of step IDs in execution order (dependencies before dependents)
     """
     # Build adjacency list and in-degree map
     graph = {step_id: [] for step_id in steps_dict}
@@ -310,7 +310,7 @@ def topological_sort(steps_dict: Dict[str, Any]) -> List[str]:
     return sorted_steps
 
 
-def build_dag_structure(steps: Dict[str, Any]) -> List[Dict[str, Any]]:
+def build_dag_structure(steps: dict[str, Any]) -> list[dict[str, Any]]:
     """Build flat DAG structure for pipeline execution.
 
     Instead of nested dependencies, creates a flat list of steps
@@ -320,7 +320,7 @@ def build_dag_structure(steps: Dict[str, Any]) -> List[Dict[str, Any]]:
         steps: Dictionary of step_id -> step definition from YAML
 
     Returns:
-        List of step items in topological order (ready for execution)
+        list of step items in topological order (ready for execution)
     """
     step_map = {k: v for k, v in steps.items()}
     sorted_steps = topological_sort(step_map)
@@ -390,9 +390,9 @@ def build_nested_structure(steps):
 
 def _resolve_dep(
     dep: str,
-    step_results: Dict[str, Any],
-    step_children: Dict[str, Any],
-) -> List[Any]:
+    step_results: dict[str, Any],
+    step_children: dict[str, Any],
+) -> list[Any]:
     """Resolve a (possibly dotted) dependency to a flat list of job ids.
 
     A bare ``step_id`` looks up this level's results. A dotted
@@ -410,10 +410,10 @@ def _resolve_dep(
     return _resolve_dep(tail, child[0], child[1])
 
 
-def _normalize_batch_align(spec: Any) -> Dict[str, Optional[str]]:
+def _normalize_batch_align(spec: Any) -> dict[str, Optional[str]]:
     """Normalize a step's ``batch_align`` spec to ``{dep: key or None}``.
 
-    List form (``[dep, ...]``) means positional alignment (iteration i of this
+    list form (``[dep, ...]``) means positional alignment (iteration i of this
     step pairs with iteration i of the producer) and maps every dep to None.
     Dict form (``{dep: key}``) means keyed alignment on a batch argument; the
     key is stored without its leading dashes. Mirrors the list/dict duality of
@@ -433,8 +433,8 @@ def _normalize_batch_align(spec: Any) -> Dict[str, Optional[str]]:
 
 def _resolve_dep_groups(
     dep: str,
-    step_map: Dict[str, Any],
-) -> Optional[List[Tuple[Dict[str, Any], List[Any]]]]:
+    step_map: dict[str, Any],
+) -> Optional[list[tuple[dict[str, Any], list[Any]]]]:
     """Resolve a dependency to per-iteration ``(arg_dict, job_ids)`` groups.
 
     Unlike :func:`_resolve_dep`, which flattens a batch step's jobs into a
@@ -476,7 +476,7 @@ def _merge_node(dst: Any, src: Any) -> Any:
     return dst
 
 
-_SUBPIPELINE_STEPS_CACHE: Dict[str, set] = {}
+_SUBPIPELINE_STEPS_CACHE: dict[str, set] = {}
 
 
 def _subpipeline_step_ids(pipeline_name: str) -> set:
@@ -507,7 +507,7 @@ def _subpipeline_step_ids(pipeline_name: str) -> set:
     return step_ids
 
 
-def resolve_item_arguments(item: "PipelineItem", argv: List[str]) -> Any:
+def resolve_item_arguments(item: "PipelineItem", argv: list[str]) -> Any:
     """Resolve a pipeline item's arguments, adding step context on failure.
 
     Wraps ``item.arguments.to_dict(argv)`` so an ``ArgumentError`` raised
@@ -523,7 +523,7 @@ def resolve_item_arguments(item: "PipelineItem", argv: List[str]) -> Any:
 
 def dump_arguments(
     item_arguments: PipelineItemArguments, pipeline_item: Optional[Any] = None
-) -> List[Any]:
+) -> list[Any]:
     """Extract all arguments from pipeline items recursively.
 
     Args:
@@ -531,7 +531,7 @@ def dump_arguments(
         pipeline_item: Optional parent pipeline item for dependency processing
 
     Returns:
-        List of processed arguments
+        list of processed arguments
 
     Raises:
         PipelineError: If argument processing fails
@@ -574,8 +574,8 @@ def dump_arguments(
 class PipelineItem:
     def __init__(
         self,
-        item: Dict[str, Any],
-        pype_snippets_modules: Dict = PYPE_SNIPPETS_MODULES,
+        item: dict[str, Any],
+        pype_snippets_modules: dict = PYPE_SNIPPETS_MODULES,
     ):
         self.name = item["name"]
         self.step_id = item.get("step_id")  # For DAG execution tracking
@@ -592,15 +592,15 @@ class PipelineItem:
         self.jobs = []
         self.requirements = {}
         self.depends_on = item.get("depends_on", [])
-        self.final_outputs: List[str] = item.get("final_outputs", [])
+        self.final_outputs: list[str] = item.get("final_outputs", [])
         self.snippet: Optional[Snippet] = (
             None  # Flat list of dependency step IDs
         )
         # For pipeline/batch_pipeline items: the sub-pipeline's exposed
         # (step_id -> jobs) and (step_id -> child node) maps, used to resolve
         # dotted dependencies (step.sub_step). None until the item has run.
-        self.sub_step_results: Optional[Dict[str, Any]] = None
-        self.sub_step_children: Optional[Dict[str, Any]] = None
+        self.sub_step_results: Optional[dict[str, Any]] = None
+        self.sub_step_children: Optional[dict[str, Any]] = None
         # Opt-in per-iteration dependency alignment: {dep -> batch key or None
         # for positional}. Empty (the default) keeps the legacy fan-in where
         # every iteration waits for every iteration of the producer.
@@ -609,12 +609,12 @@ class PipelineItem:
         # (arg_dict, job_ids) for this batch step, and for batch_pipeline the
         # per-iteration (sub_step_results, sub_step_children) nodes. None for
         # non-batch items.
-        self.batch_groups: Optional[List[Tuple[Dict[str, Any], List[Any]]]] = (
+        self.batch_groups: Optional[list[tuple[dict[str, Any], list[Any]]]] = (
             None
         )
-        self.batch_sub_nodes: Optional[List[Tuple[Dict, Dict]]] = None
+        self.batch_sub_nodes: Optional[list[tuple[dict, dict]]] = None
         # Set by Pipeline.submit before run() for aligned deps: {dep -> groups}
-        self.aligned_dep_groups: Dict[str, Any] = {}
+        self.aligned_dep_groups: dict[str, Any] = {}
 
         try:
             self.requirements = item["requirements"]
@@ -649,14 +649,14 @@ class PipelineItem:
 
     def run(
         self,
-        argv: List[str],
+        argv: list[str],
         queue: str,
         profile: str,
         log: Any,
-        jobs: List[Any],
+        jobs: list[Any],
         progress: Optional[Any] = None,
         registry: Optional[PipelineRegistry] = None,
-    ) -> Optional[List[Any]]:
+    ) -> Optional[list[Any]]:
         """Run pipeline item (without recursively running dependencies).
 
         In DAG execution model, dependencies are handled by Pipeline.submit(),
@@ -669,13 +669,13 @@ class PipelineItem:
             queue: Queue system to use
             profile: Profile name
             log: Logger instance
-            jobs: List of submitted jobs (job IDs of dependencies)
+            jobs: list of submitted jobs (job IDs of dependencies)
             progress: Optional Progress tracker for resumable execution
 
         Returns:
-            List of job results
+            list of job results
         """
-        self.jobs: List = []
+        self.jobs: list = []
         item_run: Optional[list[Any]] = None
 
         # Support deprecated nested dependencies (for backwards compatibility)
@@ -743,7 +743,7 @@ class Pipeline:
         self,
         path: str,
         name: str,
-        pype_snippets_module: Dict = PYPE_SNIPPETS_MODULES,
+        pype_snippets_module: dict = PYPE_SNIPPETS_MODULES,
     ):
         self.__path__ = path
         self.__name__ = name
@@ -890,8 +890,8 @@ class Pipeline:
     def _prune_upstream_jobs(
         self,
         finalized_step_id: str,
-        step_to_downstream: Dict[str, List[str]],
-        step_results: Dict[str, Any],
+        step_to_downstream: dict[str, list[str]],
+        step_results: dict[str, Any],
         registry: PipelineRegistry,
         runtime_file: str,
         log: Any,
@@ -922,7 +922,7 @@ class Pipeline:
             else {}
         )
 
-        step_finals_status: Dict[str, Dict] = {}
+        step_finals_status: dict[str, dict] = {}
         for row in registry.manifest:
             step_name = row.get("step_name", "")
             if row.get("final", "").lower() == "true":
@@ -995,12 +995,12 @@ class Pipeline:
     def submit(
         self,
         parser: ArgumentParser,
-        argv: List[str],
+        argv: list[str],
         queue: str,
         profile: str,
         log: Any,
         progress: Optional[Any] = None,
-        jobs: Optional[List[Any]] = None,
+        jobs: Optional[list[Any]] = None,
         registry: Optional[PipelineRegistry] = None,
     ):
         """Submit pipeline for execution using DAG-based dependency ordering.
@@ -1034,7 +1034,7 @@ class Pipeline:
         step_results = {}  # Map of step_id -> job_ids
         # Map of step_id -> (sub_results, sub_children) for pipeline items,
         # used to resolve dotted dependencies (step.sub_step).
-        step_children: Dict[str, Any] = {}
+        step_children: dict[str, Any] = {}
         # Pre-compute which step_ids are depended on by others; only leaf steps emit
         # results. Dotted deps are normalized to their top-level (head) step.
         depended_step_ids = {
@@ -1043,7 +1043,7 @@ class Pipeline:
             for dep in getattr(item, "depends_on", [])
         }
         # Map step_id -> downstream step_ids (used for upstream pruning)
-        step_to_downstream: Dict[str, List[str]] = {}
+        step_to_downstream: dict[str, list[str]] = {}
         for _item in self.pipelineitems:
             for _dep in getattr(_item, "depends_on", []):
                 step_to_downstream.setdefault(_dep.split(".", 1)[0], []).append(
@@ -1311,7 +1311,7 @@ def pipeline_argparse_ui(
     return parse_snippets
 
 
-def flat_list(S: List[Any]) -> List[Any]:
+def flat_list(S: list[Any]) -> list[Any]:
     """Flatten a nested list structure into a single-level list.
 
     Recursively flattens lists that may contain nested lists, returning
@@ -1334,7 +1334,7 @@ def flat_list(S: List[Any]) -> List[Any]:
     return S[:1] + flat_list(S[1:])
 
 
-def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
+def arg_dict_to_str(arg_dict: dict[str, Any], arg_str: list[str]) -> list[str]:
     """Convert an argument dictionary to command-line argument list.
 
     Transforms a dictionary of arguments into a flat list suitable for shell
@@ -1380,13 +1380,13 @@ def arg_dict_to_str(arg_dict: Dict[str, Any], arg_str: List[str]) -> List[str]:
 
 def exec_snippet_unit(
     item: PipelineItem,
-    arg_dict: Dict[str, Any],
+    arg_dict: dict[str, Any],
     queue: str,
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
     registry: Optional[PipelineRegistry] = None,
-) -> List[Any]:
+) -> list[Any]:
     """Execute a single snippet with two-layer skip strategy.
 
     Two-layer skip strategy:
@@ -1402,7 +1402,7 @@ def exec_snippet_unit(
         progress: Optional Progress tracker
 
     Returns:
-        List of job results
+        list of job results
     """
     arg_str = []
     results = None
@@ -1423,7 +1423,7 @@ def exec_snippet_unit(
     # Generate unique job ID for this snippet execution
     # job_id = "%s_%s" % (item.name, generate_uid(10)[-10:])
 
-    results_dict: Dict[str, Any] = {}
+    results_dict: dict[str, Any] = {}
     try:
         results_dict = snippet.results(arg_dict)
         results = flat_list(list(results_dict.values()))
@@ -1618,13 +1618,13 @@ def exec_snippet_unit(
 
 def exec_pipeline_unit(
     item: PipelineItem,
-    arg_dict: Dict[str, Any],
+    arg_dict: dict[str, Any],
     queue: str,
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
     registry: Optional[PipelineRegistry] = None,
-) -> List[Any]:
+) -> list[Any]:
     """Execute sub-pipeline unit.
 
     Args:
@@ -1637,7 +1637,7 @@ def exec_pipeline_unit(
         registry: Optional PipelineRegistry shared with parent pipeline
 
     Returns:
-        List of pipeline results
+        list of pipeline results
     """
     parser = ArgumentParser(prog="pype", description="exec_pipeline")
     subparsers = parser.add_subparsers(dest="modules")
@@ -1683,13 +1683,13 @@ def exec_pipeline_unit(
 
 def exec_snippet(
     item: PipelineItem,
-    argv: List[str],
+    argv: list[str],
     queue: str,
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
     registry: Optional[PipelineRegistry] = None,
-) -> List[Any]:
+) -> list[Any]:
     """Execute snippet with Progress tracking.
 
     Args:
@@ -1702,7 +1702,7 @@ def exec_snippet(
         registry: Optional PipelineRegistry for dedup and manifest tracking
 
     Returns:
-        List of job results
+        list of job results
     """
     arg_dict = resolve_item_arguments(item, argv)
     results = exec_snippet_unit(
@@ -1713,13 +1713,13 @@ def exec_snippet(
 
 def exec_pipeline(
     item: PipelineItem,
-    argv: List[str],
+    argv: list[str],
     queue: str,
     profile: str,
     log: Any,
     progress: Optional[Any] = None,
     registry: Optional[PipelineRegistry] = None,
-) -> List[Any]:
+) -> list[Any]:
     """Execute sub-pipeline with Progress tracking.
 
     Args:
@@ -1732,7 +1732,7 @@ def exec_pipeline(
         registry: Optional PipelineRegistry shared with parent pipeline
 
     Returns:
-        List of pipeline results
+        list of pipeline results
     """
     arg_dict = resolve_item_arguments(item, argv)
     results = exec_pipeline_unit(
@@ -1741,7 +1741,7 @@ def exec_pipeline(
     return results
 
 
-def _batch_key_prefix(arg_dict: Dict[str, Any], key: str) -> Optional[str]:
+def _batch_key_prefix(arg_dict: dict[str, Any], key: str) -> Optional[str]:
     """Find the flag in ``arg_dict`` that carries batch_align key ``key``.
 
     batch_align keys are written without dashes; a batch may declare either
@@ -1755,10 +1755,10 @@ def _batch_key_prefix(arg_dict: Dict[str, Any], key: str) -> Optional[str]:
 
 def _aligned_jobs(
     item: PipelineItem,
-    arg_dict: Dict[str, Any],
+    arg_dict: dict[str, Any],
     index: int,
     total: int,
-) -> List[Any]:
+) -> list[Any]:
     """Return the dependency jobs for one iteration of an aligned batch step.
 
     ``item.aligned_dep_groups`` was populated by Pipeline.submit with the
@@ -1769,7 +1769,7 @@ def _aligned_jobs(
         PipelineItemError: if a positional alignment has mismatched lengths, or
             a keyed alignment finds no producer iteration for this key value.
     """
-    jobs: List[Any] = []
+    jobs: list[Any] = []
     for dep, groups in getattr(item, "aligned_dep_groups", {}).items():
         key = item.batch_align[dep]
         if key is None:
@@ -1812,14 +1812,14 @@ def _aligned_jobs(
 
 def batch_exec_unit(
     item: PipelineItem,
-    argv: List[str],
+    argv: list[str],
     queue: str,
     profile: str,
     log: Any,
     exec_unit: Any,
     progress: Optional[Any] = None,
     registry: Optional[PipelineRegistry] = None,
-) -> List[Any]:
+) -> list[Any]:
     """Execute batch unit.
 
     Args:
@@ -1833,7 +1833,7 @@ def batch_exec_unit(
         registry: Optional PipelineRegistry for dedup and manifest tracking
 
     Returns:
-        List of results
+        list of results
     """
     results = []
     arg_dict = resolve_item_arguments(item, argv)

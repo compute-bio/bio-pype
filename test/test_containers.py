@@ -9,8 +9,11 @@ Tests for:
 import unittest
 from pathlib import Path
 
-from pype.utils.containers import (get_docker_uri, get_singularity_image_path,
-                                   parse_container_reference)
+from pype.utils.containers import (
+    get_docker_uri,
+    get_singularity_image_path,
+    parse_container_reference,
+)
 
 
 class TestParseContainerReference(unittest.TestCase):
@@ -18,7 +21,9 @@ class TestParseContainerReference(unittest.TestCase):
 
     def test_parse_docker_hub_default(self):
         """Test parsing Docker Hub reference without registry."""
-        registry, image_path = parse_container_reference("biocontainers/samtools")
+        registry, image_path = parse_container_reference(
+            "biocontainers/samtools"
+        )
         self.assertEqual(registry, "docker.io")
         self.assertEqual(image_path, "biocontainers/samtools")
 
@@ -38,13 +43,17 @@ class TestParseContainerReference(unittest.TestCase):
 
     def test_parse_github_container_registry(self):
         """Test parsing GitHub Container Registry reference."""
-        registry, image_path = parse_container_reference("ghcr.io/username/myimage")
+        registry, image_path = parse_container_reference(
+            "ghcr.io/username/myimage"
+        )
         self.assertEqual(registry, "ghcr.io")
         self.assertEqual(image_path, "username/myimage")
 
     def test_parse_private_registry_with_port(self):
         """Test parsing private registry with port."""
-        registry, image_path = parse_container_reference("localhost:5000/myimage")
+        registry, image_path = parse_container_reference(
+            "localhost:5000/myimage"
+        )
         self.assertEqual(registry, "localhost:5000")
         self.assertEqual(image_path, "myimage")
 
@@ -71,7 +80,9 @@ class TestGetSingularityImagePath(unittest.TestCase):
         sif_path = get_singularity_image_path(
             "biocontainers/samtools", "1.15", "/cache"
         )
-        expected = Path("/cache/docker/docker.io/biocontainers_samtools_1.15.sif")
+        expected = Path(
+            "/cache/docker/docker.io/biocontainers_samtools_1.15.sif"
+        )
         self.assertEqual(sif_path, expected)
 
     def test_path_quay_io(self):
@@ -84,7 +95,9 @@ class TestGetSingularityImagePath(unittest.TestCase):
 
     def test_path_nvcr_io(self):
         """Test SIF path for NVCR.io image."""
-        sif_path = get_singularity_image_path("nvcr.io/nvidia/cuda", "11.8", "/cache")
+        sif_path = get_singularity_image_path(
+            "nvcr.io/nvidia/cuda", "11.8", "/cache"
+        )
         expected = Path("/cache/docker/nvcr.io/nvidia_cuda_11.8.sif")
         self.assertEqual(sif_path, expected)
 
@@ -93,12 +106,16 @@ class TestGetSingularityImagePath(unittest.TestCase):
         sif_path = get_singularity_image_path(
             "ghcr.io/org/project/image", "latest", "/singularity"
         )
-        expected = Path("/singularity/docker/ghcr.io/org_project_image_latest.sif")
+        expected = Path(
+            "/singularity/docker/ghcr.io/org_project_image_latest.sif"
+        )
         self.assertEqual(sif_path, expected)
 
     def test_path_private_registry_with_port(self):
         """Test SIF path for private registry with port."""
-        sif_path = get_singularity_image_path("localhost:5000/myimage", "dev", "/cache")
+        sif_path = get_singularity_image_path(
+            "localhost:5000/myimage", "dev", "/cache"
+        )
         expected = Path("/cache/docker/localhost:5000/myimage_dev.sif")
         self.assertEqual(sif_path, expected)
 

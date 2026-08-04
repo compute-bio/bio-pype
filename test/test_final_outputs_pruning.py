@@ -29,13 +29,13 @@ import yaml
 from pype import argparse
 from pype.modules.pipelines import pipelines
 
-LOG_ROOT = 'test/data/tmp/pruning'
-WORK = 'test/data/tmp/pruning_work'
+LOG_ROOT = "test/data/tmp/pruning"
+WORK = "test/data/tmp/pruning_work"
 
 
-def _touch(path, content='>seq\nACGT\n'):
+def _touch(path, content=">seq\nACGT\n"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'wt') as handle:
+    with open(path, "wt") as handle:
         handle.write(content)
 
 
@@ -43,17 +43,17 @@ class PruningCase(unittest.TestCase):
 
     def setUp(self):
         self.held, sys.stdout = sys.stdout, StringIO()
-        self.parser = argparse.ArgumentParser(prog='pype', description='Test')
-        self.subparsers = self.parser.add_subparsers(dest='modules')
+        self.parser = argparse.ArgumentParser(prog="pype", description="Test")
+        self.subparsers = self.parser.add_subparsers(dest="modules")
         for path in (LOG_ROOT, WORK):
             shutil.rmtree(path, ignore_errors=True)
             os.makedirs(path)
-        self.input_fa = os.path.join(WORK, 'input.fa')
+        self.input_fa = os.path.join(WORK, "input.fa")
         _touch(self.input_fa)
-        self.a_fa = os.path.join(WORK, 'a.fa')
-        self.b_fa = os.path.join(WORK, 'b.fa')
-        self.c_fa = os.path.join(WORK, 'c.fa')
-        self.d_fa = os.path.join(WORK, 'd.fa')
+        self.a_fa = os.path.join(WORK, "a.fa")
+        self.b_fa = os.path.join(WORK, "b.fa")
+        self.c_fa = os.path.join(WORK, "c.fa")
+        self.d_fa = os.path.join(WORK, "d.fa")
 
     def tearDown(self):
         sys.stdout = self.held
@@ -71,21 +71,33 @@ class PruningCase(unittest.TestCase):
         finals are present) registers no job at all and so is absent from the
         returned mapping.
         """
-        argv = ['--queue', 'dry_run', '--log', LOG_ROOT, name,
-                '--input_fa', self.input_fa,
-                '--a_fa', self.a_fa,
-                '--b_fa', self.b_fa,
-                '--c_fa', self.c_fa] + list(extra)
-        pipelines(self.subparsers, None, argv, 'test_path')
+        argv = [
+            "--queue",
+            "dry_run",
+            "--log",
+            LOG_ROOT,
+            name,
+            "--input_fa",
+            self.input_fa,
+            "--a_fa",
+            self.a_fa,
+            "--b_fa",
+            self.b_fa,
+            "--c_fa",
+            self.c_fa,
+        ] + list(extra)
+        pipelines(self.subparsers, None, argv, "test_path")
         run = sorted(os.listdir(LOG_ROOT))[-1]
-        with open(os.path.join(LOG_ROOT, run, 'pipeline_runtime.yaml')) as fh:
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
             data = yaml.safe_load(fh)
         jobs = {}
         for key, job in data.items():
-            if key.startswith('__'):
+            if key.startswith("__"):
                 continue
-            out = re.search(r'-o (\S+)', job.get('command', ''))
-            jobs[os.path.basename(out.group(1)) if out else '?'] = job.get('status')
+            out = re.search(r"-o (\S+)", job.get("command", ""))
+            jobs[os.path.basename(out.group(1)) if out else "?"] = job.get(
+                "status"
+            )
         return jobs
 
 
@@ -93,9 +105,10 @@ class TestFinalOutputsPruning(PruningCase):
 
     def test_nothing_exists_every_step_runs(self):
         """Baseline: with no outputs on disk the whole chain is scheduled."""
-        jobs = self.run_pipeline('prune_chain_test')
+        jobs = self.run_pipeline("prune_chain_test")
         self.assertEqual(
-            {'a.fa': 'pending', 'b.fa': 'pending', 'c.fa': 'pending'}, jobs)
+            {"a.fa": "pending", "b.fa": "pending", "c.fa": "pending"}, jobs
+        )
 
     def test_finals_present_prunes_upstream(self):
         """The core case: deliverable kept, intermediates deleted.
@@ -104,22 +117,32 @@ class TestFinalOutputsPruning(PruningCase):
         be treated as complete and step_a/step_b must not be re-run.
         """
         _touch(self.c_fa)
-        jobs = self.run_pipeline('prune_chain_test')
-        self.assertNotIn('c.fa', jobs,
-                         'step_c should be skipped, not scheduled')
-        self.assertEqual('cancelled', jobs.get('a.fa'),
-                         'step_a only fed the finalized step; it should be pruned')
-        self.assertEqual('cancelled', jobs.get('b.fa'),
-                         'step_b only fed the finalized step; it should be pruned')
+        jobs = self.run_pipeline("prune_chain_test")
+        self.assertNotIn(
+            "c.fa", jobs, "step_c should be skipped, not scheduled"
+        )
+        self.assertEqual(
+            "cancelled",
+            jobs.get("a.fa"),
+            "step_a only fed the finalized step; it should be pruned",
+        )
+        self.assertEqual(
+            "cancelled",
+            jobs.get("b.fa"),
+            "step_b only fed the finalized step; it should be pruned",
+        )
 
     def test_finals_missing_does_not_prune(self):
         """An intermediate on disk must not be mistaken for a final output."""
         _touch(self.a_fa)
-        jobs = self.run_pipeline('prune_chain_test')
-        self.assertNotIn('a.fa', jobs,
-                         'step_a output exists, so it is skipped by the file check')
-        self.assertEqual('pending', jobs.get('b.fa'))
-        self.assertEqual('pending', jobs.get('c.fa'))
+        jobs = self.run_pipeline("prune_chain_test")
+        self.assertNotIn(
+            "a.fa",
+            jobs,
+            "step_a output exists, so it is skipped by the file check",
+        )
+        self.assertEqual("pending", jobs.get("b.fa"))
+        self.assertEqual("pending", jobs.get("c.fa"))
 
     def test_shared_intermediate_still_runs_for_a_new_step(self):
         """Adding a step that consumes a pruned intermediate must rebuild it.
@@ -129,13 +152,20 @@ class TestFinalOutputsPruning(PruningCase):
         be pruned either since it feeds step_b.
         """
         _touch(self.c_fa)
-        jobs = self.run_pipeline('prune_branch_test', ['--d_fa', self.d_fa])
-        self.assertNotIn('c.fa', jobs,
-                         'step_c finals are present, it should be skipped')
-        self.assertEqual('pending', jobs.get('b.fa'),
-                         'step_b is still needed by step_d, it must run')
-        self.assertEqual('pending', jobs.get('a.fa'),
-                         'step_a feeds step_b, which must run, so it must run too')
+        jobs = self.run_pipeline("prune_branch_test", ["--d_fa", self.d_fa])
+        self.assertNotIn(
+            "c.fa", jobs, "step_c finals are present, it should be skipped"
+        )
+        self.assertEqual(
+            "pending",
+            jobs.get("b.fa"),
+            "step_b is still needed by step_d, it must run",
+        )
+        self.assertEqual(
+            "pending",
+            jobs.get("a.fa"),
+            "step_a feeds step_b, which must run, so it must run too",
+        )
 
 
 class TestBatchFinalOutputs(PruningCase):
@@ -144,31 +174,45 @@ class TestBatchFinalOutputs(PruningCase):
     batch is the interesting case."""
 
     def run_batch(self, outs):
-        argv = ['--queue', 'dry_run', '--log', LOG_ROOT, 'prune_batch_test',
-                '--input_fa', self.input_fa, '--a_fa', self.a_fa,
-                '--out_fa'] + outs
-        pipelines(self.subparsers, None, argv, 'test_path')
+        argv = [
+            "--queue",
+            "dry_run",
+            "--log",
+            LOG_ROOT,
+            "prune_batch_test",
+            "--input_fa",
+            self.input_fa,
+            "--a_fa",
+            self.a_fa,
+            "--out_fa",
+        ] + outs
+        pipelines(self.subparsers, None, argv, "test_path")
         run = sorted(os.listdir(LOG_ROOT))[-1]
-        with open(os.path.join(LOG_ROOT, run, 'pipeline_runtime.yaml')) as fh:
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
             data = yaml.safe_load(fh)
         jobs = {}
         for key, job in data.items():
-            if key.startswith('__'):
+            if key.startswith("__"):
                 continue
-            out = re.search(r'-o (\S+)', job.get('command', ''))
-            jobs[os.path.basename(out.group(1)) if out else '?'] = job.get('status')
+            out = re.search(r"-o (\S+)", job.get("command", ""))
+            jobs[os.path.basename(out.group(1)) if out else "?"] = job.get(
+                "status"
+            )
         return jobs
 
     def test_all_iterations_done_prunes_upstream(self):
-        out1 = os.path.join(WORK, 'o1.fa')
-        out2 = os.path.join(WORK, 'o2.fa')
+        out1 = os.path.join(WORK, "o1.fa")
+        out2 = os.path.join(WORK, "o2.fa")
         _touch(out1)
         _touch(out2)
         jobs = self.run_batch([out1, out2])
-        self.assertNotIn('o1.fa', jobs)
-        self.assertNotIn('o2.fa', jobs)
-        self.assertEqual('cancelled', jobs.get('a.fa'),
-                         'whole batch is done, the upstream feeder can be pruned')
+        self.assertNotIn("o1.fa", jobs)
+        self.assertNotIn("o2.fa", jobs)
+        self.assertEqual(
+            "cancelled",
+            jobs.get("a.fa"),
+            "whole batch is done, the upstream feeder can be pruned",
+        )
 
     def test_half_finished_batch_is_harmless_if_intermediate_kept(self):
         """Boundary case: the same half-finished batch, but a.fa still exists.
@@ -178,16 +222,20 @@ class TestBatchFinalOutputs(PruningCase):
         cancel. The damage in the test below only materialises once the
         intermediates have been cleaned up.
         """
-        out1 = os.path.join(WORK, 'o1.fa')
-        out2 = os.path.join(WORK, 'o2.fa')
+        out1 = os.path.join(WORK, "o1.fa")
+        out2 = os.path.join(WORK, "o2.fa")
         _touch(out1)
         _touch(self.a_fa)
         jobs = self.run_batch([out1, out2])
-        self.assertNotIn('o1.fa', jobs, 'first item is done')
-        self.assertEqual('pending', jobs.get('o2.fa'),
-                         'second item is still queued')
-        self.assertNotIn('a.fa', jobs,
-                         'step_a is skipped on the file check, nothing to cancel')
+        self.assertNotIn("o1.fa", jobs, "first item is done")
+        self.assertEqual(
+            "pending", jobs.get("o2.fa"), "second item is still queued"
+        )
+        self.assertNotIn(
+            "a.fa",
+            jobs,
+            "step_a is skipped on the file check, nothing to cancel",
+        )
 
     def test_half_finished_batch_keeps_upstream(self):
         """Only the first iteration's deliverable exists.
@@ -195,15 +243,19 @@ class TestBatchFinalOutputs(PruningCase):
         The second iteration still has to run, and it consumes step_a's output,
         so step_a must NOT be pruned.
         """
-        out1 = os.path.join(WORK, 'o1.fa')
-        out2 = os.path.join(WORK, 'o2.fa')
+        out1 = os.path.join(WORK, "o1.fa")
+        out2 = os.path.join(WORK, "o2.fa")
         _touch(out1)
         jobs = self.run_batch([out1, out2])
-        self.assertNotIn('o1.fa', jobs, 'first item is done')
-        self.assertEqual('pending', jobs.get('o2.fa'),
-                         'second item still has to run')
-        self.assertEqual('pending', jobs.get('a.fa'),
-                         'step_a feeds the iteration that still has to run')
+        self.assertNotIn("o1.fa", jobs, "first item is done")
+        self.assertEqual(
+            "pending", jobs.get("o2.fa"), "second item still has to run"
+        )
+        self.assertEqual(
+            "pending",
+            jobs.get("a.fa"),
+            "step_a feeds the iteration that still has to run",
+        )
 
 
 class TestFinalOutputsMisconfiguration(PruningCase):
@@ -214,10 +266,13 @@ class TestFinalOutputsMisconfiguration(PruningCase):
         can never exist, so the step is not really complete and its upstream
         must not be pruned."""
         _touch(self.c_fa)
-        jobs = self.run_pipeline('prune_typo_test')
-        self.assertEqual('pending', jobs.get('a.fa'),
-                         'a final_outputs key that cannot be satisfied should '
-                         'prevent the step from counting as complete')
+        jobs = self.run_pipeline("prune_typo_test")
+        self.assertEqual(
+            "pending",
+            jobs.get("a.fa"),
+            "a final_outputs key that cannot be satisfied should "
+            "prevent the step from counting as complete",
+        )
 
 
 class TestSubPipelineStepIdCollision(PruningCase):
@@ -225,29 +280,46 @@ class TestSubPipelineStepIdCollision(PruningCase):
     tree, so a sub-pipeline step id can collide with a parent step id."""
 
     def test_sub_pipeline_final_does_not_finalize_a_parent_step(self):
-        sub_out = os.path.join(WORK, 'sub.fa')
+        sub_out = os.path.join(WORK, "sub.fa")
         _touch(sub_out)
-        argv = ['--queue', 'dry_run', '--log', LOG_ROOT, 'prune_collision_test',
-                '--input_fa', self.input_fa, '--sub_out', sub_out,
-                '--a_fa', self.a_fa, '--b_fa', self.b_fa]
-        pipelines(self.subparsers, None, argv, 'test_path')
+        argv = [
+            "--queue",
+            "dry_run",
+            "--log",
+            LOG_ROOT,
+            "prune_collision_test",
+            "--input_fa",
+            self.input_fa,
+            "--sub_out",
+            sub_out,
+            "--a_fa",
+            self.a_fa,
+            "--b_fa",
+            self.b_fa,
+        ]
+        pipelines(self.subparsers, None, argv, "test_path")
         run = sorted(os.listdir(LOG_ROOT))[-1]
-        with open(os.path.join(LOG_ROOT, run, 'pipeline_runtime.yaml')) as fh:
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
             data = yaml.safe_load(fh)
         jobs = {}
         for key, job in data.items():
-            if key.startswith('__'):
+            if key.startswith("__"):
                 continue
-            out = re.search(r'-o (\S+)', job.get('command', ''))
-            jobs[os.path.basename(out.group(1)) if out else '?'] = (
-                key, job.get('status'), job.get('dependencies') or [])
-        self.assertIn('a.fa', jobs, 'parent step_shared must be scheduled')
-        self.assertIn('b.fa', jobs, 'step_after must be scheduled')
+            out = re.search(r"-o (\S+)", job.get("command", ""))
+            jobs[os.path.basename(out.group(1)) if out else "?"] = (
+                key,
+                job.get("status"),
+                job.get("dependencies") or [],
+            )
+        self.assertIn("a.fa", jobs, "parent step_shared must be scheduled")
+        self.assertIn("b.fa", jobs, "step_after must be scheduled")
         # step_after consumes a.fa, so it must wait for the job producing it.
         self.assertIn(
-            jobs['a.fa'][0], jobs['b.fa'][2],
-            'step_after must depend on the parent step_shared that makes a.fa; '
-            'the sub-pipeline step of the same name must not steal its identity')
+            jobs["a.fa"][0],
+            jobs["b.fa"][2],
+            "step_after must depend on the parent step_shared that makes a.fa; "
+            "the sub-pipeline step of the same name must not steal its identity",
+        )
 
 
 class TestAlignedBatchInterrupted(PruningCase):
@@ -261,43 +333,63 @@ class TestAlignedBatchInterrupted(PruningCase):
     """
 
     def run_aligned(self, n, done):
-        ins = [os.path.join(WORK, 's%d.fa' % i) for i in range(n)]
-        crams = [os.path.join(WORK, 'c%d.fa' % i) for i in range(n)]
-        finals = [os.path.join(WORK, 'f%d.fa' % i) for i in range(n)]
+        ins = [os.path.join(WORK, "s%d.fa" % i) for i in range(n)]
+        crams = [os.path.join(WORK, "c%d.fa" % i) for i in range(n)]
+        finals = [os.path.join(WORK, "f%d.fa" % i) for i in range(n)]
         for path in ins:
             _touch(path)
         for i in range(done):
             _touch(crams[i])
             _touch(finals[i])
-        argv = (['--queue', 'dry_run', '--log', LOG_ROOT,
-                 'prune_aligned_batch_test', '--sample_in'] + ins
-                + ['--cram'] + crams + ['--final'] + finals)
-        pipelines(self.subparsers, None, argv, 'test_path')
+        argv = (
+            [
+                "--queue",
+                "dry_run",
+                "--log",
+                LOG_ROOT,
+                "prune_aligned_batch_test",
+                "--sample_in",
+            ]
+            + ins
+            + ["--cram"]
+            + crams
+            + ["--final"]
+            + finals
+        )
+        pipelines(self.subparsers, None, argv, "test_path")
         run = sorted(os.listdir(LOG_ROOT))[-1]
-        with open(os.path.join(LOG_ROOT, run, 'pipeline_runtime.yaml')) as fh:
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
             data = yaml.safe_load(fh)
         jobs = {}
         for key, job in data.items():
-            if key.startswith('__'):
+            if key.startswith("__"):
                 continue
-            out = re.search(r'-o (\S+)', job.get('command', ''))
-            jobs[os.path.basename(out.group(1)) if out else '?'] = job.get('status')
+            out = re.search(r"-o (\S+)", job.get("command", ""))
+            jobs[os.path.basename(out.group(1)) if out else "?"] = job.get(
+                "status"
+            )
         return jobs
 
     def test_unstarted_samples_keep_their_alignment(self):
         """4 samples, first 2 fully done, samples 3 and 4 never started."""
         jobs = self.run_aligned(4, done=2)
         # Finished samples: nothing to do.
-        self.assertNotIn('c0.fa', jobs)
-        self.assertNotIn('c1.fa', jobs)
+        self.assertNotIn("c0.fa", jobs)
+        self.assertNotIn("c1.fa", jobs)
         # Unstarted samples must align, and must not be cancelled.
-        self.assertEqual('pending', jobs.get('c2.fa'),
-                         'sample 3 was never aligned; its alignment must run')
-        self.assertEqual('pending', jobs.get('c3.fa'),
-                         'sample 4 was never aligned; its alignment must run')
-        self.assertEqual('pending', jobs.get('f2.fa'))
-        self.assertEqual('pending', jobs.get('f3.fa'))
+        self.assertEqual(
+            "pending",
+            jobs.get("c2.fa"),
+            "sample 3 was never aligned; its alignment must run",
+        )
+        self.assertEqual(
+            "pending",
+            jobs.get("c3.fa"),
+            "sample 4 was never aligned; its alignment must run",
+        )
+        self.assertEqual("pending", jobs.get("f2.fa"))
+        self.assertEqual("pending", jobs.get("f3.fa"))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

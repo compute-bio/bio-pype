@@ -7,7 +7,7 @@ import logging
 import re
 from ast import Return
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from lsprotocol import types
 
@@ -148,7 +148,7 @@ class CompletionHandler:
 
     def _get_snippet_completions(
         self,
-        lines: List[str],
+        lines: list[str],
         position: types.Position,
         validation_context,
         file_path: Path,
@@ -315,7 +315,7 @@ class CompletionHandler:
 
     def _get_yaml_completions(
         self,
-        lines: List[str],
+        lines: list[str],
         position: types.Position,
         validation_context,
         file_path: Path,
@@ -389,7 +389,7 @@ class CompletionHandler:
         return None
 
     def _detect_yaml_context(
-        self, lines: List[str], line_num: int
+        self, lines: list[str], line_num: int
     ) -> Optional[str]:
         """Detect what kind of completion is needed based on context.
 
@@ -439,7 +439,7 @@ class CompletionHandler:
         char_pos: int,
         validation_context,
         file_path: Optional[Path] = None,
-    ) -> List[types.CompletionItem]:
+    ) -> list[types.CompletionItem]:
         """Get completion suggestions for snippet names.
 
         Handles both:
@@ -504,7 +504,7 @@ class CompletionHandler:
 
     def _get_profile_name_completions(
         self, line: str, char_pos: int, validation_context
-    ) -> List[types.CompletionItem]:
+    ) -> list[types.CompletionItem]:
         """Get completion suggestions for profile names.
 
         Args:
@@ -539,7 +539,7 @@ class CompletionHandler:
 
     def _get_namespace_completions(
         self, prefix: str, snippet_path=None
-    ) -> List[types.CompletionItem]:
+    ) -> list[types.CompletionItem]:
         """Get completion suggestions for namespace= parameter in code chunk headers.
 
         Args:
@@ -590,7 +590,7 @@ class CompletionHandler:
 
     def _get_io_variable_completions(
         self, prefix: str, snippet_path=None
-    ) -> List[types.CompletionItem]:
+    ) -> list[types.CompletionItem]:
         """Get completion suggestions for variables in _input_ and _output_ declarations.
 
         Args:
@@ -644,7 +644,7 @@ class CompletionHandler:
 
     def _get_variable_completions(
         self, prefix: str, snippet_path=None
-    ) -> List[types.CompletionItem]:
+    ) -> list[types.CompletionItem]:
         """Get completion suggestions for variables in snippets.
 
         Uses parsed data from validator (already extracted, no re-parsing).
@@ -713,12 +713,12 @@ class CompletionHandler:
 
     def _get_variable_completions_for_yaml(
         self,
-        lines: List[str],
+        lines: list[str],
         line_num: int,
         char_pos: int,
         validation_context=None,
         file_path: Path = None,
-    ) -> List[types.CompletionItem]:
+    ) -> list[types.CompletionItem]:
         """Get completion suggestions for variables in YAML files.
 
         For pipeline files, uses the validation cache to get all parsed arguments.

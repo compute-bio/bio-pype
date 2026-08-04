@@ -15,22 +15,24 @@ class TestProfiles(unittest.TestCase):
 
     def setUp(self):
         self.held, sys.stdout = sys.stdout, StringIO()
-        self.parser = argparse.ArgumentParser(prog='pype', description='Test')
-        self.subparsers = self.parser.add_subparsers(dest='modules')
+        self.parser = argparse.ArgumentParser(prog="pype", description="Test")
+        self.subparsers = self.parser.add_subparsers(dest="modules")
 
     def test_get_profiles(self):
         profs = get_profiles({})
-        self.assertEqual(profs['test_path'].info['description'], 'Test Profile')
-        self.assertEqual(profs['test_path'].__name__, "test_path")
-        self.assertTrue(isinstance(profs['test_path'], Profile))
+        self.assertEqual(profs["test_path"].info["description"], "Test Profile")
+        self.assertEqual(profs["test_path"].__name__, "test_path")
+        self.assertTrue(isinstance(profs["test_path"], Profile))
 
     def test_profiles(self):
-        profiles.profiles(self.subparsers, None, ['info', '-p', 'test_path'], None)
+        profiles.profiles(
+            self.subparsers, None, ["info", "-p", "test_path"], None
+        )
         self.assertEqual(sys.stdout.getvalue()[0:22], "Name       : test_path")
 
     def tearDown(self):
         sys.stdout = self.held
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

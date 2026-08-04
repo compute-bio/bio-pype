@@ -21,7 +21,7 @@ import os
 import subprocess
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import pynvml
 
@@ -80,7 +80,7 @@ class ProcessTreeTracker:
                 )
             self._cpu_count = 1
 
-    def get_process_tree(self, root_pid: int) -> List[int]:
+    def get_process_tree(self, root_pid: int) -> list[int]:
         """Recursively get all PIDs in the process tree.
 
         Args:
@@ -110,7 +110,7 @@ class ProcessTreeTracker:
         """
         return os.path.isdir(f"/proc/{pid}")
 
-    def _read_children(self, pid: int) -> List[int]:
+    def _read_children(self, pid: int) -> list[int]:
         """Read child PIDs from /proc/<pid>/task/*/children."""
         children = []
         try:
@@ -135,7 +135,7 @@ class ProcessTreeTracker:
 
     def get_cpu_stats(
         self, pid: int, include_children_time: bool = False
-    ) -> Optional[Dict[str, float]]:
+    ) -> Optional[dict[str, float]]:
         """Get CPU time statistics for a single process.
 
         include_children_time: if True, also add cutime/cstime (CPU time of
@@ -171,7 +171,7 @@ class ProcessTreeTracker:
                 )
             return None
 
-    def get_io_stats(self, pid: int) -> Optional[Dict[str, int]]:
+    def get_io_stats(self, pid: int) -> Optional[dict[str, int]]:
         """Get cumulative I/O byte counters for a single process via /proc/<pid>/io."""
         try:
             with open(f"/proc/{pid}/io", "r") as f:
@@ -196,7 +196,7 @@ class ProcessTreeTracker:
                 )
             return None
 
-    def get_memory_stats(self, pid: int) -> Optional[Dict[str, int]]:
+    def get_memory_stats(self, pid: int) -> Optional[dict[str, int]]:
         """Get memory statistics for a single process."""
         try:
             with open(f"/proc/{pid}/status", "r") as f:
@@ -223,8 +223,8 @@ class ProcessTreeTracker:
             return None
 
     def aggregate_tree_stats(
-        self, pids: List[int], include_children_time: bool = True
-    ) -> Dict[str, Any]:
+        self, pids: list[int], include_children_time: bool = True
+    ) -> dict[str, Any]:
         """Aggregate CPU, memory, and I/O stats across process tree.
 
         include_children_time: fold the root's cutime/cstime (CPU time of
@@ -310,7 +310,7 @@ class GPUMonitor:
         self.vendor = None
         self.backend = None
         self._initialized = False
-        self.device_names: List[str] = []
+        self.device_names: list[str] = []
 
         self.vendor = self._detect_gpu_vendor()
 
@@ -409,7 +409,7 @@ class GPUMonitor:
         if self.log:
             self.log.info("GPUMonitor: AMD backend ready")
 
-    def get_gpu_stats(self) -> List[Dict[str, Any]]:
+    def get_gpu_stats(self) -> list[dict[str, Any]]:
         """Get GPU statistics for all devices."""
         if not self._initialized:
             return []
@@ -419,7 +419,7 @@ class GPUMonitor:
             return self._get_amd_stats()
         return []
 
-    def _get_nvidia_stats(self) -> List[Dict[str, Any]]:
+    def _get_nvidia_stats(self) -> list[dict[str, Any]]:
         """Get NVIDIA GPU stats via pynvml."""
         gpu_stats = []
         try:
@@ -463,7 +463,7 @@ class GPUMonitor:
                     stats["power_limit_w"] = (
                         pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0
                     )
-                except pynvml.NVMLError, AttributeError:
+                except (pynvml.NVMLError, AttributeError):
                     pass
 
                 gpu_stats.append(stats)
@@ -476,7 +476,7 @@ class GPUMonitor:
 
         return gpu_stats
 
-    def _get_nvidia_device_names(self, device_count: int) -> List[str]:
+    def _get_nvidia_device_names(self, device_count: int) -> list[str]:
         """Get NVIDIA device model names via pynvml.
 
         Queried once at init rather than per sample: the model name never
@@ -501,11 +501,11 @@ class GPUMonitor:
                 names.append(name)
         return names
 
-    def _get_amd_stats(self) -> List[Dict[str, Any]]:
+    def _get_amd_stats(self) -> list[dict[str, Any]]:
         """Get AMD GPU stats via rocm-smi. Not yet implemented."""
         return []
 
-    def _get_amd_device_names(self) -> List[str]:
+    def _get_amd_device_names(self) -> list[str]:
         """Get AMD device model names via rocm-smi. Not yet implemented."""
         return []
 
@@ -598,7 +598,7 @@ class ResourceMonitor:
         pid: int,
         interval: Optional[float] = None,
         track_tree: bool = True,
-        previous_samples: Optional[List[Dict[str, Any]]] = None,
+        previous_samples: Optional[list[dict[str, Any]]] = None,
     ):
         """Start monitoring a process tree.
 
@@ -644,7 +644,7 @@ class ResourceMonitor:
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._thread.start()
 
-    def stop(self) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    def stop(self) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Stop monitoring and return statistics.
 
         Returns:
@@ -713,7 +713,7 @@ class ResourceMonitor:
 
             self._stop_event.wait(self.interval)
 
-    def _collect_sample(self) -> Optional[Dict[str, Any]]:
+    def _collect_sample(self) -> Optional[dict[str, Any]]:
         """Collect a single resource sample."""
         if self._root_pid is None:
             return None
@@ -783,7 +783,7 @@ class ResourceMonitor:
         return sample
 
     def _sample_is_stalled(
-        self, s: Dict[str, Any], has_gpu: bool, start_rss: float
+        self, s: dict[str, Any], has_gpu: bool, start_rss: float
     ) -> bool:
         """Return True if sample ``s`` meets all stall conditions relative to ``start_rss``."""
         if s.get("cpu_percent", 0.0) >= _STALL_CPU_PCT:
@@ -801,7 +801,7 @@ class ResourceMonitor:
                 return False
         return True
 
-    def _calculate_stall_stats(self) -> Dict[str, Any]:
+    def _calculate_stall_stats(self) -> dict[str, Any]:
         """Detect stall episodes from the collected samples.
 
         A stall is a consecutive run of samples where:
@@ -869,7 +869,7 @@ class ResourceMonitor:
         }
 
     @staticmethod
-    def _avg_max(values: List[float], prefix: str) -> Dict[str, float]:
+    def _avg_max(values: list[float], prefix: str) -> dict[str, float]:
         """Return {prefix_avg, prefix_max} for a non-empty list, else {}."""
         if not values:
             return {}
@@ -878,7 +878,7 @@ class ResourceMonitor:
             f"{prefix}_max": max(values),
         }
 
-    def _calculate_stats(self) -> Dict[str, Any]:
+    def _calculate_stats(self) -> dict[str, Any]:
         """Calculate summary statistics from samples."""
         if not self._samples:
             if self.log:
