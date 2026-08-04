@@ -21,10 +21,7 @@ from pype.lsp.handlers import (
     DiagnosticsHandler,
     HoverHandler,
 )
-from pype.validation import (
-    ValidationContext,
-    discover_modules,
-)
+from pype.validation import ValidationContext, discover_modules
 
 # Configure logging
 logger = logging.getLogger("bio_pype_lsp")
@@ -54,11 +51,15 @@ class BioPypeLspServer(LanguageServer):
 
         # Validation context cache: stores module discovery results per workspace root
         # This prevents repeated filesystem scanning in handlers
-        self.validation_context_cache: dict = {}  # {workspace_root: ValidationContext}
+        self.validation_context_cache: dict = (
+            {}
+        )  # {workspace_root: ValidationContext}
 
         # Snippet modules cache: stores loaded snippet modules per PYPE_MODULES path
         # Avoids expensive reload_pype_snippets() on every validation (100-500ms)
-        self.snippet_modules_cache: dict = {}  # {pype_modules_path: snippet_modules}
+        self.snippet_modules_cache: dict = (
+            {}
+        )  # {pype_modules_path: snippet_modules}
 
         # Snippet arguments cache: stores parsed snippet arguments per snippet name
         # Avoids re-extracting arguments for same snippets across validations
@@ -156,7 +157,9 @@ class BioPypeLspServer(LanguageServer):
             # other scheme, which is the case we cannot discover modules for.
             root_fs_path = to_fs_path(root_uri)
             if root_fs_path is None:
-                logger.warning(f"Workspace root is not a file:// URI: {root_uri}")
+                logger.warning(
+                    f"Workspace root is not a file:// URI: {root_uri}"
+                )
                 return
             root_path = Path(root_fs_path)
             self.workspace_root = root_path
@@ -205,7 +208,9 @@ class BioPypeLspServer(LanguageServer):
                             all_pipelines.extend(context.pipeline_paths)
                     except Exception as e:
                         # Skip directories that can't be discovered
-                        logger.debug(f"Could not discover modules in {subdir}: {e}")
+                        logger.debug(
+                            f"Could not discover modules in {subdir}: {e}"
+                        )
                         pass
 
                 # Create context with aggregated results
@@ -214,7 +219,9 @@ class BioPypeLspServer(LanguageServer):
 
                     self.validation_context = ValidationContext(
                         workspace_root=root_path,
-                        snippet_paths=sorted(set(all_snippets)),  # Remove duplicates
+                        snippet_paths=sorted(
+                            set(all_snippets)
+                        ),  # Remove duplicates
                         profile_paths=sorted(set(all_profiles)),
                         pipeline_paths=sorted(set(all_pipelines)),
                     )

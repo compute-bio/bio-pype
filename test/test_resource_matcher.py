@@ -7,11 +7,8 @@ import io
 import sys
 import unittest
 
-from pype.utils.resource_matcher import (
-    ComputeTargetConfig,
-    ComputeTargetLimits,
-    ResourceMatcher,
-)
+from pype.utils.resource_matcher import (ComputeTargetConfig,
+                                         ComputeTargetLimits, ResourceMatcher)
 
 
 def _make_config(partitions_dict):

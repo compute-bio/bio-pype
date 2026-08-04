@@ -1,5 +1,6 @@
-import unittest
 import os
+import unittest
+
 from pype.logger import PypeLogger
 from pype.misc import generate_uid
 from pype.modules import profiles

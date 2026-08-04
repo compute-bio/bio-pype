@@ -53,9 +53,15 @@ class ComputeTargetLimits:
     max_time_seconds: float
     max_gpus: int
     raw_max_time: str  # Original time string for display/sbatch
-    accounts: List[str] = field(default_factory=list)  # Valid billing accounts for this target
-    node_count: int = 0  # Number of nodes in this partition (used as availability tiebreaker)
-    nodes: List[str] = field(default_factory=list)  # Explicit host list; empty means "no restriction"
+    accounts: List[str] = field(
+        default_factory=list
+    )  # Valid billing accounts for this target
+    node_count: int = (
+        0  # Number of nodes in this partition (used as availability tiebreaker)
+    )
+    nodes: List[str] = field(
+        default_factory=list
+    )  # Explicit host list; empty means "no restriction"
     extra: Dict[str, Any] = field(default_factory=dict)  # Queue-specific extras
 
 
@@ -68,7 +74,9 @@ class ComputeTargetConfig:
     Supports YAML and TSV configuration formats.
     """
 
-    def __init__(self, partitions: Optional[Dict[str, ComputeTargetLimits]] = None):
+    def __init__(
+        self, partitions: Optional[Dict[str, ComputeTargetLimits]] = None
+    ):
         """Initialize partition config.
 
         Args:
@@ -116,7 +124,9 @@ class ComputeTargetConfig:
             elif config_path.endswith(".tsv"):
                 config = cls._load_tsv(config_path)
             else:
-                print(f"WARNING: Unsupported partition config format: {config_path}")
+                print(
+                    f"WARNING: Unsupported partition config format: {config_path}"
+                )
                 print("         Supported formats: .yaml, .yml, .tsv")
                 return cls()
         except Exception as e:
@@ -145,7 +155,9 @@ class ComputeTargetConfig:
         """Load partition config from TSV file."""
         with open(config_path, "r") as f:
             lines = [
-                line.strip() for line in f if line.strip() and not line.startswith("#")
+                line.strip()
+                for line in f
+                if line.strip() and not line.startswith("#")
             ]
 
         if not lines:
@@ -181,7 +193,9 @@ class ComputeTargetConfig:
         return cls._parse_raw_config(raw_config)
 
     @classmethod
-    def _parse_raw_config(cls, raw_config: Dict[str, Dict]) -> "ComputeTargetConfig":
+    def _parse_raw_config(
+        cls, raw_config: Dict[str, Dict]
+    ) -> "ComputeTargetConfig":
         """Parse raw config dict into ComputeTargetLimits objects.
 
         Pre-parses all time values to seconds for fast comparison.
@@ -322,7 +336,9 @@ class ResourceMatcher:
         req = ParsedRequirements.from_dict(requirements)
 
         # Filter partitions by GPU requirement
-        candidate_names = self._gpu_partitions if req.gpus > 0 else self._cpu_partitions
+        candidate_names = (
+            self._gpu_partitions if req.gpus > 0 else self._cpu_partitions
+        )
 
         if not candidate_names:
             # No matching partition type - use fallback
@@ -345,7 +361,9 @@ class ResourceMatcher:
             # when nothing fits (minimises how much _adjust_requirements has
             # to truncate the requested time). Scaled below fits_bonus so it
             # never outranks an actually-fitting candidate.
-            time_fit_score = self._time_fit_score(req.time_seconds, limits.max_time_seconds)
+            time_fit_score = self._time_fit_score(
+                req.time_seconds, limits.max_time_seconds
+            )
             # node_count as tiebreaker: more nodes = more availability
             # normalised to stay well below fits_bonus (max realistic ~100 nodes -> 0.001)
             node_score = limits.node_count / 100_000
@@ -428,7 +446,10 @@ class ResourceMatcher:
         """
         if req_seconds <= 0 or max_time_seconds <= 0:
             return 0.0
-        return scale * (min(req_seconds, max_time_seconds) / max(req_seconds, max_time_seconds))
+        return scale * (
+            min(req_seconds, max_time_seconds)
+            / max(req_seconds, max_time_seconds)
+        )
 
     def _check_fit(
         self, req: "ParsedRequirements", limits: ComputeTargetLimits
@@ -460,7 +481,9 @@ class ResourceMatcher:
 
         if req.mem_gb > limits.max_mem_gb:
             adjusted["mem"] = f"{limits.max_mem_gb:.0f}G"
-            warnings.append(f"Memory: {req.mem_gb:.1f}GB -> {limits.max_mem_gb:.0f}GB")
+            warnings.append(
+                f"Memory: {req.mem_gb:.1f}GB -> {limits.max_mem_gb:.0f}GB"
+            )
 
         if req.gpus > limits.max_gpus:
             adjusted["gpu"] = limits.max_gpus
@@ -493,7 +516,9 @@ class ResourceMatcher:
         fallback = self.default_partition
 
         if fallback and self.config.get(fallback):
-            print(f"WARNING: No compatible partitions, using fallback: {fallback}")
+            print(
+                f"WARNING: No compatible partitions, using fallback: {fallback}"
+            )
             limits = self.config.get(fallback)
             adjusted = self._adjust_requirements(req, limits, original)
             return (fallback, adjusted)
@@ -521,7 +546,9 @@ class ParsedRequirements:
         return cls(
             cpus=int(requirements.get("ncpu", 1)),
             mem_gb=parse_mem_to_gb(requirements.get("mem", "1G")),
-            time_seconds=parse_time_to_seconds(requirements.get("time", "00:30:00")),
+            time_seconds=parse_time_to_seconds(
+                requirements.get("time", "00:30:00")
+            ),
             gpus=int(requirements.get("gpu", 0)),
         )
 
@@ -604,7 +631,11 @@ def parse_time_to_seconds(time_str: str) -> float:
     # Parse HH:MM:SS (with possible fractional seconds)
     try:
         if len(parts) == 3:
-            hours, mins, secs = float(parts[0]), float(parts[1]), float(parts[2])
+            hours, mins, secs = (
+                float(parts[0]),
+                float(parts[1]),
+                float(parts[2]),
+            )
         elif len(parts) == 2:
             hours = 0
             mins, secs = float(parts[0]), float(parts[1])

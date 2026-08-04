@@ -23,11 +23,12 @@ from unittest import mock
 
 import yaml
 
-from pype.utils import compute_bio_api
-from pype.utils.compute_bio_api import CommandWatcher, ComputeBioAPIClient
 from pype.pype_modules.queues.parallel import ParallelCommandHandler
 from pype.pype_modules.queues.slurm import SlurmCommandHandler
-from pype.utils.queue_commands import _update_command_requirements, execute_command
+from pype.utils import compute_bio_api
+from pype.utils.compute_bio_api import CommandWatcher, ComputeBioAPIClient
+from pype.utils.queue_commands import (_update_command_requirements,
+                                       execute_command)
 from pype.utils.runtime import Runtime
 
 

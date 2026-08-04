@@ -186,8 +186,8 @@ class ValidationContext:
             # Import here to avoid circular imports
             from pype.validation.context import _discover_modules_in_dir
 
-            snippet_paths, profile_paths, pipeline_paths = _discover_modules_in_dir(
-                self.workspace_root
+            snippet_paths, profile_paths, pipeline_paths = (
+                _discover_modules_in_dir(self.workspace_root)
             )
             self.snippet_paths = snippet_paths
             self.profile_paths = profile_paths

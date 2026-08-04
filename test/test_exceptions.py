@@ -1,12 +1,14 @@
 """Tests for the exceptions module."""
 
 import pytest
-from pype.exceptions import (
-    PypeError, PipelineError, PipelineVersionError, PipelineItemError,
-    SnippetError, SnippetNotFoundError, SnippetExecutionError,
-    ArgumentError, BatchArgumentError, ProfileError,
-    CommandError, CommandNamespaceError, EnvModulesError
-)
+
+from pype.exceptions import (ArgumentError, BatchArgumentError, CommandError,
+                             CommandNamespaceError, EnvModulesError,
+                             PipelineError, PipelineItemError,
+                             PipelineVersionError, ProfileError, PypeError,
+                             SnippetError, SnippetExecutionError,
+                             SnippetNotFoundError)
+
 
 def test_pype_error_basic():
     """Test basic PypeError functionality."""

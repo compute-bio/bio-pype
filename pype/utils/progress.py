@@ -105,7 +105,9 @@ class ProgressDisplay:
     def __init__(self):
         """Initialize progress display with rich console."""
         self.console = Console()
-        self._last_display = None  # Cache last display to avoid redundant output
+        self._last_display = (
+            None  # Cache last display to avoid redundant output
+        )
 
     def show_pipeline_status(
         self,
@@ -135,7 +137,10 @@ class ProgressDisplay:
 
         # Sort by submit_at (earliest first), jobs without submit_at go to bottom
         filtered_jobs.sort(
-            key=lambda x: (x[1].get("submit_at") is None, x[1].get("submit_at", ""))
+            key=lambda x: (
+                x[1].get("submit_at") is None,
+                x[1].get("submit_at", ""),
+            )
         )
 
         # Create a hashable representation of the current state
@@ -148,7 +153,9 @@ class ProgressDisplay:
 
         self._last_display = state_hash
         # Create job table with ASCII box style for better compatibility
-        table = Table(title="Pipeline Job Status", show_header=True, box=box.ASCII)
+        table = Table(
+            title="Pipeline Job Status", show_header=True, box=box.ASCII
+        )
         table.add_column("Job ID", style="cyan")
         table.add_column("Name", style="magenta")
         table.add_column("Status", style="green")

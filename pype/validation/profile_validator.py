@@ -12,8 +12,8 @@ from pype.exceptions import CommandNamespaceError, ProfileError
 from pype.process import Namespace
 from pype.utils.profiles import Profile
 from pype.validation.core import (
-    DiagnosticCollector,
     Diagnostic,
+    DiagnosticCollector,
     DiagnosticSeverity,
     Location,
     ValidationContext,
@@ -201,7 +201,9 @@ class ProfileValidator(DiagnosticCollector):
                 f"Failed to read file: {e}",
                 "file-read-error",
             )
-            return ValidationResult(file_path, "profile", self.diagnostics, False)
+            return ValidationResult(
+                file_path, "profile", self.diagnostics, False
+            )
 
         # Load profile (handles exceptions internally)
         self._load_profile(file_path)
@@ -213,7 +215,9 @@ class ProfileValidator(DiagnosticCollector):
         is_valid = not any(
             d.severity == DiagnosticSeverity.ERROR for d in self.diagnostics
         )
-        return ValidationResult(file_path, "profile", self.diagnostics, is_valid)
+        return ValidationResult(
+            file_path, "profile", self.diagnostics, is_valid
+        )
 
     def load_profile(
         self, file_path: Path

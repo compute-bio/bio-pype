@@ -96,7 +96,8 @@ def resolve_templates(
                 % (
                     arg_name,
                     ", ".join(
-                        "%s=%d" % (ref, len(vars_dict[ref])) for ref in list_refs
+                        "%s=%d" % (ref, len(vars_dict[ref]))
+                        for ref in list_refs
                     ),
                 )
             )
@@ -126,7 +127,8 @@ def resolve_templates(
 
 
 def create_template_directories(
-    resolved_args: Dict[str, Union[str, List[str]]], template_paths: Dict[str, Any]
+    resolved_args: Dict[str, Union[str, List[str]]],
+    template_paths: Dict[str, Any],
 ) -> None:
     """Create directories for templated paths.
 

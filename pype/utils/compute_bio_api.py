@@ -20,7 +20,11 @@ import yaml
 from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
 from pype.misc import responsive_sleep
 from pype.utils.queue_commands import execute_command
-from pype.utils.queues import get_job_entries, is_metadata_key, read_pipeline_runtime
+from pype.utils.queues import (
+    get_job_entries,
+    is_metadata_key,
+    read_pipeline_runtime,
+)
 
 # How many command results the CommandWatcher keeps for replay detection.
 _HANDLED_HISTORY = 500
@@ -28,7 +32,9 @@ _HANDLED_HISTORY = 500
 # Commands that change the run, and so must not be applied twice if the server
 # re-serves them after a lost acknowledgement. Everything else is a read and is
 # always executed, so refreshing a log view really refetches the log.
-_STATE_CHANGING_COMMANDS = frozenset({"cancel", "resubmit_job", "edit_job_resources"})
+_STATE_CHANGING_COMMANDS = frozenset(
+    {"cancel", "resubmit_job", "edit_job_resources"}
+)
 
 
 def create_api_client(
@@ -53,7 +59,9 @@ def create_api_client(
             success = api_client.send_progress(runtime_file)
     """
     if not COMPUTE_BIO_TOKEN or not COMPUTE_BIO_API_URL:
-        queuelog.log.debug("compute.bio API not configured (missing token or URL)")
+        queuelog.log.debug(
+            "compute.bio API not configured (missing token or URL)"
+        )
         return None
 
     try:
@@ -145,7 +153,9 @@ def initialize_api_watcher(
         display_name = run_name if run_name else pipeline_name
         api_client = create_api_client(display_name, queuelog)
         if not api_client:
-            queuelog.log.warning("compute.bio API not configured, skipping initialization")
+            queuelog.log.warning(
+                "compute.bio API not configured, skipping initialization"
+            )
             return None, None, None, False
 
         # If resuming with existing run_id and worker_id, skip registration
@@ -157,7 +167,9 @@ def initialize_api_watcher(
             api_client.worker_id = existing_worker_id
             if existing_run_hash:
                 api_client.pipeline_hash = existing_run_hash
-                queuelog.log.info(f"Restored pipeline hash: {existing_run_hash}")
+                queuelog.log.info(
+                    f"Restored pipeline hash: {existing_run_hash}"
+                )
         else:
             queuelog.log.info(
                 f"Registering worker with compute.bio API ({COMPUTE_BIO_API_URL})"
@@ -165,7 +177,9 @@ def initialize_api_watcher(
 
             # Register worker with API (and collect worker context info)
             if not api_client.register_worker(runtime_file=runtime_file):
-                queuelog.log.warning("Failed to register worker with compute.bio API")
+                queuelog.log.warning(
+                    "Failed to register worker with compute.bio API"
+                )
                 return None, None, None, False
 
         queuelog.log.info(
@@ -174,7 +188,9 @@ def initialize_api_watcher(
         )
 
         # Start progress watcher (sends updates every 30s)
-        progress_interval = int(os.environ.get("PYPE_API_PROGRESS_INTERVAL", "30"))
+        progress_interval = int(
+            os.environ.get("PYPE_API_PROGRESS_INTERVAL", "30")
+        )
         progress_watcher = ProgressWatcher(
             api_client=api_client,
             runtime_file=runtime_file,
@@ -188,7 +204,9 @@ def initialize_api_watcher(
         )
 
         # Start command watcher (polls every 60s)
-        command_interval = int(os.environ.get("PYPE_API_COMMAND_INTERVAL", "60"))
+        command_interval = int(
+            os.environ.get("PYPE_API_COMMAND_INTERVAL", "60")
+        )
         command_watcher = CommandWatcher(
             api_client=api_client,
             queuelog=queuelog,
@@ -199,7 +217,9 @@ def initialize_api_watcher(
         )
         command_watcher.start()
 
-        queuelog.log.info(f"Started command watcher (polls every {command_interval}s)")
+        queuelog.log.info(
+            f"Started command watcher (polls every {command_interval}s)"
+        )
 
         return api_client, progress_watcher, command_watcher, True
 
@@ -280,7 +300,9 @@ class ComputeBioAPIClient:
         # Try to get worker_id from hostname or generate random
         self.worker_id = self._generate_worker_id()
 
-        self.queuelog.log.info(f"ComputeBioAPI client initialized for {self.api_url}")
+        self.queuelog.log.info(
+            f"ComputeBioAPI client initialized for {self.api_url}"
+        )
 
     def _generate_worker_id(self) -> str:
         """Generate unique worker ID per run.
@@ -380,7 +402,9 @@ class ComputeBioAPIClient:
                         f"Collected pipeline metadata with keys: {list(pipeline_metadata.keys())}"
                     )
                 if "__pipeline_environment__" in runtime_data:
-                    pipeline_environment = runtime_data["__pipeline_environment__"]
+                    pipeline_environment = runtime_data[
+                        "__pipeline_environment__"
+                    ]
                     self.queuelog.log.info(
                         f"Collected pipeline environment with keys: {list(pipeline_environment.keys())}"
                     )
@@ -474,7 +498,9 @@ class ComputeBioAPIClient:
         try:
             runtime_data = read_pipeline_runtime(runtime_file)
         except Exception as e:
-            self.queuelog.log.error(f"Failed to read pipeline_runtime.yaml: {e}")
+            self.queuelog.log.error(
+                f"Failed to read pipeline_runtime.yaml: {e}"
+            )
             return False
 
         payload = {
@@ -489,7 +515,9 @@ class ComputeBioAPIClient:
             progress = response.get("progress_percent", "unknown")
             completed = response.get("tasks_completed", "?")
             total = response.get("tasks_total", "?")
-            self.queuelog.log.debug(f"Progress sent: {completed}/{total} ({progress}%)")
+            self.queuelog.log.debug(
+                f"Progress sent: {completed}/{total} ({progress}%)"
+            )
             return True
 
         self.queuelog.log.warning("Failed to send progress update")
@@ -589,7 +617,9 @@ class ProgressWatcher(threading.Thread):
         self.update_interval = update_interval
         self._stop_event = threading.Event()
         self.force_push_event = threading.Event()
-        self.last_runtime_data = None  # Track previous state for change detection
+        self.last_runtime_data = (
+            None  # Track previous state for change detection
+        )
 
         self.queuelog.log.info(
             f"Progress watcher initialized. Will check every {update_interval} seconds (only send on state changes)"
@@ -606,7 +636,9 @@ class ProgressWatcher(threading.Thread):
             return {
                 k: v.get("status")
                 for k, v in data.items()
-                if not is_metadata_key(k) and isinstance(v, dict) and "status" in v
+                if not is_metadata_key(k)
+                and isinstance(v, dict)
+                and "status" in v
             }
 
         current_states = extract_task_states(current_data)
@@ -628,15 +660,24 @@ class ProgressWatcher(threading.Thread):
                         self.last_runtime_data = current_data
                         if forced:
                             self.force_push_event.clear()
-                            self.queuelog.log.debug("Progress sent (on-demand push)")
+                            self.queuelog.log.debug(
+                                "Progress sent (on-demand push)"
+                            )
                         else:
-                            self.queuelog.log.debug("Progress sent (state changed)")
+                            self.queuelog.log.debug(
+                                "Progress sent (state changed)"
+                            )
                     else:
-                        self.queuelog.log.debug("Progress skipped (no state change)")
+                        self.queuelog.log.debug(
+                            "Progress skipped (no state change)"
+                        )
 
                 # Sleep in 1s increments, waking early if stop or force-push is requested
                 for _ in range(self.update_interval):
-                    if self._stop_event.is_set() or self.force_push_event.is_set():
+                    if (
+                        self._stop_event.is_set()
+                        or self.force_push_event.is_set()
+                    ):
                         break
                     time.sleep(1)
 
@@ -713,7 +754,9 @@ class CommandWatcher(threading.Thread):
                 # Process commands
                 for cmd in commands:
                     try:
-                        cmd_type = cmd.get("type") or cmd.get("command_type", "unknown")
+                        cmd_type = cmd.get("type") or cmd.get(
+                            "command_type", "unknown"
+                        )
                         cmd_id = cmd.get("id")
 
                         # A command already run in this session is never run again,
@@ -724,7 +767,10 @@ class CommandWatcher(threading.Thread):
                         # replaying a cancel would kill jobs started since, and
                         # replaying a resubmit would queue a second extra run.
                         replay_key = self._replay_key(cmd)
-                        if replay_key is not None and replay_key in self._handled:
+                        if (
+                            replay_key is not None
+                            and replay_key in self._handled
+                        ):
                             self.queuelog.log.info(
                                 f"Command {cmd_id} ({cmd_type}) is a replay of one "
                                 "already applied; re-reporting the original result "
@@ -733,7 +779,8 @@ class CommandWatcher(threading.Thread):
                             # Say so in the response: a caller must never be
                             # unable to tell a repeat from a live answer.
                             self._report(
-                                cmd_id, dict(self._handled[replay_key], replayed=True)
+                                cmd_id,
+                                dict(self._handled[replay_key], replayed=True),
                             )
                             continue
 

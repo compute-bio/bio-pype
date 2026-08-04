@@ -29,6 +29,7 @@ class TestModuleFallback(unittest.TestCase):
                 # Reload config to re-import modules with new env var
                 # We need to reload the config module to apply the new env var
                 import importlib
+
                 import pype.__config__ as config_module
                 importlib.reload(config_module)
 
@@ -60,6 +61,7 @@ class TestModuleFallback(unittest.TestCase):
 
                 # Reload config to restore original state
                 import importlib
+
                 import pype.__config__ as config_module
                 importlib.reload(config_module)
 

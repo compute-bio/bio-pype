@@ -14,19 +14,19 @@ Example:
 import sys
 from typing import Any, Dict, List, Optional
 
-from pype.__config__ import PYPE_QUEUES, PYPE_LOGDIR
+from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import (
+    _DummyProfile,
     generate_uid,
     get_module_method,
     get_modules_names,
-    _DummyProfile
 )
 
 
-def _get_queue_commands(parser: Any) -> dict[str, Any]|None:
+def _get_queue_commands(parser: Any) -> dict[str, Any] | None:
     """Get available queue systems.
 
     Returns:
@@ -37,8 +37,7 @@ def _get_queue_commands(parser: Any) -> dict[str, Any]|None:
     """
     queues_commands = {}
     for queue in get_modules_names(PYPE_QUEUES):
-        queue_admin = get_module_method(
-            PYPE_QUEUES, queue, 'QueueAdmin')
+        queue_admin = get_module_method(PYPE_QUEUES, queue, "QueueAdmin")
         if queue_admin:
             queues_commands[queue] = queue_admin()
             queues_commands[queue].add_parser(parser)
@@ -48,7 +47,9 @@ def _get_queue_commands(parser: Any) -> dict[str, Any]|None:
     return queues_commands
 
 
-def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+def add_parser(
+    subparsers: _SubParsersAction, module_name: str
+) -> ArgumentParser:
     """Add Queues command parser."""
     return subparsers.add_parser(
         module_name,
@@ -93,9 +94,7 @@ def queues_args(
                 "%s_%s" % (generate_uid(), used_queue), args.log, profile_obj
             )
             try:
-                log.log.info(
-                    f"Logging queue tasks at: {log.__path__}"
-                )
+                log.log.info(f"Logging queue tasks at: {log.__path__}")
 
                 queue_list[used_queue].queue_admin(
                     lastparsers, args.queue, extra, log

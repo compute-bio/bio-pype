@@ -14,7 +14,6 @@ from pathlib import Path
 import yaml
 
 from pype import __config__
-
 from pype.registry.conflicts import ConflictDetector
 from pype.registry.database import PackageDatabase
 from pype.registry.git_utils import run_git
@@ -57,13 +56,17 @@ def _parse_atom(atom: str) -> tuple:
     return registry, category, atom, version
 
 
-def _resolve_package(db, name: str, registry: str = "", category: str = "") -> list:
+def _resolve_package(
+    db, name: str, registry: str = "", category: str = ""
+) -> list:
     """Return all installed (registry_name, category) matches for a package name.
 
     Used to detect ambiguity: if more than one match exists and the atom is
     unqualified, the caller should warn and ask the user to qualify.
     """
-    return db.find_package_matches(name, registry_name=registry, category=category)
+    return db.find_package_matches(
+        name, registry_name=registry, category=category
+    )
 
 
 def _all_registries(cache_dir: Path):
@@ -79,7 +82,9 @@ def _all_registries(cache_dir: Path):
             continue
         try:
             with open(repo_yaml) as f:
-                sync_url = (yaml.safe_load(f) or {}).get("sync_url", "") or str(reg_dir)
+                sync_url = (yaml.safe_load(f) or {}).get("sync_url", "") or str(
+                    reg_dir
+                )
         except Exception:
             sync_url = str(reg_dir)
         yield RegistryManager(sync_url, cache_dir)
@@ -113,7 +118,10 @@ def cmd_sync(args, cache_dir: Path = None):
                     if sync_url:
                         urls.append(sync_url)
                     else:
-                        logger.warning("%s has no sync_url, skipping", repo_yaml.parent.name)
+                        logger.warning(
+                            "%s has no sync_url, skipping",
+                            repo_yaml.parent.name,
+                        )
                 except Exception as e:
                     logger.warning("Could not read %s: %s", repo_yaml, e)
 
@@ -122,7 +130,9 @@ def cmd_sync(args, cache_dir: Path = None):
             if default_url:
                 urls = [default_url]
             else:
-                logger.error("No registries to sync. Use: pype registry sync <url>")
+                logger.error(
+                    "No registries to sync. Use: pype registry sync <url>"
+                )
                 return 1
 
     for registry_url in urls:
@@ -141,11 +151,16 @@ def cmd_sync(args, cache_dir: Path = None):
                             "Registry '%s' is already registered with a different URL:\n"
                             "  existing: %s\n  provided: %s\n"
                             "Remove %s first if you want to replace it.",
-                            registry.sync_dir.name, existing_url, registry_url, registry.sync_dir,
+                            registry.sync_dir.name,
+                            existing_url,
+                            registry_url,
+                            registry.sync_dir,
                         )
                         continue
                 except Exception as e:
-                    logger.warning("Could not check existing registry config: %s", e)
+                    logger.warning(
+                        "Could not check existing registry config: %s", e
+                    )
 
         registry.sync()
 
@@ -194,7 +209,10 @@ def cmd_install(args, cache_dir: Path = None):
             "Ambiguous package '%s' found in multiple registries/categories:\n%s\n"
             "Qualify with registry::category/name==version",
             package_name,
-            "\n".join(f"  {r.sync_dir.name}::{r.get_package_category(package_name)}/{package_name}" for r in matches),
+            "\n".join(
+                f"  {r.sync_dir.name}::{r.get_package_category(package_name)}/{package_name}"
+                for r in matches
+            ),
         )
         return 1
 
@@ -207,7 +225,9 @@ def cmd_install(args, cache_dir: Path = None):
         version = registry.get_latest_version(package_name)
 
     if not version:
-        logger.error("Workflow '%s' not found in any synced registry", package_name)
+        logger.error(
+            "Workflow '%s' not found in any synced registry", package_name
+        )
         return 1
 
     # Get metadata and category
@@ -223,11 +243,20 @@ def cmd_install(args, cache_dir: Path = None):
 
     installer = PackageInstaller(cache_dir, db)
     logger.info("Installing %s %s...", package_name, version)
-    if not installer.install(metadata, version, category=category, registry_name=registry_name):
+    if not installer.install(
+        metadata, version, category=category, registry_name=registry_name
+    ):
         return 1
 
     if source_version:
-        install_path = cache_dir / "installed" / registry_name / category / package_name / version
+        install_path = (
+            cache_dir
+            / "installed"
+            / registry_name
+            / category
+            / package_name
+            / version
+        )
         detector.carry_changes(package_name, source_version, install_path)
 
     return 0
@@ -299,7 +328,9 @@ def cmd_search(args, cache_dir: Path = None):
     query = getattr(args, "query", None)
     if query:
         query_lower = query.lower()
-        all_entries = [(p, r) for p, r in all_entries if query_lower in p.lower()]
+        all_entries = [
+            (p, r) for p, r in all_entries if query_lower in p.lower()
+        ]
 
     if not all_entries:
         logger.info("No workflows found matching '%s'", query)
@@ -321,11 +352,21 @@ def cmd_search(args, cache_dir: Path = None):
         category = (manifest or {}).get("category", "")
         description = (manifest or {}).get("description", "")
         installed_versions = installed.get(pkg, [])
-        installed_str = f"  [installed: {', '.join(installed_versions)}]" if installed_versions else ""
+        installed_str = (
+            f"  [installed: {', '.join(installed_versions)}]"
+            if installed_versions
+            else ""
+        )
 
         if not show_all:
-            atom = f"{registry_name}::{category}/{pkg}" if category else f"{registry_name}::{pkg}"
-            print(f"  {pkg:30} {latest:20} {description}{installed_str}  [{atom}]")
+            atom = (
+                f"{registry_name}::{category}/{pkg}"
+                if category
+                else f"{registry_name}::{pkg}"
+            )
+            print(
+                f"  {pkg:30} {latest:20} {description}{installed_str}  [{atom}]"
+            )
         else:
             versions = (manifest or {}).get("versions", [latest])
             maintainer = (manifest or {}).get("maintainer", "")
@@ -365,19 +406,26 @@ def cmd_update(args, cache_dir: Path = None):
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
     # Check if installed; handle ambiguity
-    pkg = db.get_package(package_name, registry_name=reg_filter, category=cat_filter)
+    pkg = db.get_package(
+        package_name, registry_name=reg_filter, category=cat_filter
+    )
     if not pkg:
         logger.error("%s not installed", args.package)
         return 1
 
     # Check for ambiguity (same name in multiple registry/category combos)
-    all_matches = db.find_package_matches(package_name, registry_name=reg_filter, category=cat_filter)
+    all_matches = db.find_package_matches(
+        package_name, registry_name=reg_filter, category=cat_filter
+    )
     if len(all_matches) > 1:
         logger.error(
             "Ambiguous package '%s' installed from multiple registries/categories:\n%s\n"
             "Qualify with registry::category/name",
             package_name,
-            "\n".join(f"  {m['registry_name']}::{m['category']}/{package_name}" for m in all_matches),
+            "\n".join(
+                f"  {m['registry_name']}::{m['category']}/{package_name}"
+                for m in all_matches
+            ),
         )
         return 1
 
@@ -403,10 +451,14 @@ def cmd_update(args, cache_dir: Path = None):
         return 1
 
     if new_version == current_version:
-        logger.info("%s already at latest version (%s)", package_name, current_version)
+        logger.info(
+            "%s already at latest version (%s)", package_name, current_version
+        )
         return 0
 
-    logger.info("Updating %s: %s -> %s", package_name, current_version, new_version)
+    logger.info(
+        "Updating %s: %s -> %s", package_name, current_version, new_version
+    )
 
     new_metadata = registry.get_package_metadata(package_name, new_version)
     if not new_metadata:
@@ -425,11 +477,24 @@ def cmd_update(args, cache_dir: Path = None):
 
     installer = PackageInstaller(cache_dir, db)
     logger.info("Downloading %s %s...", package_name, new_version)
-    if not installer.install(new_metadata, new_version, force=True, category=category, registry_name=registry_name):
+    if not installer.install(
+        new_metadata,
+        new_version,
+        force=True,
+        category=category,
+        registry_name=registry_name,
+    ):
         logger.error("Installation failed")
         return 1
 
-    install_path = cache_dir / "installed" / registry_name / category / package_name / new_version
+    install_path = (
+        cache_dir
+        / "installed"
+        / registry_name
+        / category
+        / package_name
+        / new_version
+    )
     detector.carry_changes(package_name, current_version, install_path)
 
     return 0
@@ -450,7 +515,9 @@ def cmd_remove(args, cache_dir: Path = None):
     reg_filter, cat_filter, package_name, version = _parse_atom(args.package)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
-    versions = db.get_package_versions(package_name, registry_name=reg_filter, category=cat_filter)
+    versions = db.get_package_versions(
+        package_name, registry_name=reg_filter, category=cat_filter
+    )
     if version:
         versions = [v for v in versions if v["version"] == version]
 
@@ -489,9 +556,21 @@ def cmd_remove(args, cache_dir: Path = None):
         return 0
 
     for v in versions:
-        pkg_path = cache_dir / "installed" / v["registry_name"] / v["category"] / package_name / v["version"]
+        pkg_path = (
+            cache_dir
+            / "installed"
+            / v["registry_name"]
+            / v["category"]
+            / package_name
+            / v["version"]
+        )
         shutil.rmtree(pkg_path, ignore_errors=True)
-        db.remove_package(package_name, v["version"], registry_name=v["registry_name"], category=v["category"])
+        db.remove_package(
+            package_name,
+            v["version"],
+            registry_name=v["registry_name"],
+            category=v["category"],
+        )
         logger.info("Removed %s %s", package_name, v["version"])
 
     return 0
@@ -529,14 +608,18 @@ def cmd_publish(args, cache_dir: Path = None):
     # Find registry root for RegistryBuilder
     registry_root = _find_registry_root(package_dir)
     if not registry_root:
-        logger.error("Could not find registry root (no repo.yaml above %s)", package_dir)
+        logger.error(
+            "Could not find registry root (no repo.yaml above %s)", package_dir
+        )
         return 1
 
     # Set PYPE_MODULES to the module path so __config__ loads the right snippets
     os.environ["PYPE_MODULES"] = str(module_path)
     import pype.__config__ as pype_config
+
     importlib.reload(pype_config)
     from pype.utils.snippets import snippets_modules_list
+
     local_snippets = snippets_modules_list({}, pype_config.PYPE_SNIPPETS)
 
     try:
@@ -565,7 +648,9 @@ def cmd_init(args, cache_dir: Path = None):
         return 1
 
     path_arg = getattr(args, "path", None)
-    target_path = Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
+    target_path = (
+        Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
+    )
     target_path.mkdir(parents=True, exist_ok=True)
 
     name = getattr(args, "name", None) or target_path.name
@@ -577,7 +662,9 @@ def cmd_init(args, cache_dir: Path = None):
         return 0
 
     builder = RegistryBuilder(str(target_path))
-    repo_file = builder.generate_repo_yaml(name=name, description=description, maintainer=maintainer)
+    repo_file = builder.generate_repo_yaml(
+        name=name, description=description, maintainer=maintainer
+    )
     logger.info("Initialized registry: %s", repo_file)
     return 0
 
@@ -616,7 +703,9 @@ def cmd_manifest(args, cache_dir: Path = None):
         return 1
 
     path_arg = getattr(args, "path", None)
-    target_path = Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
+    target_path = (
+        Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
+    )
 
     if not target_path.exists():
         logger.error("Path does not exist: %s", path_arg)
@@ -638,14 +727,19 @@ def cmd_manifest(args, cache_dir: Path = None):
     if list(target_path.glob("*-*.yaml")):
         registry_root = _find_registry_root(target_path.parent)
         if not registry_root:
-            logger.error("Could not find registry root (no repo.yaml above %s)", target_path)
+            logger.error(
+                "Could not find registry root (no repo.yaml above %s)",
+                target_path,
+            )
             return 1
 
         pkg_name = target_path.name
         logger.info("Digesting package: %s", pkg_name)
         try:
             builder = RegistryBuilder(str(registry_root))
-            manifest_path = builder.rebuild_manifest(pkg_name, package_dir=target_path)
+            manifest_path = builder.rebuild_manifest(
+                pkg_name, package_dir=target_path
+            )
             with open(manifest_path) as f:
                 manifest = yaml.safe_load(f)
             versions = manifest.get("versions", [])
@@ -688,8 +782,13 @@ def cmd_path(args, cache_dir: Path = None):
         logger.error("specify package==version (e.g. qc==2025.12.31-1)")
         return 1
 
-    versions = [v for v in db.get_package_versions(package_name, registry_name=reg_filter, category=cat_filter)
-                if v["version"] == version]
+    versions = [
+        v
+        for v in db.get_package_versions(
+            package_name, registry_name=reg_filter, category=cat_filter
+        )
+        if v["version"] == version
+    ]
     if not versions:
         logger.error("%s not installed", args.package)
         return 1
@@ -699,12 +798,22 @@ def cmd_path(args, cache_dir: Path = None):
             "Ambiguous: '%s' installed from multiple registries/categories:\n%s\n"
             "Qualify with registry::category/name==version",
             args.package,
-            "\n".join(f"  {v['registry_name']}::{v['category']}/{package_name}" for v in versions),
+            "\n".join(
+                f"  {v['registry_name']}::{v['category']}/{package_name}"
+                for v in versions
+            ),
         )
         return 1
 
     v = versions[0]
-    path = cache_dir / "installed" / v["registry_name"] / v["category"] / package_name / version
+    path = (
+        cache_dir
+        / "installed"
+        / v["registry_name"]
+        / v["category"]
+        / package_name
+        / version
+    )
     if not path.exists():
         logger.error("path not found: %s", path)
         return 1
@@ -756,7 +865,9 @@ def _verify_clean_working_tree(module_path: Path) -> None:
                 uncommitted.append(line)
 
     if uncommitted:
-        logger.error("Module has uncommitted changes — version YAML would not match the commit:")
+        logger.error(
+            "Module has uncommitted changes — version YAML would not match the commit:"
+        )
         for f in uncommitted:
             logger.error("  %s", f)
         raise ValueError("Please commit all changes before publishing")

@@ -37,15 +37,17 @@ from pype.utils.pipeline import pipeline_argparse_ui
 class ArgumentInfo:
     """Describes a single CLI argument from a snippet or pipeline."""
 
-    name: str                           # canonical name from argparse dest, e.g. "input"
-    alias: Optional[str] = None         # single-char short flag without -, e.g. "i"
-    long_alias: Optional[str] = None    # secondary long flag without --, e.g. "bn"
-    type: str = "str"                   # "str" | "int" | "float" | "bool"
+    name: str  # canonical name from argparse dest, e.g. "input"
+    alias: Optional[str] = None  # single-char short flag without -, e.g. "i"
+    long_alias: Optional[str] = (
+        None  # secondary long flag without --, e.g. "bn"
+    )
+    type: str = "str"  # "str" | "int" | "float" | "bool"
     required: bool = False
     help: str = ""
     default: Any = None
-    choices: Optional[List] = None      # valid values, e.g. ["a", "b"] or None
-    nargs: Optional[Any] = None         # e.g. "*", "+", "?", int, or None
+    choices: Optional[List] = None  # valid values, e.g. ["a", "b"] or None
+    nargs: Optional[Any] = None  # e.g. "*", "+", "?", int, or None
 
     @property
     def flags(self) -> str:
@@ -66,12 +68,20 @@ class SnippetInterface:
     name: str
     description: str = ""
     arguments: List[ArgumentInfo] = field(default_factory=list)
-    results: List[str] = field(default_factory=list)       # result dict keys
+    results: List[str] = field(default_factory=list)  # result dict keys
     requirements: Dict[str, Any] = field(default_factory=dict)
-    namespaces: List[str] = field(default_factory=list)    # profile program keys referenced
-    profile_vars: List[str] = field(default_factory=list)  # profile file/variable keys referenced
-    inputs: List[str] = field(default_factory=list)        # _input_ declaration keys (bare, no wildcards)
-    outputs: List[str] = field(default_factory=list)       # _output_ declaration keys
+    namespaces: List[str] = field(
+        default_factory=list
+    )  # profile program keys referenced
+    profile_vars: List[str] = field(
+        default_factory=list
+    )  # profile file/variable keys referenced
+    inputs: List[str] = field(
+        default_factory=list
+    )  # _input_ declaration keys (bare, no wildcards)
+    outputs: List[str] = field(
+        default_factory=list
+    )  # _output_ declaration keys
 
 
 @dataclass
@@ -91,7 +101,9 @@ class ProfileInterface:
     genome_build: str = ""
     programs_load: str = ""
     provides_vars: List[str] = field(default_factory=list)
-    programs: Dict[str, dict] = field(default_factory=dict)  # {name: {type, tool, dependencies}}
+    programs: Dict[str, dict] = field(
+        default_factory=dict
+    )  # {name: {type, tool, dependencies}}
     tools: List[str] = field(default_factory=list)
 
 
@@ -101,10 +113,17 @@ class ProfileInterface:
 
 
 class _DummyLogger:
-    def info(self, msg): pass
-    def error(self, msg): pass
-    def warning(self, msg): pass
-    def debug(self, msg): pass
+    def info(self, msg):
+        pass
+
+    def error(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def debug(self, msg):
+        pass
 
 
 class _DummyLog:
@@ -142,7 +161,9 @@ _PROFILE_PROGRAMS_PATTERN = re.compile(r"profile\.programs\[['\"](\w+)['\"]\]")
 
 # Matches: profile.files['xxx'] and profile.variables['xxx'] in Python source
 _PROFILE_FILES_PATTERN = re.compile(r"profile\.files\[['\"](\w+)['\"]\]")
-_PROFILE_VARIABLES_PATTERN = re.compile(r"profile\.variables\[['\"](\w+)['\"]\]")
+_PROFILE_VARIABLES_PATTERN = re.compile(
+    r"profile\.variables\[['\"](\w+)['\"]\]"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +181,9 @@ def _get_mod(snippet_module):
     return getattr(snippet_module, "mod", snippet_module)
 
 
-def _scan_body(snippet_module, md_patterns: list, py_patterns: list) -> List[str]:
+def _scan_body(
+    snippet_module, md_patterns: list, py_patterns: list
+) -> List[str]:
     """Scan the snippet code body with regex patterns and return sorted unique matches.
 
     For SnippetMd: scans the raw text of the ## snippet section.
@@ -233,17 +256,23 @@ def _extract_arguments_from_parser(parser) -> List[ArgumentInfo]:
         else:
             arg_type = "str"
 
-        arguments.append(ArgumentInfo(
-            name=name,
-            alias=alias,
-            long_alias=long_alias,
-            type=arg_type,
-            required=getattr(action, "required", False),
-            help=getattr(action, "help", "") or "",
-            default=getattr(action, "default", None),
-            choices=list(action.choices) if getattr(action, "choices", None) is not None else None,
-            nargs=getattr(action, "nargs", None),
-        ))
+        arguments.append(
+            ArgumentInfo(
+                name=name,
+                alias=alias,
+                long_alias=long_alias,
+                type=arg_type,
+                required=getattr(action, "required", False),
+                help=getattr(action, "help", "") or "",
+                default=getattr(action, "default", None),
+                choices=(
+                    list(action.choices)
+                    if getattr(action, "choices", None) is not None
+                    else None
+                ),
+                nargs=getattr(action, "nargs", None),
+            )
+        )
 
     return arguments
 
@@ -263,7 +292,9 @@ def _call_args_function(mod, parser, name: str) -> None:
         args_func = mod.args
     else:
         for attr_name in dir(mod):
-            if attr_name.endswith("_args") and callable(getattr(mod, attr_name, None)):
+            if attr_name.endswith("_args") and callable(
+                getattr(mod, attr_name, None)
+            ):
                 args_func = getattr(mod, attr_name)
                 break
 
@@ -305,7 +336,9 @@ def _extract_snippet_description(snippet_module, name: str) -> str:
     return doc.split("\n")[0].strip()
 
 
-def _extract_snippet_results(snippet_module, arguments: List[ArgumentInfo]) -> List[str]:
+def _extract_snippet_results(
+    snippet_module, arguments: List[ArgumentInfo]
+) -> List[str]:
     """Extract result keys by calling snippet_module.results() with typed dummy args.
 
     Builds dummy values matching each argument's declared type so that
@@ -365,7 +398,9 @@ def _extract_snippet_io(snippet_module) -> "tuple[List[str], List[str]]":
             inputs = [item.rstrip("*~.") for item in m.group(1).split() if item]
         m = _IO_OUTPUT_PATTERN.match(line)
         if m:
-            outputs = [item.rstrip("*~.") for item in m.group(1).split() if item]
+            outputs = [
+                item.rstrip("*~.") for item in m.group(1).split() if item
+            ]
     return inputs, outputs
 
 
@@ -407,20 +442,25 @@ def _extract_py_inputs(
 
     # Pass 1: assignment map  local_var → (kind, source_name)
     assign_map: Dict[str, tuple] = {}
-    for m in re.finditer(r'(\w+)\s*=\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]', source):
+    for m in re.finditer(
+        r'(\w+)\s*=\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]', source
+    ):
         assign_map[m.group(1)] = ("profile_var", m.group(2))
-    for m in re.finditer(r'(\w+)\s*=\s*args\.(\w+)', source):
+    for m in re.finditer(r"(\w+)\s*=\s*args\.(\w+)", source):
         assign_map[m.group(1)] = ("arg", m.group(2))
-    for m in re.finditer(r'for\s+(\w+)\s+in\s+args\.(\w+)', source):
+    for m in re.finditer(r"for\s+(\w+)\s+in\s+args\.(\w+)", source):
         assign_map[m.group(1)] = ("arg", m.group(2))
 
     # Pass 2: collect (kind, name) from add_input call expressions
     found: set = set()
-    for m in re.finditer(r'\.add_input\(\s*args\.(\w+)', source):
+    for m in re.finditer(r"\.add_input\(\s*args\.(\w+)", source):
         found.add(("arg", m.group(1)))
-    for m in re.finditer(r'\.add_input\(\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]', source):
+    for m in re.finditer(
+        r'\.add_input\(\s*profile\.(?:files|variables)\[["\'](\w+)["\']\]',
+        source,
+    ):
         found.add(("profile_var", m.group(1)))
-    for m in re.finditer(r'\.add_input\(\s*(\w+)', source):
+    for m in re.finditer(r"\.add_input\(\s*(\w+)", source):
         var = m.group(1)
         if var in assign_map:
             found.add(assign_map[var])
@@ -536,7 +576,9 @@ def get_profile_interface(profile) -> ProfileInterface:
 
     programs: Dict[str, dict] = {}
     tools: List[str] = []
-    for prog_name, prog_info in (getattr(profile, "programs", None) or {}).items():
+    for prog_name, prog_info in (
+        getattr(profile, "programs", None) or {}
+    ).items():
         ns = getattr(prog_info, "namespace", "")
         ns_type, ns_tool = ("", prog_name)
         if "@" in ns:
@@ -574,7 +616,9 @@ def get_pipeline_interface(pipeline, log=None) -> PipelineInterface:
         PipelineInterface with name, description, and arguments as ArgumentInfo list.
     """
     log = log or DUMMY_LOG
-    pipeline_name = getattr(pipeline, "__name__", None) or getattr(pipeline, "name", "")
+    pipeline_name = getattr(pipeline, "__name__", None) or getattr(
+        pipeline, "name", ""
+    )
     _, subparsers = _create_temp_parser()
 
     try:

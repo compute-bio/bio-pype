@@ -88,8 +88,8 @@ __all__ = [
 import os as _os
 import re as _re
 import sys as _sys
-
-from gettext import gettext as _, ngettext
+from gettext import gettext as _
+from gettext import ngettext
 
 SUPPRESS = "==SUPPRESS=="
 
@@ -161,7 +161,9 @@ class HelpFormatter(object):
     provided by the class are considered an implementation detail.
     """
 
-    def __init__(self, prog, indent_increment=2, max_help_position=24, width=None):
+    def __init__(
+        self, prog, indent_increment=2, max_help_position=24, width=None
+    ):
 
         # default setting for width
         if width is None:
@@ -267,7 +269,9 @@ class HelpFormatter(object):
             # update the maximum item length
             invocation_length = max(map(len, invocations))
             action_length = invocation_length + self._current_indent
-            self._action_max_length = max(self._action_max_length, action_length)
+            self._action_max_length = max(
+                self._action_max_length, action_length
+            )
 
             # add the item to the list
             self._add_item(self._format_action, [action])
@@ -287,7 +291,9 @@ class HelpFormatter(object):
         return help
 
     def _join_parts(self, part_strings):
-        return "".join([part for part in part_strings if part and part is not SUPPRESS])
+        return "".join(
+            [part for part in part_strings if part and part is not SUPPRESS]
+        )
 
     def _format_usage(self, usage, actions, groups, prefix):
         if prefix is None:
@@ -505,7 +511,9 @@ class HelpFormatter(object):
 
     def _format_action(self, action):
         # determine the required width and the entry label
-        help_position = min(self._action_max_length + 2, self._max_help_position)
+        help_position = min(
+            self._action_max_length + 2, self._max_help_position
+        )
         help_width = max(self._width - help_position, 11)
         action_width = help_position - self._current_indent - 2
         action_header = self._format_action_invocation(action)
@@ -758,7 +766,9 @@ class ArgumentError(Exception):
             format = "%(message)s"
         else:
             format = "argument %(argument_name)s: %(message)s"
-        return format % dict(message=self.message, argument_name=self.argument_name)
+        return format % dict(
+            message=self.message, argument_name=self.argument_name
+        )
 
 
 class ArgumentTypeError(Exception):
@@ -981,7 +991,9 @@ class _StoreConstAction(Action):
 
 class _StoreTrueAction(_StoreConstAction):
 
-    def __init__(self, option_strings, dest, default=False, required=False, help=None):
+    def __init__(
+        self, option_strings, dest, default=False, required=False, help=None
+    ):
         super(_StoreTrueAction, self).__init__(
             option_strings=option_strings,
             dest=dest,
@@ -994,7 +1006,9 @@ class _StoreTrueAction(_StoreConstAction):
 
 class _StoreFalseAction(_StoreConstAction):
 
-    def __init__(self, option_strings, dest, default=True, required=False, help=None):
+    def __init__(
+        self, option_strings, dest, default=True, required=False, help=None
+    ):
         super(_StoreFalseAction, self).__init__(
             option_strings=option_strings,
             dest=dest,
@@ -1080,7 +1094,9 @@ class _AppendConstAction(Action):
 
 class _CountAction(Action):
 
-    def __init__(self, option_strings, dest, default=None, required=False, help=None):
+    def __init__(
+        self, option_strings, dest, default=None, required=False, help=None
+    ):
         super(_CountAction, self).__init__(
             option_strings=option_strings,
             dest=dest,
@@ -1099,7 +1115,9 @@ class _CountAction(Action):
 
 class _HelpAction(Action):
 
-    def __init__(self, option_strings, dest=SUPPRESS, default=SUPPRESS, help=None):
+    def __init__(
+        self, option_strings, dest=SUPPRESS, default=SUPPRESS, help=None
+    ):
         super(_HelpAction, self).__init__(
             option_strings=option_strings,
             dest=dest,
@@ -1151,7 +1169,9 @@ class _SubParsersAction(Action):
             if aliases:
                 metavar += " (%s)" % ", ".join(aliases)
             sup = super(_SubParsersAction._ChoicesPseudoAction, self)
-            sup.__init__(option_strings=[], dest=dest, help=help, metavar=metavar)
+            sup.__init__(
+                option_strings=[], dest=dest, help=help, metavar=metavar
+            )
 
     def __init__(
         self,
@@ -1221,7 +1241,10 @@ class _SubParsersAction(Action):
                 "parser_name": parser_name,
                 "choices": ", ".join(self._name_parser_map),
             }
-            msg = _("unknown parser %(parser_name)r (choices: %(choices)s)") % args
+            msg = (
+                _("unknown parser %(parser_name)r (choices: %(choices)s)")
+                % args
+            )
             raise ArgumentError(self, msg)
 
         # parse all the remaining options into the namespace
@@ -1289,7 +1312,9 @@ class FileType(object):
 
         # all other arguments are used as file names
         try:
-            return open(string, self._mode, self._bufsize, self._encoding, self._errors)
+            return open(
+                string, self._mode, self._bufsize, self._encoding, self._errors
+            )
         except OSError as e:
             args = {"filename": string, "error": e}
             message = _("can't open '%(filename)s': %(error)s")
@@ -1332,7 +1357,9 @@ class Namespace(_AttributeHolder):
 
 class _ActionsContainer(object):
 
-    def __init__(self, description, prefix_chars, argument_default, conflict_handler):
+    def __init__(
+        self, description, prefix_chars, argument_default, conflict_handler
+    ):
         super(_ActionsContainer, self).__init__()
 
         self.description = description
@@ -1526,7 +1553,9 @@ class _ActionsContainer(object):
         # NOTE: if add_mutually_exclusive_group ever gains title= and
         # description= then this code will need to be expanded as above
         for group in container._mutually_exclusive_groups:
-            mutex_group = self.add_mutually_exclusive_group(required=group.required)
+            mutex_group = self.add_mutually_exclusive_group(
+                required=group.required
+            )
 
             # map the actions to their new mutex group
             for action in group._group_actions:
@@ -1559,7 +1588,10 @@ class _ActionsContainer(object):
         for option_string in args:
             # error on strings that don't start with an appropriate prefix
             if not option_string[0] in self.prefix_chars:
-                args = {"option": option_string, "prefix_chars": self.prefix_chars}
+                args = {
+                    "option": option_string,
+                    "prefix_chars": self.prefix_chars,
+                }
                 msg = _(
                     "invalid option string %(option)r: "
                     "must start with a character %(prefix_chars)r"
@@ -1660,7 +1692,9 @@ class _ArgumentGroup(_ActionsContainer):
         self._actions = container._actions
         self._option_string_actions = container._option_string_actions
         self._defaults = container._defaults
-        self._has_negative_number_optionals = container._has_negative_number_optionals
+        self._has_negative_number_optionals = (
+            container._has_negative_number_optionals
+        )
         self._mutually_exclusive_groups = container._mutually_exclusive_groups
 
     def _add_action(self, action):
@@ -2075,7 +2109,11 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
 
             # consume any Positionals preceding the next option
             next_option_string_index = min(
-                [index for index in option_string_indices if index >= start_index]
+                [
+                    index
+                    for index in option_string_indices
+                    if index >= start_index
+                ]
             )
             if start_index != next_option_string_index:
                 positionals_end_index = consume_positionals(start_index)
@@ -2160,7 +2198,10 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
         for arg_string in arg_strings:
 
             # for regular arguments, just add them back into the list
-            if not arg_string or arg_string[0] not in self.fromfile_prefix_chars:
+            if (
+                not arg_string
+                or arg_string[0] not in self.fromfile_prefix_chars
+            ):
                 new_arg_strings.append(arg_string)
 
             # replace arguments referencing files with the file content
@@ -2199,7 +2240,9 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
             if msg is None:
                 msg = (
                     ngettext(
-                        "expected %s argument", "expected %s arguments", action.nargs
+                        "expected %s argument",
+                        "expected %s arguments",
+                        action.nargs,
                     )
                     % action.nargs
                 )
@@ -2257,7 +2300,10 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
         # if multiple actions match, the option string was ambiguous
         if len(option_tuples) > 1:
             options = ", ".join(
-                [option_string for action, option_string, explicit_arg in option_tuples]
+                [
+                    option_string
+                    for action, option_string, explicit_arg in option_tuples
+                ]
             )
             args = {"option": arg_string, "matches": options}
             msg = _("ambiguous option: %(option)s could match %(matches)s")
@@ -2399,10 +2445,15 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
         # namespace
 
         positionals = self._get_positional_actions()
-        a = [action for action in positionals if action.nargs in [PARSER, REMAINDER]]
+        a = [
+            action
+            for action in positionals
+            if action.nargs in [PARSER, REMAINDER]
+        ]
         if a:
             raise TypeError(
-                "parse_intermixed_args: positional arg" " with nargs=%s" % a[0].nargs
+                "parse_intermixed_args: positional arg"
+                " with nargs=%s" % a[0].nargs
             )
 
         if [
@@ -2428,7 +2479,9 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
                     action.nargs = SUPPRESS
                     action.save_default = action.default
                     action.default = SUPPRESS
-                namespace, remaining_args = self.parse_known_args(args, namespace)
+                namespace, remaining_args = self.parse_known_args(
+                    args, namespace
+                )
                 for action in positionals:
                     # remove the empty positional values from namespace
                     if (
@@ -2437,7 +2490,9 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
                     ):
                         from warnings import warn
 
-                        warn("Do not expect %s in %s" % (action.dest, namespace))
+                        warn(
+                            "Do not expect %s in %s" % (action.dest, namespace)
+                        )
                         delattr(namespace, action.dest)
             finally:
                 # restore nargs and usage before exiting
@@ -2454,7 +2509,9 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
                 for group in self._mutually_exclusive_groups:
                     group.save_required = group.required
                     group.required = False
-                namespace, extras = self.parse_known_args(remaining_args, namespace)
+                namespace, extras = self.parse_known_args(
+                    remaining_args, namespace
+                )
             finally:
                 # restore parser values before exiting
                 for action in optionals:
@@ -2544,7 +2601,7 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
             raise ArgumentError(action, msg)
 
         # TypeErrors or ValueErrors also indicate errors
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             name = getattr(action.type, "__name__", repr(action.type))
             args = {"type": name, "value": arg_string}
             msg = _("invalid %(type)s value: %(value)r")
@@ -2556,7 +2613,10 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
     def _check_value(self, action, value):
         # converted value must be one of the choices (if specified)
         if action.choices is not None and value not in action.choices:
-            args = {"value": value, "choices": ", ".join(map(repr, action.choices))}
+            args = {
+                "value": value,
+                "choices": ", ".join(map(repr, action.choices)),
+            }
             msg = _("invalid choice: %(value)r (choose from %(choices)s)")
             raise ArgumentError(action, msg % args)
 
@@ -2565,14 +2625,18 @@ class ArgumentParser(_AttributeHolder, _ActionsContainer):
     # =======================
     def format_usage(self):
         formatter = self._get_formatter()
-        formatter.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
+        formatter.add_usage(
+            self.usage, self._actions, self._mutually_exclusive_groups
+        )
         return formatter.format_help()
 
     def format_help(self):
         formatter = self._get_formatter()
 
         # usage
-        formatter.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
+        formatter.add_usage(
+            self.usage, self._actions, self._mutually_exclusive_groups
+        )
 
         # description
         formatter.add_text(self.description)

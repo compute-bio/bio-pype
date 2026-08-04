@@ -30,7 +30,9 @@ def import_module(module_name: str, module_path: str) -> types.ModuleType:
     """
     spec = spec_from_file_location(module_name, module_path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"Could not create module specification for {module_path}")
+        raise ImportError(
+            f"Could not create module specification for {module_path}"
+        )
 
     module = module_from_spec(spec)
     sys.modules[module_name] = module  # Register the module in sys.modules
@@ -42,7 +44,10 @@ def generate_uid(n: int = 4, timestamp: bool = True) -> str:
     """Generate a unique identifier with timestamp and random chars."""
     timestamp_str = datetime.datetime.now().strftime("%y%m%d%H%M%S.%f")
     random_str = "".join(
-        [secrets.choice(string.ascii_uppercase + string.digits) for _ in range(n)]
+        [
+            secrets.choice(string.ascii_uppercase + string.digits)
+            for _ in range(n)
+        ]
     )
     if timestamp:
         return f"{timestamp_str}_{random_str}"
@@ -70,7 +75,9 @@ def package_files(package: types.ModuleType, extension: str) -> set[str]:
     files = set()
     for path_dir in package.__path__:
         path = Path(path_dir)
-        files.update({str(file.absolute()) for file in path.glob(f"*{extension}")})
+        files.update(
+            {str(file.absolute()) for file in path.glob(f"*{extension}")}
+        )
     return files
 
 
@@ -151,7 +158,7 @@ def get_modules_names(parent: types.ModuleType) -> list[str]:
                     setattr(parent, mod_name, loaded_mod)
                     modules.append(mod_name)
                     break  # Successfully loaded, stop searching
-            except (ModuleNotFoundError, ImportError, AttributeError):
+            except ModuleNotFoundError, ImportError, AttributeError:
                 continue  # This path failed, try next (e.g. fall back to default)
 
     return modules
@@ -183,7 +190,9 @@ def get_module_method(
                 if module_file.exists():
                     # Load module directly from file
                     full_module_name = f"{parent.__name__}.{module}"
-                    spec = spec_from_file_location(full_module_name, str(module_file))
+                    spec = spec_from_file_location(
+                        full_module_name, str(module_file)
+                    )
                     if spec and spec.loader:
                         mod = module_from_spec(spec)
                         sys.modules[full_module_name] = mod
@@ -197,7 +206,7 @@ def get_module_method(
                 return None
 
         return getattr(mod, method)
-    except (AttributeError, ImportError, ModuleNotFoundError):
+    except AttributeError, ImportError, ModuleNotFoundError:
         return None
 
 
@@ -226,7 +235,9 @@ def check_exit_code(process, sting, results_dict, log):
                     log.log.warning("Attempt to remove results: %s" % res)
                     os.remove(res)
                 except OSError as e:
-                    log.log.warning("Failed to remove results: %s; %s" % (res, e))
+                    log.log.warning(
+                        "Failed to remove results: %s; %s" % (res, e)
+                    )
         log.log.warning("Terminate the process")
         raise CommandError(
             f"Process exited with code {code}", command=string, exit_code=code
@@ -262,7 +273,9 @@ def bases_format(string_unit: str, base: int = 1000) -> int:
     # Split number and unit
     num = ""
     i = 0
-    while i < len(string_unit) and (string_unit[i].isdigit() or string_unit[i] == "."):
+    while i < len(string_unit) and (
+        string_unit[i].isdigit() or string_unit[i] == "."
+    ):
         num += string_unit[i]
         i += 1
 
@@ -316,7 +329,10 @@ class Tee:
 # Path templating moved to pype.utils.templates. Re-exported here so external
 # pype_modules importing these from pype.misc keep working.
 from pype.utils.templates import (  # noqa: E402,F401
-    create_template_directories, resolve_templates, template_variables)
+    create_template_directories,
+    resolve_templates,
+    template_variables,
+)
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
@@ -365,7 +381,9 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
         name_width = 14
         # Calculate available width for description (account for indent + name + spacing)
         desc_indent = indent + " " * name_width + " "
-        desc_width = max(40, self._width - len(desc_indent)) if self._width else 60
+        desc_width = (
+            max(40, self._width - len(desc_indent)) if self._width else 60
+        )
 
         for category, commands in self.CATEGORIES.items():
             cat_entries = categorized.get(category, [])
@@ -376,7 +394,9 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
                         # Wrap long descriptions
                         wrapped = textwrap.wrap(help_text, width=desc_width)
                         first_line = wrapped[0] if wrapped else ""
-                        lines.append(f"{indent}{name:<{name_width}} {first_line}")
+                        lines.append(
+                            f"{indent}{name:<{name_width}} {first_line}"
+                        )
                         for continuation in wrapped[1:]:
                             lines.append(f"{desc_indent}{continuation}")
                     else:

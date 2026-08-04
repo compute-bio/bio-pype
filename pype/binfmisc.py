@@ -1,5 +1,5 @@
-from pype.misc import xopen
 from pype.exceptions import SnippetError
+from pype.misc import xopen
 
 
 class fastq:
@@ -133,12 +133,18 @@ def fastq_name_info(fastq_file, n=50000, strict=False):
                 reads_info.append(parse_fastq_name_illumina_1_4(item["name"]))
             except IndexError:
                 try:
-                    reads_info.append(parse_fastq_name_illumina_1_8(item["name"]))
+                    reads_info.append(
+                        parse_fastq_name_illumina_1_8(item["name"])
+                    )
                 except IndexError:
                     try:
-                        reads_info.append(parse_fastq_name_illumina_no_index(item["name"]))
+                        reads_info.append(
+                            parse_fastq_name_illumina_no_index(item["name"])
+                        )
                     except IndexError:
-                        reads_info.append(parse_fastq_name_fallback(item["name"]))
+                        reads_info.append(
+                            parse_fastq_name_fallback(item["name"])
+                        )
     info = reads_info[0]
 
     if strict:

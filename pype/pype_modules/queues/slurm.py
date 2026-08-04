@@ -23,13 +23,9 @@ from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
-from pype.utils.queues import (
-    ResourceManager,
-    yaml_dump,
-)
+from pype.utils.queues import ResourceManager, yaml_dump
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
 from pype.utils.runtime import JobStatus
-
 
 MAX_JOBS_IN_QUEUE = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE else 100
 
@@ -134,7 +130,7 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
             timeout=15,
             stderr=subprocess.DEVNULL,
         )
-    except (subprocess.SubprocessError, FileNotFoundError):
+    except subprocess.SubprocessError, FileNotFoundError:
         return None
 
     # Build node limits and partition membership from node records
@@ -307,7 +303,7 @@ class SlurmQuotaManager(ResourceManager):
                 timeout=5,
             )
             return len([l for l in result.stdout.split("\n") if l.strip()])
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return self.max_jobs  # fail-safe: assume at quota
 
     def can_allocate(self, job_count: int = 1) -> bool:
@@ -325,7 +321,9 @@ class SlurmQuotaManager(ResourceManager):
             "current_jobs": current,
             "max_jobs": self.max_jobs,
             "available_slots": self.max_jobs - current,
-            "pct_full": 100.0 * current / self.max_jobs if self.max_jobs > 0 else 0,
+            "pct_full": (
+                100.0 * current / self.max_jobs if self.max_jobs > 0 else 0
+            ),
         }
 
 
@@ -377,11 +375,15 @@ class SlurmCommandHandler(QueueCommandHandler):
         requirements = dict(requirements)
         if "name" not in requirements:
             requirements["name"] = run_id or "job"
-        sbatch_cmd = self._build_sbatch_command(command, requirements, queue_deps)
+        sbatch_cmd = self._build_sbatch_command(
+            command, requirements, queue_deps
+        )
         return self._submit_to_slurm(sbatch_cmd)
 
     def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
-        return self.get_all_job_states([queue_id]).get(queue_id, ("unknown", None))
+        return self.get_all_job_states([queue_id]).get(
+            queue_id, ("unknown", None)
+        )
 
     def get_all_job_states(
         self, queue_ids: List[str]
@@ -486,7 +488,7 @@ class SlurmCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return False
 
     def cancel_jobs(self, queue_ids: List[str]) -> bool:
@@ -499,7 +501,7 @@ class SlurmCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return False
 
     def get_queue_load(self) -> int:
@@ -552,7 +554,9 @@ class SlurmCommandHandler(QueueCommandHandler):
         if queue_deps:
             args.extend(["--dependency", "afterok:" + ",".join(queue_deps)])
 
-        account = self.account or resource_matcher.get_best_account(selected_partition)
+        account = self.account or resource_matcher.get_best_account(
+            selected_partition
+        )
         if account:
             args.extend(["--account", account])
 
@@ -597,7 +601,7 @@ class SlurmCommandHandler(QueueCommandHandler):
                 if len(parts) >= 4:
                     return parts[3]
             return None
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return None
 
     def _format_time(self, time_str: str) -> str:
@@ -626,7 +630,10 @@ class SlurmQueue(BaseQueue):
             log=log,
         )
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
+            log,
+            runtime_file,
+            handler=handler,
+            poll_interval=PYPE_QUEUE_POLL_INTERVAL,
         )
 
     def _initialize_queue(self) -> None:
@@ -659,19 +666,25 @@ class SlurmQueue(BaseQueue):
             try:
                 live = _query_live_partition_data()
             except Exception as e:
-                self.log.log.warning(f"Failed to query live SLURM partition data: {e}")
+                self.log.log.warning(
+                    f"Failed to query live SLURM partition data: {e}"
+                )
                 live = None
             if live:
                 try:
                     generated = _write_partition_yaml(log_dir, live)
                     config = PartitionConfig.from_file(generated)
-                    self.log.log.info(f"Auto-generated partition config: {generated}")
+                    self.log.log.info(
+                        f"Auto-generated partition config: {generated}"
+                    )
                     if not PYPE_QUEUE_PARTITIONS_CONFIG:
                         self.log.log.info(
                             f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
                         )
                 except Exception as e:
-                    self.log.log.warning(f"Failed to write auto-generated partition config: {e}")
+                    self.log.log.warning(
+                        f"Failed to write auto-generated partition config: {e}"
+                    )
         if config is not None:
             _RESOURCE_MATCHER = SlurmResourceMatcher(
                 config,
@@ -686,10 +699,15 @@ class SlurmQueue(BaseQueue):
             try:
                 live = _query_live_partition_data()
             except Exception as e:
-                self.log.log.warning(f"Failed to query live SLURM partition data: {e}")
+                self.log.log.warning(
+                    f"Failed to query live SLURM partition data: {e}"
+                )
                 live = None
         _LIVE_NODES = (
-            {pname: set(pcfg.get("nodes", [])) for pname, pcfg in live["config"].items()}
+            {
+                pname: set(pcfg.get("nodes", []))
+                for pname, pcfg in live["config"].items()
+            }
             if live
             else {}
         )
@@ -717,7 +735,9 @@ class SlurmQueue(BaseQueue):
     def _cleanup_queue(self) -> None:
         self._cleanup_api_watchers()
 
-    def _submit_job(self, run_id: str, job_data: Dict[str, Any]) -> Optional[str]:
+    def _submit_job(
+        self, run_id: str, job_data: Dict[str, Any]
+    ) -> Optional[str]:
         """Translate pype dep run_ids → SLURM job IDs for --dependency=afterok:."""
         command = job_data.get("command")
         requirements = dict(job_data.get("requirements", {}))
@@ -727,12 +747,18 @@ class SlurmQueue(BaseQueue):
         queue_deps = []
         for dep_id in job_data.get("dependencies", []):
             dep = self.scheduler.snap.get(dep_id, {})
-            if dep.get("status") in ("submitted", "running") and dep.get("queue_id"):
+            if dep.get("status") in ("submitted", "running") and dep.get(
+                "queue_id"
+            ):
                 queue_deps.append(dep["queue_id"])
 
-        return self.handler.submit_job(command, requirements, queue_deps=queue_deps)
+        return self.handler.submit_job(
+            command, requirements, queue_deps=queue_deps
+        )
 
-    def _get_ready_jobs_queue_specific(self) -> List[Tuple[str, Dict[str, Any]]]:
+    def _get_ready_jobs_queue_specific(
+        self,
+    ) -> List[Tuple[str, Dict[str, Any]]]:
         """Jobs are ready when all deps are submitted, running, or completed."""
         ready = []
         for run_id, job_data in self.scheduler.get_pending_jobs():
@@ -757,7 +783,9 @@ class SlurmQueue(BaseQueue):
         }
         if not queue_id_to_run_id:
             return {}
-        slurm_states = self.handler.get_all_job_states(list(queue_id_to_run_id.keys()))
+        slurm_states = self.handler.get_all_job_states(
+            list(queue_id_to_run_id.keys())
+        )
         return {
             run_id: slurm_states.get(queue_id, ("unknown", None))
             for queue_id, run_id in queue_id_to_run_id.items()
@@ -778,12 +806,14 @@ class SlurmQueue(BaseQueue):
         return False
 
 
-
-
-def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> SlurmCommandHandler:
+def get_handler(
+    runtime_data: Optional[Dict[str, Any]] = None,
+) -> SlurmCommandHandler:
     """Get a configured SlurmCommandHandler, optionally restoring settings from metadata."""
     if runtime_data:
-        config = runtime_data.get("__pipeline_metadata__", {}).get("queue_config", {})
+        config = runtime_data.get("__pipeline_metadata__", {}).get(
+            "queue_config", {}
+        )
         username = config.get("username", USER)
         account = config.get("account", PYPE_QUEUE_ACCOUNT)
         partition = config.get("partition", PYPE_QUEUE_PARTITION)
@@ -822,7 +852,9 @@ class QueueAdmin:
 
     def add_parser(self, subparsers: Any) -> Any:
         """Add argument parser for this queue admin."""
-        return subparsers.add_parser(self.name, help=self.description, add_help=False)
+        return subparsers.add_parser(
+            self.name, help=self.description, add_help=False
+        )
 
     def queue_admin(self, subparser, module_name, argv, log):
         parser = self.add_parser(subparser)
@@ -832,7 +864,10 @@ class QueueAdmin:
             help="Write the live partition table to slurm_partitions.yaml",
         )
         config.add_argument(
-            "-o", "--output", dest="output", default=os.getcwd(),
+            "-o",
+            "--output",
+            dest="output",
+            default=os.getcwd(),
             help="Directory to write the config into. Default: the current directory",
         )
         args = parser.parse_args(argv)

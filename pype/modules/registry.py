@@ -44,7 +44,9 @@ def registry_args(parser, argv):
     subparsers = parser.add_subparsers(dest="command", help="Command")
 
     # sync command
-    sync_parser = subparsers.add_parser("sync", help="Sync registry or registries")
+    sync_parser = subparsers.add_parser(
+        "sync", help="Sync registry or registries"
+    )
     sync_parser.add_argument(
         "url",
         nargs="?",
@@ -55,14 +57,17 @@ def registry_args(parser, argv):
     # install command
     install_parser = subparsers.add_parser("install", help="Install workflow")
     install_parser.add_argument(
-        "package", help="Workflow name or name==version (e.g., qc or qc==2025.12.31-1)"
+        "package",
+        help="Workflow name or name==version (e.g., qc or qc==2025.12.31-1)",
     )
 
     # list command
     list_parser = subparsers.add_parser("list", help="List installed workflows")
 
     # search command
-    search_parser = subparsers.add_parser("search", help="Search available workflows")
+    search_parser = subparsers.add_parser(
+        "search", help="Search available workflows"
+    )
     search_parser.add_argument(
         "query",
         nargs="?",
@@ -98,12 +103,17 @@ def registry_args(parser, argv):
     init_parser.add_argument(
         "--name", default=None, help="Registry name (default: directory name)"
     )
-    init_parser.add_argument("--description", default="", help="Registry description")
-    init_parser.add_argument("--maintainer", default="", help="Maintainer name/email")
+    init_parser.add_argument(
+        "--description", default="", help="Registry description"
+    )
+    init_parser.add_argument(
+        "--maintainer", default="", help="Maintainer name/email"
+    )
 
     # manifest command
     manifest_parser = subparsers.add_parser(
-        "manifest", help="Rebuild manifest from version files (like ebuild digest)"
+        "manifest",
+        help="Rebuild manifest from version files (like ebuild digest)",
     )
     manifest_parser.add_argument(
         "path",
@@ -131,7 +141,8 @@ def registry_args(parser, argv):
 
     # publish command
     publish_parser = subparsers.add_parser(
-        "publish", help="Publish a new version of a workflow module to the registry"
+        "publish",
+        help="Publish a new version of a workflow module to the registry",
     )
     publish_parser.add_argument(
         "module",

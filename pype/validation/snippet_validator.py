@@ -13,15 +13,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 from pype.exceptions import SnippetResultsTemplateSobstitutionError
-from pype.utils.snippets import (
-    ArgumentList,
-    SnippetMd,
-    find_unescaped_percent,
-)
+from pype.utils.snippets import ArgumentList, SnippetMd, find_unescaped_percent
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
-    DiagnosticCollector,
     Diagnostic,
+    DiagnosticCollector,
     DiagnosticSeverity,
     Location,
     ValidationContext,
@@ -93,7 +89,9 @@ class SnippetValidator(DiagnosticCollector):
         self.results_dict: Dict = {}
         self.requirements_dict: Dict = {}
         self.arguments_dict: Dict = {}
-        self.arguments_types: Dict = {}  # Store argument types for dummy value creation
+        self.arguments_types: Dict = (
+            {}
+        )  # Store argument types for dummy value creation
         self.arguments_long_names: Set[str] = (
             set()
         )  # Only long names for snippet template validation
@@ -110,7 +108,9 @@ class SnippetValidator(DiagnosticCollector):
         matching the Location convention used by the other diagnostics.
         """
         target = text.strip()
-        for offset, line in enumerate(self._raw_lines[from_line:], start=from_line):
+        for offset, line in enumerate(
+            self._raw_lines[from_line:], start=from_line
+        ):
             if line.strip() == target:
                 return offset
         return from_line
@@ -130,7 +130,9 @@ class SnippetValidator(DiagnosticCollector):
                     f"Could not create SnippetMd for bio_pype API calls: {e}",
                     "snippet-md-error",
                 )
-                logger.debug(f"Could not create SnippetMd for bio_pype API calls: {e}")
+                logger.debug(
+                    f"Could not create SnippetMd for bio_pype API calls: {e}"
+                )
 
     def validate(self, file_path: Path) -> ValidationResult:
         """Validate a snippet file.
@@ -366,7 +368,9 @@ class SnippetValidator(DiagnosticCollector):
             )
 
         # Parse and validate header
-        header_info = CodeChunkHeaderParser.parse_results_chunk_header(header_line)
+        header_info = CodeChunkHeaderParser.parse_results_chunk_header(
+            header_line
+        )
         if not header_info["is_valid"]:
             for error in header_info["errors"]:
                 self._add_diagnostic(
@@ -597,7 +601,9 @@ class SnippetValidator(DiagnosticCollector):
                     if long_name:
                         self.arguments_long_names.add(long_name)
 
-            self.arguments_dict["pype_tmp"] = "Temporary folder configured via PYPE_TMP"
+            self.arguments_dict["pype_tmp"] = (
+                "Temporary folder configured via PYPE_TMP"
+            )
             self.arguments_types["pype_tmp"] = "str"
             self.arguments_long_names.add("pype_tmp")
 
@@ -610,7 +616,9 @@ class SnippetValidator(DiagnosticCollector):
                 f"Arguments section can't be properly parsed {e}",
                 "error-argument-parsing",
             )
-            logger.debug(f"Could not validate arguments using ArgumentList: {e}")
+            logger.debug(
+                f"Could not validate arguments using ArgumentList: {e}"
+            )
 
     def _validate_argument(self, arg: Dict) -> None:
         """Validate a single argument.
@@ -847,7 +855,9 @@ class SnippetValidator(DiagnosticCollector):
         # Validate I/O declarations
         if "snippet" in sections:
             self._validate_io_declarations(
-                sections["snippet"].content, defined_variables, sections["snippet"]
+                sections["snippet"].content,
+                defined_variables,
+                sections["snippet"],
             )
 
     def _validate_cross_references(self, content: str, sections: Dict) -> None:
@@ -893,7 +903,9 @@ class SnippetValidator(DiagnosticCollector):
 
         # Load profile and extract data
         profile_validator = ProfileValidator(self.context)
-        profile, profile_diagnostics = profile_validator.load_profile(profile_path)
+        profile, profile_diagnostics = profile_validator.load_profile(
+            profile_path
+        )
 
         # Reset the error position in the profile_diagnostics
         for diag_indx, profile_diagnostic in enumerate(profile_diagnostics):
@@ -901,7 +913,9 @@ class SnippetValidator(DiagnosticCollector):
             profile_diagnostics[diag_indx] = profile_diagnostic
 
         self.diagnostics.extend(profile_diagnostics)
-        self.profile_files_dict = profile_validator.extract_profile_files(profile_path)
+        self.profile_files_dict = profile_validator.extract_profile_files(
+            profile_path
+        )
         self.profile_files_dict.update(
             profile_validator.extract_profile_variables(profile_path)
         )
@@ -922,7 +936,9 @@ class SnippetValidator(DiagnosticCollector):
 
         self._validate_profile_variable_usage(content)
 
-    def _validate_namespace_references(self, section, snippet_content: str) -> None:
+    def _validate_namespace_references(
+        self, section, snippet_content: str
+    ) -> None:
         """Validate that namespace references exist in profile.
 
         Args:

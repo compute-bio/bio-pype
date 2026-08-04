@@ -25,6 +25,7 @@ from pype.exceptions import (
     SnippetResultsArgumentError,
     SnippetResultsTemplateSobstitutionError,
 )
+from pype.misc import _DummyLog, _DummyProfile
 from pype.utils.arguments import get_arg_from_string
 from pype.utils.introspect import get_pipeline_interface, get_snippet_interface
 from pype.utils.pipeline import Pipeline, pipeline_argparse_ui
@@ -32,17 +33,14 @@ from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
-    DiagnosticCollector,
     Diagnostic,
+    DiagnosticCollector,
     DiagnosticSeverity,
     Location,
     ValidationContext,
     ValidationResult,
 )
-from pype.misc import (
-    _DummyLog,
-    _DummyProfile
-)
+
 logger = logging.getLogger("bio_pype_lsp.validation")
 
 
@@ -100,7 +98,9 @@ class PipelineValidator(DiagnosticCollector):
             self._server_snippet_modules_cache = server_caches.get(
                 "snippet_modules", {}
             )
-            self._server_snippet_args_cache = server_caches.get("snippet_args", {})
+            self._server_snippet_args_cache = server_caches.get(
+                "snippet_args", {}
+            )
         else:
             self._server_snippet_modules_cache = {}
             self._server_snippet_args_cache = {}
@@ -228,15 +228,21 @@ class PipelineValidator(DiagnosticCollector):
             self.pype_snippets_modules = self._server_snippet_modules_cache[
                 pype_modules_path
             ]
-            logger.debug(f"Using cached snippet modules for {pype_modules_path}")
+            logger.debug(
+                f"Using cached snippet modules for {pype_modules_path}"
+            )
         else:
             pype_snippets = reload_pype_snippets()
-            self.pype_snippets_modules = snippets_modules_list({}, pype_snippets)
+            self.pype_snippets_modules = snippets_modules_list(
+                {}, pype_snippets
+            )
             # Cache for future validations
             self._server_snippet_modules_cache[pype_modules_path] = (
                 self.pype_snippets_modules
             )
-            logger.debug(f"Loaded and cached snippet modules for {pype_modules_path}")
+            logger.debug(
+                f"Loaded and cached snippet modules for {pype_modules_path}"
+            )
 
         try:
             self.pipeline = Pipeline(
@@ -371,7 +377,9 @@ class PipelineValidator(DiagnosticCollector):
             # final_outputs entries are list items on their own line, so scope
             # the search to the step block rather than matching a same-line
             # "final_outputs:" prefix.
-            line = self._get_line_nr(key, in_step=getattr(item, "step_id", None))
+            line = self._get_line_nr(
+                key, in_step=getattr(item, "step_id", None)
+            )
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 line,
@@ -525,7 +533,10 @@ class PipelineValidator(DiagnosticCollector):
             # Special batch-related argument keys that are NOT snippet arguments
             # These are pipeline-level arguments for batch processing
             BATCH_SPECIAL_ARGS = {
-                "--batch_input", "batch_input", "input_batch", "--input_batch"
+                "--batch_input",
+                "batch_input",
+                "input_batch",
+                "--input_batch",
             }
 
             # Get the argument keys defined in pipeline item
@@ -537,9 +548,11 @@ class PipelineValidator(DiagnosticCollector):
                     arg_key = argument.key
 
                     # For batch_snippet, extract arguments from inside batch_list_arg
-                    if (item_type == "batch_snippet" and
-                        hasattr(argument, "type") and
-                        argument.type == "batch_arg"):
+                    if (
+                        item_type == "batch_snippet"
+                        and hasattr(argument, "type")
+                        and argument.type == "batch_arg"
+                    ):
                         # This is a batch_list_arg or batch_file_arg
                         # Extract the actual snippet arguments from inside it
                         batch_arg_keys.update(
@@ -597,7 +610,9 @@ class PipelineValidator(DiagnosticCollector):
                     )
 
         except Exception as e:
-            line = self._get_line_nr(item_name, context="name:", in_step=step_id)
+            line = self._get_line_nr(
+                item_name, context="name:", in_step=step_id
+            )
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
                 line,
@@ -615,7 +630,10 @@ class PipelineValidator(DiagnosticCollector):
         target and are dropped.
         """
         BATCH_SPECIAL_ARGS = {
-            "--batch_input", "batch_input", "input_batch", "--input_batch"
+            "--batch_input",
+            "batch_input",
+            "input_batch",
+            "--input_batch",
         }
         item_type = getattr(item, "type", "snippet")
         keys, batch_keys = set(), set()
@@ -652,7 +670,9 @@ class PipelineValidator(DiagnosticCollector):
             # Unresolvable sub-pipeline is reported during Pipeline construction
             return
         try:
-            sub = Pipeline(str(path), item_name, self.pype_snippets_modules or {})
+            sub = Pipeline(
+                str(path), item_name, self.pype_snippets_modules or {}
+            )
             interface = get_pipeline_interface(sub)
         except Exception:
             # A broken sub-pipeline is that file's own problem to report
@@ -700,7 +720,10 @@ class PipelineValidator(DiagnosticCollector):
                     keys.add(inner_arg.key)
 
         # Handle inline_list mode (list of dicts)
-        if hasattr(batch_argument, "inline_list") and batch_argument.inline_list:
+        if (
+            hasattr(batch_argument, "inline_list")
+            and batch_argument.inline_list
+        ):
             for item_dict in batch_argument.inline_list:
                 if isinstance(item_dict, dict):
                     keys.update(item_dict.keys())
@@ -748,7 +771,9 @@ class PipelineValidator(DiagnosticCollector):
             # Check if snippet exists in the properly loaded modules
             if snippet_name not in self.pype_snippets_modules:
                 # Search within the specific argument block for more accurate line
-                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
+                line = self._get_line_nr(
+                    snippet_name, in_step=step_id, in_arg=arg_key
+                )
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -801,7 +826,11 @@ class PipelineValidator(DiagnosticCollector):
 
                         # Check for nested composite_args or batch_args - can't validate these properly
                         # Batch args contain nested arguments that may include the actual snippet args
-                        if arg_type_attr in ("composite_arg", "batch_arg", "batch_list_arg"):
+                        if arg_type_attr in (
+                            "composite_arg",
+                            "batch_arg",
+                            "batch_list_arg",
+                        ):
                             has_nested_composite = True
                             continue
                         if not isinstance(arg_i.value, str):
@@ -817,7 +846,9 @@ class PipelineValidator(DiagnosticCollector):
                             elif arg_type == "float":
                                 mock_args[arg_i.key] = 1.0  # Mock float
                             else:
-                                mock_args[arg_i.key] = arg_info["arg"].upper()  # Mock string
+                                mock_args[arg_i.key] = arg_info[
+                                    "arg"
+                                ].upper()  # Mock string
 
                 # Skip results() validation for nested composite/batch args
                 # We can't build proper mock data without running the actual pipeline
@@ -831,13 +862,17 @@ class PipelineValidator(DiagnosticCollector):
                     # results section raises and is reported below.
                     cache_key = f"{snippet_name}:{sorted(mock_args.items())}"
                     if cache_key not in self._results_cache:
-                        snippet_module = copy(self.pype_snippets_modules[snippet_name])
+                        snippet_module = copy(
+                            self.pype_snippets_modules[snippet_name]
+                        )
                         self._results_cache[cache_key] = snippet_module.results(
                             mock_args
                         )
 
             except SnippetResultsTemplateSobstitutionError as e:
-                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
+                line = self._get_line_nr(
+                    snippet_name, in_step=step_id, in_arg=arg_key
+                )
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -848,7 +883,9 @@ class PipelineValidator(DiagnosticCollector):
                 )
 
             except SnippetResultsArgumentError as e:
-                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
+                line = self._get_line_nr(
+                    snippet_name, in_step=step_id, in_arg=arg_key
+                )
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -859,7 +896,9 @@ class PipelineValidator(DiagnosticCollector):
                 )
 
             except Exception as e:
-                line = self._get_line_nr(snippet_name, in_step=step_id, in_arg=arg_key)
+                line = self._get_line_nr(
+                    snippet_name, in_step=step_id, in_arg=arg_key
+                )
                 self._add_diagnostic(
                     DiagnosticSeverity.ERROR,
                     line,
@@ -912,7 +951,9 @@ class PipelineValidator(DiagnosticCollector):
                 f"Failed to read file: {e}",
                 "file-read-error",
             )
-            return ValidationResult(file_path, "pipeline", self.diagnostics, False)
+            return ValidationResult(
+                file_path, "pipeline", self.diagnostics, False
+            )
 
         # Load pipeline (handles exceptions internally)
         if self.pipeline is None:
@@ -939,6 +980,8 @@ class PipelineValidator(DiagnosticCollector):
 
         # Extract pipeline arguments for completions
         if self.pipeline:
-            result.parsed_pipeline_arguments = self._extract_pipeline_arguments()
+            result.parsed_pipeline_arguments = (
+                self._extract_pipeline_arguments()
+            )
 
         return result

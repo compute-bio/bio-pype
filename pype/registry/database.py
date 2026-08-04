@@ -58,17 +58,30 @@ class PackageDatabase:
             (name, category, registry_name, version, installed_at, registry_url, description, homepage)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (name, category, registry_name, version, datetime.now().isoformat(), registry_url, description, homepage),
+            (
+                name,
+                category,
+                registry_name,
+                version,
+                datetime.now().isoformat(),
+                registry_url,
+                description,
+                homepage,
+            ),
         )
         self.conn.commit()
 
     def get_installed_packages(self) -> List[Dict]:
         """Get list of all installed package versions."""
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM packages ORDER BY registry_name, category, name, version")
+        cursor.execute(
+            "SELECT * FROM packages ORDER BY registry_name, category, name, version"
+        )
         return [dict(row) for row in cursor.fetchall()]
 
-    def get_package(self, name: str, registry_name: str = "", category: str = "") -> Optional[Dict]:
+    def get_package(
+        self, name: str, registry_name: str = "", category: str = ""
+    ) -> Optional[Dict]:
         """Get the most recently installed version of a package.
 
         If registry_name or category are given, filter to that specific atom.
@@ -87,7 +100,9 @@ class PackageDatabase:
         row = cursor.fetchone()
         return dict(row) if row else None
 
-    def get_package_versions(self, name: str, registry_name: str = "", category: str = "") -> List[Dict]:
+    def get_package_versions(
+        self, name: str, registry_name: str = "", category: str = ""
+    ) -> List[Dict]:
         """Get all installed versions of a package.
 
         If registry_name or category are given, filter to that specific atom.
@@ -105,7 +120,9 @@ class PackageDatabase:
         cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
 
-    def find_package_matches(self, name: str, registry_name: str = "", category: str = "") -> List[Dict]:
+    def find_package_matches(
+        self, name: str, registry_name: str = "", category: str = ""
+    ) -> List[Dict]:
         """Return all distinct (registry_name, category) combinations for a package name.
 
         Used to detect ambiguity when an unqualified atom matches multiple installs.
@@ -122,7 +139,13 @@ class PackageDatabase:
         cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
 
-    def remove_package(self, name: str, version: str = None, registry_name: str = "", category: str = "") -> None:
+    def remove_package(
+        self,
+        name: str,
+        version: str = None,
+        registry_name: str = "",
+        category: str = "",
+    ) -> None:
         """Remove a package record.
 
         Args:

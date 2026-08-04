@@ -79,13 +79,17 @@ class CompletionHandler:
                 validation_context = self.server.validation_context_cache[
                     workspace_root
                 ]
-                logger.debug(f"Using cached validation context for {workspace_root}")
+                logger.debug(
+                    f"Using cached validation context for {workspace_root}"
+                )
             else:
                 validation_context = discover_modules(workspace_root)
                 self.server.validation_context_cache[workspace_root] = (
                     validation_context
                 )
-                logger.debug(f"Discovered and cached modules for {workspace_root}")
+                logger.debug(
+                    f"Discovered and cached modules for {workspace_root}"
+                )
 
             logger.debug(
                 f"Completion context: {len(validation_context.snippet_paths)} snippets, {len(validation_context.profile_paths)} profiles, {len(validation_context.pipeline_paths)} pipelines"
@@ -97,11 +101,13 @@ class CompletionHandler:
             if file_path.suffix == ".md":
                 # Check cache first - only validate if not already cached
                 if uri not in self.server.validation_cache:
-                    validation_result = SnippetValidator(validation_context).validate(
-                        file_path
-                    )
+                    validation_result = SnippetValidator(
+                        validation_context
+                    ).validate(file_path)
                     self.server.validation_cache[uri] = validation_result
-                    logger.debug(f"Validated and cached snippet: {file_path.name}")
+                    logger.debug(
+                        f"Validated and cached snippet: {file_path.name}"
+                    )
                 else:
                     logger.debug(
                         f"Using cached validation for snippet: {file_path.name}"
@@ -121,7 +127,9 @@ class CompletionHandler:
                         },
                     ).validate(file_path)
                     self.server.validation_cache[uri] = validation_result
-                    logger.debug(f"Validated and cached pipeline: {file_path.name}")
+                    logger.debug(
+                        f"Validated and cached pipeline: {file_path.name}"
+                    )
                 else:
                     logger.debug(
                         f"Using cached validation for pipeline: {file_path.name}"
@@ -132,7 +140,9 @@ class CompletionHandler:
                 )
 
         except Exception as e:
-            logger.error(f"Error getting completions for {uri}: {e}", exc_info=True)
+            logger.error(
+                f"Error getting completions for {uri}: {e}", exc_info=True
+            )
 
         return None
 
@@ -162,7 +172,9 @@ class CompletionHandler:
 
             line = lines[line_num]
             char_pos = position.character
-            logger.debug(f"Snippet completion: line='{line}' char_pos={char_pos}")
+            logger.debug(
+                f"Snippet completion: line='{line}' char_pos={char_pos}"
+            )
 
             # Check if we're inside a %(...)s pattern (variables)
             if "%" in line:
@@ -178,7 +190,9 @@ class CompletionHandler:
                     # Look for closing )s after the match
                     closing = line.find(")s", match.end())
                     if closing == -1:
-                        closing = len(line)  # No closing found, assume open pattern
+                        closing = len(
+                            line
+                        )  # No closing found, assume open pattern
                     else:
                         closing += 2  # Include the )s
 
@@ -195,7 +209,9 @@ class CompletionHandler:
                     logger.info(
                         f"Returning {len(suggestions)} variable completions for prefix '{prefix}'"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
                 # Also check if cursor is right after %(
                 if line[:char_pos].rstrip().endswith("%("):
@@ -206,7 +222,9 @@ class CompletionHandler:
                     logger.info(
                         f"Cursor after %(, returning {len(suggestions)} variable completions"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
             # Check if we're inside an _input_ or _output_ declaration
             if "_input_:" in line or "_output_:" in line:
@@ -227,7 +245,9 @@ class CompletionHandler:
                     logger.info(
                         f"Returning {len(suggestions)} I/O variable completions for prefix '{prefix}'"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
             # Check if we're inside a namespace= pattern in code chunk header
             if "namespace=" in line and line.lstrip().startswith("@"):
@@ -242,7 +262,9 @@ class CompletionHandler:
                     logger.info(
                         f"Returning {len(suggestions)} namespace completions for prefix '{prefix}'"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
                 # Also check if cursor is right after namespace=
                 if line[:char_pos].rstrip().endswith("namespace="):
@@ -253,7 +275,9 @@ class CompletionHandler:
                     logger.info(
                         f"Cursor after namespace=, returning {len(suggestions)} namespace completions"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
             # Check if we're inside a @profile pattern
             if "@" in line:
@@ -268,7 +292,9 @@ class CompletionHandler:
                     logger.info(
                         f"Returning {len(suggestions)} profile completions for prefix '{prefix}'"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
                 # Also check if cursor is right after @
                 if line[:char_pos].rstrip().endswith("@"):
@@ -278,7 +304,9 @@ class CompletionHandler:
                     logger.info(
                         f"Cursor after @, returning {len(suggestions)} profile completions"
                     )
-                    return types.CompletionList(is_incomplete=False, items=suggestions)
+                    return types.CompletionList(
+                        is_incomplete=False, items=suggestions
+                    )
 
         except Exception as e:
             logger.debug(f"Error getting snippet completions: {e}")
@@ -306,7 +334,9 @@ class CompletionHandler:
         try:
             line_num = position.line
             if line_num >= len(lines):
-                logger.debug(f"YAML: Line {line_num} beyond file length {len(lines)}")
+                logger.debug(
+                    f"YAML: Line {line_num} beyond file length {len(lines)}"
+                )
                 return None
 
             line = lines[line_num]
@@ -322,14 +352,18 @@ class CompletionHandler:
                 suggestions = self._get_snippet_name_completions(
                     line, char_pos, validation_context, file_path=file_path
                 )
-                return types.CompletionList(is_incomplete=False, items=suggestions)
+                return types.CompletionList(
+                    is_incomplete=False, items=suggestions
+                )
 
             elif context == "profile_name":
                 # Completing profile names
                 suggestions = self._get_profile_name_completions(
                     line, char_pos, validation_context
                 )
-                return types.CompletionList(is_incomplete=False, items=suggestions)
+                return types.CompletionList(
+                    is_incomplete=False, items=suggestions
+                )
 
             elif context == "variable":
                 # Completing variables in %(...)s patterns
@@ -340,7 +374,9 @@ class CompletionHandler:
                     validation_context=validation_context,
                     file_path=file_path,
                 )
-                return types.CompletionList(is_incomplete=False, items=suggestions)
+                return types.CompletionList(
+                    is_incomplete=False, items=suggestions
+                )
 
             elif context == "argument_key":
                 # Completing argument keys (prefixes like -i, -o, etc)
@@ -352,7 +388,9 @@ class CompletionHandler:
 
         return None
 
-    def _detect_yaml_context(self, lines: List[str], line_num: int) -> Optional[str]:
+    def _detect_yaml_context(
+        self, lines: List[str], line_num: int
+    ) -> Optional[str]:
         """Detect what kind of completion is needed based on context.
 
         Args:
@@ -421,7 +459,9 @@ class CompletionHandler:
 
         # Extract what the user has typed so far
         # Handle both "name:" and "snippet_name:" patterns
-        prefix_match = re.search(r"(?:name|snippet_name):\s*(\w*)$", line[:char_pos])
+        prefix_match = re.search(
+            r"(?:name|snippet_name):\s*(\w*)$", line[:char_pos]
+        )
         if prefix_match:
             prefix = prefix_match.group(1).lower()
 
@@ -441,7 +481,9 @@ class CompletionHandler:
                                 f"Using {len(available_snippets)} snippets from validation cache"
                             )
                 except Exception as e:
-                    logger.debug(f"Could not get snippets from validation cache: {e}")
+                    logger.debug(
+                        f"Could not get snippets from validation cache: {e}"
+                    )
 
             # If cache is empty, fall back to filesystem paths
             if not available_snippets:
@@ -577,7 +619,9 @@ class CompletionHandler:
 
                 # 2. Profile variables (profile_<key> for each file in profile)
                 for profile_key, profile_value in result.profile_files.items():
-                    variables[f"profile_{profile_key}"] = f"Profile: {profile_value}"
+                    variables[f"profile_{profile_key}"] = (
+                        f"Profile: {profile_value}"
+                    )
 
                 logger.debug(
                     f"Extracted {len(variables)} I/O variables from validator for {snippet_path.name}"
@@ -710,7 +754,9 @@ class CompletionHandler:
                             f"Using {len(variables)} pipeline arguments from validation cache"
                         )
             except Exception as e:
-                logger.debug(f"Could not get variables from validation cache: {e}")
+                logger.debug(
+                    f"Could not get variables from validation cache: {e}"
+                )
 
         # Find which %(...)s pattern the cursor is inside of
         line = lines[line_num]

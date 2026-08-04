@@ -18,7 +18,9 @@ class PypeError(Exception):
 class PipelineError(PypeError):
     """Base class for pipeline-related errors."""
 
-    def __init__(self, message: str, pipeline_name: Optional[str] = None, **kwargs):
+    def __init__(
+        self, message: str, pipeline_name: Optional[str] = None, **kwargs
+    ):
         context = {"pipeline_name": pipeline_name, **kwargs}
         super().__init__(f"Pipeline error: {message}", context)
 
@@ -27,7 +29,10 @@ class PipelineVersionError(PipelineError):
     """Raised when pipeline version is incompatible."""
 
     def __init__(
-        self, current_version: str, required_version: str, pipeline_name: Optional[str]
+        self,
+        current_version: str,
+        required_version: str,
+        pipeline_name: Optional[str],
     ):
         super().__init__(
             f"Version mismatch: {current_version} != {required_version}",
@@ -101,7 +106,9 @@ class PipelineRunLockError(PipelineError):
 class SnippetError(PypeError):
     """Base class for snippet-related errors."""
 
-    def __init__(self, message: str, snippet_name: Optional[str] = None, **kwargs):
+    def __init__(
+        self, message: str, snippet_name: Optional[str] = None, **kwargs
+    ):
         context = {"snippet_name": snippet_name, **kwargs}
         super().__init__(f"Snippet error: {message}", context)
 
@@ -208,7 +215,9 @@ class ArgumentError(PypeError):
 class InvalidTemplateVariableMixError(ArgumentError):
     """Raised when template variables are mixed with static text in pipeline arguments."""
 
-    def __init__(self, message: str, argument_key: Optional[str] = None, **kwargs):
+    def __init__(
+        self, message: str, argument_key: Optional[str] = None, **kwargs
+    ):
         context = {"argument_key": argument_key, **kwargs}
         super().__init__(message, argument_key, **context)
 
@@ -223,7 +232,9 @@ class BatchArgumentError(ArgumentError):
 class ProfileError(PypeError):
     """Base class for profile-related errors."""
 
-    def __init__(self, message: str, profile_name: Optional[str] = None, **kwargs):
+    def __init__(
+        self, message: str, profile_name: Optional[str] = None, **kwargs
+    ):
         context = {"profile_name": profile_name, **kwargs}
         super().__init__(f"Profile error: {message}", context)
 

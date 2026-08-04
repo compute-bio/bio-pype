@@ -1,7 +1,7 @@
 import os
-import sys
 import shlex
 import subprocess
+import sys
 from time import sleep
 
 

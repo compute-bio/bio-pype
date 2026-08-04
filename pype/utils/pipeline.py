@@ -89,7 +89,13 @@ class PipelineRegistry:
         with open(path, "w", newline="") as f:
             writer = csv.DictWriter(
                 f,
-                fieldnames=["snippet_name", "step_name", "result_key", "path", "final"],
+                fieldnames=[
+                    "snippet_name",
+                    "step_name",
+                    "result_key",
+                    "path",
+                    "final",
+                ],
                 delimiter="\t",
             )
             writer.writeheader()
@@ -215,7 +221,9 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
                         )
 
                     # copy over extra metadata (e.g., type, required)
-                    entry.update({k: val for k, val in v.items() if k not in ("value")})
+                    entry.update(
+                        {k: val for k, val in v.items() if k not in ("value")}
+                    )
                     result.append(entry)
                 # Handle simple values in list (strings, numbers)
                 else:
@@ -238,7 +246,8 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
                 batch_list_value = value["value"].copy()
                 if isinstance(batch_list_value, dict):
                     entry["pipeline_arg"] = {
-                        k: normalize_arg_spec(v) for k, v in batch_list_value.items()
+                        k: normalize_arg_spec(v)
+                        for k, v in batch_list_value.items()
                     }
                 else:
                     # Legacy list format - keep as-is
@@ -246,14 +255,18 @@ def normalize_arguments(arg_dict: Dict[str, Any]) -> List[Dict[str, Any]]:
             elif "value" in value:
                 entry["pipeline_arg"] = value["value"]
             else:
-                raise ValueError(f"Invalid argument object for {prefix}: {value}")
+                raise ValueError(
+                    f"Invalid argument object for {prefix}: {value}"
+                )
 
             # copy over extra metadata (e.g., type, required)
             entry.update({k: v for k, v in value.items() if k not in ("value")})
             result.append(entry)
 
         else:
-            raise ValueError(f"Unsupported argument format for {prefix}: {value}")
+            raise ValueError(
+                f"Unsupported argument format for {prefix}: {value}"
+            )
     return result
 
 
@@ -484,7 +497,8 @@ def _subpipeline_step_ids(pipeline_name: str) -> set:
             break
     if path is None:
         raise PipelineError(
-            f"Referenced sub-pipeline '{pipeline_name}' not found", pipeline_name
+            f"Referenced sub-pipeline '{pipeline_name}' not found",
+            pipeline_name,
         )
     with open(path, "rb") as handle:
         definition = yaml.safe_load(handle)
@@ -533,7 +547,10 @@ def dump_arguments(
                 "batch_arg",
             ):
                 arguments.append(argument)
-                if hasattr(argument, "arguments") and argument.arguments is not None:
+                if (
+                    hasattr(argument, "arguments")
+                    and argument.arguments is not None
+                ):
                     arguments += dump_arguments(argument.arguments)
                 continue
 
@@ -576,7 +593,9 @@ class PipelineItem:
         self.requirements = {}
         self.depends_on = item.get("depends_on", [])
         self.final_outputs: List[str] = item.get("final_outputs", [])
-        self.snippet: Optional[Snippet] = None  # Flat list of dependency step IDs
+        self.snippet: Optional[Snippet] = (
+            None  # Flat list of dependency step IDs
+        )
         # For pipeline/batch_pipeline items: the sub-pipeline's exposed
         # (step_id -> jobs) and (step_id -> child node) maps, used to resolve
         # dotted dependencies (step.sub_step). None until the item has run.
@@ -590,7 +609,9 @@ class PipelineItem:
         # (arg_dict, job_ids) for this batch step, and for batch_pipeline the
         # per-iteration (sub_step_results, sub_step_children) nodes. None for
         # non-batch items.
-        self.batch_groups: Optional[List[Tuple[Dict[str, Any], List[Any]]]] = None
+        self.batch_groups: Optional[List[Tuple[Dict[str, Any], List[Any]]]] = (
+            None
+        )
         self.batch_sub_nodes: Optional[List[Tuple[Dict, Dict]]] = None
         # Set by Pipeline.submit before run() for aligned deps: {dep -> groups}
         self.aligned_dep_groups: Dict[str, Any] = {}
@@ -669,7 +690,12 @@ class PipelineItem:
         # jobs parameter contains dependency job IDs from DAG execution
         self.jobs += jobs
 
-        possible_types = ("snippet", "pipeline", "batch_snippet", "batch_pipeline")
+        possible_types = (
+            "snippet",
+            "pipeline",
+            "batch_snippet",
+            "batch_pipeline",
+        )
         if self.type in possible_types:
             if self.type == "snippet":
                 item_run = exec_snippet(
@@ -714,7 +740,10 @@ class PipelineItem:
 
 class Pipeline:
     def __init__(
-        self, path: str, name: str, pype_snippets_module: Dict = PYPE_SNIPPETS_MODULES
+        self,
+        path: str,
+        name: str,
+        pype_snippets_module: Dict = PYPE_SNIPPETS_MODULES,
     ):
         self.__path__ = path
         self.__name__ = name
@@ -726,14 +755,18 @@ class Pipeline:
         try:
             api_version = self.info["api"]
         except KeyError:
-            raise PipelineVersionError("unknown", PIPELINES_API[0], self.__name__)
+            raise PipelineVersionError(
+                "unknown", PIPELINES_API[0], self.__name__
+            )
         version_diffs = map(
             compare_version,
             PIPELINES_API,
             [api_version for i in range(len(PIPELINES_API))],
         )
         if all([version_diff != 0 for version_diff in version_diffs]):
-            raise PipelineVersionError(api_version, PIPELINES_API[0], self.__name__)
+            raise PipelineVersionError(
+                api_version, PIPELINES_API[0], self.__name__
+            )
         self.pipelineitems = []
         self.step_map = {}  # Map of step_id -> PipelineItem for DAG execution
 
@@ -778,8 +811,13 @@ class Pipeline:
         """
         types = {sid: self.steps[sid].get("type") for sid in self.steps}
         for step_id in self.steps:
-            align = _normalize_batch_align(self.steps[step_id].get("batch_align"))
-            if align and types[step_id] not in ("batch_snippet", "batch_pipeline"):
+            align = _normalize_batch_align(
+                self.steps[step_id].get("batch_align")
+            )
+            if align and types[step_id] not in (
+                "batch_snippet",
+                "batch_pipeline",
+            ):
                 raise PipelineDependencyError(
                     step_id,
                     sorted(align)[0],
@@ -800,7 +838,10 @@ class Pipeline:
                 if len(segments) > 2:
                     # Policy gate: lift this bound to allow deeper references.
                     raise PipelineDependencyError(
-                        step_id, dep, "references deeper than one level", self.__name__
+                        step_id,
+                        dep,
+                        "references deeper than one level",
+                        self.__name__,
                     )
                 head = segments[0]
                 if head not in self.steps:
@@ -876,7 +917,9 @@ class Pipeline:
             if row.get("final", "").lower() == "true" and row.get("path", "")
         ]
         presence = (
-            _resolve_backend(log).check_outputs(final_paths) if final_paths else {}
+            _resolve_backend(log).check_outputs(final_paths)
+            if final_paths
+            else {}
         )
 
         step_finals_status: Dict[str, Dict] = {}
@@ -922,7 +965,9 @@ class Pipeline:
                     prunable.add(sid)
                 # else: finals missing — step must run, stop propagation
             else:
-                prunable.add(sid)  # no finals: only purpose was feeding downstream
+                prunable.add(
+                    sid
+                )  # no finals: only purpose was feeding downstream
 
         prunable.discard(finalized_step_id)
         if not prunable:
@@ -1094,7 +1139,9 @@ class Pipeline:
                     step_results[item.step_id] = []
                 else:
                     # Normal: propagate dep_jobs when step was skipped (files exist)
-                    step_results[item.step_id] = results if results else dep_jobs
+                    step_results[item.step_id] = (
+                        results if results else dep_jobs
+                    )
 
             # Only accumulate results for leaf steps (not depended on by any other step)
             if not item.step_id or item.step_id not in depended_step_ids:
@@ -1141,7 +1188,9 @@ def pipeline_argparse_ui(
             arguments_values.append(arg.value)
             arguments.append(arg)
     log.log.info(
-        ("Use unique tags %s with specified type to the pipeline argument parser")
+        (
+            "Use unique tags %s with specified type to the pipeline argument parser"
+        )
         % ", ".join([str(a.value) for a in arguments])
     )
     parser_req = parse_snippets.add_argument_group(
@@ -1151,7 +1200,8 @@ def pipeline_argparse_ui(
         batch_args = len(pipeline.info["batches"].keys())
         if batch_args >= 1:
             parser_batch = parse_snippets.add_argument_group(
-                title="Batches", description=("Arguments requiring a batch file")
+                title="Batches",
+                description=("Arguments requiring a batch file"),
             )
     except KeyError:
         pass
@@ -1190,7 +1240,9 @@ def pipeline_argparse_ui(
                 default_val = False
             try:
                 batch_description = pipeline.info["batches"][arg]
-                description = compose_batch_description(batch_description, description)
+                description = compose_batch_description(
+                    batch_description, description
+                )
             except KeyError:
                 batch_description = False
 
@@ -1220,7 +1272,10 @@ def pipeline_argparse_ui(
 
             if arg_obj.action in ["store_true", "store_false"]:
                 parser_req.add_argument(
-                    "--%s" % arg, dest=arg, help=description, action=arg_obj.action
+                    "--%s" % arg,
+                    dest=arg,
+                    help=description,
+                    action=arg_obj.action,
                 )
             elif not default_val:
                 if not batch_description:
@@ -1359,7 +1414,9 @@ def exec_snippet_unit(
         )
 
     arg_str = arg_dict_to_str(arg_dict, arg_str)
-    log.log.info("Snippet %s relevant item.arguments: %s" % (item.name, arg_dict))
+    log.log.info(
+        "Snippet %s relevant item.arguments: %s" % (item.name, arg_dict)
+    )
     snippet = copy(item.snippet)
     friendly_name = snippet.friendly_name(arg_dict)
 
@@ -1371,7 +1428,8 @@ def exec_snippet_unit(
         results_dict = snippet.results(arg_dict)
         results = flat_list(list(results_dict.values()))
         log.log.info(
-            "Results file(s) for snippet %s: %s" % (item.name, ", ".join(results))
+            "Results file(s) for snippet %s: %s"
+            % (item.name, ", ".join(results))
         )
     except AttributeError:
         results = []
@@ -1380,7 +1438,9 @@ def exec_snippet_unit(
     if registry is not None and results_dict:
         h = _results_hash(item.name, results_dict)
         # Qualified so nested steps stay distinguishable in the manifest.
-        step_name = registry.qualified(item.step_id) if item.step_id else item.name
+        step_name = (
+            registry.qualified(item.step_id) if item.step_id else item.name
+        )
         # Flatten list-valued results (e.g. scattered interval lists) to individual paths
         flat_results = [
             (key, str(p))
@@ -1437,11 +1497,18 @@ def exec_snippet_unit(
     # (temporary) outputs were cleaned up.  Records step_id in registry.finalized_steps so
     # Pipeline.submit() can prune upstream pending jobs from the YAML.
     storage = _resolve_backend(log)
-    if registry is not None and item.step_id and item.final_outputs and results_dict:
+    if (
+        registry is not None
+        and item.step_id
+        and item.final_outputs
+        and results_dict
+    ):
         # A key the snippet never returns can never be satisfied, so the step
         # is not complete. Skipping such keys instead would silently weaken the
         # condition to whichever keys happen to be spelled correctly.
-        unknown_finals = [k for k in item.final_outputs if k not in results_dict]
+        unknown_finals = [
+            k for k in item.final_outputs if k not in results_dict
+        ]
         final_paths_flat = [
             str(p)
             for k in item.final_outputs
@@ -1463,9 +1530,13 @@ def exec_snippet_unit(
                     ", ".join(sorted(results_dict)),
                 )
             )
-        if not unknown_finals and final_paths_flat and all(
-            size is not None
-            for size in storage.check_outputs(final_paths_flat).values()
+        if (
+            not unknown_finals
+            and final_paths_flat
+            and all(
+                size is not None
+                for size in storage.check_outputs(final_paths_flat).values()
+            )
         ):
             qualified = registry.qualified(item.step_id)
             registry.finalized_iterations[qualified] = (
@@ -1479,7 +1550,8 @@ def exec_snippet_unit(
 
     # LAYER 2b: Check if all result files exist (standard skip)
     files_exist = bool(results) and all(
-        size is not None for size in storage.check_outputs(list(results)).values()
+        size is not None
+        for size in storage.check_outputs(list(results)).values()
     )
     if files_exist:
         log.log.info(
@@ -1506,7 +1578,9 @@ def exec_snippet_unit(
         )
     try:
         res_queue = queue_exec(
-            item.name + " " + " ".join(shlex.quote(str(arg)) for arg in arg_str),
+            item.name
+            + " "
+            + " ".join(shlex.quote(str(arg)) for arg in arg_str),
             friendly_name,
             item.requirements,
             item.jobs,
@@ -1521,7 +1595,9 @@ def exec_snippet_unit(
                 f"Queue module doesn't support batch_id, retrying without it"
             )
             res_queue = queue_exec(
-                item.name + " " + " ".join(shlex.quote(str(arg)) for arg in arg_str),
+                item.name
+                + " "
+                + " ".join(shlex.quote(str(arg)) for arg in arg_str),
                 friendly_name,
                 item.requirements,
                 item.jobs,
@@ -1577,14 +1653,22 @@ def exec_pipeline_unit(
     arg_str = arg_dict_to_str(arg_dict, arg_str)
     # may as well try to change pype.utils.arguments.Argument.to_argv
     # return in case of store_true/false
-    log.log.info("Pipeline %s relevant item.arguments: %s" % (item.name, arg_dict))
+    log.log.info(
+        "Pipeline %s relevant item.arguments: %s" % (item.name, arg_dict)
+    )
     # Qualify every step the sub-pipeline registers with this step's id, so its
     # step ids cannot collide with the caller's in the shared registry.
     if registry is not None and item.step_id:
         registry.step_path.append(item.step_id)
     try:
         this_pipeline.submit(
-            subparsers, arg_str, queue, profile, log, progress, item.jobs,
+            subparsers,
+            arg_str,
+            queue,
+            profile,
+            log,
+            progress,
+            item.jobs,
             registry=registry,
         )
     finally:
@@ -1766,7 +1850,9 @@ def batch_exec_unit(
     for index, tmp_argv in enumerate(arg_dict):
         # Aligned deps contribute only the jobs of the matching producer
         # iteration; unaligned deps are already in base_jobs.
-        item.jobs = base_jobs + _aligned_jobs(item, tmp_argv, index, len(arg_dict))
+        item.jobs = base_jobs + _aligned_jobs(
+            item, tmp_argv, index, len(arg_dict)
+        )
         item_jobs = exec_unit(
             item, tmp_argv, queue, profile, log, progress, registry=registry
         )

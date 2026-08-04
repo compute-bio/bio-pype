@@ -42,8 +42,12 @@ class PackageInstaller:
         self.tmp_dir = self.cache_dir / "tmp"
 
     def install(
-        self, metadata: Dict, version: str, force: bool = False,
-        category: str = None, registry_name: str = "",
+        self,
+        metadata: Dict,
+        version: str,
+        force: bool = False,
+        category: str = None,
+        registry_name: str = "",
     ) -> bool:
         """Install a package from metadata.
 
@@ -69,14 +73,20 @@ class PackageInstaller:
             return False
 
         # Check if already installed
-        existing = self.db.get_package(package_name, registry_name=registry_name, category=category)
+        existing = self.db.get_package(
+            package_name, registry_name=registry_name, category=category
+        )
         if existing and not force:
             if existing["version"] == version:
-                logger.info("Package already installed: %s @ %s", package_name, version)
+                logger.info(
+                    "Package already installed: %s @ %s", package_name, version
+                )
                 return False
 
         # Create versioned installation directory
-        version_dir = self._create_version_dir(package_name, category, registry_name, version)
+        version_dir = self._create_version_dir(
+            package_name, category, registry_name, version
+        )
 
         try:
             # Create subdirectories
@@ -117,7 +127,11 @@ class PackageInstaller:
                         failed.append(dest.name)
 
             if failed:
-                logger.error("%d file(s) failed to download: %s", len(failed), ", ".join(failed))
+                logger.error(
+                    "%d file(s) failed to download: %s",
+                    len(failed),
+                    ", ".join(failed),
+                )
                 raise RuntimeError(f"{len(failed)} download(s) failed")
 
             # Init git repo to track user changes
@@ -133,7 +147,13 @@ class PackageInstaller:
                 description=workflow.get("description", ""),
             )
 
-            logger.info("Installed %s @ %s (%d files) -> %s", package_name, version, file_count, version_dir)
+            logger.info(
+                "Installed %s @ %s (%d files) -> %s",
+                package_name,
+                version,
+                file_count,
+                version_dir,
+            )
 
             return True
 
@@ -151,7 +171,13 @@ class PackageInstaller:
 
         Structure: installed/{registry_name}/{category}/{name}/{version}/
         """
-        version_dir = self.installed_dir / registry_name / category / package_name / version
+        version_dir = (
+            self.installed_dir
+            / registry_name
+            / category
+            / package_name
+            / version
+        )
         ensure_dir(version_dir)
         return version_dir
 
@@ -184,14 +210,28 @@ class PackageInstaller:
 
             except Exception as e:
                 if attempt < retries - 1:
-                    delay = 2 ** attempt + random.uniform(0, 1)
-                    logger.warning("Retry %d/%d for %s in %.1fs: %s", attempt + 1, retries - 1, dest.name, delay, e)
+                    delay = 2**attempt + random.uniform(0, 1)
+                    logger.warning(
+                        "Retry %d/%d for %s in %.1fs: %s",
+                        attempt + 1,
+                        retries - 1,
+                        dest.name,
+                        delay,
+                        e,
+                    )
                     time.sleep(delay)
                 else:
-                    logger.error("Failed to download %s after %d attempts: %s", dest.name, retries, e)
+                    logger.error(
+                        "Failed to download %s after %d attempts: %s",
+                        dest.name,
+                        retries,
+                        e,
+                    )
                     return False
 
-    def _git_init_version(self, version_dir: Path, package_name: str, version: str) -> None:
+    def _git_init_version(
+        self, version_dir: Path, package_name: str, version: str
+    ) -> None:
         """Initialize a git repo in the version dir to track user changes."""
         (version_dir / ".gitignore").write_text("__pycache__/\n*.pyc\n")
         for args in [
@@ -202,4 +242,3 @@ class PackageInstaller:
             ["commit", "-m", f"install {package_name}=={version}"],
         ]:
             run_git(version_dir, args)
-

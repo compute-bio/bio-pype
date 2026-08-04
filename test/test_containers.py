@@ -9,11 +9,8 @@ Tests for:
 import unittest
 from pathlib import Path
 
-from pype.utils.containers import (
-    get_docker_uri,
-    get_singularity_image_path,
-    parse_container_reference,
-)
+from pype.utils.containers import (get_docker_uri, get_singularity_image_path,
+                                   parse_container_reference)
 
 
 class TestParseContainerReference(unittest.TestCase):

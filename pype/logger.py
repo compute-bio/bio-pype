@@ -1,5 +1,5 @@
-import os
 import logging
+import os
 from shutil import copyfile
 
 
@@ -12,7 +12,9 @@ class ExtLog:
             os.makedirs(self.__path__)
         self.log = logging.getLogger(name)
         self.log_file = os.path.join(self.__path__, "%s.log" % self.__name__)
-        formatter = logging.Formatter("%(levelname)s : %(asctime)s : %(message)s")
+        formatter = logging.Formatter(
+            "%(levelname)s : %(asctime)s : %(message)s"
+        )
         fileHandler = logging.FileHandler(self.log_file, mode="w")
         fileHandler.setFormatter(formatter)
         streamHandler = logging.StreamHandler()
@@ -58,7 +60,9 @@ class PypeLogger(ExtLog):
         for env_var in pype_env:
             self.log.info("%s=%s", env_var, os.environ[env_var])
         try:
-            copyfile(profile.__path__, os.path.join(self.__path__, "profile.yaml"))
+            copyfile(
+                profile.__path__, os.path.join(self.__path__, "profile.yaml")
+            )
             self.log.info("Using profile %s", profile.__name__)
         except IOError as e:
             self.log.error("Profile IOError %s", e)

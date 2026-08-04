@@ -9,21 +9,12 @@ import unittest
 from pathlib import Path
 
 from pype.utils.snippets import find_unescaped_percent
-from pype.validation.core import (
-    Diagnostic,
-    DiagnosticSeverity,
-    Location,
-    ParsedSection,
-    ValidationContext,
-    ValidationResult,
-    VariableInfo,
-)
-from pype.validation.parsers import (
-    CodeChunkHeaderParser,
-    IODeclarationParser,
-    MarkdownSectionParser,
-    VariableTracker,
-)
+from pype.validation.core import (Diagnostic, DiagnosticSeverity, Location,
+                                  ParsedSection, ValidationContext,
+                                  ValidationResult, VariableInfo)
+from pype.validation.parsers import (CodeChunkHeaderParser,
+                                     IODeclarationParser,
+                                     MarkdownSectionParser, VariableTracker)
 
 
 class TestLocation(unittest.TestCase):

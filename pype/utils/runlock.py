@@ -163,7 +163,9 @@ class CoordinatorLock:
             state, described = self._holder_state(info)
 
         if state == "alive" and not force:
-            raise PipelineRunLockError(described, self.lock_file, self.override_flag)
+            raise PipelineRunLockError(
+                described, self.lock_file, self.override_flag
+            )
 
         if state == "unknown" and not force:
             raise PipelineRunLockError(
@@ -196,7 +198,9 @@ class CoordinatorLock:
     def _create(self) -> bool:
         """Atomically create the lock file. False if it already exists."""
         try:
-            fd = os.open(self.lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            fd = os.open(
+                self.lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644
+            )
         except FileExistsError:
             return False
         except OSError:

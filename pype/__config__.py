@@ -35,7 +35,9 @@ def load_config(config_file):
                 if "=" not in line:
                     continue
 
-                key, val = line.split("=", 1)  # maxsplit=1 to handle = in values
+                key, val = line.split(
+                    "=", 1
+                )  # maxsplit=1 to handle = in values
 
                 # Strip whitespace and quotes from value
                 val = val.strip()
@@ -53,6 +55,7 @@ try:
     conf_dict = load_config(pype_config)
 except Exception:
     conf_dict = {}
+
 
 def _as_bool(value):
     """Parse a boolean setting from an env var or the config file.
@@ -99,7 +102,10 @@ env_vars = {
     # snippet, pipeline or profile, and the stack is only useful when
     # debugging bio_pype itself.
     "PYPE_TRACEBACK": {"default": False, "type": _as_bool},
-    "COMPUTE_BIO_API_URL": {"default": "https://app.compute.bio/api/v1", "type": str},
+    "COMPUTE_BIO_API_URL": {
+        "default": "https://app.compute.bio/api/v1",
+        "type": str,
+    },
     "COMPUTE_BIO_TOKEN": {"default": None, "type": str},
     # Carbon tracking (optional)
     "ENTSOE_API_KEY": {"default": None, "type": str},
@@ -369,7 +375,9 @@ def reload_pype_snippets():
         )
     else:
         PYPE_SNIPPETS = import_and_default(
-            os.environ.get("PYPE_SNIPPETS"), "snippets", DEFAULT_PYPE_MODULES_PATH
+            os.environ.get("PYPE_SNIPPETS"),
+            "snippets",
+            DEFAULT_PYPE_MODULES_PATH,
         )
 
     return PYPE_SNIPPETS

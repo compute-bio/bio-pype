@@ -1,17 +1,18 @@
 """Integration tests for parallel queue graceful shutdown."""
 
+import logging
 import os
 import sys
 import tempfile
 import unittest
-import logging
 from io import StringIO
+
 import yaml
 
+from pype.pype_modules.queues.parallel import LocalResourceManager
+from pype.utils.queues import check_for_blocked_jobs
 from pype.utils.runtime import JobStatus, Runtime
 from pype.utils.scheduler import Scheduler
-from pype.utils.queues import check_for_blocked_jobs
-from pype.pype_modules.queues.parallel import LocalResourceManager
 
 
 class TestGracefulShutdownDetection(unittest.TestCase):

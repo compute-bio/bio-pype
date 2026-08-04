@@ -20,13 +20,15 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES, env_dict as PYPE_ENV_DICT, env_vars as PYPE_ENV_VARS
-from pype.utils.logs import PipelineLogDir
+from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
+from pype.__config__ import env_dict as PYPE_ENV_DICT
+from pype.__config__ import env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import generate_uid, get_module_method, get_modules_names
 from pype.modules.profiles import get_profiles
+from pype.utils.logs import PipelineLogDir
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 
 
@@ -70,7 +72,10 @@ def _add_common_pipeline_args(
         action="store",
         choices=queues,
         default=default_q,
-        help=("Select the queuing system to run the pipeline. Default %s" % default_q),
+        help=(
+            "Select the queuing system to run the pipeline. Default %s"
+            % default_q
+        ),
     )
     parser.add_argument(
         "--log",
@@ -174,7 +179,9 @@ def _write_pipeline_environment(log: Any) -> None:
         environment = {
             k: str(v)
             for k, v in PYPE_ENV_DICT.items()
-            if k.startswith("PYPE_") and v is not None and v != PYPE_ENV_VARS[k]["default"]
+            if k.startswith("PYPE_")
+            and v is not None
+            and v != PYPE_ENV_VARS[k]["default"]
         }
 
         runtime["__pipeline_environment__"] = environment
@@ -183,7 +190,9 @@ def _write_pipeline_environment(log: Any) -> None:
         with open(runtime_file, "wt") as f:
             yaml.dump(runtime, f, default_flow_style=False, sort_keys=False)
 
-        log.log.info(f"Pipeline environment written: {len(environment)} variables")
+        log.log.info(
+            f"Pipeline environment written: {len(environment)} variables"
+        )
 
     except Exception as e:
         log.log.warning(f"Failed to write pipeline environment: {e}")
@@ -259,7 +268,9 @@ def _write_pipeline_metadata(
 
         # Add pipeline YAML path if available from pipeline object
         if pipeline_obj and hasattr(pipeline_obj, "__path__"):
-            metadata["pipeline_yaml_path"] = os.path.abspath(pipeline_obj.__path__)
+            metadata["pipeline_yaml_path"] = os.path.abspath(
+                pipeline_obj.__path__
+            )
 
         runtime["__pipeline_metadata__"] = metadata
 
@@ -273,7 +284,9 @@ def _write_pipeline_metadata(
         log.log.warning(f"Failed to write pipeline metadata: {e}")
 
 
-def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+def add_parser(
+    subparsers: _SubParsersAction, module_name: str
+) -> ArgumentParser:
     """Add pipeline command parser."""
     return subparsers.add_parser(
         module_name,

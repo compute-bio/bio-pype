@@ -35,8 +35,9 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-
-_LOG_TS_RE = re.compile(r"^\w+\s*:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+)\s*:")
+_LOG_TS_RE = re.compile(
+    r"^\w+\s*:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+)\s*:"
+)
 
 # ---------------------------------------------------------------------------
 # Completion marker constants
@@ -121,7 +122,9 @@ class SnippetLogDir:
                 for line in f:
                     m = _LOG_TS_RE.match(line)
                     if m:
-                        ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S,%f")
+                        ts = datetime.strptime(
+                            m.group(1), "%Y-%m-%d %H:%M:%S,%f"
+                        )
                         return ts.isoformat()
         except OSError:
             pass
@@ -145,7 +148,9 @@ class SnippetLogDir:
                     ):
                         m = _LOG_TS_RE.match(line)
                         if m:
-                            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S,%f")
+                            ts = datetime.strptime(
+                                m.group(1), "%Y-%m-%d %H:%M:%S,%f"
+                            )
                             return ts.isoformat()
         except OSError:
             pass
@@ -293,7 +298,7 @@ def _read_json(path: str) -> Optional[Any]:
     try:
         with open(path, "r") as f:
             return json.load(f)
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return None
 
 

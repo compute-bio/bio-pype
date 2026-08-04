@@ -67,12 +67,19 @@ class SnippetMetadataExtractor:
 
         tools = self._extract_tools(content, iface_fields["namespaces"])
         keywords = self._extract_keywords(
-            path, title, tools, iface_fields["namespaces"],
-            iface_fields["arguments"], iface_fields["results"],
+            path,
+            title,
+            tools,
+            iface_fields["namespaces"],
+            iface_fields["arguments"],
+            iface_fields["results"],
         )
 
         interface = Interface(
-            **{k: iface_fields[k] for k in ("arguments", "results", "profile_vars", "namespaces")},
+            **{
+                k: iface_fields[k]
+                for k in ("arguments", "results", "profile_vars", "namespaces")
+            },
             inputs=inputs,
             outputs=outputs,
         )
@@ -84,7 +91,9 @@ class SnippetMetadataExtractor:
             snippet_type="python" if is_python else "markdown",
             requirements=iface_fields["requirements"],
             content_hash=hashlib.sha256(content.encode()).hexdigest()[:16],
-            semantic_hash=self._compute_semantic_hash(content, is_python=is_python),
+            semantic_hash=self._compute_semantic_hash(
+                content, is_python=is_python
+            ),
             interface_hash=interface.hash(),
             interface=interface,
             tools=tools,
@@ -159,10 +168,30 @@ class SnippetMetadataExtractor:
         """Detect tool names from content and namespaces."""
         tools = set(namespaces)
         known_tools = [
-            "samtools", "minimap2", "bwa", "gatk", "bcftools", "bedtools",
-            "picard", "fastqc", "star", "hisat2", "bowtie2", "salmon",
-            "kallisto", "mutect2", "strelka", "manta", "delly", "snpeff",
-            "freebayes", "varscan", "cnvkit", "lumpy", "svaba", "gridss",
+            "samtools",
+            "minimap2",
+            "bwa",
+            "gatk",
+            "bcftools",
+            "bedtools",
+            "picard",
+            "fastqc",
+            "star",
+            "hisat2",
+            "bowtie2",
+            "salmon",
+            "kallisto",
+            "mutect2",
+            "strelka",
+            "manta",
+            "delly",
+            "snpeff",
+            "freebayes",
+            "varscan",
+            "cnvkit",
+            "lumpy",
+            "svaba",
+            "gridss",
         ]
         content_lower = content.lower()
         for tool in known_tools:
@@ -170,7 +199,9 @@ class SnippetMetadataExtractor:
                 tools.add(tool)
         return list(tools)
 
-    def _compute_semantic_hash(self, content: str, is_python: bool = False) -> str:
+    def _compute_semantic_hash(
+        self, content: str, is_python: bool = False
+    ) -> str:
         """Compute hash of semantic content (code only, ignoring comments/whitespace)."""
         code_blocks = []
 
@@ -194,7 +225,9 @@ class SnippetMetadataExtractor:
                     lines.append(stripped)
             code_blocks.append("\n".join(lines))
         else:
-            for match in re.finditer(r"```\w+.*?\n(.*?)```", content, re.DOTALL):
+            for match in re.finditer(
+                r"```\w+.*?\n(.*?)```", content, re.DOTALL
+            ):
                 code = match.group(1)
                 lines = [
                     l.strip()
@@ -220,10 +253,30 @@ class SnippetMetadataExtractor:
         """Extract searchable keywords from path, title, tools, namespaces, args and results."""
         stopwords = {
             # generic English
-            "the", "and", "for", "with", "using", "from", "this", "def", "return",
+            "the",
+            "and",
+            "for",
+            "with",
+            "using",
+            "from",
+            "this",
+            "def",
+            "return",
             # pype-specific noise: common in every snippet/pipeline name but not searchable
-            "pipeline", "snippet", "results", "result", "run", "wrap", "wrapper",
-            "output", "outputs", "input", "inputs", "step", "job", "task",
+            "pipeline",
+            "snippet",
+            "results",
+            "result",
+            "run",
+            "wrap",
+            "wrapper",
+            "output",
+            "outputs",
+            "input",
+            "inputs",
+            "step",
+            "job",
+            "task",
         }
 
         keywords = set()

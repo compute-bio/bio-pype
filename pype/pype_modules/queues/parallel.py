@@ -34,9 +34,12 @@ from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
-from pype.utils.queues import ResourceManager, cascade_cancel_dependents, yaml_dump
+from pype.utils.queues import (
+    ResourceManager,
+    cascade_cancel_dependents,
+    yaml_dump,
+)
 from pype.utils.runtime import JobStatus
-
 
 if PYPE_NCPU:
     MAX_CPU = int(PYPE_NCPU)
@@ -65,16 +68,24 @@ class LocalResourceManager(ResourceManager):
         self.max_npus = max_npus
         self.allocated: Dict[str, Tuple[int, int, int, int]] = {}
 
-    def can_allocate(self, cpus: int, mem: int, gpus: int = 0, npus: int = 0) -> bool:
+    def can_allocate(
+        self, cpus: int, mem: int, gpus: int = 0, npus: int = 0
+    ) -> bool:
         used_cpu = sum(c for c, m, g, n in self.allocated.values())
         used_mem = sum(m for c, m, g, n in self.allocated.values())
         if used_cpu + cpus > self.max_cpus or used_mem + mem > self.max_mem:
             return False
         if self.max_gpus is not None:
-            if sum(g for c, m, g, n in self.allocated.values()) + gpus > self.max_gpus:
+            if (
+                sum(g for c, m, g, n in self.allocated.values()) + gpus
+                > self.max_gpus
+            ):
                 return False
         if self.max_npus is not None:
-            if sum(n for c, m, g, n in self.allocated.values()) + npus > self.max_npus:
+            if (
+                sum(n for c, m, g, n in self.allocated.values()) + npus
+                > self.max_npus
+            ):
                 return False
         return True
 
@@ -92,10 +103,14 @@ class LocalResourceManager(ResourceManager):
         stats = {
             "used_cpus": used_cpu,
             "max_cpus": self.max_cpus,
-            "pct_cpu": 100.0 * used_cpu / self.max_cpus if self.max_cpus > 0 else 0,
+            "pct_cpu": (
+                100.0 * used_cpu / self.max_cpus if self.max_cpus > 0 else 0
+            ),
             "used_mem": used_mem,
             "max_mem": self.max_mem,
-            "pct_mem": 100.0 * used_mem / self.max_mem if self.max_mem > 0 else 0,
+            "pct_mem": (
+                100.0 * used_mem / self.max_mem if self.max_mem > 0 else 0
+            ),
             "running_tasks": len(self.allocated),
         }
         if self.max_gpus is not None:
@@ -152,7 +167,10 @@ class ParallelCommandHandler(QueueCommandHandler):
                 runtime_data = _yaml.safe_load(f) or {}
             pid = None
             for job_data in runtime_data.values():
-                if isinstance(job_data, dict) and job_data.get("queue_id") == queue_id:
+                if (
+                    isinstance(job_data, dict)
+                    and job_data.get("queue_id") == queue_id
+                ):
                     pid = job_data.get("pid")
                     break
             if pid:
@@ -166,7 +184,9 @@ class ParallelCommandHandler(QueueCommandHandler):
                     pass
                 except PermissionError:
                     if self.log:
-                        self.log.log.error(f"Permission denied killing pid {pid}")
+                        self.log.log.error(
+                            f"Permission denied killing pid {pid}"
+                        )
                     return False
         except Exception as e:
             if self.log:
@@ -213,23 +233,25 @@ def _run_command(run_id: str, command: str, log_dir: str) -> int:
         return proc.wait()
 
 
-def _parse_requirements(requirements: Dict[str, Any]) -> Tuple[int, int, int, int]:
+def _parse_requirements(
+    requirements: Dict[str, Any],
+) -> Tuple[int, int, int, int]:
     """Return (cpus, mem_bytes, gpus, npus) from a requirements dict."""
     try:
         cpus = int(requirements.get("ncpu", 1))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         cpus = 1
     try:
         mem = bases_format(requirements.get("mem", "1gb"), 1024)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         mem = 1024**3
     try:
         gpus = int(requirements.get("gpu", 0))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         gpus = 0
     try:
         npus = int(requirements.get("npu", 0))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         npus = 0
     return cpus, mem, gpus, npus
 
@@ -252,7 +274,9 @@ class ParallelQueue(BaseQueue):
         root_dir = os.path.dirname(log.__path__)
         runtime_file = PipelineLogDir(root_dir).runtime_yaml
 
-        self.resource_manager = LocalResourceManager(MAX_CPU, MAX_MEM, MAX_GPU, MAX_NPU)
+        self.resource_manager = LocalResourceManager(
+            MAX_CPU, MAX_MEM, MAX_GPU, MAX_NPU
+        )
         self._executor = ProcessPoolExecutor(max_workers=MAX_CPU)
         # future -> (run_id, submission_id, cpus, mem, gpus, npus, log_dir)
         # submission_id serves as queue_id_guard — unique per submission attempt
@@ -261,7 +285,10 @@ class ParallelQueue(BaseQueue):
 
         handler = ParallelCommandHandler(runtime_file=runtime_file, log=log)
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
+            log,
+            runtime_file,
+            handler=handler,
+            poll_interval=PYPE_QUEUE_POLL_INTERVAL,
         )
 
     def _initialize_queue(self) -> None:
@@ -294,7 +321,9 @@ class ParallelQueue(BaseQueue):
     def _get_ready_jobs_queue_specific(self):
         return self.scheduler.get_ready_jobs()
 
-    def _submit_job(self, run_id: str, job_data: Dict[str, Any]) -> Optional[str]:
+    def _submit_job(
+        self, run_id: str, job_data: Dict[str, Any]
+    ) -> Optional[str]:
         """Allocate resources, submit to executor, return submission_id as queue_id."""
         requirements = job_data.get("requirements", {})
         cpus, mem, gpus, npus = _parse_requirements(requirements)
@@ -304,7 +333,9 @@ class ParallelQueue(BaseQueue):
         command = job_data.get("command", "")
         log_dir = QueueCommandHandler.extract_log_path(command)
         if log_dir is None:
-            raise PypeError(f"Cannot extract --log path from command for {run_id}")
+            raise PypeError(
+                f"Cannot extract --log path from command for {run_id}"
+            )
 
         self.resource_manager.allocate(run_id, cpus, mem, gpus, npus)
 
@@ -312,7 +343,15 @@ class ParallelQueue(BaseQueue):
         # resubmitted job's guard doesn't match a stale in-flight future.
         submission_id = generate_uid(8)[-8:]
         future = self._executor.submit(_run_command, run_id, command, log_dir)
-        self._futures[future] = (run_id, submission_id, cpus, mem, gpus, npus, log_dir)
+        self._futures[future] = (
+            run_id,
+            submission_id,
+            cpus,
+            mem,
+            gpus,
+            npus,
+            log_dir,
+        )
         return submission_id
 
     def _on_job_terminal(self, run_id: str, status: str) -> None:
@@ -332,7 +371,9 @@ class ParallelQueue(BaseQueue):
         # Step 1: running transitions — check for .pid file appearance in log_dir.
         # The worker writes the PID to disk right after spawning its subprocess.
         # Polling a file avoids passing multiprocessing.Queue across pickle boundaries.
-        for future, (frun_id, _, _, _, _, _, flog_dir) in list(self._futures.items()):
+        for future, (frun_id, _, _, _, _, _, flog_dir) in list(
+            self._futures.items()
+        ):
             if future.done() or frun_id in self._pids:
                 continue
             pid_file = QueueLogDir(flog_dir).pid_file
@@ -352,7 +393,9 @@ class ParallelQueue(BaseQueue):
                     frun_id,
                     JobStatus.RUNNING.value,
                     pid=pid,
-                    queue_id_guard=self.scheduler.snap.get(frun_id, {}).get("queue_id"),
+                    queue_id_guard=self.scheduler.snap.get(frun_id, {}).get(
+                        "queue_id"
+                    ),
                 ):
                     self._pids[frun_id] = pid
                     self.log.log.debug(f"[RUNNING] {frun_id} (pid {pid})")
@@ -371,8 +414,8 @@ class ParallelQueue(BaseQueue):
         for future in list(self._futures):
             if not future.done():
                 continue
-            run_id, submission_id, cpus, mem, gpus, npus, log_dir = self._futures.pop(
-                future
+            run_id, submission_id, cpus, mem, gpus, npus, log_dir = (
+                self._futures.pop(future)
             )
 
             point = self._poll_running_job_resources(
@@ -405,7 +448,9 @@ class ParallelQueue(BaseQueue):
 
             if exit_code == 0:
                 if self.runtime.update(
-                    run_id, JobStatus.COMPLETED.value, queue_id_guard=submission_id
+                    run_id,
+                    JobStatus.COMPLETED.value,
+                    queue_id_guard=submission_id,
                 ):
                     self.log.log.debug(f"[COMPLETED] {run_id}")
                     self._on_job_terminal(run_id, "completed")
@@ -466,8 +511,6 @@ class ParallelQueue(BaseQueue):
                 os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
-
-
 
 
 def get_handler(

@@ -66,10 +66,14 @@ def api_command(_method=None, *, needs_run_lock: bool = False):
     return decorate(_method) if _method is not None else decorate
 
 
-def command_needs_run_lock(handler: "QueueCommandHandler", cmd: Dict[str, Any]) -> bool:
+def command_needs_run_lock(
+    handler: "QueueCommandHandler", cmd: Dict[str, Any]
+) -> bool:
     """True if this command acts on the run and must hold the coordinator lock."""
     cmd_type = cmd.get("type") or cmd.get("command_type", "")
-    method = getattr(handler, cmd_type, None) if isinstance(cmd_type, str) else None
+    method = (
+        getattr(handler, cmd_type, None) if isinstance(cmd_type, str) else None
+    )
     return bool(getattr(method, "_pype_needs_run_lock", False))
 
 
@@ -91,8 +95,12 @@ def parse_command_data(
     """
     cmd_message = cmd.get("message", "{}")
     try:
-        data = json.loads(cmd_message) if isinstance(cmd_message, str) else cmd_message
-    except (json.JSONDecodeError, ValueError, TypeError):
+        data = (
+            json.loads(cmd_message)
+            if isinstance(cmd_message, str)
+            else cmd_message
+        )
+    except json.JSONDecodeError, ValueError, TypeError:
         data = {}
 
     # Add runtime context
@@ -132,7 +140,9 @@ def execute_command(
 
     # isinstance guard: getattr() raises TypeError on a non-string name, and the
     # API controls this field entirely (JSON gives no guarantee it is a string).
-    method = getattr(handler, cmd_type, None) if isinstance(cmd_type, str) else None
+    method = (
+        getattr(handler, cmd_type, None) if isinstance(cmd_type, str) else None
+    )
     if method is None or not getattr(method, "_pype_api_command", False):
         return {"success": False, "error": f"Unknown command: {cmd_type}"}
 
@@ -159,7 +169,7 @@ def _update_command_requirements(command: str, new_resources: dict) -> str:
         return f"{token} {command}"
     try:
         existing = json.loads(match.group(1))
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         existing = {}
     existing.update(new_resources)
     token = f"PYPE_SNIPPET_REQUIREMENTS={shlex.quote(json.dumps(existing))}"
@@ -265,7 +275,9 @@ class QueueCommandHandler(ABC):
             and job.get("queue_id")
         }
         if queue_id not in owned:
-            raise ValueError(f"Queue job '{queue_id}' does not belong to this pipeline")
+            raise ValueError(
+                f"Queue job '{queue_id}' does not belong to this pipeline"
+            )
         return queue_id
 
     @staticmethod
@@ -313,10 +325,14 @@ class QueueCommandHandler(ABC):
         if not isinstance(resources, dict) or not resources:
             raise ValueError("Missing or invalid resources dict")
         for key, value in resources.items():
-            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
+            if not isinstance(key, str) or not re.fullmatch(
+                r"[A-Za-z0-9_.-]+", key
+            ):
                 raise ValueError(f"Invalid resource key: {key!r}")
             if not isinstance(value, (str, int, float, bool)):
-                raise ValueError(f"Invalid value for resource '{key}': must be scalar")
+                raise ValueError(
+                    f"Invalid value for resource '{key}': must be scalar"
+                )
         return resources
 
     # ===== ABSTRACT METHODS - Queue-Specific Operations =====
@@ -489,7 +505,9 @@ class QueueCommandHandler(ABC):
             if log_type not in ["stdout", "stderr"]:
                 return None
             qlog = QueueLogDir(log_dir)
-            std_log_file = Path(qlog.stdout if log_type == "stdout" else qlog.stderr)
+            std_log_file = Path(
+                qlog.stdout if log_type == "stdout" else qlog.stderr
+            )
             std_log_content = ""
 
             if std_log_file.exists():
@@ -585,9 +603,14 @@ class QueueCommandHandler(ABC):
             return {"success": False, "error": str(e)}
 
         if log_type not in ("stdout", "stderr"):
-            return {"success": False, "error": f"Invalid log_type: {log_type!r}"}
+            return {
+                "success": False,
+                "error": f"Invalid log_type: {log_type!r}",
+            }
 
-        result = self._read_snippet_logs(runtime_file, task_id, log_type, log_lines)
+        result = self._read_snippet_logs(
+            runtime_file, task_id, log_type, log_lines
+        )
         if result:
             return {
                 "success": True,
@@ -635,7 +658,9 @@ class QueueCommandHandler(ABC):
                 return {
                     "success": success,
                     "queue_id": queue_id,
-                    "message": "Job cancelled" if success else "Cancellation failed",
+                    "message": (
+                        "Job cancelled" if success else "Cancellation failed"
+                    ),
                 }
             except Exception as e:
                 return {"success": False, "queue_id": queue_id, "error": str(e)}
@@ -646,20 +671,28 @@ class QueueCommandHandler(ABC):
             cancelled_jobs = []
 
             for run_id, job_data in runtime_data.items():
-                if Runtime.is_metadata_key(run_id) or not isinstance(job_data, dict):
+                if Runtime.is_metadata_key(run_id) or not isinstance(
+                    job_data, dict
+                ):
                     continue
                 status = job_data.get("status", "")
                 job_queue_id = job_data.get("queue_id")
                 if status in ("running", "submitted") and job_queue_id:
                     queue_ids_to_cancel.append(job_queue_id)
-                    cancelled_jobs.append({
-                        "run_id": run_id,
-                        "queue_id": job_queue_id,
-                        "name": job_data.get("name", run_id[:12]),
-                    })
+                    cancelled_jobs.append(
+                        {
+                            "run_id": run_id,
+                            "queue_id": job_queue_id,
+                            "name": job_data.get("name", run_id[:12]),
+                        }
+                    )
 
             if not queue_ids_to_cancel:
-                return {"success": True, "message": "No running jobs to cancel", "cancelled_count": 0}
+                return {
+                    "success": True,
+                    "message": "No running jobs to cancel",
+                    "cancelled_count": 0,
+                }
 
             success = self.cancel_jobs(queue_ids_to_cancel)
             return {
@@ -670,7 +703,10 @@ class QueueCommandHandler(ABC):
             }
 
         except Exception as e:
-            return {"success": False, "error": f"Failed to cancel pipeline: {e}"}
+            return {
+                "success": False,
+                "error": f"Failed to cancel pipeline: {e}",
+            }
 
     @api_command(needs_run_lock=True)
     def resubmit_job(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -790,7 +826,10 @@ class QueueCommandHandler(ABC):
         def _do_reset(data: dict) -> Dict[str, Any]:
             target = data.get(run_id)
             if not isinstance(target, dict):
-                return {"success": False, "error": f"Job '{run_id}' no longer exists"}
+                return {
+                    "success": False,
+                    "error": f"Job '{run_id}' no longer exists",
+                }
             if target.get("status") not in ("failed", "cancelled"):
                 return {
                     "success": False,
@@ -812,7 +851,12 @@ class QueueCommandHandler(ABC):
             reset_count = 0
             for dep_run_id in dependent_ids:
                 dep = data.get(dep_run_id, {})
-                if dep.get("status") in ("cancelled", "failed", "submitted", "running"):
+                if dep.get("status") in (
+                    "cancelled",
+                    "failed",
+                    "submitted",
+                    "running",
+                ):
                     _archive_job_attempt(dep)
                     dep["status"] = "pending"
                     data[dep_run_id] = dep
@@ -821,7 +865,11 @@ class QueueCommandHandler(ABC):
             msg = f"Job '{run_id}' reset to pending"
             if reset_count:
                 msg += f"; {reset_count} dependent(s) also reset"
-            return {"success": True, "message": msg, "reset_dependents": reset_count}
+            return {
+                "success": True,
+                "message": msg,
+                "reset_dependents": reset_count,
+            }
 
         return self.apply_runtime_change(_do_reset)
 
@@ -867,10 +915,15 @@ class QueueCommandHandler(ABC):
         def _do_edit(data: dict) -> Dict[str, Any]:
             job = data.get(run_id)
             if not isinstance(job, dict):
-                return {"success": False, "error": f"Job '{run_id}' no longer exists"}
+                return {
+                    "success": False,
+                    "error": f"Job '{run_id}' no longer exists",
+                }
             job.setdefault("requirements", {}).update(resources)
             if "command" in job:
-                job["command"] = _update_command_requirements(job["command"], resources)
+                job["command"] = _update_command_requirements(
+                    job["command"], resources
+                )
             return {
                 "success": True,
                 "message": f"Resources updated for job '{run_id}'",

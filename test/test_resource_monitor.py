@@ -7,7 +7,8 @@ import time
 import unittest
 from unittest.mock import MagicMock, Mock, mock_open, patch
 
-from pype.utils.resource_monitor import GPUMonitor, ProcessTreeTracker, ResourceMonitor
+from pype.utils.resource_monitor import (GPUMonitor, ProcessTreeTracker,
+                                         ResourceMonitor)
 
 
 class TestProcessTreeTracker(unittest.TestCase):

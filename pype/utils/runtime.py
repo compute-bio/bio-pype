@@ -60,7 +60,9 @@ def read_json_from_log_subdirs(
     return None
 
 
-def _compress_timeline(timeline: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _compress_timeline(
+    timeline: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
     """Reduce a resource_timeline list to a single averaged summary.
 
     Replaces thousands of per-poll-cycle points with one dict containing
@@ -187,7 +189,10 @@ class Runtime:
                 self._data[run_id] = {}
             job = self._data[run_id]
 
-            if queue_id_guard is not None and job.get("queue_id") != queue_id_guard:
+            if (
+                queue_id_guard is not None
+                and job.get("queue_id") != queue_id_guard
+            ):
                 return False
 
             # Don't regress a later-stage status back to submitted
@@ -206,11 +211,20 @@ class Runtime:
             if status is not None:
                 job["status"] = status
                 now = datetime.now().isoformat()
-                if status == JobStatus.SUBMITTED.value and "submitted_at" not in job:
+                if (
+                    status == JobStatus.SUBMITTED.value
+                    and "submitted_at" not in job
+                ):
                     job["submitted_at"] = now
-                if status == JobStatus.RUNNING.value and "started_at" not in job:
+                if (
+                    status == JobStatus.RUNNING.value
+                    and "started_at" not in job
+                ):
                     job["started_at"] = now
-                if status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+                if status in (
+                    JobStatus.COMPLETED.value,
+                    JobStatus.FAILED.value,
+                ):
                     if "completed_at" not in job:
                         job["completed_at"] = now
                     if "started_at" not in job:
@@ -226,7 +240,9 @@ class Runtime:
         """Append a resource sample point to the job's timeline."""
         with self._lock:
             if run_id in self._data:
-                self._data[run_id].setdefault("resource_timeline", []).append(point)
+                self._data[run_id].setdefault("resource_timeline", []).append(
+                    point
+                )
 
     def batch_update_resources(self, points: Dict[str, dict]) -> None:
         """Append resource timeline points for multiple jobs in a single lock acquisition."""
@@ -235,9 +251,13 @@ class Runtime:
         with self._lock:
             for run_id, point in points.items():
                 if run_id in self._data:
-                    self._data[run_id].setdefault("resource_timeline", []).append(point)
+                    self._data[run_id].setdefault(
+                        "resource_timeline", []
+                    ).append(point)
 
-    def cancel_many(self, run_ids: List[str], error_msg: str = "Cancelled") -> None:
+    def cancel_many(
+        self, run_ids: List[str], error_msg: str = "Cancelled"
+    ) -> None:
         """Mark multiple jobs as cancelled in one lock acquisition."""
         with self._lock:
             for run_id in run_ids:
@@ -257,12 +277,18 @@ class Runtime:
                 if run_id in self._data:
                     _archive_job_attempt(self._data[run_id])
                     self._data[run_id]["status"] = JobStatus.PENDING.value
-            if resources_override and target_run_id and target_run_id in self._data:
+            if (
+                resources_override
+                and target_run_id
+                and target_run_id in self._data
+            ):
                 self._data[target_run_id].setdefault("requirements", {}).update(
                     resources_override
                 )
 
-    def job_entries(self, snap: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def job_entries(
+        self, snap: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """Return only job entries (excluding __ metadata keys)."""
         data = snap if snap is not None else self.read()
         return {k: v for k, v in data.items() if not Runtime.is_metadata_key(k)}

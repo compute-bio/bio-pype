@@ -44,7 +44,6 @@ from pype.utils.runtime import (  # noqa: F401 — re-exported for backward comp
     read_json_from_log_subdirs,
 )
 
-
 _SNIPPET_MODULES: Optional[Dict[str, Any]] = None
 
 
@@ -252,7 +251,9 @@ def snippet_module_description(snippet_module: Any) -> str:
     # Case 1: .md snippet with mod dictionary
     if hasattr(snippet_module, "mod") and isinstance(snippet_module.mod, dict):
         description = snippet_module.mod.get("description", "")
-        return os.linesep.join([s for s in description.splitlines() if s.strip()])
+        return os.linesep.join(
+            [s for s in description.splitlines() if s.strip()]
+        )
 
     # Case 2: .py snippet with add_parser function
     if hasattr(snippet_module, "add_parser"):
@@ -354,7 +355,9 @@ def load_queue_handler(
     """
     try:
         # Get the get_handler function from the queue module
-        get_handler_func = get_module_method(queue_module, queue_name, "get_handler")
+        get_handler_func = get_module_method(
+            queue_module, queue_name, "get_handler"
+        )
         if get_handler_func is None:
             return None
 
@@ -363,7 +366,10 @@ def load_queue_handler(
         # (parallel needs it to find the pid of a job it is asked to cancel;
         # without it _cancel_job_impl silently succeeds without killing
         # anything), so pass it only where it is accepted.
-        if runtime_file and "runtime_file" in signature(get_handler_func).parameters:
+        if (
+            runtime_file
+            and "runtime_file" in signature(get_handler_func).parameters
+        ):
             handler = get_handler_func(runtime_data, runtime_file=runtime_file)
         else:
             handler = get_handler_func(runtime_data)
@@ -371,7 +377,11 @@ def load_queue_handler(
         # BaseQueue injects this when a coordinator is driving the run. Standalone
         # callers (the listener daemon, resume helpers) get one here, otherwise
         # every command that reads job state fails on a missing attribute.
-        if handler is not None and runtime_file and not hasattr(handler, "runtime"):
+        if (
+            handler is not None
+            and runtime_file
+            and not hasattr(handler, "runtime")
+        ):
             handler.runtime = Runtime(runtime_file)
 
         return handler
@@ -537,7 +547,9 @@ class SnippetRuntime:
         for command in self.runtime[self.run_id]["queue_commands"]:
             if pipe_nr <= 1:
                 submit_cmd.append(
-                    subprocess.Popen(shlex.split(command), stdout=subprocess.PIPE)
+                    subprocess.Popen(
+                        shlex.split(command), stdout=subprocess.PIPE
+                    )
                 )
             else:
                 submit_cmd.append(
@@ -559,7 +571,9 @@ class SnippetRuntime:
             )
             self.submit_queue(retry)
         if not out:
-            error_msg = "Command %s could not be submitted to the queue" % self.command
+            error_msg = (
+                "Command %s could not be submitted to the queue" % self.command
+            )
             self.log.log.error(error_msg)
             raise CommandError(error_msg, command=self.command)
         self.log.log.info("Command result with job ID: %s" % out)
@@ -573,7 +587,9 @@ class SnippetRuntime:
 
         if self.runtime_file:
             with open(self.runtime_file, "wt") as pipeline_runtime:
-                yaml.dump(self.runtime, pipeline_runtime, default_flow_style=False)
+                yaml.dump(
+                    self.runtime, pipeline_runtime, default_flow_style=False
+                )
 
     def change_sleep(self, sleep_sec: int) -> None:
         """Set the sleep duration after queue submission.
@@ -610,7 +626,9 @@ class SnippetRuntime:
             ```
         """
         if self.run_id in self.runtime:
-            status = self.runtime[self.run_id].get("status", JobStatus.PENDING.value)
+            status = self.runtime[self.run_id].get(
+                "status", JobStatus.PENDING.value
+            )
             if status == JobStatus.COMPLETED.value:
                 return True, "Already completed in previous run"
         return False, ""
@@ -648,11 +666,13 @@ class SnippetRuntime:
                         data_sizes = snippet_log.read_data_sizes()
                         if data_sizes:
                             self.runtime[self.run_id]["data_sizes"] = data_sizes
-                        resource_consumption = snippet_log.read_resource_consumption()
+                        resource_consumption = (
+                            snippet_log.read_resource_consumption()
+                        )
                         if resource_consumption:
-                            self.runtime[self.run_id]["resource_consumption"] = (
-                                resource_consumption
-                            )
+                            self.runtime[self.run_id][
+                                "resource_consumption"
+                            ] = resource_consumption
         except (ValueError, IndexError) as e:
             self.log.log.warning(
                 f"mark_completed: failed to attach resource data for {self.run_id}: {e}"
@@ -682,11 +702,13 @@ class SnippetRuntime:
                         data_sizes = snippet_log.read_data_sizes()
                         if data_sizes:
                             self.runtime[self.run_id]["data_sizes"] = data_sizes
-                        resource_consumption = snippet_log.read_resource_consumption()
+                        resource_consumption = (
+                            snippet_log.read_resource_consumption()
+                        )
                         if resource_consumption:
-                            self.runtime[self.run_id]["resource_consumption"] = (
-                                resource_consumption
-                            )
+                            self.runtime[self.run_id][
+                                "resource_consumption"
+                            ] = resource_consumption
         except (ValueError, IndexError) as e:
             self.log.log.warning(
                 f"mark_failed: failed to attach resource data for {self.run_id}: {e}"
@@ -745,7 +767,9 @@ class ResourceManager:
             *args: Task/job identifiers
             **kwargs: Queue-specific options
         """
-        raise NotImplementedError(f"{self.__class__.__name__} must implement release()")
+        raise NotImplementedError(
+            f"{self.__class__.__name__} must implement release()"
+        )
 
     def get_stats(self) -> Dict[str, Any]:
         """Return current resource utilization statistics.
@@ -805,7 +829,9 @@ def check_for_blocked_jobs(
     blocked_by_deps = scheduler.get_blocked_by_failed_deps()
     blocked_by_resources = []
     if resource_manager:
-        blocked_by_resources = scheduler.get_blocked_by_resources(resource_manager)
+        blocked_by_resources = scheduler.get_blocked_by_resources(
+            resource_manager
+        )
 
     reason_lines = [
         "=" * 80,
@@ -826,7 +852,9 @@ def check_for_blocked_jobs(
 
         reason_lines.append("")
         reason_lines.append("Jobs blocked by failed dependencies:")
-        for run_id, job_data, failed_deps in blocked_by_deps[:10]:  # Show first 10
+        for run_id, job_data, failed_deps in blocked_by_deps[
+            :10
+        ]:  # Show first 10
             job_name = job_data.get("name", run_id[:12])
             reason_lines.append(f"    - {job_name} (run_id: {run_id[:12]})")
             failed_dep_names = ", ".join([d[:12] for d in failed_deps])
@@ -837,7 +865,9 @@ def check_for_blocked_jobs(
 
     # Report jobs blocked by impossible resources (if resource manager provided)
     if blocked_by_resources:
-        blocked_by_resource_ids = [run_id for run_id, _, _, _ in blocked_by_resources]
+        blocked_by_resource_ids = [
+            run_id for run_id, _, _, _ in blocked_by_resources
+        ]
         all_blocked_ids.extend(blocked_by_resource_ids)
 
         reason_lines.append("")
@@ -857,7 +887,9 @@ def check_for_blocked_jobs(
             )
 
         if len(blocked_by_resources) > 5:
-            reason_lines.append(f"    ... and {len(blocked_by_resources) - 5} more")
+            reason_lines.append(
+                f"    ... and {len(blocked_by_resources) - 5} more"
+            )
 
     reason_lines.append("=" * 80)
 
@@ -958,7 +990,9 @@ def cascade_cancel_dependents(
     return to_cancel
 
 
-def _accumulate_coverage(coverage_s: Dict[str, float], co2: Dict[str, Any]) -> None:
+def _accumulate_coverage(
+    coverage_s: Dict[str, float], co2: Dict[str, Any]
+) -> None:
     """Add one job's ``intensity_coverage`` into the pipeline-wide tally.
 
     A job written before coverage existed has none; its duration is booked as
@@ -970,7 +1004,7 @@ def _accumulate_coverage(coverage_s: Dict[str, float], co2: Dict[str, Any]) -> N
         for kind, seconds in coverage.items():
             try:
                 coverage_s[kind] = coverage_s.get(kind, 0.0) + float(seconds)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
         return
     duration = co2.get("duration_seconds")
@@ -1049,8 +1083,12 @@ def _write_pipeline_carbon_summary(
     # The coordinator is not a job entry, but it is a process that ran for the
     # whole pipeline. Its consumption used to be missing from the total, which
     # made every stretch with no snippet running look free.
-    coordinator = runtime.get("__pipeline_metadata__", {}).get("coordinator", {})
-    coordinator_co2 = coordinator.get("co2") if isinstance(coordinator, dict) else None
+    coordinator = runtime.get("__pipeline_metadata__", {}).get(
+        "coordinator", {}
+    )
+    coordinator_co2 = (
+        coordinator.get("co2") if isinstance(coordinator, dict) else None
+    )
     coordinator_co2_g = 0.0
     if isinstance(coordinator_co2, dict):
         coordinator_co2_g = coordinator_co2.get("co2_g", 0.0)
@@ -1068,9 +1106,12 @@ def _write_pipeline_carbon_summary(
             summary["coordinator_co2_g"] = round(coordinator_co2_g, 4)
         if coverage_s:
             summary["intensity_coverage"] = {
-                kind: round(seconds, 1) for kind, seconds in sorted(coverage_s.items())
+                kind: round(seconds, 1)
+                for kind, seconds in sorted(coverage_s.items())
             }
-            summary["measured_fraction"] = round(measured_fraction(coverage_s), 4)
+            summary["measured_fraction"] = round(
+                measured_fraction(coverage_s), 4
+            )
         if total_gb > 0:
             summary["sci_g_co2_per_gb"] = round(total_co2_g / total_gb, 4)
             summary["total_gb_processed"] = round(total_gb, 4)

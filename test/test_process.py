@@ -16,16 +16,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, call, patch
 
 from pype.exceptions import CommandNamespaceError, EnvModulesError
-from pype.process import (
-    Command,
-    DockerConfig,
-    Namespace,
-    Volume,
-    get_module_cmd,
-    has_same_basedir,
-    is_direct_child_of,
-    program_string,
-)
+from pype.process import (Command, DockerConfig, Namespace, Volume,
+                          get_module_cmd, has_same_basedir, is_direct_child_of,
+                          program_string)
 from pype.utils.profiles import ProfileProgram
 
 

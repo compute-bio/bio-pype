@@ -14,8 +14,9 @@ Key functions:
 import os
 import subprocess
 import tempfile
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass
 from dataclasses import fields as dc_fields
+from dataclasses import is_dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -140,7 +141,9 @@ def validate_program(
     try:
         # Create command with minimal 'echo' script
         # The namespace setup/validation happens when run() is called
-        cmd = Command(cmd="echo validation", name="validate", log=log, profile=profile)
+        cmd = Command(
+            cmd="echo validation", name="validate", log=log, profile=profile
+        )
         cmd.add_namespace(program)
         cmd.run(capture_stderr=True)
         cmd.proc.wait()
@@ -151,7 +154,10 @@ def validate_program(
 
         if return_code != 0 and log:
             log.log.error(f"[validate_program exited with] {return_code}")
-            return (False, f"{namespace_str} failed with return code {return_code}")
+            return (
+                False,
+                f"{namespace_str} failed with return code {return_code}",
+            )
         if stderr_output:
             error_lines = []
             for line in stderr_output.split("\n"):
@@ -242,13 +248,21 @@ def print_checks(check: Dict[str, Any], profile_dict: Dict[str, Any]) -> None:
             type_str = "path"
 
         # Get status and message from value dict
-        is_success = value.get("success", value) if isinstance(value, dict) else value
-        message = value.get("message", "") if isinstance(value, dict) else str(value)
+        is_success = (
+            value.get("success", value) if isinstance(value, dict) else value
+        )
+        message = (
+            value.get("message", "") if isinstance(value, dict) else str(value)
+        )
 
         if is_success is True:
-            print(f"{greencol}{type_check} OK{endcol} - {key} {type_str}: {message}")
+            print(
+                f"{greencol}{type_check} OK{endcol} - {key} {type_str}: {message}"
+            )
         else:
-            print(f"{redcol}{type_check} ERROR{endcol} - {key} {type_str}: {message}")
+            print(
+                f"{redcol}{type_check} ERROR{endcol} - {key} {type_str}: {message}"
+            )
 
 
 def get_profiles_specs(
@@ -468,14 +482,19 @@ class ProfileSpec(Profile):
             info_template_paths = self.info.get("template_paths", {}) or {}
         for path_spec in info_template_paths.values():
             template_str = (
-                path_spec.get("template", "") if isinstance(path_spec, dict) else ""
+                path_spec.get("template", "")
+                if isinstance(path_spec, dict)
+                else ""
             )
             if isinstance(template_str, str):
                 all_refs.update(template_variables(template_str))
 
         # Programs path/modulepath may also reference user args (e.g. %(modulepath)s)
         for prog in getattr(self, "programs", {}).values():
-            for val in (getattr(prog, "path", None), getattr(prog, "modulepath", None)):
+            for val in (
+                getattr(prog, "path", None),
+                getattr(prog, "modulepath", None),
+            ):
                 if isinstance(val, str):
                     all_refs.update(template_variables(val))
 
@@ -524,11 +543,15 @@ class ProfileSpec(Profile):
             if isinstance(value, str):
                 try:
                     return value % tv
-                except (KeyError, TypeError):
+                except KeyError, TypeError:
                     return value
             return value
 
-        info = dict(self.info) if isinstance(getattr(self, "info", None), dict) else {}
+        info = (
+            dict(self.info)
+            if isinstance(getattr(self, "info", None), dict)
+            else {}
+        )
         info.pop("arguments", None)
 
         profile_data: Dict[str, Any] = {"info": info}
@@ -537,7 +560,9 @@ class ProfileSpec(Profile):
 
         profile_data["files"] = built_files
         if getattr(self, "variables", {}):
-            profile_data["variables"] = {k: _sub(v) for k, v in self.variables.items()}
+            profile_data["variables"] = {
+                k: _sub(v) for k, v in self.variables.items()
+            }
 
         if getattr(self, "programs", {}):
             progs: Dict[str, Any] = {}
@@ -546,7 +571,8 @@ class ProfileSpec(Profile):
                     prog_dict = {
                         f.name: getattr(v, f.name)
                         for f in dc_fields(v)
-                        if getattr(v, f.name) is not None and f.name != "program_name"
+                        if getattr(v, f.name) is not None
+                        and f.name != "program_name"
                     }
                     # path and modulepath may contain %(var)s placeholders
                     for field in ("path", "modulepath"):
@@ -559,12 +585,17 @@ class ProfileSpec(Profile):
 
         out_path = self.output_profile_path()
         with open(out_path, "w") as fh:
-            yaml.dump(profile_data, fh, default_flow_style=False, sort_keys=False)
+            yaml.dump(
+                profile_data, fh, default_flow_style=False, sort_keys=False
+            )
         return out_path
 
 
 def pull_singularity_image(
-    namespace: Namespace, docker: DockerConfig, tmp: str = "/tmp", log: Any = None
+    namespace: Namespace,
+    docker: DockerConfig,
+    tmp: str = "/tmp",
+    log: Any = None,
 ) -> Dict[str, Any]:
     """Pull a Singularity image for a docker-namespace program.
 
@@ -628,7 +659,9 @@ def pull_singularity_image(
             }
 
         # Use shared function to get target path
-        sif_path = get_singularity_image_path(namespace_item, version, docker.cache_dir)
+        sif_path = get_singularity_image_path(
+            namespace_item, version, docker.cache_dir
+        )
 
         # Check if already exists
         if sif_path.exists():
@@ -796,9 +829,11 @@ def pull_docker_image(
     except subprocess.TimeoutExpired:
         return {
             "success": False,
-            "image_name": f"{registry}/{image_path}:{version}"
-            if "registry" in locals()
-            else None,
+            "image_name": (
+                f"{registry}/{image_path}:{version}"
+                if "registry" in locals()
+                else None
+            ),
             "message": f"Pull timed out ({PYPE_PULL_TIMEOUT}s)",
         }
     except Exception as e:
@@ -810,7 +845,10 @@ def pull_docker_image(
 
 
 def check_conda_environment(
-    namespace: Namespace, program: ProfileProgram, conda_exec: str, log: Any = None
+    namespace: Namespace,
+    program: ProfileProgram,
+    conda_exec: str,
+    log: Any = None,
 ) -> Dict[str, Any]:
     """Check if conda environment exists.
 
@@ -884,9 +922,7 @@ def check_conda_environment(
                 if has_spec:
                     message = f"Environment not found at {full_env_path} (can be created from spec)"
                 else:
-                    message = (
-                        f"Environment not found at {full_env_path} (no spec provided)"
-                    )
+                    message = f"Environment not found at {full_env_path} (no spec provided)"
 
                 return {
                     "success": False,
@@ -899,7 +935,9 @@ def check_conda_environment(
         else:
             # Name-based environment - use conda env list
             cmd = [conda_exec, "env", "list"]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=30
+            )
 
             if result.returncode != 0:
                 return {
@@ -936,11 +974,11 @@ def check_conda_environment(
 
             # Environment not found
             if has_spec:
-                message = (
-                    f"Environment '{conda_env}' not found (can be created from spec)"
-                )
+                message = f"Environment '{conda_env}' not found (can be created from spec)"
             else:
-                message = f"Environment '{conda_env}' not found (no spec provided)"
+                message = (
+                    f"Environment '{conda_env}' not found (no spec provided)"
+                )
 
             return {
                 "success": False,
@@ -1175,7 +1213,11 @@ def pull_profile_images(
                 log.log.info(f"Pulling image for {program_name}...")
             if docker.is_singularity:
                 result = pull_singularity_image(namespace, docker, tmp, log)
-                if result["success"] and result.get("sif_path") and storage_backend:
+                if (
+                    result["success"]
+                    and result.get("sif_path")
+                    and storage_backend
+                ):
                     storage_backend.stage_program(
                         profile.__name__, program_name, Path(result["sif_path"])
                     )
@@ -1195,12 +1237,18 @@ def pull_profile_images(
             ):
                 # Environment missing but we have spec and --create flag
                 if log:
-                    log.log.info(f"Creating conda environment for {program_name}...")
+                    log.log.info(
+                        f"Creating conda environment for {program_name}..."
+                    )
                 create_result = create_conda_environment(
                     namespace, program_obj, conda_exec, tmp, log
                 )
                 result = create_result
-                if result["success"] and result.get("env_path") and storage_backend:
+                if (
+                    result["success"]
+                    and result.get("env_path")
+                    and storage_backend
+                ):
                     storage_backend.stage_program(
                         profile.__name__, program_name, Path(result["env_path"])
                     )

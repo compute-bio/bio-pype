@@ -29,7 +29,6 @@ from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, get_module_method
 from pype.utils.logs import QueueLogDir
 from pype.utils.queue_base import resample_timeline
-from pype.utils.runlock import FORCE_TAKEOVER_ENV
 from pype.utils.queues import (
     _archive_job_attempt,
     _restore_environment_from_yaml,
@@ -39,6 +38,7 @@ from pype.utils.queues import (
     load_queue_handler,
     read_pipeline_runtime,
 )
+from pype.utils.runlock import FORCE_TAKEOVER_ENV
 from pype.utils.runtime import JobStatus
 
 _RESAMPLE_INTERVAL: int = (
@@ -51,7 +51,7 @@ def _extract_log_dir(command: str) -> Optional[str]:
     parts = command.split()
     try:
         return parts[parts.index("--log") + 1]
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         return None
 
 
@@ -122,7 +122,9 @@ def _sync_runtime_with_queue(
         queue_id = job_data.get("queue_id")
         command = job_data.get("command", "")
         log_dir = (
-            handler.extract_log_path(command) if handler else _extract_log_dir(command)
+            handler.extract_log_path(command)
+            if handler
+            else _extract_log_dir(command)
         )
         snippet_name = extract_snippet_name(command)
 
@@ -153,7 +155,10 @@ def _sync_runtime_with_queue(
             job_data["status"] = JobStatus.RUNNING.value
             log.log.info(f"Sync: {job_id} → running (from queue)")
 
-        elif queue_status in (JobStatus.PENDING.value, JobStatus.SUBMITTED.value):
+        elif queue_status in (
+            JobStatus.PENDING.value,
+            JobStatus.SUBMITTED.value,
+        ):
             job_data["status"] = JobStatus.SUBMITTED.value
             log.log.info(f"Sync: {job_id} → submitted (still queued)")
 
@@ -171,7 +176,9 @@ def _sync_runtime_with_queue(
                 job_data["status"] = JobStatus.COMPLETED.value
                 snippet_log = QueueLogDir(log_dir).snippet_log(snippet_name)
                 if "completed_at" not in job_data:
-                    job_data["completed_at"] = snippet_log.completion_time() or now
+                    job_data["completed_at"] = (
+                        snippet_log.completion_time() or now
+                    )
                 if "started_at" not in job_data:
                     job_data["started_at"] = snippet_log.start_time() or now
                 log.log.info(f"Sync: {job_id} → completed (from log)")
@@ -374,7 +381,9 @@ def _execute_resume(
             PYPE_QUEUES, queue, runtime_data, runtime_file=runtime_yaml
         )
         if queue_handler:
-            log.log.info(f"Queue handler loaded: {queue_handler.__class__.__name__}")
+            log.log.info(
+                f"Queue handler loaded: {queue_handler.__class__.__name__}"
+            )
 
         if not cancel_running:
             # Reconcile YAML with actual queue/log state — no cancellations
@@ -385,9 +394,13 @@ def _execute_resume(
         else:
             # Opt-in: cancel running/submitted jobs to prevent duplicates
             if queue_handler:
-                log.log.info("Cancelling any running/submitted jobs before resuming...")
+                log.log.info(
+                    "Cancelling any running/submitted jobs before resuming..."
+                )
                 _cancel_running_jobs(runtime_yaml, queue_handler, log)
-                log.log.info("Resetting cancelled jobs to pending for re-execution...")
+                log.log.info(
+                    "Resetting cancelled jobs to pending for re-execution..."
+                )
             else:
                 log.log.warning(
                     "No queue handler available - skipping job cancellation. "
@@ -419,7 +432,9 @@ def _execute_resume(
         return False
 
 
-def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> None:
+def _cancel_running_jobs(
+    runtime_yaml: str, queue_handler: Any, log: Any
+) -> None:
     """Cancel all running or submitted jobs before resuming.
 
     This prevents duplicate job execution when resuming after a crash.
@@ -457,7 +472,9 @@ def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> Non
                 try:
                     result = queue_handler.cancel({"queue_id": queue_id})
                     if result.get("success"):
-                        log.log.info(f"Cancelled job {job_id} (queue_id: {queue_id})")
+                        log.log.info(
+                            f"Cancelled job {job_id} (queue_id: {queue_id})"
+                        )
                         job_data["status"] = JobStatus.CANCELLED.value
                         cancelled_count += 1
                     else:
@@ -470,7 +487,9 @@ def _cancel_running_jobs(runtime_yaml: str, queue_handler: Any, log: Any) -> Non
         # Write back updated statuses if any jobs were cancelled
         if cancelled_count > 0:
             with open(runtime_yaml, "wt") as f:
-                yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
+                yaml.dump(
+                    runtime_data, f, default_flow_style=False, sort_keys=False
+                )
             log.log.info(
                 f"Successfully cancelled {cancelled_count} job(s) and marked as 'cancelled'"
             )
@@ -512,14 +531,18 @@ def _apply_force_mode(
         if modified > 0:
             # Write back to file
             with open(runtime_yaml, "wt") as f:
-                yaml.dump(runtime_data, f, default_flow_style=False, sort_keys=False)
+                yaml.dump(
+                    runtime_data, f, default_flow_style=False, sort_keys=False
+                )
             log.log.info(f"Reset {modified} job(s) to pending status")
 
     except Exception as e:
         log.log.error(f"Failed to apply force mode: {e}")
 
 
-def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+def add_parser(
+    subparsers: _SubParsersAction, module_name: str
+) -> ArgumentParser:
     """Add resume command parser."""
     # Create empty parser - arguments are added in resume_args()
     # This prevents parent parse_known_args() from consuming our arguments
@@ -531,7 +554,9 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
     )
 
 
-def resume_args(parser: ArgumentParser, argv: list, profile: str) -> Optional[Any]:
+def resume_args(
+    parser: ArgumentParser, argv: list, profile: str
+) -> Optional[Any]:
     """Process resume command arguments.
 
     Args:

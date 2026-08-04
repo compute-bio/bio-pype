@@ -13,10 +13,7 @@ import unittest
 
 import yaml
 
-from pype.utils.queues import (
-    JobStatus,
-    SnippetRuntime,
-)
+from pype.utils.queues import JobStatus, SnippetRuntime
 from pype.utils.runtime import Runtime as _Runtime
 
 

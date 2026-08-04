@@ -30,7 +30,9 @@ def detect_module_root(file_path: Path) -> Optional[Path]:
 
         # Check if this directory contains expected subdirectories
         expected_dirs = {"snippets", "profiles", "pipelines", "queues"}
-        found_dirs = {d.name for d in path.iterdir() if d.is_dir()} & expected_dirs
+        found_dirs = {
+            d.name for d in path.iterdir() if d.is_dir()
+        } & expected_dirs
 
         # If we found at least some of the expected directories, this is likely the root
         if found_dirs:
@@ -61,7 +63,9 @@ def _discover_modules_in_dir(workspace_root: Path) -> tuple:
     return sorted(snippet_paths), sorted(profile_paths), sorted(pipeline_paths)
 
 
-def discover_modules(workspace_root: Optional[Path] = None) -> ValidationContext:
+def discover_modules(
+    workspace_root: Optional[Path] = None,
+) -> ValidationContext:
     """Discover all snippets, profiles, and pipelines in a workspace.
 
     Expects workspace_root to be a module folder with:

@@ -19,19 +19,15 @@ from unittest import mock
 
 import yaml
 
+from pype.exceptions import PipelineRunLockError
 from pype.modules.compute_bio import _execute_daemon_command
 from pype.pype_modules.queues.parallel import ParallelCommandHandler
 from pype.utils import resource_monitor
-from pype.exceptions import PipelineRunLockError
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import command_needs_run_lock, execute_command
+from pype.utils.runlock import (FORCE_TAKEOVER_ENV, CoordinatorLock,
+                                coordinator_job_id, force_takeover_requested)
 from pype.utils.runtime import Runtime
-from pype.utils.runlock import (
-    FORCE_TAKEOVER_ENV,
-    CoordinatorLock,
-    coordinator_job_id,
-    force_takeover_requested,
-)
 
 
 class FakeHandler:

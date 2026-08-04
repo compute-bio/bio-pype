@@ -8,7 +8,7 @@ from copy import copy
 from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from pype.__config__ import (
     PYPE_CONDA,
@@ -18,7 +18,10 @@ from pype.__config__ import (
 )
 from pype.exceptions import CommandError, CommandNamespaceError, EnvModulesError
 from pype.misc import generate_uid
-from pype.utils.containers import get_singularity_image_path, parse_container_reference
+from pype.utils.containers import (
+    get_singularity_image_path,
+    parse_container_reference,
+)
 from pype.utils.logs import SnippetLogDir
 from pype.utils.overlay import OverlayVolume, _resolve_backend
 
@@ -56,7 +59,9 @@ def get_module_cmd():
     try:
         modules_home = os.environ.get("MODULESHOME")
         if not modules_home:
-            raise EnvModulesError("No MODULESHOME variable found in the environment")
+            raise EnvModulesError(
+                "No MODULESHOME variable found in the environment"
+            )
 
         modules_path = Path(modules_home) / "init/python.py"
         if not modules_path.exists():
@@ -70,7 +75,7 @@ def get_module_cmd():
         raise EnvModulesError(f"Module command not found: {e}")
 
 
-def program_string(program_dict: Dict[str, str]) -> str:
+def program_string(program_dict: dict[str, str]) -> str:
     """Format program string from dictionary."""
     try:
         return f"{program_dict['path']}/{program_dict['version']}"
@@ -119,7 +124,9 @@ class Volume:
 
         # Generate random subfolder for binding
         random_str = generate_uid(12, False)
-        bind_base = Path(self.bind_prefix) / random_str / Path(self.to_bind).name
+        bind_base = (
+            Path(self.bind_prefix) / random_str / Path(self.to_bind).name
+        )
 
         self.bind_volume = str(bind_base)
         # When to_bind == path (root-level dir special case), the dir itself is
@@ -209,9 +216,9 @@ class Command:
         profile: Configuration profile for the environment
         log: Logger instance for command execution tracking
         docker: Container runtime configuration
-        inputs: List of input files required by the command
-        outputs: List of output files produced by the command
-        volumes: List of volumes to mount in container environments
+        inputs: list of input files required by the command
+        outputs: list of output files produced by the command
+        volumes: list of volumes to mount in container environments
     """
 
     def __init__(self, cmd: str, log: Any, profile: Any, name: str = ""):
@@ -247,11 +254,11 @@ class Command:
         self.procin: Optional[Command] = None
 
         # File tracking
-        self.inputs: List[str] = []
-        self.outputs: List[str] = []
-        self._output_harvest: Dict[str, bool] = {}
-        self.volumes: List[Volume] = []
-        self.overlay_volumes: List[OverlayVolume] = []
+        self.inputs: list[str] = []
+        self.outputs: list[str] = []
+        self._output_harvest: dict[str, bool] = {}
+        self.volumes: list[Volume] = []
+        self.overlay_volumes: list[OverlayVolume] = []
 
         # Runtime configuration
         self.uid = os.geteuid
@@ -289,12 +296,12 @@ class Command:
         if not hasattr(self._log_ext, "__path__"):
             return
         manifest_path = SnippetLogDir(self._log_ext.__path__).input_manifest
-        data: Dict[str, List[str]] = {"inputs": [], "outputs": []}
+        data: dict[str, list[str]] = {"inputs": [], "outputs": []}
         if os.path.isfile(manifest_path):
             try:
                 with open(manifest_path, "r") as f:
                     data = json.load(f)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 data = {"inputs": [], "outputs": []}
         paths = set(data.get(key, []))
         paths.add(path)
@@ -330,7 +337,9 @@ class Command:
             if ov is not None:
                 random_str = generate_uid(12, False)
                 bind_base = (
-                    Path(volume.bind_prefix) / random_str / Path(ov.scratch_dir).name
+                    Path(volume.bind_prefix)
+                    / random_str
+                    / Path(ov.scratch_dir).name
                 )
                 volume.to_bind = ov.scratch_dir
                 volume.bind_volume = str(bind_base)
@@ -340,7 +349,9 @@ class Command:
                     else str(bind_base)
                 )
 
-        new_to_bind = volume.to_bind  # effective mount root (parent dir for outputs)
+        new_to_bind = (
+            volume.to_bind
+        )  # effective mount root (parent dir for outputs)
         for i in range(n_volumes):
             path_i = self.volumes[i].to_bind
             mode_i = self.volumes[i].mode
@@ -357,7 +368,7 @@ class Command:
         """Normalize volumes to avoid duplicates for bind mounts.
 
         Returns:
-            List of unique volumes for bind mounts (deduplicated).
+            list of unique volumes for bind mounts (deduplicated).
             Note: self.volumes is kept intact for path substitution.
         """
         _unique_volumes_list_ = []
@@ -385,11 +396,17 @@ class Command:
         env = dict(os.environ)
         env["TMPDIR"] = str(self.tmp)
         self.proc = subprocess.Popen(
-            self.cmd, stdin=self.stdin, stdout=self.stdout, stderr=stderr_pipe, env=env
+            self.cmd,
+            stdin=self.stdin,
+            stdout=self.stdout,
+            stderr=stderr_pipe,
+            env=env,
         )
         self.stdout = self.proc.stdout
 
-    def run(self, local_script: bool = False, capture_stderr: bool = False) -> None:
+    def run(
+        self, local_script: bool = False, capture_stderr: bool = False
+    ) -> None:
         """Execute the command.
 
         Args:
@@ -398,7 +415,9 @@ class Command:
         """
         self.backend.prepare_inputs(self.inputs, self.overlay_volumes)
         if hasattr(self, "namespace") and self.namespace.name:
-            self.backend.restore_program(self.profile.__name__, self.namespace.name)
+            self.backend.restore_program(
+                self.profile.__name__, self.namespace.name
+            )
         self.backend.prepare_outputs(
             self.outputs, self._output_harvest, self.overlay_volumes
         )
@@ -406,11 +425,17 @@ class Command:
         if hasattr(self, "namespace") and self.namespace.type == "docker":
             self.docker_run(local_script)
         elif hasattr(self, "namespace") and self.namespace.type == "env_module":
-            self.module_run(local_script=local_script, capture_stderr=capture_stderr)
+            self.module_run(
+                local_script=local_script, capture_stderr=capture_stderr
+            )
         elif hasattr(self, "namespace") and self.namespace.type == "conda":
-            self.conda_run(local_script=local_script, capture_stderr=capture_stderr)
+            self.conda_run(
+                local_script=local_script, capture_stderr=capture_stderr
+            )
         else:
-            self.local_run(local_script=local_script, capture_stderr=capture_stderr)
+            self.local_run(
+                local_script=local_script, capture_stderr=capture_stderr
+            )
 
     def docker_run(self, local_script: bool) -> None:
         """Execute command within a container environment.
@@ -505,8 +530,12 @@ class Command:
         try:
             docker_image = self.namespace.last()
         except AttributeError:
-            self.log.error("A namespace is required before executing a Docker command")
-            raise Exception("A namespace is required before executing a Docker command")
+            self.log.error(
+                "A namespace is required before executing a Docker command"
+            )
+            raise Exception(
+                "A namespace is required before executing a Docker command"
+            )
 
         # Construct final docker command
         volumes_files = " ".join(volumes_files)
@@ -600,7 +629,9 @@ class Command:
             # Path-based: conda run -p <path>/<name>
             full_path = os.path.join(env_path, env_name)
             conda_cmd = f"{PYPE_CONDA} run -p {full_path}"
-            self.log.info(f"Running command in conda environment at path: {full_path}")
+            self.log.info(
+                f"Running command in conda environment at path: {full_path}"
+            )
         else:
             # Name-based: conda run -n <name>
             conda_cmd = f"{PYPE_CONDA} run -n {env_name}"
@@ -640,7 +671,7 @@ class Command:
                 self.log.info(f"Close {node.procin.name} stdout stream")
             node = node.procin
 
-    def close(self, ignore_returncode: bool = False) -> Tuple[Any, int]:
+    def close(self, ignore_returncode: bool = False) -> tuple[Any, int]:
         """Close command and return result with exit code.
 
         Args:
@@ -648,7 +679,7 @@ class Command:
                              If True, ignore exit code (legacy behavior).
 
         Returns:
-            Tuple of (communicate_result, returncode)
+            tuple of (communicate_result, returncode)
 
         Raises:
             CommandError: If returncode != 0 and ignore_returncode is False
@@ -665,7 +696,9 @@ class Command:
             while node is not None:
                 node.proc.wait()
                 child_returncode = node.proc.returncode
-                self.log.info(f"Terminate {node.name} (exit code: {child_returncode})")
+                self.log.info(
+                    f"Terminate {node.name} (exit code: {child_returncode})"
+                )
                 if child_returncode > returncode:
                     returncode = child_returncode
                 node = node.procin
@@ -709,7 +742,7 @@ class Command:
         another overlay path as a prefix).  Docker volumes take precedence
         over overlay volumes when the same path appears in both.
         """
-        sub_map: Dict[str, str] = {}
+        sub_map: dict[str, str] = {}
         for volume in self.volumes:
             if volume.path not in sub_map:
                 sub_map[volume.path] = volume.bind_file
@@ -785,20 +818,22 @@ class Namespace:
             namespace: Original namespace string (e.g., 'docker@sequenza/sequenza')
             str: Parsed namespace item (e.g., 'sequenza/sequenza')
             version: Program version string
-            list: List of resolved namespace items
+            list: list of resolved namespace items
             docker_extra_args: Extra arguments for container runtimes
 
         Raises:
             CommandNamespaceError: For invalid namespace format or unsupported types
         """
         self.type: Optional[str] = None
-        self.list: List[str] = []
-        self.modulepaths: List[str] = []
+        self.list: list[str] = []
+        self.modulepaths: list[str] = []
         self.docker_extra_args = ""
         self.version = None
         self.namespace = None
         self.str = None
-        self.name: str = program.program_name  # profile dict key — unique per profile
+        self.name: str = (
+            program.program_name
+        )  # profile dict key — unique per profile
         self.log = log
         self.program = program
 
@@ -837,7 +872,9 @@ class Namespace:
             self.modulepaths += dep_nm.modulepaths
         if self.type == "env_module":
             self.list.append(
-                program_string({"namespace": namespace_item, "version": version_str})
+                program_string(
+                    {"namespace": namespace_item, "version": version_str}
+                )
             )
             if program.modulepath:
                 self.modulepaths.append(program.modulepath)

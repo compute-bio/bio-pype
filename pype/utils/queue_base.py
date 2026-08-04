@@ -28,12 +28,13 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 import yaml
 
 from pype.__config__ import PYPE_MONITOR_FLUSH_INTERVAL, PYPE_MONITOR_INTERVAL
-from pype.utils.carbon import estimate_job_co2_from_samples, pipeline_power_curve
-from pype.utils.resource_monitor import ResourceMonitor
+from pype.utils.carbon import (
+    estimate_job_co2_from_samples,
+    pipeline_power_curve,
+)
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.progress import ProgressDisplay
-from pype.utils.runlock import CoordinatorLock, force_takeover_requested
 from pype.utils.queues import (
     ResourceManager,
     cascade_cancel_dependents,
@@ -42,6 +43,8 @@ from pype.utils.queues import (
     handle_graceful_shutdown,
     show_final_summary,
 )
+from pype.utils.resource_monitor import ResourceMonitor
+from pype.utils.runlock import CoordinatorLock, force_takeover_requested
 from pype.utils.runtime import JobStatus, Runtime
 from pype.utils.scheduler import Scheduler
 
@@ -62,7 +65,9 @@ class NoOpResourceManager(ResourceManager):
         return {}
 
 
-def samples_to_point(samples: List[Dict[str, Any]], t: Any = None) -> Dict[str, Any]:
+def samples_to_point(
+    samples: List[Dict[str, Any]], t: Any = None
+) -> Dict[str, Any]:
     """Average a list of raw resource samples into one compact timeline point.
 
     Used both by the live coordinator (one point per poll interval) and by
@@ -224,7 +229,9 @@ class BaseQueue(ABC):
         # File-offset cache for incremental resource_timeline updates.
         # Keyed by (run_id, queue_id) so a resubmission (new queue_id) starts
         # from offset 0 without any explicit reset logic.
-        self._last_resource_sample_idx: Dict[Tuple[str, Optional[str]], int] = {}
+        self._last_resource_sample_idx: Dict[Tuple[str, Optional[str]], int] = (
+            {}
+        )
         # Tracks (run_id, queue_id) pairs whose terminal transition has been
         # processed by this monitor session (update_job_status written +
         # _on_job_terminal called). This is monitor bookkeeping, not job state.
@@ -244,7 +251,9 @@ class BaseQueue(ABC):
         existing_run_id = metadata.get("run_id")
         existing_worker_id = metadata.get("worker_id")
         if existing_run_id:
-            self.log.log.info(f"Found existing run_id in metadata: {existing_run_id}")
+            self.log.log.info(
+                f"Found existing run_id in metadata: {existing_run_id}"
+            )
         if existing_worker_id:
             self.log.log.info(
                 f"Found existing worker_id in metadata: {existing_worker_id}"
@@ -280,7 +289,9 @@ class BaseQueue(ABC):
                     f"worker_id {self.api_client.worker_id} to metadata"
                 )
         else:
-            self.log.log.info("API integration not configured or failed to initialize")
+            self.log.log.info(
+                "API integration not configured or failed to initialize"
+            )
 
     def _cleanup_api_watchers(self) -> None:
         """Send final progress and stop API watcher processes."""
@@ -294,7 +305,9 @@ class BaseQueue(ABC):
 
         if self.progress_watcher or self.command_watcher:
             try:
-                stop_api_watchers(self.progress_watcher, self.command_watcher, self.log)
+                stop_api_watchers(
+                    self.progress_watcher, self.command_watcher, self.log
+                )
             except Exception as e:
                 self.log.log.warning(f"Error stopping API watchers: {e}")
 
@@ -429,7 +442,9 @@ class BaseQueue(ABC):
             self._apply_pending_commands()
 
     def _log_dir(self) -> PipelineLogDir:
-        return PipelineLogDir(os.path.dirname(os.path.abspath(self.runtime_file)))
+        return PipelineLogDir(
+            os.path.dirname(os.path.abspath(self.runtime_file))
+        )
 
     def _start_coordinator_monitor(self) -> None:
         """Measure the coordinator itself for the whole run.
@@ -545,7 +560,9 @@ class BaseQueue(ABC):
                     # dependents should trigger the blocking check even if no job
                     # has failed or completed yet.
                     has_any_terminal = (
-                        stats["completed"] + stats["failed"] + stats["cancelled"]
+                        stats["completed"]
+                        + stats["failed"]
+                        + stats["cancelled"]
                     ) > 0
 
                     # Blocking check: idle queue (nothing running or ready) with
@@ -742,7 +759,9 @@ class BaseQueue(ABC):
         """Count actual jobs (excluding metadata entries)."""
         return len(self.scheduler.snap)
 
-    def _detect_blocked_jobs(self) -> Tuple[bool, Optional[str], Optional[List[str]]]:
+    def _detect_blocked_jobs(
+        self,
+    ) -> Tuple[bool, Optional[str], Optional[List[str]]]:
         """Detect blocked jobs using common utility function."""
         return check_for_blocked_jobs(
             self.scheduler,
@@ -863,7 +882,9 @@ class BaseQueue(ABC):
             if not new_samples:
                 return None
 
-            self._last_resource_sample_idx[cache_key] = last_idx + len(new_samples)
+            self._last_resource_sample_idx[cache_key] = last_idx + len(
+                new_samples
+            )
             return samples_to_point(new_samples)
 
         except Exception as e:
@@ -922,7 +943,9 @@ class BaseQueue(ABC):
 
                 if status == "completed":
                     if self.runtime.update(
-                        run_id, JobStatus.COMPLETED.value, queue_id_guard=queue_id
+                        run_id,
+                        JobStatus.COMPLETED.value,
+                        queue_id_guard=queue_id,
                     ):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.debug(f"[COMPLETED] {run_id}")
@@ -930,7 +953,9 @@ class BaseQueue(ABC):
 
                 elif status == "cancelled":
                     if self.runtime.update(
-                        run_id, JobStatus.CANCELLED.value, queue_id_guard=queue_id
+                        run_id,
+                        JobStatus.CANCELLED.value,
+                        queue_id_guard=queue_id,
                     ):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.info(f"[CANCELLED] {run_id}")
@@ -938,7 +963,9 @@ class BaseQueue(ABC):
                         self._cascade_cancel_on_failure(run_id)
 
                 elif status == "failed":
-                    error_msg = f"Job failed: {reason}" if reason else "Job failed"
+                    error_msg = (
+                        f"Job failed: {reason}" if reason else "Job failed"
+                    )
                     if self.runtime.update(
                         run_id,
                         JobStatus.FAILED.value,
@@ -946,7 +973,9 @@ class BaseQueue(ABC):
                         error_msg=error_msg,
                     ):
                         self._terminal_jobs_handled.add(terminal_key)
-                        self.log.log.error(f"[FAILED] {run_id}: {reason or 'unknown'}")
+                        self.log.log.error(
+                            f"[FAILED] {run_id}: {reason or 'unknown'}"
+                        )
                         self._on_job_terminal(run_id, "failed")
                         self._cascade_cancel_on_failure(run_id)
 
@@ -976,10 +1005,14 @@ class BaseQueue(ABC):
 
         # Separate jobs with queue_id (submitted/running) from pending jobs
         jobs_with_queue_id = [
-            (run_id, queue_id, name) for run_id, queue_id, name in to_cancel if queue_id
+            (run_id, queue_id, name)
+            for run_id, queue_id, name in to_cancel
+            if queue_id
         ]
         pending_jobs = [
-            (run_id, name) for run_id, queue_id, name in to_cancel if not queue_id
+            (run_id, name)
+            for run_id, queue_id, name in to_cancel
+            if not queue_id
         ]
 
         # Cancel submitted/running jobs via queue system
@@ -995,7 +1028,9 @@ class BaseQueue(ABC):
             try:
                 self.handler.cancel_jobs(queue_ids)
             except Exception as e:
-                self.log.log.error(f"Failed to cancel jobs via queue system: {e}")
+                self.log.log.error(
+                    f"Failed to cancel jobs via queue system: {e}"
+                )
 
         # Mark pending jobs as cancelled (they haven't been submitted yet)
         if pending_jobs:
@@ -1068,6 +1103,8 @@ class BaseQueue(ABC):
                 return
             with open(log_dir.pipeline_power_profile, "wt") as f:
                 yaml.dump(curve, f, default_flow_style=False)
-            self.log.log.info(f"Wrote pipeline power profile ({len(curve)} bins)")
+            self.log.log.info(
+                f"Wrote pipeline power profile ({len(curve)} bins)"
+            )
         except Exception as e:
             self.log.log.error(f"Failed to write pipeline power profile: {e}")

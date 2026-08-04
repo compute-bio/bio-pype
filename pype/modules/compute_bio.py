@@ -30,14 +30,14 @@ from pype.__config__ import (
     reload_pype_queues,
 )
 from pype.argparse import ArgumentParser, _SubParsersAction
+from pype.exceptions import PipelineRunLockError
 from pype.logger import PypeLogger
 from pype.misc import create_minimal_profile, responsive_sleep
-from pype.exceptions import PipelineRunLockError
 from pype.utils.compute_bio_api import create_api_client
 from pype.utils.logs import PipelineLogDir
 from pype.utils.queue_commands import command_needs_run_lock, execute_command
-from pype.utils.runlock import CoordinatorLock
 from pype.utils.queues import _restore_environment_from_yaml, load_queue_handler
+from pype.utils.runlock import CoordinatorLock
 
 
 def add_parser(parser: _SubParsersAction, module_name: str) -> ArgumentParser:
@@ -80,7 +80,11 @@ def compute_bio_args(parser, argv, profile):
 
     # Setup logging with minimal profile if not provided or if profile is just a string
     # (profile parameter is a string like 'default', not a profile object)
-    if profile and hasattr(profile, '__path__') and hasattr(profile, '__name__'):
+    if (
+        profile
+        and hasattr(profile, "__path__")
+        and hasattr(profile, "__name__")
+    ):
         log_profile = profile
     else:
         log_profile = create_minimal_profile("compute-bio")
@@ -132,7 +136,9 @@ def test_api_connection(queuelog):
 
     if not COMPUTE_BIO_TOKEN:
         queuelog.log.error("COMPUTE_BIO_TOKEN not set")
-        queuelog.log.error("Please set: export COMPUTE_BIO_TOKEN=your_token_here")
+        queuelog.log.error(
+            "Please set: export COMPUTE_BIO_TOKEN=your_token_here"
+        )
         sys.exit(1)
 
     queuelog.log.info(f"API URL: {COMPUTE_BIO_API_URL}")
@@ -178,7 +184,9 @@ def test_api_connection(queuelog):
                 sys.exit(1)
 
     except URLError as e:
-        queuelog.log.error(f"Cannot reach API at {api_client.api_url}: {e.reason}")
+        queuelog.log.error(
+            f"Cannot reach API at {api_client.api_url}: {e.reason}"
+        )
         sys.exit(1)
     except Exception as e:
         queuelog.log.error(f"Handshake failed: {e}")
@@ -201,7 +209,9 @@ def _execute_daemon_command(handler, cmd, yaml_path, queuelog):
     if not command_needs_run_lock(handler, cmd):
         return execute_command(handler, cmd, yaml_path)
 
-    lock_file = PipelineLogDir(os.path.dirname(os.path.abspath(yaml_path))).coordinator_lock
+    lock_file = PipelineLogDir(
+        os.path.dirname(os.path.abspath(yaml_path))
+    ).coordinator_lock
     lock = CoordinatorLock(lock_file, handler=handler, log=queuelog)
     try:
         lock.acquire()
@@ -382,7 +392,9 @@ def run_listener_daemon(queuelog):
     # Check environment variables
     if not COMPUTE_BIO_API_URL or not COMPUTE_BIO_TOKEN:
         queuelog.log.error("COMPUTE_BIO_API_URL or COMPUTE_BIO_TOKEN not set")
-        queuelog.log.error("Please set environment variables to enable API integration")
+        queuelog.log.error(
+            "Please set environment variables to enable API integration"
+        )
         sys.exit(1)
 
     queuelog.log.info(f"API URL: {COMPUTE_BIO_API_URL}")
@@ -409,7 +421,9 @@ def run_listener_daemon(queuelog):
         "Daemon is running and monitoring for commands from registered pipelines."
     )
     queuelog.log.info("Polling every 10 seconds for activity.")
-    queuelog.log.info("Waiting for pipelines to register with compute.bio API...\n")
+    queuelog.log.info(
+        "Waiting for pipelines to register with compute.bio API...\n"
+    )
     queuelog.log.info("=" * 80)
     queuelog.log.info("Command Processing Flow:")
     queuelog.log.info(
@@ -477,7 +491,9 @@ def run_listener_daemon(queuelog):
                                             "POST",
                                             f"workers/{worker_id}/commands/{cmd_id}/ack/",
                                         )
-                                        queuelog.log.debug("        Acknowledged")
+                                        queuelog.log.debug(
+                                            "        Acknowledged"
+                                        )
                                     except Exception as e:
                                         queuelog.log.error(
                                             f"        Failed to acknowledge: {str(e)[:100]}"

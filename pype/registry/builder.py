@@ -82,7 +82,9 @@ class RegistryBuilder:
 
         return repo_file
 
-    def publish(self, module_path: Path, package_dir: Path, local_snippets: dict = None) -> Path:
+    def publish(
+        self, module_path: Path, package_dir: Path, local_snippets: dict = None
+    ) -> Path:
         """Publish a new version of a workflow module to the registry.
 
         Reads metadata.yaml from the module root (if present), creates a
@@ -109,7 +111,9 @@ class RegistryBuilder:
                 meta = yaml.safe_load(f) or {}
 
         # Extract workflow info (snippets, pipelines, profiles)
-        snippet_registry = SnippetRegistry(str(module_path), local_snippets=local_snippets)
+        snippet_registry = SnippetRegistry(
+            str(module_path), local_snippets=local_snippets
+        )
         manifest = snippet_registry.generate_manifest(name=package_name)
 
         # Git info for versioning
@@ -125,7 +129,9 @@ class RegistryBuilder:
                 f"Cannot determine version from git: {git_info.commit_date}"
             )
 
-        version = self._resolve_version_collision(package_dir, package_name, version)
+        version = self._resolve_version_collision(
+            package_dir, package_name, version
+        )
 
         self._write_version_yaml(
             package_dir=package_dir,
@@ -177,21 +183,33 @@ class RegistryBuilder:
             if profile.raw_url:
                 profile_path = module_path / profile.path
                 if profile_path.exists():
-                    profile_dict["hashes"] = {"content": compute_file_hash(profile_path)}
+                    profile_dict["hashes"] = {
+                        "content": compute_file_hash(profile_path)
+                    }
             profiles_with_hashes.append(profile_dict)
 
         version_data = {
             "version": version,
             "source": {
-                "repo": git_info._normalize_remote_url().split("/")[-1] if git_info else "",
+                "repo": (
+                    git_info._normalize_remote_url().split("/")[-1]
+                    if git_info
+                    else ""
+                ),
                 "commit": git_info.commit if git_info else "",
                 "date": git_info.iso_date() if git_info else "",
-                "path": git_info.get_path_from_repo_root(module_path) if git_info else str(module_path),
+                "path": (
+                    git_info.get_path_from_repo_root(module_path)
+                    if git_info
+                    else str(module_path)
+                ),
                 "raw_url_base": raw_url_base,
             },
             "workflow": {
                 "name": package_name,
-                "description": meta.get("description", manifest.description or ""),
+                "description": meta.get(
+                    "description", manifest.description or ""
+                ),
                 "homepage": meta.get("homepage", ""),
                 "maintainer": meta.get("maintainer", ""),
                 "tags": meta.get("tags", []),
@@ -202,7 +220,9 @@ class RegistryBuilder:
         }
 
         with open(version_file, "w") as f:
-            yaml.dump(version_data, f, default_flow_style=False, sort_keys=False)
+            yaml.dump(
+                version_data, f, default_flow_style=False, sort_keys=False
+            )
 
         return version_file
 
@@ -256,7 +276,9 @@ class RegistryBuilder:
                 )
         return packages
 
-    def rebuild_manifest(self, package_name: str, package_dir: Path = None) -> Path:
+    def rebuild_manifest(
+        self, package_name: str, package_dir: Path = None
+    ) -> Path:
         """Rebuild manifest.yaml from version files on disk.
 
         Reads description/homepage/maintainer/tags from the latest version YAML
@@ -279,7 +301,9 @@ class RegistryBuilder:
         else:
             info = self._find_package(package_name)
             if not info:
-                raise ValueError(f"Package '{package_name}' not found in registry")
+                raise ValueError(
+                    f"Package '{package_name}' not found in registry"
+                )
             package_dir = info["path"]
             category = info["category"]
 
@@ -288,7 +312,7 @@ class RegistryBuilder:
         for vf in package_dir.glob(f"{package_name}-*.yaml"):
             stem = vf.stem
             if stem.startswith(f"{package_name}-"):
-                versions.append(stem[len(package_name) + 1:])
+                versions.append(stem[len(package_name) + 1 :])
 
         versions.sort(
             reverse=True,
@@ -322,9 +346,16 @@ class RegistryBuilder:
 
         manifest_file = package_dir / "manifest.yaml"
         with open(manifest_file, "w") as f:
-            yaml.dump(manifest_data, f, default_flow_style=False, sort_keys=False)
+            yaml.dump(
+                manifest_data, f, default_flow_style=False, sort_keys=False
+            )
 
-        logger.info("Updated manifest for %s: %d version(s), latest: %s", package_name, len(versions), versions[0])
+        logger.info(
+            "Updated manifest for %s: %d version(s), latest: %s",
+            package_name,
+            len(versions),
+            versions[0],
+        )
 
         return manifest_file
 

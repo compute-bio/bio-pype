@@ -2,12 +2,13 @@
 # cSpell:word pype
 
 
-import unittest
 import sys
+import unittest
+from io import StringIO
+
 from pype import argparse
 from pype.modules import profiles
 from pype.utils.profiles import Profile, get_profiles
-from io import StringIO
 
 
 class TestProfiles(unittest.TestCase):

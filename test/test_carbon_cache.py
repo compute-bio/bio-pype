@@ -24,13 +24,9 @@ from unittest import mock
 
 from carbon_intensity import IntensityRecord
 
-from pype.utils.carbon import (
-    CarbonCache,
-    IntensityValue,
-    estimate_job_co2_from_samples,
-    measured_fraction,
-    quality_rank,
-)
+from pype.utils.carbon import (CarbonCache, IntensityValue,
+                               estimate_job_co2_from_samples,
+                               measured_fraction, quality_rank)
 
 
 def record(value, kind, hour=None, source="test", accounting="production"):

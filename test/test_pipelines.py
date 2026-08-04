@@ -1,12 +1,13 @@
 ##
 # cSpell:word pype, compl, fasta
 
-import unittest
 import sys
-from pype import argparse
-from pype.utils.pipeline import get_pipelines
-from pype.modules.pipelines import pipelines
+import unittest
 from io import StringIO
+
+from pype import argparse
+from pype.modules.pipelines import pipelines
+from pype.utils.pipeline import get_pipelines
 
 
 class TestPipelines(unittest.TestCase):

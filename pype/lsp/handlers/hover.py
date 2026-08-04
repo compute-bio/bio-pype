@@ -49,30 +49,44 @@ class HoverHandler:
             try:
                 text_document = self.server.workspace.get_text_document(uri)
                 content = text_document.source
-                logger.debug(f"Using workspace content for hover: {file_path.name}")
+                logger.debug(
+                    f"Using workspace content for hover: {file_path.name}"
+                )
             except Exception as e:
                 logger.debug(f"Could not get text document from workspace: {e}")
                 # Fall back to disk
                 if file_path.exists():
                     content = file_path.read_text()
-                    logger.debug(f"Reading hover content from disk: {file_path.name}")
+                    logger.debug(
+                        f"Reading hover content from disk: {file_path.name}"
+                    )
                 else:
-                    logger.debug(f"No content available for hover: {file_path.name}")
+                    logger.debug(
+                        f"No content available for hover: {file_path.name}"
+                    )
                     return None
 
             # Get appropriate handler based on file type
             if file_path.suffix == ".md":
-                return self._get_snippet_hover(file_path, position, content, uri)
+                return self._get_snippet_hover(
+                    file_path, position, content, uri
+                )
             elif file_path.suffix in [".yaml", ".yml"]:
                 return self._get_yaml_hover(file_path, position, content)
 
         except Exception as e:
-            logger.error(f"Error getting hover info for {uri}: {e}", exc_info=True)
+            logger.error(
+                f"Error getting hover info for {uri}: {e}", exc_info=True
+            )
 
         return None
 
     def _get_snippet_hover(
-        self, file_path: Path, position: types.Position, content: str, uri: str = None
+        self,
+        file_path: Path,
+        position: types.Position,
+        content: str,
+        uri: str = None,
     ) -> Optional[types.Hover]:
         """Get hover information for snippet (.md) files.
 
@@ -91,7 +105,11 @@ class HoverHandler:
         # If no cached validation, run validation now
         if uri not in self.server.validation_cache:
             try:
-                from pype.validation import SnippetValidator, detect_module_root, discover_modules
+                from pype.validation import (
+                    SnippetValidator,
+                    detect_module_root,
+                    discover_modules,
+                )
 
                 workspace_root = detect_module_root(file_path)
                 if not workspace_root:
@@ -101,7 +119,9 @@ class HoverHandler:
                 validator = SnippetValidator(validation_context)
                 result = validator.validate(file_path)
                 self.server.validation_cache[uri] = result
-                logger.debug(f"On-demand validation for hover: {file_path.name}")
+                logger.debug(
+                    f"On-demand validation for hover: {file_path.name}"
+                )
             except Exception as e:
                 logger.debug(f"Could not validate for hover: {e}")
                 return None
@@ -144,7 +164,9 @@ class HoverHandler:
                         var_name = var_name.replace("results_", "")
                         hover_text = f"**Results:** `{var_name}`"
                         try:
-                            var_text = validation_results.parsed_results[var_name]
+                            var_text = validation_results.parsed_results[
+                                var_name
+                            ]
                             hover_text = f"{hover_text}\n\n{var_text}"
                         except KeyError:
                             pass
@@ -158,7 +180,9 @@ class HoverHandler:
                                     validation_results.parsed_requirements.keys()
                                 )
                             )
-                            var_text = validation_results.parsed_requirements[var_name]
+                            var_text = validation_results.parsed_requirements[
+                                var_name
+                            ]
                             hover_text = f"{hover_text}\n\n{var_text}"
                         except KeyError:
                             pass
@@ -174,7 +198,9 @@ class HoverHandler:
                     else:
                         hover_text = f"**Arguments:** `{var_name}`"
                         try:
-                            var_text = validation_results.parsed_arguments[var_name]
+                            var_text = validation_results.parsed_arguments[
+                                var_name
+                            ]
                             hover_text = f"{hover_text}\n\n{var_text}"
                         except KeyError:
                             pass
@@ -206,7 +232,9 @@ class HoverHandler:
 
         return None
 
-    def _extract_namespace_at_position(self, line: str, char_pos: int) -> Optional[str]:
+    def _extract_namespace_at_position(
+        self, line: str, char_pos: int
+    ) -> Optional[str]:
         """Extract namespace name at cursor position.
 
         Handles patterns like namespace=fastqc in code chunk headers.
@@ -226,7 +254,9 @@ class HoverHandler:
                 return match.group(1)
         return None
 
-    def _extract_variable_at_position(self, line: str, char_pos: int) -> Optional[str]:
+    def _extract_variable_at_position(
+        self, line: str, char_pos: int
+    ) -> Optional[str]:
         """Extract variable name at cursor position.
 
         Handles patterns like %(variable_name)s, %(count)d, %(value)f, etc.

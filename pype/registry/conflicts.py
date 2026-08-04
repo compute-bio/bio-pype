@@ -39,7 +39,13 @@ class ConflictDetector:
         if not versions:
             return None
         v = versions[0]
-        return self.installed_dir / v["registry_name"] / v["category"] / package_name / version
+        return (
+            self.installed_dir
+            / v["registry_name"]
+            / v["category"]
+            / package_name
+            / version
+        )
 
     def has_changes(self, package_name: str, version: str) -> bool:
         """Return True if the user has modified any files in the installed version."""
@@ -54,7 +60,11 @@ class ConflictDetector:
         if not path or not (path / ".git").exists():
             return []
         result = run_git(path, ["status", "--porcelain"])
-        return [line[3:].strip() for line in result.stdout.splitlines() if line.strip()]
+        return [
+            line[3:].strip()
+            for line in result.stdout.splitlines()
+            if line.strip()
+        ]
 
     def export_patch(self, package_name: str, version: str) -> Optional[str]:
         """Export user changes as a unified diff patch string.
@@ -67,7 +77,9 @@ class ConflictDetector:
         patch = run_git(path, ["diff", "HEAD"]).stdout
         return patch if patch.strip() else None
 
-    def copy_untracked(self, package_name: str, version: str, target_dir: Path) -> list[str]:
+    def copy_untracked(
+        self, package_name: str, version: str, target_dir: Path
+    ) -> list[str]:
         """Copy untracked files from an installed version to target_dir.
 
         Returns list of relative paths copied.
@@ -87,13 +99,16 @@ class ConflictDetector:
                 copied.append(rel_path)
         return copied
 
-    def pick_version_to_carry(self, package_name: str, to_version: str) -> Optional[str]:
+    def pick_version_to_carry(
+        self, package_name: str, to_version: str
+    ) -> Optional[str]:
         """Scan installed versions for user changes; prompt user to pick one to carry forward.
 
         Returns the version string to carry changes from, or None to skip.
         """
         other_versions = [
-            v for v in self.db.get_package_versions(package_name)
+            v
+            for v in self.db.get_package_versions(package_name)
             if v["version"] != to_version
         ]
         if not other_versions:
@@ -110,28 +125,42 @@ class ConflictDetector:
             print(f"\nWarning: you modified these files in {v['version']}:")
             for f in files:
                 print(f"  {f}")
-            response = input(f"\nCarry changes to {to_version}? [y/n] ").strip().lower()
+            response = (
+                input(f"\nCarry changes to {to_version}? [y/n] ")
+                .strip()
+                .lower()
+            )
             return v["version"] if response == "y" else None
         print("\nWarning: multiple installed versions have local changes:")
         for i, (v, files) in enumerate(modified, 1):
             print(f"  {i}) {v['version']}: {', '.join(files)}")
         print("  0) Skip")
-        choice = input(f"\nCarry changes from which version to {to_version}? [0-{len(modified)}] ").strip()
+        choice = input(
+            f"\nCarry changes from which version to {to_version}? [0-{len(modified)}] "
+        ).strip()
         if choice.isdigit() and 1 <= int(choice) <= len(modified):
             return modified[int(choice) - 1][0]["version"]
         return None
 
-    def carry_changes(self, package_name: str, from_version: str, target_dir: Path) -> None:
+    def carry_changes(
+        self, package_name: str, from_version: str, target_dir: Path
+    ) -> None:
         """Apply tracked patch and copy untracked files from from_version to target_dir."""
         patch = self.export_patch(package_name, from_version)
         if patch:
             if self.apply_patch(patch, target_dir):
                 logger.info("Tracked changes re-applied to the new version")
             else:
-                logger.warning("Could not re-apply tracked changes automatically")
+                logger.warning(
+                    "Could not re-apply tracked changes automatically"
+                )
         copied = self.copy_untracked(package_name, from_version, target_dir)
         if copied:
-            logger.info("Copied %d untracked file(s): %s", len(copied), ", ".join(copied))
+            logger.info(
+                "Copied %d untracked file(s): %s",
+                len(copied),
+                ", ".join(copied),
+            )
 
     def apply_patch(self, patch: str, target_dir: Path) -> bool:
         """Apply a patch to a target directory using git apply --3way.

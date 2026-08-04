@@ -27,7 +27,9 @@ from pype.validation import (
 )
 
 
-def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+def add_parser(
+    subparsers: _SubParsersAction, module_name: str
+) -> ArgumentParser:
     """Add validate command parser."""
     return subparsers.add_parser(
         module_name,
@@ -44,13 +46,17 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
         parser: Parent parser
         argv: Command-line arguments
     """
-    subparsers = parser.add_subparsers(dest="validate_cmd", help="Validation target")
+    subparsers = parser.add_subparsers(
+        dest="validate_cmd", help="Validation target"
+    )
 
     # validate snippet
     snippet_parser = subparsers.add_parser(
         "snippet", add_help=False, help="Validate snippet file(s)"
     )
-    snippet_parser.add_argument("path", help="Path to snippet file or directory")
+    snippet_parser.add_argument(
+        "path", help="Path to snippet file or directory"
+    )
     snippet_parser.add_argument(
         "-r",
         "--recursive",
@@ -64,14 +70,18 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
         help="Output format (default: text)",
     )
     snippet_parser.add_argument(
-        "--no-warnings", action="store_true", help="Only show errors, hide warnings"
+        "--no-warnings",
+        action="store_true",
+        help="Only show errors, hide warnings",
     )
 
     # validate profile
     profile_parser = subparsers.add_parser(
         "profile", add_help=False, help="Validate profile file(s)"
     )
-    profile_parser.add_argument("path", help="Path to profile file or directory")
+    profile_parser.add_argument(
+        "path", help="Path to profile file or directory"
+    )
     profile_parser.add_argument(
         "-r",
         "--recursive",
@@ -85,14 +95,18 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
         help="Output format (default: text)",
     )
     profile_parser.add_argument(
-        "--no-warnings", action="store_true", help="Only show errors, hide warnings"
+        "--no-warnings",
+        action="store_true",
+        help="Only show errors, hide warnings",
     )
 
     # validate pipeline
     pipeline_parser = subparsers.add_parser(
         "pipeline", add_help=False, help="Validate pipeline file(s)"
     )
-    pipeline_parser.add_argument("path", help="Path to pipeline file or directory")
+    pipeline_parser.add_argument(
+        "path", help="Path to pipeline file or directory"
+    )
     pipeline_parser.add_argument(
         "-r",
         "--recursive",
@@ -106,7 +120,9 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
         help="Output format (default: text)",
     )
     pipeline_parser.add_argument(
-        "--no-warnings", action="store_true", help="Only show errors, hide warnings"
+        "--no-warnings",
+        action="store_true",
+        help="Only show errors, hide warnings",
     )
 
     # validate all (workspace)
@@ -125,7 +141,9 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
         help="Output format (default: text)",
     )
     all_parser.add_argument(
-        "--no-warnings", action="store_true", help="Only show errors, hide warnings"
+        "--no-warnings",
+        action="store_true",
+        help="Only show errors, hide warnings",
     )
 
     # validate lsp (start LSP server)
@@ -162,7 +180,10 @@ def validate_args(parser: ArgumentParser, argv: List[str]) -> None:
 
 
 def validate(
-    subparsers: _SubParsersAction, module_name: str, argv: List[str], profile: str
+    subparsers: _SubParsersAction,
+    module_name: str,
+    argv: List[str],
+    profile: str,
 ) -> None:
     """Main validate command entry point.
 
@@ -211,7 +232,9 @@ def _validate_snippets(args) -> None:
     workspace_root = detect_module_root(path)
     if not workspace_root:
         # Fallback: assume current directory or parent structure
-        workspace_root = path.parent if path.is_dir() else path.parent.parent.parent
+        workspace_root = (
+            path.parent if path.is_dir() else path.parent.parent.parent
+        )
 
     context = discover_modules(workspace_root)
     validator = SnippetValidator(context)
@@ -269,7 +292,9 @@ def _validate_profiles(args) -> None:
     workspace_root = detect_module_root(path)
     if not workspace_root:
         # Fallback: assume current directory or parent structure
-        workspace_root = path.parent if path.is_dir() else path.parent.parent.parent
+        workspace_root = (
+            path.parent if path.is_dir() else path.parent.parent.parent
+        )
 
     context = discover_modules(workspace_root)
     validator = ProfileValidator(context)
@@ -289,7 +314,9 @@ def _validate_profiles(args) -> None:
             results.append(result)
     elif path.is_dir():
         # Directory - non-recursive
-        for profile_file in sorted(path.glob("*.yaml")) + sorted(path.glob("*.yml")):
+        for profile_file in sorted(path.glob("*.yaml")) + sorted(
+            path.glob("*.yml")
+        ):
             result = validator.validate(profile_file)
             results.append(result)
     else:
@@ -315,7 +342,9 @@ def _validate_pipelines(args) -> None:
     workspace_root = detect_module_root(path)
     if not workspace_root:
         # Fallback: assume current directory or parent structure
-        workspace_root = path.parent if path.is_dir() else path.parent.parent.parent
+        workspace_root = (
+            path.parent if path.is_dir() else path.parent.parent.parent
+        )
 
     context = discover_modules(workspace_root)
     validator = PipelineValidator(context)
@@ -335,7 +364,9 @@ def _validate_pipelines(args) -> None:
             results.append(result)
     elif path.is_dir():
         # Directory - non-recursive
-        for pipeline_file in sorted(path.glob("*.yaml")) + sorted(path.glob("*.yml")):
+        for pipeline_file in sorted(path.glob("*.yaml")) + sorted(
+            path.glob("*.yml")
+        ):
             result = validator.validate(pipeline_file)
             results.append(result)
     else:
@@ -403,7 +434,9 @@ def _start_lsp_server(args) -> None:
         start_server(use_stdio=True, log_file=log_file)
 
 
-def _print_results(results: List, format_type: str, no_warnings: bool = False) -> None:
+def _print_results(
+    results: List, format_type: str, no_warnings: bool = False
+) -> None:
     """Print validation results.
 
     Args:
@@ -435,7 +468,8 @@ def _print_text_results(results: List, no_warnings: bool = False) -> None:
     total_files = len(results)
     valid_files = sum(1 for r in results if r.is_valid)
     error_count = sum(
-        len([d for d in r.diagnostics if d.severity.value == "error"]) for r in results
+        len([d for d in r.diagnostics if d.severity.value == "error"])
+        for r in results
     )
     warning_count = sum(
         len([d for d in r.diagnostics if d.severity.value == "warning"])

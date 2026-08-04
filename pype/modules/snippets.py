@@ -33,10 +33,7 @@ from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import CommandError, SnippetExecutionError
 from pype.logger import PypeLogger
 from pype.modules.profiles import get_profiles
-from pype.utils.carbon import (
-    estimate_job_co2,
-    estimate_job_co2_from_samples,
-)
+from pype.utils.carbon import estimate_job_co2, estimate_job_co2_from_samples
 from pype.utils.logs import (
     SNIPPET_SUCCESS_MARKER,
     SNIPPET_VALIDATION_SKIPPED_MARKER,
@@ -148,8 +145,12 @@ def write_data_sizes(log, input_size, output_size):
     data = {
         "input_size_bytes": input_size,
         "output_size_bytes": output_size,
-        "input_size_human": format_bytes(input_size) if input_size > 0 else "0 B",
-        "output_size_human": format_bytes(output_size) if output_size > 0 else "0 B",
+        "input_size_human": (
+            format_bytes(input_size) if input_size > 0 else "0 B"
+        ),
+        "output_size_human": (
+            format_bytes(output_size) if output_size > 0 else "0 B"
+        ),
         "ratio": round(output_size / input_size, 4) if input_size > 0 else None,
     }
     try:
@@ -222,7 +223,11 @@ def write_co2_estimate(log, resource_stats, resource_samples, monitor):
         else:
             co2 = {}
 
-        if not co2 and resource_stats and PYPE_CARBON_FALLBACK_G_PER_KWH is not None:
+        if (
+            not co2
+            and resource_stats
+            and PYPE_CARBON_FALLBACK_G_PER_KWH is not None
+        ):
             co2 = estimate_job_co2(
                 resource_stats,
                 PYPE_CARBON_FALLBACK_G_PER_KWH,
@@ -256,7 +261,11 @@ def write_co2_estimate(log, resource_stats, resource_samples, monitor):
                 f"({co2.get('energy_kwh', 0) * 1000:.4f} Wh), "
                 f"intensity {co2.get('carbon_intensity_g_per_kwh') or 0:.0f} "
                 f"gCO2eq/kWh [{region}]"
-                + (f", coverage {'/'.join(sorted(coverage))}" if coverage else "")
+                + (
+                    f", coverage {'/'.join(sorted(coverage))}"
+                    if coverage
+                    else ""
+                )
             )
     except Exception as e:
         log.log.warning(f"Failed to write CO2 estimate: {e}")
@@ -273,7 +282,9 @@ def write_resource_samples(log, samples):
     try:
         with open(samples_file, "w") as f:
             json.dump(samples, f, indent=2)
-        log.log.debug(f"Wrote {len(samples)} resource samples to {samples_file}")
+        log.log.debug(
+            f"Wrote {len(samples)} resource samples to {samples_file}"
+        )
     except (IOError, OSError) as e:
         # Don't fail the snippet if we can't write the file
         log.log.warning(f"Failed to write resource samples: {e}")
@@ -338,7 +349,9 @@ def snippets_args(parser, argv, profile):
             try:
                 # Execute the snippet
                 snippet_obj.snippet(lastparsers, extra, profile, log)
-                log.log.info("Snippet %s %s" % (used_snippet, SNIPPET_SUCCESS_MARKER))
+                log.log.info(
+                    "Snippet %s %s" % (used_snippet, SNIPPET_SUCCESS_MARKER)
+                )
 
                 # Stop monitoring and get statistics
                 resource_stats, resource_samples = monitor.stop()
@@ -353,10 +366,14 @@ def snippets_args(parser, argv, profile):
                 try:
                     # Calculate input data size from the input_manifest.json written
                     # by Command.add_input/add_output during snippet execution
-                    input_manifest = SnippetLogDir(log.__path__).read_input_manifest()
+                    input_manifest = SnippetLogDir(
+                        log.__path__
+                    ).read_input_manifest()
                     input_size = compute_input_size(input_manifest, log)
                     if input_size > 0:
-                        log.log.info(f"Input data size: {format_bytes(input_size)}")
+                        log.log.info(
+                            f"Input data size: {format_bytes(input_size)}"
+                        )
 
                     # Check if result validation is enabled
                     if (
@@ -396,7 +413,9 @@ def snippets_args(parser, argv, profile):
                                     result_files
                                 )
                                 missing_files = [
-                                    f for f, size in file_info.items() if size is None
+                                    f
+                                    for f, size in file_info.items()
+                                    if size is None
                                 ]
 
                                 if missing_files:
@@ -413,7 +432,9 @@ def snippets_args(parser, argv, profile):
                                     "All expected result files created successfully"
                                 )
 
-                                output_size = sum(s for s in file_info.values() if s)
+                                output_size = sum(
+                                    s for s in file_info.values() if s
+                                )
                                 if output_size > 0:
                                     log.log.info(
                                         f"Output data size: {format_bytes(output_size)}"
@@ -431,11 +452,16 @@ def snippets_args(parser, argv, profile):
                                 write_resource_stats(log, resource_stats)
                                 write_resource_samples(log, resource_samples)
                                 write_co2_estimate(
-                                    log, resource_stats, resource_samples, monitor
+                                    log,
+                                    resource_stats,
+                                    resource_samples,
+                                    monitor,
                                 )
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
-                    log.log.debug(f"Snippet {used_snippet} has no results() method")
+                    log.log.debug(
+                        f"Snippet {used_snippet} has no results() method"
+                    )
 
             except (CommandError, SnippetExecutionError) as e:
                 # Ensure monitoring is stopped on error
@@ -445,7 +471,9 @@ def snippets_args(parser, argv, profile):
                     # Still write resource data on failure for debugging
                     write_resource_stats(log, resource_stats)
                     write_resource_samples(log, resource_samples)
-                    write_co2_estimate(log, resource_stats, resource_samples, monitor)
+                    write_co2_estimate(
+                        log, resource_stats, resource_samples, monitor
+                    )
                 log.log.error(f"Snippet execution failed: {e}")
                 sys.exit(1)
             except KeyboardInterrupt:

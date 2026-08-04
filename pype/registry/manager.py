@@ -32,7 +32,9 @@ class RegistryManager:
         if cache_dir is None:
             cache_dir = Path(__config__.PYPE_HOME) / "cache"
         self.cache_dir = Path(cache_dir)
-        self.sync_dir = self.cache_dir / "registries" / self._registry_name(registry_url)
+        self.sync_dir = (
+            self.cache_dir / "registries" / self._registry_name(registry_url)
+        )
         self.db = PackageDatabase(self.cache_dir / "db" / "installed.db")
 
     @staticmethod
@@ -64,7 +66,10 @@ class RegistryManager:
         else:
             logger.info("Cloning registry...")
             self.sync_dir.parent.mkdir(parents=True, exist_ok=True)
-            result = run_git(self.sync_dir.parent, ["clone", self.registry_url, str(self.sync_dir)])
+            result = run_git(
+                self.sync_dir.parent,
+                ["clone", self.registry_url, str(self.sync_dir)],
+            )
             if result.returncode != 0:
                 raise RuntimeError(f"Git clone failed: {result.stderr}")
 
@@ -83,7 +88,9 @@ class RegistryManager:
 
         new = sorted(available - installed)
         updated = [
-            pkg_name for pkg_name in available & installed if self._has_update(pkg_name)
+            pkg_name
+            for pkg_name in available & installed
+            if self._has_update(pkg_name)
         ]
 
         return {"new": new, "updated": updated}
@@ -174,7 +181,9 @@ class RegistryManager:
             logger.error("Error reading manifest for %s: %s", package_name, e)
             return None
 
-    def _find_in_package_dir(self, package_name: str, filename: str) -> Optional[Path]:
+    def _find_in_package_dir(
+        self, package_name: str, filename: str
+    ) -> Optional[Path]:
         """Find a file inside a package directory, searching across all categories."""
         if not self.sync_dir.exists():
             return None
@@ -190,9 +199,13 @@ class RegistryManager:
         """Find manifest.yaml for a package."""
         return self._find_in_package_dir(package_name, "manifest.yaml")
 
-    def _find_version_file(self, package_name: str, version: str) -> Optional[Path]:
+    def _find_version_file(
+        self, package_name: str, version: str
+    ) -> Optional[Path]:
         """Find version-specific YAML file."""
-        return self._find_in_package_dir(package_name, f"{package_name}-{version}.yaml")
+        return self._find_in_package_dir(
+            package_name, f"{package_name}-{version}.yaml"
+        )
 
     def get_manifest(self, package_name: str) -> Optional[Dict]:
         """Get full manifest dict for a package."""

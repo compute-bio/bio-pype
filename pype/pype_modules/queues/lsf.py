@@ -42,13 +42,9 @@ from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
-from pype.utils.queues import (
-    ResourceManager,
-    yaml_dump,
-)
+from pype.utils.queues import ResourceManager, yaml_dump
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
 from pype.utils.runtime import JobStatus
-
 
 MAX_JOBS_IN_QUEUE = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE else 100
 
@@ -89,7 +85,7 @@ _LIVE_NODES: Dict[str, set] = {}
 def _bhosts_resource(host_line_kv: Dict[str, str], key: str) -> int:
     try:
         return int(float(host_line_kv.get(key, 0)))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return 0
 
 
@@ -155,7 +151,7 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
             timeout=15,
             stderr=subprocess.DEVNULL,
         )
-    except (subprocess.SubprocessError, FileNotFoundError):
+    except subprocess.SubprocessError, FileNotFoundError:
         return None
 
     # Parse lshosts. Confirmed GEL header:
@@ -210,7 +206,9 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
     # Cluster-wide maxima as a safe-but-loose ceiling. Per-queue host subsets
     # would tighten this; see HOSTS: comment emitted per queue below.
     cluster_max_cpus = max((h["cpus"] for h in host_limits.values()), default=0)
-    cluster_max_mem = max((h["mem_gb"] for h in host_limits.values()), default=0)
+    cluster_max_mem = max(
+        (h["mem_gb"] for h in host_limits.values()), default=0
+    )
     cluster_max_gpus = max((h["gpus"] for h in host_limits.values()), default=0)
     all_hosts = sorted(host_limits.keys())
 
@@ -238,7 +236,9 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
 
         # Resolve the queue's real host subset. Expand hostgroups via bmgroup;
         # fall back to the cluster-wide list for 'all' or on expansion failure.
-        queue_hosts = _expand_hostgroup(hosts_raw_str) if hosts_raw_str else None
+        queue_hosts = (
+            _expand_hostgroup(hosts_raw_str) if hosts_raw_str else None
+        )
         # Keep only hosts we have lshosts data for (drops stale/unknown names).
         queue_hosts = [h for h in (queue_hosts or []) if h in host_limits]
         if queue_hosts:
@@ -249,7 +249,11 @@ def _query_live_partition_data() -> Optional[Dict[str, Any]]:
         else:
             # Couldn't resolve subset -> cluster-wide ceilings (loose).
             nodes = all_hosts
-            q_cpus, q_mem, q_gpus = cluster_max_cpus, cluster_max_mem, cluster_max_gpus
+            q_cpus, q_mem, q_gpus = (
+                cluster_max_cpus,
+                cluster_max_mem,
+                cluster_max_gpus,
+            )
 
         # If the queue's MEMLIMIT is tighter than the host ceiling, honour it.
         max_mem = q_mem
@@ -367,7 +371,7 @@ def _queue_details(qname: str) -> Dict[str, Any]:
             timeout=10,
             stderr=subprocess.DEVNULL,
         )
-    except (subprocess.SubprocessError, FileNotFoundError):
+    except subprocess.SubprocessError, FileNotFoundError:
         return out
 
     # RUNLIMIT: "<n> min" possibly on the line after the RUNLIMIT label.
@@ -453,7 +457,7 @@ def _bmgroup_members(group: str) -> List[str]:
             timeout=10,
             stderr=subprocess.DEVNULL,
         )
-    except (subprocess.SubprocessError, FileNotFoundError):
+    except subprocess.SubprocessError, FileNotFoundError:
         return []
 
     members: List[str] = []
@@ -548,7 +552,7 @@ class LsfQuotaManager(ResourceManager):
             )
             # "No unfinished job found" goes to stderr; stdout is empty then.
             return len([l for l in result.stdout.split("\n") if l.strip()])
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return self.max_jobs  # fail-safe: assume at quota
 
     def can_allocate(self, job_count: int = 1) -> bool:
@@ -566,7 +570,9 @@ class LsfQuotaManager(ResourceManager):
             "current_jobs": current,
             "max_jobs": self.max_jobs,
             "available_slots": self.max_jobs - current,
-            "pct_full": 100.0 * current / self.max_jobs if self.max_jobs > 0 else 0,
+            "pct_full": (
+                100.0 * current / self.max_jobs if self.max_jobs > 0 else 0
+            ),
         }
 
 
@@ -617,11 +623,15 @@ class LsfCommandHandler(QueueCommandHandler):
         requirements = dict(requirements)
         if "name" not in requirements:
             requirements["name"] = run_id or "job"
-        bsub_cmd, script = self._build_bsub_command(command, requirements, queue_deps)
+        bsub_cmd, script = self._build_bsub_command(
+            command, requirements, queue_deps
+        )
         return self._submit_to_lsf(bsub_cmd, script)
 
     def check_job_status(self, queue_id: str) -> Tuple[str, Optional[str]]:
-        return self.get_all_job_states([queue_id]).get(queue_id, ("unknown", None))
+        return self.get_all_job_states([queue_id]).get(
+            queue_id, ("unknown", None)
+        )
 
     def get_all_job_states(
         self, queue_ids: List[str]
@@ -703,7 +713,7 @@ class LsfCommandHandler(QueueCommandHandler):
                 text=True,
                 timeout=10,
             ).stdout
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return None
         if not raw.strip():
             return None
@@ -727,7 +737,7 @@ class LsfCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return False
 
     def cancel_jobs(self, queue_ids: List[str]) -> bool:
@@ -740,7 +750,7 @@ class LsfCommandHandler(QueueCommandHandler):
                 timeout=5,
             )
             return result.returncode == 0
-        except (subprocess.TimeoutExpired, FileNotFoundError):
+        except subprocess.TimeoutExpired, FileNotFoundError:
             return False
 
     def get_queue_load(self) -> int:
@@ -842,7 +852,9 @@ class LsfCommandHandler(QueueCommandHandler):
             # 'gpu_exclusive_opts: "<custom suffix>"' to use different syntax.
             gpu_spec = f"num={gpu_requested}"
             if lsf_opts.get("gpu_exclusive", True):
-                gpu_spec += ":" + lsf_opts.get("gpu_exclusive_opts", "j_exclusive=yes")
+                gpu_spec += ":" + lsf_opts.get(
+                    "gpu_exclusive_opts", "j_exclusive=yes"
+                )
             args.extend(["-gpu", gpu_spec])
 
         # Assemble the -R string from whatever clauses apply.
@@ -863,7 +875,9 @@ class LsfCommandHandler(QueueCommandHandler):
             dep_expr = " && ".join(f"done({d})" for d in queue_deps)
             args.extend(["-w", dep_expr])
 
-        project = self.account or resource_matcher.get_best_account(selected_partition)
+        project = self.account or resource_matcher.get_best_account(
+            selected_partition
+        )
         if project:
             args.extend(["-P", project])
         elif lsf_opts.get("require_project"):
@@ -1035,7 +1049,10 @@ class LsfQueue(BaseQueue):
             log=log,
         )
         super().__init__(
-            log, runtime_file, handler=handler, poll_interval=PYPE_QUEUE_POLL_INTERVAL
+            log,
+            runtime_file,
+            handler=handler,
+            poll_interval=PYPE_QUEUE_POLL_INTERVAL,
         )
 
     def _initialize_queue(self) -> None:
@@ -1068,19 +1085,25 @@ class LsfQueue(BaseQueue):
             try:
                 live = _query_live_partition_data()
             except Exception as e:
-                self.log.log.warning(f"Failed to query live LSF partition data: {e}")
+                self.log.log.warning(
+                    f"Failed to query live LSF partition data: {e}"
+                )
                 live = None
             if live:
                 try:
                     generated = _write_partition_yaml(log_dir, live)
                     config = PartitionConfig.from_file(generated)
-                    self.log.log.info(f"Auto-generated queue config: {generated}")
+                    self.log.log.info(
+                        f"Auto-generated queue config: {generated}"
+                    )
                     if not PYPE_QUEUE_PARTITIONS_CONFIG:
                         self.log.log.info(
                             f"Review it, then: export PYPE_QUEUE_PARTITIONS_CONFIG={generated}"
                         )
                 except Exception as e:
-                    self.log.log.warning(f"Failed to write auto-generated queue config: {e}")
+                    self.log.log.warning(
+                        f"Failed to write auto-generated queue config: {e}"
+                    )
         if config is not None:
             _RESOURCE_MATCHER = LsfResourceMatcher(
                 config,
@@ -1095,10 +1118,15 @@ class LsfQueue(BaseQueue):
             try:
                 live = _query_live_partition_data()
             except Exception as e:
-                self.log.log.warning(f"Failed to query live LSF partition data: {e}")
+                self.log.log.warning(
+                    f"Failed to query live LSF partition data: {e}"
+                )
                 live = None
         _LIVE_NODES = (
-            {qname: set(qcfg.get("nodes", [])) for qname, qcfg in live["config"].items()}
+            {
+                qname: set(qcfg.get("nodes", []))
+                for qname, qcfg in live["config"].items()
+            }
             if live
             else {}
         )
@@ -1126,7 +1154,9 @@ class LsfQueue(BaseQueue):
     def _cleanup_queue(self) -> None:
         self._cleanup_api_watchers()
 
-    def _submit_job(self, run_id: str, job_data: Dict[str, Any]) -> Optional[str]:
+    def _submit_job(
+        self, run_id: str, job_data: Dict[str, Any]
+    ) -> Optional[str]:
         """Translate pype dep run_ids → LSF job IDs for -w 'done(...)'."""
         command = job_data.get("command")
         requirements = dict(job_data.get("requirements", {}))
@@ -1136,12 +1166,18 @@ class LsfQueue(BaseQueue):
         queue_deps = []
         for dep_id in job_data.get("dependencies", []):
             dep = self.scheduler.snap.get(dep_id, {})
-            if dep.get("status") in ("submitted", "running") and dep.get("queue_id"):
+            if dep.get("status") in ("submitted", "running") and dep.get(
+                "queue_id"
+            ):
                 queue_deps.append(dep["queue_id"])
 
-        return self.handler.submit_job(command, requirements, queue_deps=queue_deps)
+        return self.handler.submit_job(
+            command, requirements, queue_deps=queue_deps
+        )
 
-    def _get_ready_jobs_queue_specific(self) -> List[Tuple[str, Dict[str, Any]]]:
+    def _get_ready_jobs_queue_specific(
+        self,
+    ) -> List[Tuple[str, Dict[str, Any]]]:
         """Jobs are ready when all deps are submitted, running, or completed.
 
         LSF enforces ordering natively via -w 'done(<id>)', so a dependent can
@@ -1171,7 +1207,9 @@ class LsfQueue(BaseQueue):
         }
         if not queue_id_to_run_id:
             return {}
-        lsf_states = self.handler.get_all_job_states(list(queue_id_to_run_id.keys()))
+        lsf_states = self.handler.get_all_job_states(
+            list(queue_id_to_run_id.keys())
+        )
         return {
             run_id: lsf_states.get(queue_id, ("unknown", None))
             for queue_id, run_id in queue_id_to_run_id.items()
@@ -1192,12 +1230,14 @@ class LsfQueue(BaseQueue):
         return False
 
 
-
-
-def get_handler(runtime_data: Optional[Dict[str, Any]] = None) -> LsfCommandHandler:
+def get_handler(
+    runtime_data: Optional[Dict[str, Any]] = None,
+) -> LsfCommandHandler:
     """Get a configured LsfCommandHandler, optionally restoring settings from metadata."""
     if runtime_data:
-        config = runtime_data.get("__pipeline_metadata__", {}).get("queue_config", {})
+        config = runtime_data.get("__pipeline_metadata__", {}).get(
+            "queue_config", {}
+        )
         username = config.get("username", USER)
         account = config.get("account", PYPE_QUEUE_ACCOUNT)
         partition = config.get("partition", PYPE_QUEUE_PARTITION)
@@ -1236,7 +1276,9 @@ class QueueAdmin:
 
     def add_parser(self, subparsers: Any) -> Any:
         """Add argument parser for this queue admin."""
-        return subparsers.add_parser(self.name, help=self.description, add_help=False)
+        return subparsers.add_parser(
+            self.name, help=self.description, add_help=False
+        )
 
     def queue_admin(self, subparser, module_name, argv, log):
         parser = self.add_parser(subparser)
@@ -1246,7 +1288,10 @@ class QueueAdmin:
             help="Write the live queue table to lsf_queues.yaml",
         )
         config.add_argument(
-            "-o", "--output", dest="output", default=os.getcwd(),
+            "-o",
+            "--output",
+            dest="output",
+            default=os.getcwd(),
             help="Directory to write the config into. Default: the current directory",
         )
         args = parser.parse_args(argv)

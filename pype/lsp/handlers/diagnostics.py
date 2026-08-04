@@ -105,16 +105,22 @@ class DiagnosticsHandler:
                 validation_context = self.server.validation_context_cache[
                     workspace_root
                 ]
-                logger.debug(f"Using cached validation context for {workspace_root}")
+                logger.debug(
+                    f"Using cached validation context for {workspace_root}"
+                )
             else:
                 validation_context = discover_modules(workspace_root)
                 self.server.validation_context_cache[workspace_root] = (
                     validation_context
                 )
-                logger.info(f"Discovered and cached modules for {workspace_root}")
+                logger.info(
+                    f"Discovered and cached modules for {workspace_root}"
+                )
 
             # Get appropriate validator based on file type
-            validator = self._get_validator_for_file(file_path, validation_context)
+            validator = self._get_validator_for_file(
+                file_path, validation_context
+            )
             if not validator:
                 logger.info(f"No validator for file type: {file_path.suffix}")
                 return
@@ -126,9 +132,13 @@ class DiagnosticsHandler:
             try:
                 text_document = self.server.workspace.get_text_document(uri)
                 content = text_document.source
-                logger.debug(f"Validating content from workspace: {len(content)} chars")
+                logger.debug(
+                    f"Validating content from workspace: {len(content)} chars"
+                )
             except Exception as e:
-                logger.warning(f"Could not get text document from workspace: {e}")
+                logger.warning(
+                    f"Could not get text document from workspace: {e}"
+                )
                 # Fall back to reading from disk
                 content = file_path.read_text()
                 logger.debug(f"Validating disk content: {len(content)} chars")
@@ -154,7 +164,9 @@ class DiagnosticsHandler:
 
             # Publish diagnostics
             self.server.text_document_publish_diagnostics(
-                types.PublishDiagnosticsParams(uri=uri, diagnostics=lsp_diagnostics)
+                types.PublishDiagnosticsParams(
+                    uri=uri, diagnostics=lsp_diagnostics
+                )
             )
 
             logger.info(
@@ -162,7 +174,9 @@ class DiagnosticsHandler:
             )
 
         except Exception as e:
-            logger.error(f"⚠ Error validating document {uri}: {e}", exc_info=True)
+            logger.error(
+                f"⚠ Error validating document {uri}: {e}", exc_info=True
+            )
             # Don't crash validation - just log and continue
             self.server.text_document_publish_diagnostics(
                 types.PublishDiagnosticsParams(uri=uri, diagnostics=[])
@@ -193,7 +207,9 @@ class DiagnosticsHandler:
                 num_snippets = len(validation_context.snippet_paths)
                 num_profiles = len(validation_context.profile_paths)
                 num_pipelines = len(validation_context.pipeline_paths)
-                logger.info(f"  Module root: {validation_context.workspace_root}")
+                logger.info(
+                    f"  Module root: {validation_context.workspace_root}"
+                )
                 logger.info(
                     f"  Available: {num_snippets} snippets, {num_profiles} profiles, {num_pipelines} pipelines"
                 )
@@ -231,10 +247,14 @@ class DiagnosticsHandler:
                         temp_path.unlink()
                         logger.debug(f"Cleaned up temp file: {temp_path}")
                     except Exception as e:
-                        logger.debug(f"Could not delete temp file {temp_path}: {e}")
+                        logger.debug(
+                            f"Could not delete temp file {temp_path}: {e}"
+                        )
 
         except Exception as e:
-            logger.error(f"Validation error for {file_path.name}: {e}", exc_info=True)
+            logger.error(
+                f"Validation error for {file_path.name}: {e}", exc_info=True
+            )
             from pype.validation.core import ValidationResult
 
             return ValidationResult(

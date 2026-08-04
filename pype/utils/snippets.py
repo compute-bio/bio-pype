@@ -47,7 +47,9 @@ _PYPE_SNIPPET_REQUIREMENTS_ENV = "PYPE_SNIPPET_REQUIREMENTS"
 # A '%' that pype's templating understands: either an escaped literal ('%%')
 # or a named substitution ('%(name)s'). Anything else is a bare percent that
 # Python's % formatting will choke on.
-_VALID_PERCENT = re.compile(r"%%|%\(\w+\)[-#0 +]*[\d.*]*[hlL]?[diouxXeEfFgGcrsa]")
+_VALID_PERCENT = re.compile(
+    r"%%|%\(\w+\)[-#0 +]*[\d.*]*[hlL]?[diouxXeEfFgGcrsa]"
+)
 
 
 def find_unescaped_percent(code: str):
@@ -70,7 +72,7 @@ def find_unescaped_percent(code: str):
         line_nr = code.count("\n", 0, index) + 1
         line_start = code.rfind("\n", 0, index) + 1
         line_end = code.find("\n", index)
-        line = code[line_start:line_end if line_end != -1 else len(code)]
+        line = code[line_start : line_end if line_end != -1 else len(code)]
         return line_nr, line, index - line_start
     return None
 
@@ -87,7 +89,7 @@ def get_requirements(base: Dict[str, Any]) -> Dict[str, Any]:
         return base
     try:
         return {**(base or {}), **json.loads(override_str)}
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return base
 
 
@@ -133,7 +135,9 @@ def snippets_md_list(
     try:
         snippets_modules = package_files(pype_snippets, "md")
         for snippets_module in sorted(snippets_modules):
-            snippet_name = os.path.basename(os.path.splitext(snippets_module)[0])
+            snippet_name = os.path.basename(
+                os.path.splitext(snippets_module)[0]
+            )
             snippet_i = SnippetMd(pype_snippets, snippet_name, snippets_module)
             snippets_dict[snippet_name] = snippet_i
         return snippets_dict
@@ -217,7 +221,9 @@ class Snippet:
         """Add argument parser for the snippet."""
         return self.mod.add_parser(subparsers, self.module_name)
 
-    def snippet(self, parser: Any, args: Dict[str, Any], profile: Any, log: Any) -> Any:
+    def snippet(
+        self, parser: Any, args: Dict[str, Any], profile: Any, log: Any
+    ) -> Any:
         """Execute the snippet."""
         program = getattr(self.mod, self.module_name)
         return program(parser, self.module_name, args, profile, log)
@@ -256,11 +262,15 @@ class SnippetMd:
         requirements = None
         if "yaml" in requirements_chunk[0]:
             requirements = yaml.safe_load(
-                "\n".join([i for i in requirements_chunk if not i.startswith("```")])
+                "\n".join(
+                    [i for i in requirements_chunk if not i.startswith("```")]
+                )
             )
         elif "json" in requirements_chunk[0]:
             requirements = json.load(
-                "\n".join([i for i in requirements_chunk if not i.startswith("```")])
+                "\n".join(
+                    [i for i in requirements_chunk if not i.startswith("```")]
+                )
             )
         return requirements
 
@@ -276,7 +286,7 @@ class SnippetMd:
             self.parse_results_chunks(PYPE_TMP)
             if self.results_chunk is not None:
                 return self.results_chunk.check_results
-        except (KeyError, AttributeError):
+        except KeyError, AttributeError:
             pass
         return True
 
@@ -306,7 +316,9 @@ class SnippetMd:
         description = " ".join(
             [t.strip() for t in self.mod["description"].strip().split("\n")]
         )
-        return subparsers.add_parser(self.module_name, help=description, add_help=False)
+        return subparsers.add_parser(
+            self.module_name, help=description, add_help=False
+        )
 
     def argparse(self, parser: Any) -> Any:
         """Parse arguments for the snippet."""
@@ -438,7 +450,9 @@ class SnippetMd:
                         if action.type is None:
                             matching_args[dest] = args[key]
                         elif isinstance(args[key], list):
-                            matching_args[dest] = [action.type(v) for v in args[key]]
+                            matching_args[dest] = [
+                                action.type(v) for v in args[key]
+                            ]
                         else:
                             matching_args[dest] = action.type(args[key])
             args = matching_args
@@ -503,7 +517,9 @@ class CodeChunk:
                 )
             )
 
-    def write_code(self, args: Dict[str, Any], log: Optional[Any] = None) -> None:
+    def write_code(
+        self, args: Dict[str, Any], log: Optional[Any] = None
+    ) -> None:
         """Write code to the file."""
         args_replace = {}
         for arg_key in args:
@@ -556,7 +572,9 @@ class CodeChunk:
             code_file.write(code_main)
         os.chmod(self.code_file, 0o760)
         if log is not None:
-            log.log.info("Write chunk %s code into %s" % (self.id, self.code_file))
+            log.log.info(
+                "Write chunk %s code into %s" % (self.id, self.code_file)
+            )
 
     def set_io(self, args: Dict[str, Any]) -> None:
         """Set input/output for the chunk."""
@@ -740,22 +758,30 @@ class ArgumentList:
                         if argument["options"][opt_key] == "true":
                             arg_opts[opt_key] = True
                     elif opt_key == "type":
-                        arg_opts[opt_key] = type_dict[argument["options"][opt_key]]
+                        arg_opts[opt_key] = type_dict[
+                            argument["options"][opt_key]
+                        ]
                     elif opt_key == "choices":
                         if "," in argument["options"][opt_key]:
                             arg_opts[opt_key] = [
                                 choice.strip()
-                                for choice in argument["options"][opt_key].split(",")
+                                for choice in argument["options"][
+                                    opt_key
+                                ].split(",")
                             ]
                         else:
                             arg_opts[opt_key] = [
                                 choice.strip()
-                                for choice in argument["options"][opt_key].split()
+                                for choice in argument["options"][
+                                    opt_key
+                                ].split()
                             ]
                     elif opt_key == "default":
                         val = argument["options"][opt_key]
                         if "%(pype_tmp)s" in val:
-                            val = val % {"pype_tmp": os.path.expandvars(PYPE_TMP)}
+                            val = val % {
+                                "pype_tmp": os.path.expandvars(PYPE_TMP)
+                            }
                         arg_opts[opt_key] = val
                     else:
                         arg_opts[opt_key] = argument["options"][opt_key]
@@ -813,7 +839,8 @@ class ChunksCommands:
         }
         try:
             mem_req_mb = int(
-                bases_format(requirements_dict["requirements_mem"]) / (1000 * 1000)
+                bases_format(requirements_dict["requirements_mem"])
+                / (1000 * 1000)
             )
             requirements_dict["requirements_mem"] = mem_req_mb
         except KeyError:
@@ -840,7 +867,9 @@ class ChunksCommands:
                     continue
                 if input_file.endswith("(*)"):
                     input_file = input_file[:-3]
-                    self.commands[chunk.id].add_input(input_file, match="recursive")
+                    self.commands[chunk.id].add_input(
+                        input_file, match="recursive"
+                    )
                 elif input_file.endswith("(~)"):
                     # (~) binds the parent directory as read-only (a single mount
                     # for the whole folder, e.g. a reference genome directory).
@@ -855,7 +884,8 @@ class ChunksCommands:
                     overlapping = [
                         out
                         for out in chunk.output
-                        if out == input_path or out.startswith(input_path + os.sep)
+                        if out == input_path
+                        or out.startswith(input_path + os.sep)
                     ]
                     if overlapping:
                         self.log.log.warning(
@@ -870,15 +900,20 @@ class ChunksCommands:
                 elif input_file.endswith("(..)"):
                     input_file = input_file[:-4]
                     input_file = os.path.join(
-                        os.path.dirname(input_file), basename_no_extension(input_file)
+                        os.path.dirname(input_file),
+                        basename_no_extension(input_file),
                     )
-                    self.commands[chunk.id].add_input(input_file, match="recursive")
+                    self.commands[chunk.id].add_input(
+                        input_file, match="recursive"
+                    )
                 else:
                     self.commands[chunk.id].add_input(input_file)
             for output in chunk.output:
                 if output == "None":
                     continue
-                harvest = any(Path(r).is_relative_to(output) for r in result_paths)
+                harvest = any(
+                    Path(r).is_relative_to(output) for r in result_paths
+                )
                 self.commands[chunk.id].add_output(output, harvest=harvest)
             try:
                 self.commands[chunk.id].add_namespace(

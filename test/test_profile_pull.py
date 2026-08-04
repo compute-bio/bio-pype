@@ -14,12 +14,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 from pype.logger import PypeLogger
 from pype.process import Namespace
-from pype.utils.profiles import (
-    DockerConfig,
-    ProfileProgram,
-    pull_profile_images,
-    pull_singularity_image,
-)
+from pype.utils.profiles import (DockerConfig, ProfileProgram,
+                                 pull_profile_images, pull_singularity_image)
 
 
 class TestPullSingularityImage(unittest.TestCase):

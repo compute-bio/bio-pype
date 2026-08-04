@@ -13,10 +13,10 @@ Classes:
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Dict, List, Optional
 import hashlib
 import json
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Dict, List, Optional
 
 import yaml
 
@@ -123,7 +123,9 @@ class SnippetMetadata:
                 "namespaces": self.interface.namespaces,
             }
             if self.interface.profile_vars:
-                result["interface"]["profile_vars"] = self.interface.profile_vars
+                result["interface"][
+                    "profile_vars"
+                ] = self.interface.profile_vars
         else:
             result["interface"] = {
                 "arguments": [asdict(a) for a in self.interface.arguments],
@@ -204,7 +206,9 @@ class PipelineMetadata:
     total_steps: Optional[int] = None
     nested_pipelines: List[str] = field(default_factory=list)
     snippets_used: List[str] = field(default_factory=list)
-    arguments: List[ArgumentInfo] = field(default_factory=list)  # Full argument interface
+    arguments: List[ArgumentInfo] = field(
+        default_factory=list
+    )  # Full argument interface
     batches: List[str] = field(default_factory=list)
     canonical_url: str = ""
     raw_url: str = ""

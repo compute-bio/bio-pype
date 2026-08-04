@@ -1,20 +1,15 @@
-import unittest
-from unittest.mock import MagicMock, patch, mock_open
-import tempfile
 import os
+import tempfile
+import unittest
+from unittest.mock import MagicMock, mock_open, patch
 
-from pype.utils.arguments import (
-    PipelineItemArguments,
-    Argument,
-    CompositeArgument,
-    BatchFileArgument,
-    BatchListArgument,
-    ConstantArgument,
-    compose_batch_description,
-    get_arg_from_string,
-    __add_argument_by_type__,
-)
 from pype.exceptions import ArgumentError, InvalidTemplateVariableMixError
+from pype.utils.arguments import (Argument, BatchFileArgument,
+                                  BatchListArgument, CompositeArgument,
+                                  ConstantArgument, PipelineItemArguments,
+                                  __add_argument_by_type__,
+                                  compose_batch_description,
+                                  get_arg_from_string)
 
 
 class TestComposeBatchDescription(unittest.TestCase):

@@ -32,8 +32,8 @@ from pype.__config__ import (
     PYPE_CARBON_COUNTRY,
     PYPE_CARBON_ROLE,
     PYPE_CO2EQ_SRC,
-    PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL,
 )
+from pype.__config__ import PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL
 from pype.utils.carbon import CarbonCache
 
 # ---------------------------------------------------------------------------
@@ -243,7 +243,8 @@ class ProcessTreeTracker:
         root_pid = pids[0] if pids else None
         for pid in pids:
             cpu_stats = self.get_cpu_stats(
-                pid, include_children_time=include_children_time and pid == root_pid
+                pid,
+                include_children_time=include_children_time and pid == root_pid,
             )
             if cpu_stats:
                 total_cpu_time += cpu_stats["total_time"]
@@ -271,9 +272,9 @@ class ProcessTreeTracker:
                 last_read, last_write = self._last_io_bytes.get(
                     pids[0], (total_read_bytes, total_write_bytes)
                 )
-                io_read_mb_s = max(0.0, (total_read_bytes - last_read) / time_delta) / (
-                    1024**2
-                )
+                io_read_mb_s = max(
+                    0.0, (total_read_bytes - last_read) / time_delta
+                ) / (1024**2)
                 io_write_mb_s = max(
                     0.0, (total_write_bytes - last_write) / time_delta
                 ) / (1024**2)
@@ -373,14 +374,20 @@ class GPUMonitor:
         the session is live before marking initialized.
         """
         try:
-            device_count = pynvml.nvmlDeviceGetCount()  # confirms session is live
+            device_count = (
+                pynvml.nvmlDeviceGetCount()
+            )  # confirms session is live
             self.device_names = self._get_nvidia_device_names(device_count)
             self.backend = "pynvml"
             self._initialized = True
             if self.log:
                 self.log.info(
                     "GPUMonitor: NVIDIA backend ready"
-                    + (f" ({'+'.join(self.device_names)})" if self.device_names else "")
+                    + (
+                        f" ({'+'.join(self.device_names)})"
+                        if self.device_names
+                        else ""
+                    )
                 )
         except (pynvml.NVMLError, OSError, AttributeError) as e:
             self.backend = None
@@ -453,8 +460,10 @@ class GPUMonitor:
                 if temp is not None:
                     stats["temperature_c"] = temp
                 try:
-                    stats["power_limit_w"] = pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0
-                except (pynvml.NVMLError, AttributeError):
+                    stats["power_limit_w"] = (
+                        pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0
+                    )
+                except pynvml.NVMLError, AttributeError:
                     pass
 
                 gpu_stats.append(stats)
@@ -476,7 +485,9 @@ class GPUMonitor:
         names = []
         for i in range(device_count):
             try:
-                name = pynvml.nvmlDeviceGetName(pynvml.nvmlDeviceGetHandleByIndex(i))
+                name = pynvml.nvmlDeviceGetName(
+                    pynvml.nvmlDeviceGetHandleByIndex(i)
+                )
             except (pynvml.NVMLError, AttributeError) as e:
                 if self.log:
                     self.log.debug(
@@ -617,7 +628,9 @@ class ResourceMonitor:
         self._start_time = time.time()
         self._samples = list(previous_samples) if previous_samples else []
         self._elapsed_offset = (
-            self._samples[-1].get("elapsed_seconds", 0.0) if self._samples else 0.0
+            self._samples[-1].get("elapsed_seconds", 0.0)
+            if self._samples
+            else 0.0
         )
         self._stop_event.clear()
         self._monitoring = True
@@ -775,10 +788,15 @@ class ResourceMonitor:
         """Return True if sample ``s`` meets all stall conditions relative to ``start_rss``."""
         if s.get("cpu_percent", 0.0) >= _STALL_CPU_PCT:
             return False
-        if abs(s.get("memory_rss_mb", 0.0) - start_rss) >= _STALL_MEMORY_DELTA_MB:
+        if (
+            abs(s.get("memory_rss_mb", 0.0) - start_rss)
+            >= _STALL_MEMORY_DELTA_MB
+        ):
             return False
         if has_gpu and "gpu_devices" in s:
-            gpu_utils = [d.get("utilization_pct", 0.0) for d in s["gpu_devices"]]
+            gpu_utils = [
+                d.get("utilization_pct", 0.0) for d in s["gpu_devices"]
+            ]
             if gpu_utils and max(gpu_utils) >= _STALL_GPU_PCT:
                 return False
         return True
@@ -801,7 +819,8 @@ class ResourceMonitor:
 
         has_gpu = any("gpu_devices" in s for s in self._samples)
         total_duration = (
-            self._samples[-1]["elapsed_seconds"] - self._samples[0]["elapsed_seconds"]
+            self._samples[-1]["elapsed_seconds"]
+            - self._samples[0]["elapsed_seconds"]
         )
         if total_duration <= 0:
             return {}
@@ -812,8 +831,9 @@ class ResourceMonitor:
         stall_start_rss = 0.0
 
         for s in self._samples:
-            stalled = stall_start_elapsed is not None and self._sample_is_stalled(
-                s, has_gpu, stall_start_rss
+            stalled = (
+                stall_start_elapsed is not None
+                and self._sample_is_stalled(s, has_gpu, stall_start_rss)
             )
 
             if stall_start_elapsed is None:
@@ -839,9 +859,11 @@ class ResourceMonitor:
                     stall_episodes += 1
 
         return {
-            "stall_ratio": round(stall_seconds / total_duration, 4)
-            if total_duration > 0
-            else 0.0,
+            "stall_ratio": (
+                round(stall_seconds / total_duration, 4)
+                if total_duration > 0
+                else 0.0
+            ),
             "stall_seconds": round(stall_seconds, 2),
             "stall_episodes": stall_episodes,
         }
@@ -866,20 +888,26 @@ class ResourceMonitor:
         stats = {
             "duration_seconds": self._samples[-1]["elapsed_seconds"],
             "sample_count": len(self._samples),
-            **self._avg_max([s["cpu_percent"] for s in self._samples], "cpu_percent"),
+            **self._avg_max(
+                [s["cpu_percent"] for s in self._samples], "cpu_percent"
+            ),
             **self._avg_max(
                 [s["memory_rss_mb"] for s in self._samples], "memory_rss_mb"
             ),
             **self._avg_max(
                 [s["memory_vms_mb"] for s in self._samples], "memory_vms_mb"
             ),
-            **self._avg_max([s["io_read_mb_s"] for s in self._samples], "io_read_mb_s"),
+            **self._avg_max(
+                [s["io_read_mb_s"] for s in self._samples], "io_read_mb_s"
+            ),
             **self._avg_max(
                 [s["io_write_mb_s"] for s in self._samples], "io_write_mb_s"
             ),
         }
 
-        gpu_samples = [s["gpu_devices"] for s in self._samples if "gpu_devices" in s]
+        gpu_samples = [
+            s["gpu_devices"] for s in self._samples if "gpu_devices" in s
+        ]
         if self.gpu_monitor and gpu_samples:
             all_utils, all_mems, all_powers, all_limits = [], [], [], []
             for devices in gpu_samples:
@@ -898,7 +926,9 @@ class ResourceMonitor:
             # Explicit model name, so downstream analysis does not have to
             # fingerprint the card from its power limit.
             if self.gpu_monitor.device_names:
-                stats["gpu_name"] = "+".join(sorted(set(self.gpu_monitor.device_names)))
+                stats["gpu_name"] = "+".join(
+                    sorted(set(self.gpu_monitor.device_names))
+                )
 
         stats.update(self._calculate_stall_stats())
         return stats

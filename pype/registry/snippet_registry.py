@@ -84,9 +84,13 @@ class SnippetRegistry:
 
         # Aggregate workflow description from pipeline descriptions
         if manifest.pipelines:
-            descriptions = [p.description for p in manifest.pipelines if p.description]
+            descriptions = [
+                p.description for p in manifest.pipelines if p.description
+            ]
             if descriptions:
-                manifest.description = "; ".join(descriptions[:3])  # Use first 3
+                manifest.description = "; ".join(
+                    descriptions[:3]
+                )  # Use first 3
 
         return manifest
 
@@ -107,7 +111,9 @@ class SnippetRegistry:
             return self._tracked_files
 
         result = run_git(
-            Path(self.git_info.repo_root), ["ls-files", str(self.root)], timeout=10
+            Path(self.git_info.repo_root),
+            ["ls-files", str(self.root)],
+            timeout=10,
         )
         if result.returncode != 0:
             logger.warning("git ls-files failed: %s", result.stderr.strip())
@@ -116,7 +122,8 @@ class SnippetRegistry:
             repo_root = Path(self.git_info.repo_root)
             self._tracked_files = {
                 (repo_root / line.strip()).resolve()
-                for line in result.stdout.splitlines() if line.strip()
+                for line in result.stdout.splitlines()
+                if line.strip()
             }
 
         return self._tracked_files
@@ -137,12 +144,17 @@ class SnippetRegistry:
                 return
             # Skip files not tracked in git — their raw_url would 404
             if tracked and path.resolve() not in tracked:
-                logger.warning("Skipping untracked file (not in git): %s", path.relative_to(self.root))
+                logger.warning(
+                    "Skipping untracked file (not in git): %s",
+                    path.relative_to(self.root),
+                )
                 return
             name = path.stem
             snippet_obj = self._local_snippets.get(name)
             if snippet_obj is None:
-                logger.warning("%s not loaded in local_snippets, skipping", name)
+                logger.warning(
+                    "%s not loaded in local_snippets, skipping", name
+                )
                 return
             try:
                 snippet = self.extractor.extract(snippet_obj, path)
@@ -151,8 +163,12 @@ class SnippetRegistry:
             except Exception as e:
                 logger.warning("Failed to parse %s: %s", path, e)
 
-        for pattern in ["**/snippets/**/*.md", "**/snippet/**/*.md",
-                        "**/snippets/**/*.py", "**/snippet/**/*.py"]:
+        for pattern in [
+            "**/snippets/**/*.md",
+            "**/snippet/**/*.md",
+            "**/snippets/**/*.py",
+            "**/snippet/**/*.py",
+        ]:
             for path in self.root.glob(pattern):
                 _process(path)
 
@@ -171,7 +187,10 @@ class SnippetRegistry:
                 if path.name.startswith("_") or "__pycache__" in str(path):
                     continue
                 if tracked and path.resolve() not in tracked:
-                    logger.warning("Skipping untracked profile (not in git): %s", path.relative_to(self.root))
+                    logger.warning(
+                        "Skipping untracked profile (not in git): %s",
+                        path.relative_to(self.root),
+                    )
                     continue
                 try:
                     profiles.append(self._parse_profile(path))
@@ -195,8 +214,20 @@ class SnippetRegistry:
         # Extract genome/database references from file content (registry-specific)
         references = []
         content_lower = path.read_text().lower()
-        for ref in ["hg38", "hg19", "grch38", "grch37", "mm10", "mm39",
-                    "t2t", "chm13", "cosmic", "dbsnp", "gnomad", "clinvar"]:
+        for ref in [
+            "hg38",
+            "hg19",
+            "grch38",
+            "grch37",
+            "mm10",
+            "mm39",
+            "t2t",
+            "chm13",
+            "cosmic",
+            "dbsnp",
+            "gnomad",
+            "clinvar",
+        ]:
             if ref in content_lower:
                 references.append(ref)
 
@@ -231,7 +262,11 @@ class SnippetRegistry:
         )
 
     def _extract_profile_tags(
-        self, name: str, genome_build: str, programs_load: str, namespace_types: set
+        self,
+        name: str,
+        genome_build: str,
+        programs_load: str,
+        namespace_types: set,
     ) -> List[str]:
         """Extract distinctive tags from profile for search/filtering.
 
@@ -343,7 +378,10 @@ class SnippetRegistry:
                 if path.name.startswith("_") or "__pycache__" in str(path):
                     continue
                 if tracked and path.resolve() not in tracked:
-                    logger.warning("Skipping untracked pipeline (not in git): %s", path.relative_to(self.root))
+                    logger.warning(
+                        "Skipping untracked pipeline (not in git): %s",
+                        path.relative_to(self.root),
+                    )
                     continue
                 try:
                     pipeline = self._parse_pipeline(path)

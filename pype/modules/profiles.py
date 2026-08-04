@@ -27,7 +27,11 @@ from pype.__config__ import (
 )
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.logger import PypeLogger
-from pype.misc import create_template_directories, generate_uid, resolve_templates
+from pype.misc import (
+    create_template_directories,
+    generate_uid,
+    resolve_templates,
+)
 from pype.utils.overlay import _resolve_backend
 from pype.utils.profiles import (
     Profile,
@@ -40,7 +44,9 @@ from pype.utils.profiles import (
 )
 
 
-def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+def add_parser(
+    subparsers: _SubParsersAction, module_name: str
+) -> ArgumentParser:
     """Add profile command parser."""
     return subparsers.add_parser(
         module_name,
@@ -55,7 +61,9 @@ def profiles_args(parser, argv):
     lastparsers.add_parser(
         "info", add_help=False, help="Retrieve details from available profiles"
     )
-    lastparsers.add_parser("check", add_help=False, help="Check if a profile is valid")
+    lastparsers.add_parser(
+        "check", add_help=False, help="Check if a profile is valid"
+    )
     lastparsers.add_parser(
         "edit", add_help=False, help="Edit a profile to adjust files paths"
     )
@@ -68,7 +76,9 @@ def profiles_args(parser, argv):
         "build", add_help=False, help="Build profile from a .yaml.spec file"
     )
     lastparsers.add_parser(
-        "audit", add_help=False, help="Show which snippets use each profile entry"
+        "audit",
+        add_help=False,
+        help="Show which snippets use each profile entry",
     )
     args, extra = parser.parse_known_args(argv)
     profiles_list = get_profiles({})
@@ -133,13 +143,18 @@ def check_profiles(parser, profiles_list, argv):
         dest="log",
         type=str,
         default=PYPE_LOGDIR,
-        help=("Path used to write the profile check logs. Default %s" % PYPE_LOGDIR),
+        help=(
+            "Path used to write the profile check logs. Default %s"
+            % PYPE_LOGDIR
+        ),
     )
     args = subparser.parse_args(argv)
     profile = profiles_list[args.name]
 
     # Create logger for validation
-    log = PypeLogger(f"{args.name}_profile_check", path=args.log, profile=profile)
+    log = PypeLogger(
+        f"{args.name}_profile_check", path=args.log, profile=profile
+    )
 
     if args.files == args.programs:
         files = True
@@ -171,7 +186,10 @@ def info_profiles(parser, profiles_list, argv):
     args = subparser.parse_known_args(argv)[0]
     if args.all:
         for profile in profiles_list:
-            print("%s:\t%s" % (profile, profiles_list[profile].info["description"]))
+            print(
+                "%s:\t%s"
+                % (profile, profiles_list[profile].info["description"])
+            )
     elif args.profile:
         used_profile = args.profile
         if used_profile in profiles_list.keys():
@@ -368,7 +386,10 @@ def build_profiles(parser, profiles_specs_list, argv):
         dest="log",
         type=str,
         default=PYPE_LOGDIR,
-        help=("Path used to write the profile build logs. Default %s" % PYPE_LOGDIR),
+        help=(
+            "Path used to write the profile build logs. Default %s"
+            % PYPE_LOGDIR
+        ),
     )
     # Phase 1 of arg parsing: identify the spec before adding spec-specific args
     args_partial, _ = subparser.parse_known_args(argv)
@@ -400,13 +421,15 @@ def build_profiles(parser, profiles_specs_list, argv):
     # template_paths (e.g. variants_dir template "%(ref_dir)s/variants") against
     # user-supplied CLI args, producing derived paths without touching PipelineItem.
 
-    cli_vars = {arg_name: getattr(args, arg_name) for arg_name in spec.user_arguments()}
+    cli_vars = {
+        arg_name: getattr(args, arg_name) for arg_name in spec.user_arguments()
+    }
     spec_vars = {}
     for k, v in getattr(spec, "variables", {}).items():
         if isinstance(v, str):
             try:
                 spec_vars[k] = v % cli_vars
-            except (KeyError, TypeError):
+            except KeyError, TypeError:
                 spec_vars[k] = v
         else:
             spec_vars[k] = v
@@ -436,7 +459,10 @@ def build_profiles(parser, profiles_specs_list, argv):
 
     backend = _resolve_backend(log)
     build_paths = [p for p in [PYPE_SINGULARITY_CACHE] if p]
-    program_keys = [f"{current_profile.__name__}/programs/{k}" for k in current_profile.programs]
+    program_keys = [
+        f"{current_profile.__name__}/programs/{k}"
+        for k in current_profile.programs
+    ]
     backend.prepare_build(build_paths, program_keys=program_keys)
 
     # --- Step 2: Pull containers / conda envs from the resolved profile ---
@@ -470,7 +496,8 @@ def build_profiles(parser, profiles_specs_list, argv):
                 "name": snippet_name,
                 "type": "snippet",
                 "arguments": [
-                    {"prefix": flag, "pipeline_arg": val} for flag, val in args_spec.items()
+                    {"prefix": flag, "pipeline_arg": val}
+                    for flag, val in args_spec.items()
                 ],
                 "depends_on": entry.get("depends_on", []),
             }
@@ -492,16 +519,22 @@ def build_profiles(parser, profiles_specs_list, argv):
                 results = {}
 
             result_paths = (
-                list(results.values()) if isinstance(results, dict) else [results]
+                list(results.values())
+                if isinstance(results, dict)
+                else [results]
             )
 
             # Skip check: all result files already exist → resume without re-running
             _skip_info = backend.check_outputs(
                 [str(p) for p in result_paths if p]
             )
-            if results and all(size is not None for size in _skip_info.values()):
+            if results and all(
+                size is not None for size in _skip_info.values()
+            ):
                 output_path = results[results_key]
-                log.log.info(f"  SKIP {file_key} (results exist): {output_path}")
+                log.log.info(
+                    f"  SKIP {file_key} (results exist): {output_path}"
+                )
                 built_files[file_key] = output_path
                 template_vars[file_key] = output_path
                 spec.write_profile(built_files, template_vars)
@@ -513,10 +546,14 @@ def build_profiles(parser, profiles_specs_list, argv):
             step_uid = "%s_%s" % (generate_uid(), snippet_name)
             log.add_log(step_uid)
             step_log = log.programs_logs[step_uid]
-            tmp_subparsers = ArgumentParser(prog="pype").add_subparsers(dest="snippet")
+            tmp_subparsers = ArgumentParser(prog="pype").add_subparsers(
+                dest="snippet"
+            )
             arg_str = arg_dict_to_str(arg_dict, [])
             try:
-                item.snippet.snippet(tmp_subparsers, arg_str, current_profile, step_log)
+                item.snippet.snippet(
+                    tmp_subparsers, arg_str, current_profile, step_log
+                )
             except Exception as e:
                 log.log.error(f"{file_key}: {e}")
                 sys.exit(1)
@@ -531,10 +568,14 @@ def build_profiles(parser, profiles_specs_list, argv):
             missing = [f for f, size in file_info.items() if size is None]
             empty = [f for f, size in file_info.items() if size == 0]
             if missing:
-                log.log.error(f"{file_key}: missing result files: {', '.join(missing)}")
+                log.log.error(
+                    f"{file_key}: missing result files: {', '.join(missing)}"
+                )
                 sys.exit(1)
             if empty:
-                log.log.error(f"{file_key}: empty result files: {', '.join(empty)}")
+                log.log.error(
+                    f"{file_key}: empty result files: {', '.join(empty)}"
+                )
 
             output_path = results[results_key]
             log.log.info(f"  OK   {file_key}: {output_path}")
@@ -553,14 +594,18 @@ def build_profiles(parser, profiles_specs_list, argv):
         # --- Step 4: Validate the written profile ---
         log.log.info("Step 4: Checking profile...")
         final_profile = Profile(out_path, spec.__name__)
-        check_log = PypeLogger(f"{spec.__name__}_profile_check", PYPE_LOGDIR, final_profile)
+        check_log = PypeLogger(
+            f"{spec.__name__}_profile_check", PYPE_LOGDIR, final_profile
+        )
         files_check = check_profile_files(final_profile)
         print_checks(files_check, final_profile.files)
         programs_check = validate_all_programs(final_profile, check_log)
         print_checks(programs_check, final_profile.programs)
 
         failed = [
-            k for k, v in {**files_check, **programs_check}.items() if not v.get("success")
+            k
+            for k, v in {**files_check, **programs_check}.items()
+            if not v.get("success")
         ]
         if failed:
             log.log.info(f"Profile check failed: {', '.join(failed)}")

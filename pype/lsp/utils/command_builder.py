@@ -6,11 +6,10 @@ This is a special feature that shows users what command will be executed.
 
 import logging
 import re
-from typing import Dict, Any, Optional, List
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from pype.utils.snippets import SnippetMd
-
 
 logger = logging.getLogger("bio_pype_lsp.command_builder")
 
@@ -32,7 +31,10 @@ class PipelineCommandBuilder:
         self.snippet_cache = {}
 
     def build_step_command(
-        self, step_name: str, step_args: Dict[str, str], pipeline_args: Dict[str, str]
+        self,
+        step_name: str,
+        step_args: Dict[str, str],
+        pipeline_args: Dict[str, str],
     ) -> Optional[str]:
         """Build command line for a pipeline step.
 
@@ -202,6 +204,7 @@ class PipelineCommandBuilder:
         Returns:
             Text with variables substituted
         """
+
         def replacer(match):
             var_name = match.group(1)
             if var_name in pipeline_args:

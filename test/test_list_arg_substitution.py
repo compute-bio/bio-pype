@@ -25,12 +25,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from pype.modules.snippets import parse_args_to_dict
-from pype.utils.arguments import (
-    CompositeArgument,
-    PipelineItemArguments,
-)
+from pype.utils.arguments import CompositeArgument, PipelineItemArguments
 from pype.utils.snippets import CodeChunk, SnippetMd
-
 
 # ---------------------------------------------------------------------------
 # Minimal SnippetMd fixture

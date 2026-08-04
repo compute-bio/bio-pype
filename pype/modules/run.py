@@ -40,11 +40,6 @@ from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import generate_uid
-from pype.utils.templates import (
-    create_template_directories,
-    resolve_templates,
-    template_variables,
-)
 from pype.modules.pipelines import (
     _add_common_pipeline_args,
     _execute_post_pipeline,
@@ -52,9 +47,11 @@ from pype.modules.pipelines import (
     _get_queue_system,
 )
 from pype.utils.arguments import compose_batch_description, get_arg_from_string
-from pype.utils.pipeline import (
-    dump_arguments,
-    get_pipelines,
+from pype.utils.pipeline import dump_arguments, get_pipelines
+from pype.utils.templates import (
+    create_template_directories,
+    resolve_templates,
+    template_variables,
 )
 
 
@@ -231,9 +228,10 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             batch_args = len(pipeline.info["batches"].keys())
             if batch_args >= 1:
                 parser_batch = parser.add_argument_group(
-                    title="Batches", description="Arguments requiring a batch file"
+                    title="Batches",
+                    description="Arguments requiring a batch file",
                 )
-    except (KeyError, AttributeError):
+    except KeyError, AttributeError:
         pass
 
     # Check if we need optional arguments group
@@ -242,9 +240,10 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             default_args = len(pipeline.info["defaults"].keys())
             if default_args >= 1:
                 parser_opt = parser.add_argument_group(
-                    title="Optional", description="Optional arguments with defaults"
+                    title="Optional",
+                    description="Optional arguments with defaults",
                 )
-    except (KeyError, AttributeError):
+    except KeyError, AttributeError:
         pass
 
     # Add arguments to parser (using argument objects like pipeline_argparse_ui)
@@ -260,15 +259,18 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         # In run mode, template_arguments takes priority since it describes user inputs
         description = None
         try:
-            if hasattr(pipeline, "info") and "template_arguments" in pipeline.info:
+            if (
+                hasattr(pipeline, "info")
+                and "template_arguments" in pipeline.info
+            ):
                 description = pipeline.info["template_arguments"].get(arg_name)
-        except (KeyError, AttributeError):
+        except KeyError, AttributeError:
             pass
 
         if description is None:
             try:
                 description = pipeline.info["arguments"].get(arg_name)
-            except (KeyError, AttributeError):
+            except KeyError, AttributeError:
                 pass
 
         if description is None:
@@ -285,7 +287,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                 default_val = pipeline.info["defaults"].get(arg_name)
                 if default_val:
                     description = "%s. Default: %s" % (description, default_val)
-        except (KeyError, AttributeError):
+        except KeyError, AttributeError:
             pass
 
         # Check for batch description
@@ -297,7 +299,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                     description = compose_batch_description(
                         batch_description, description
                     )
-        except (KeyError, AttributeError):
+        except KeyError, AttributeError:
             pass
 
         # Get nargs from normalized info section (preferred) or fall back to arg_obj
@@ -305,7 +307,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         try:
             if hasattr(pipeline, "info") and "nargs" in pipeline.info:
                 nargs = pipeline.info["nargs"].get(arg_name)
-        except (KeyError, AttributeError):
+        except KeyError, AttributeError:
             pass
         # Fall back to step-level nargs if not in info section
         if nargs is None and hasattr(arg_obj, "nargs"):
@@ -321,7 +323,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                         description,
                         ", ".join(map(str, choices)),
                     )
-        except (KeyError, AttributeError):
+        except KeyError, AttributeError:
             pass
 
         # Handle store_true/store_false actions (like pipeline_argparse_ui does)
@@ -372,7 +374,9 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     return parser
 
 
-def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParser:
+def add_parser(
+    subparsers: _SubParsersAction, module_name: str
+) -> ArgumentParser:
     """Add run command parser to subparsers.
 
     Args:
@@ -390,7 +394,9 @@ def add_parser(subparsers: _SubParsersAction, module_name: str) -> ArgumentParse
     )
 
 
-def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[Any]:
+def run_args(
+    parser: ArgumentParser, argv: List[str], profile: str
+) -> Optional[Any]:
     """Process run command arguments.
 
     Follows exact same pattern as pipelines_args but with template resolution:
@@ -477,7 +483,9 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
 
             # Pre-create extra directories needed by snippets internally
             # (e.g. tmp folders, internal staging dirs not exposed as pipeline args)
-            for extra_path_template in pipeline.info.get("template_extra_paths", []):
+            for extra_path_template in pipeline.info.get(
+                "template_extra_paths", []
+            ):
                 extra_path = extra_path_template % vars_dict
                 os.makedirs(extra_path, exist_ok=True)
 
@@ -504,9 +512,15 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                 for item in pipeline.pipelineitems:
                     arguments_items = dump_arguments(item.arguments)
                     for arg in arguments_items:
-                        if hasattr(arg, "value") and isinstance(arg.value, str) and arg.value:
+                        if (
+                            hasattr(arg, "value")
+                            and isinstance(arg.value, str)
+                            and arg.value
+                        ):
                             arg_str = arg.value
-                            if arg_str.startswith("%(") and arg_str.endswith(")s"):
+                            if arg_str.startswith("%(") and arg_str.endswith(
+                                ")s"
+                            ):
                                 clean_arg = arg_str[2:-2]
                                 all_step_args.add(clean_arg)
 
@@ -516,15 +530,23 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
                         if isinstance(resolved_path, (list, tuple)):
                             # Batch-expanded template: emit one value per element
                             full_argv.extend(
-                                [f"--{arg_name}"] + [str(v) for v in resolved_path]
+                                [f"--{arg_name}"]
+                                + [str(v) for v in resolved_path]
                             )
                         else:
-                            full_argv.extend([f"--{arg_name}", str(resolved_path)])
+                            full_argv.extend(
+                                [f"--{arg_name}", str(resolved_path)]
+                            )
 
                 # Add user-provided arguments that are actually pipeline arguments
-                template_arg_names = set(pipeline.info.get("template_paths", {}).keys())
+                template_arg_names = set(
+                    pipeline.info.get("template_paths", {}).keys()
+                )
                 for arg_name, arg_value in user_args.items():
-                    if arg_name not in template_arg_names and arg_name in all_step_args:
+                    if (
+                        arg_name not in template_arg_names
+                        and arg_name in all_step_args
+                    ):
                         if isinstance(arg_value, bool):
                             if arg_value:
                                 full_argv.append(f"--{arg_name}")
@@ -542,7 +564,11 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
 
                 # Submit pipeline using existing pipeline submission logic
                 pipeline.submit(
-                    lastparsers, full_argv, args.queue, profile_obj.__name__, log
+                    lastparsers,
+                    full_argv,
+                    args.queue,
+                    profile_obj.__name__,
+                    log,
                 )
 
                 # Execute post-pipeline tasks (metadata, environment, execute)
@@ -575,7 +601,10 @@ def run_args(parser: ArgumentParser, argv: List[str], profile: str) -> Optional[
 
 
 def run(
-    subparsers: _SubParsersAction, module_name: str, argv: List[str], profile: str
+    subparsers: _SubParsersAction,
+    module_name: str,
+    argv: List[str],
+    profile: str,
 ) -> Optional[Any]:
     """Module entry point for 'pype run' command.
 

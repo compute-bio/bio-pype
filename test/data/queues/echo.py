@@ -1,7 +1,8 @@
-from pype.misc import generate_uid
-from time import sleep
 import shlex
 import subprocess
+from time import sleep
+
+from pype.misc import generate_uid
 
 
 def register(command, snippet_name, requirements, dependencies, log, profile):

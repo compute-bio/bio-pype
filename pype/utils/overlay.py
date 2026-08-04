@@ -48,14 +48,19 @@ class DirectStorageBackend:
     def __init__(self, log):
         self._log = log.log
 
-    def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
+    def prepare_inputs(
+        self, inputs: List[str], overlay_volumes: List[OverlayVolume]
+    ) -> None:
         pass
 
     def restore_program(self, profile_name: str, program_key: str) -> None:
         pass
 
     def prepare_outputs(
-        self, outputs: List[str], output_harvest: Dict[str, bool], overlay_volumes: List[OverlayVolume]
+        self,
+        outputs: List[str],
+        output_harvest: Dict[str, bool],
+        overlay_volumes: List[OverlayVolume],
     ) -> None:
         pass
 
@@ -66,12 +71,18 @@ class DirectStorageBackend:
         pass
 
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
-        return {p: os.path.getsize(p) if os.path.exists(p) else None for p in paths}
+        return {
+            p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
+        }
 
-    def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
+    def prepare_build(
+        self, paths: List[str], program_keys: Optional[List[str]] = None
+    ) -> None:
         pass
 
-    def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
+    def stage_program(
+        self, profile_name: str, program_key: str, artifact_path: Path
+    ) -> None:
         pass
 
 
@@ -88,14 +99,23 @@ class OverlayStorageBackend:
         self._inputs: List[str] = []
         self._scratch_base: Optional[Path] = None
 
-    def prepare_inputs(self, inputs: List[str], overlay_volumes: List[OverlayVolume]) -> None:
-        self._inputs = [item for inp in inputs for item in (inp if isinstance(inp, list) else [inp])]
+    def prepare_inputs(
+        self, inputs: List[str], overlay_volumes: List[OverlayVolume]
+    ) -> None:
+        self._inputs = [
+            item
+            for inp in inputs
+            for item in (inp if isinstance(inp, list) else [inp])
+        ]
 
     def restore_program(self, profile_name: str, program_key: str) -> None:
         pass
 
     def prepare_outputs(
-        self, outputs: List[str], output_harvest: Dict[str, bool], overlay_volumes: List[OverlayVolume]
+        self,
+        outputs: List[str],
+        output_harvest: Dict[str, bool],
+        overlay_volumes: List[OverlayVolume],
     ) -> None:
         if not outputs:
             return
@@ -125,7 +145,9 @@ class OverlayStorageBackend:
         if not dir_to_scratch:
             return
 
-        scratch_base = Path(os.path.expandvars(PYPE_OVERLAY_SCRATCH)) / generate_uid(12, False)
+        scratch_base = Path(
+            os.path.expandvars(PYPE_OVERLAY_SCRATCH)
+        ) / generate_uid(12, False)
         for i, odir in enumerate(dir_to_scratch):
             scratch = scratch_base / f"upper_{i}"
             scratch.mkdir(parents=True, exist_ok=True)
@@ -138,25 +160,31 @@ class OverlayStorageBackend:
             if odir not in dir_to_scratch:
                 continue
             scratch_dir = dir_to_scratch[odir]
-            rel = out[len(odir):]
+            rel = out[len(odir) :]
             bind_file = scratch_dir + rel if rel else scratch_dir
             if rel:
                 out_path = Path(out)
                 if out_path.is_dir() or not out_path.suffix:
                     Path(bind_file).mkdir(parents=True, exist_ok=True)
-            overlay_volumes.append(OverlayVolume(
-                path=out,
-                original_dir=odir,
-                scratch_dir=scratch_dir,
-                bind_file=bind_file,
-                harvest=output_harvest.get(out, True),
-            ))
+            overlay_volumes.append(
+                OverlayVolume(
+                    path=out,
+                    original_dir=odir,
+                    scratch_dir=scratch_dir,
+                    bind_file=bind_file,
+                    harvest=output_harvest.get(out, True),
+                )
+            )
 
         self._scratch_base = scratch_base
-        self._log.info(f"Overlay: {len(dir_to_scratch)} output dir(s) redirected to scratch")
+        self._log.info(
+            f"Overlay: {len(dir_to_scratch)} output dir(s) redirected to scratch"
+        )
 
     def harvest(self, upper: Path, original_dir: Path) -> None:
-        subprocess.run(["rsync", "-a", "-O", f"{upper}/", f"{original_dir}/"], check=True)
+        subprocess.run(
+            ["rsync", "-a", "-O", f"{upper}/", f"{original_dir}/"], check=True
+        )
 
     def cleanup(self) -> None:
         if self._scratch_base and self._scratch_base.exists():
@@ -164,12 +192,18 @@ class OverlayStorageBackend:
             self._scratch_base = None
 
     def check_outputs(self, paths: List[str]) -> Dict[str, Optional[int]]:
-        return {p: os.path.getsize(p) if os.path.exists(p) else None for p in paths}
+        return {
+            p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
+        }
 
-    def prepare_build(self, paths: List[str], program_keys: Optional[List[str]] = None) -> None:
+    def prepare_build(
+        self, paths: List[str], program_keys: Optional[List[str]] = None
+    ) -> None:
         pass
 
-    def stage_program(self, profile_name: str, program_key: str, artifact_path: Path) -> None:
+    def stage_program(
+        self, profile_name: str, program_key: str, artifact_path: Path
+    ) -> None:
         pass
 
 
@@ -178,6 +212,8 @@ def _resolve_backend(log):
     if PYPE_OVERLAY_MODE == "overlay":
         return OverlayStorageBackend(log)
     if PYPE_OVERLAY_MODE not in (None, "direct"):
-        BackendCls = get_module_method(PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend")
+        BackendCls = get_module_method(
+            PYPE_QUEUES, PYPE_OVERLAY_MODE, "StorageBackend"
+        )
         return BackendCls(log)
     return DirectStorageBackend(log)

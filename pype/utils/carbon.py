@@ -67,7 +67,9 @@ _LOCK_TTL_S: int = 300  # fetch-lock TTL; stale after this many seconds
 _FETCH_RETRIES: int = 3  # API attempts per fetch window
 _FETCH_RETRY_DELAY_S: float = 1.0  # seconds between retry attempts
 _MEMORY_W_PER_GB: float = 0.375  # DRAM power estimate (W per GB)
-_IDLE_TDP_FRACTION: float = 0.35  # idle power as fraction of TDP (RAPL fallback)
+_IDLE_TDP_FRACTION: float = (
+    0.35  # idle power as fraction of TDP (RAPL fallback)
+)
 
 # Refresh attempts happen at these minutes past the hour rather than once at
 # the boundary.  compute.bio computes the fresh value at :05 and the solve
@@ -160,6 +162,7 @@ def quality_rank(kind: Optional[str]) -> int:
         return _QUALITY_RANK["unknown"]
     return _QUALITY_RANK.get(kind, _QUALITY_RANK["unknown"])
 
+
 # Providers whose zone codes live in carbon_intensity's own namespace and can
 # be alias-normalised (``DE`` -> ``DE_LU``, ``UK`` -> ``GB``).  Electricity
 # Maps and compute.bio zones pass through verbatim — their codes overlap ours
@@ -251,9 +254,11 @@ def _records_to_slots(records: List[IntensityRecord]) -> List[Dict[str, Any]]:
             "kind": r.kind,
             "source": r.source,
             "accounting": getattr(r, "accounting", "") or "",
-            "total_mw": round(sum(r.generation_mix.values()), 1)
-            if r.mix_unit == "MW"
-            else 0.0,
+            "total_mw": (
+                round(sum(r.generation_mix.values()), 1)
+                if r.mix_unit == "MW"
+                else 0.0
+            ),
         }
         for r in records
     ]
@@ -358,7 +363,7 @@ class IntensityValue:
     def from_dict(cls, data: Dict[str, Any]) -> Optional["IntensityValue"]:
         try:
             value = float(data["co2_g_per_kwh"])
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             return None
         hour = data.get("hour")
         parsed: Optional[dt.datetime] = None
@@ -431,7 +436,9 @@ class CarbonCache:
         # Spread first attempts: without this, every snippet that starts near
         # a checkpoint asks in the same second and the lock cannot help.
         self._stagger = (
-            0.0 if role == _ROLE_COORDINATOR else random.uniform(0.0, _STAGGER_MAX_S)
+            0.0
+            if role == _ROLE_COORDINATOR
+            else random.uniform(0.0, _STAGGER_MAX_S)
         )
         # Who wrote a given hour, recorded in the file itself. Purely
         # diagnostic: with one file per hour it is the quickest way to tell a
@@ -474,7 +481,9 @@ class CarbonCache:
 
     @staticmethod
     def _hour_key(ts: dt.datetime) -> str:
-        utc = ts.astimezone(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+        utc = ts.astimezone(dt.timezone.utc).replace(
+            minute=0, second=0, microsecond=0
+        )
         return utc.strftime("%Y-%m-%dT%H")
 
     @staticmethod
@@ -486,7 +495,9 @@ class CarbonCache:
         return os.path.join(self.cache_dir, self._safe_region(region))
 
     def _slot_path(self, region: str, hour: dt.datetime) -> str:
-        return os.path.join(self._region_dir(region), self._hour_key(hour) + ".json")
+        return os.path.join(
+            self._region_dir(region), self._hour_key(hour) + ".json"
+        )
 
     # -- read / write --------------------------------------------------------
 
@@ -506,11 +517,15 @@ class CarbonCache:
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as e:
-            log.warning("carbon cache entry %s unreadable (%s); ignoring", path, e)
+            log.warning(
+                "carbon cache entry %s unreadable (%s); ignoring", path, e
+            )
             return None
         return IntensityValue.from_dict(data)
 
-    def put(self, region: str, hour: dt.datetime, value: IntensityValue) -> bool:
+    def put(
+        self, region: str, hour: dt.datetime, value: IntensityValue
+    ) -> bool:
         """Store *value* for *hour* if it says something better or new.
 
         Returns True when written.  Two rules, in order:
@@ -534,9 +549,10 @@ class CarbonCache:
         if existing is not None:
             if existing.rank > value.rank:
                 return False
-            if existing.rank == value.rank and abs(
-                existing.value - value.value
-            ) < _VALUE_EPSILON_G:
+            if (
+                existing.rank == value.rank
+                and abs(existing.value - value.value) < _VALUE_EPSILON_G
+            ):
                 return False
 
         path = self._slot_path(region, hour)
@@ -591,7 +607,9 @@ class CarbonCache:
         """
         if not self._usable:
             return 0
-        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=retention_days)
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(
+            days=retention_days
+        )
         removed = 0
         try:
             regions = os.listdir(self.cache_dir)
@@ -630,8 +648,11 @@ class CarbonCache:
                     _unlink_quietly(os.path.join(region_path, entry))
                     removed += 1
         if removed:
-            log.debug("carbon cache: pruned %d entries older than %d days",
-                      removed, retention_days)
+            log.debug(
+                "carbon cache: pruned %d entries older than %d days",
+                removed,
+                retention_days,
+            )
         return removed
 
     def _most_recent(
@@ -667,7 +688,9 @@ class CarbonCache:
     # -- fetch-lock ----------------------------------------------------------
 
     def _lock_path(self, region: str, hour: dt.datetime) -> str:
-        return os.path.join(self._region_dir(region), self._hour_key(hour) + ".lock")
+        return os.path.join(
+            self._region_dir(region), self._hour_key(hour) + ".lock"
+        )
 
     def _try_lock(self, region: str, hour: dt.datetime) -> bool:
         """Try to become the process that calls the API for this hour.
@@ -700,7 +723,9 @@ class CarbonCache:
                 _unlink_quietly(path)  # stale holder; try once more
                 continue
             except OSError as e:
-                log.info("carbon fetch lock unavailable (%s); skipping attempt", e)
+                log.info(
+                    "carbon fetch lock unavailable (%s); skipping attempt", e
+                )
                 return False
             with os.fdopen(fd, "w") as f:
                 f.write(f"{os.getpid()}@{_hostname()} {time.time():.0f}\n")
@@ -745,7 +770,9 @@ class CarbonCache:
         if self.role == _ROLE_FOLLOWER:
             return False
         offset = (
-            0.0 if self.role == _ROLE_COORDINATOR else _WORKER_GRACE_S + self._stagger
+            0.0
+            if self.role == _ROLE_COORDINATOR
+            else _WORKER_GRACE_S + self._stagger
         )
         return now >= self._checkpoint_start(now) + dt.timedelta(seconds=offset)
 
@@ -798,9 +825,7 @@ class CarbonCache:
                     electricity_maps_api_key=electricity_maps_api_key,
                 )
             except Exception as e:
-                log.warning(
-                    "carbon fetch raised %s: %s", type(e).__name__, e
-                )
+                log.warning("carbon fetch raised %s: %s", type(e).__name__, e)
                 result = None
             if result is not None:
                 break
@@ -868,7 +893,9 @@ class CarbonCache:
             return self._memo
 
         value = self.get(region, now)
-        if (value is None or value.rank < _TARGET_RANK) and self._may_attempt(now):
+        if (value is None or value.rank < _TARGET_RANK) and self._may_attempt(
+            now
+        ):
             fetched = self.refresh(
                 region,
                 provider,
@@ -961,7 +988,9 @@ def estimate_job_co2(
 ) -> Dict[str, Any]:
     """Estimate CO2eq for a single job from its resource summary."""
     duration_s = resource_consumption.get("duration_seconds", 0.0)
-    power_w = estimate_power_w(resource_consumption, cpu_tdp_w, partition_config)
+    power_w = estimate_power_w(
+        resource_consumption, cpu_tdp_w, partition_config
+    )
     energy_kwh = (power_w * duration_s) / 3_600_000.0
     co2_g = energy_kwh * carbon_intensity_g_per_kwh
     return {
@@ -1043,11 +1072,13 @@ def estimate_job_co2_from_samples(
     if n_intervals == 0:
         return {}
 
-    duration_s = resource_samples[-1].get("elapsed_seconds", 0.0) - resource_samples[
-        0
-    ].get("elapsed_seconds", 0.0)
+    duration_s = resource_samples[-1].get(
+        "elapsed_seconds", 0.0
+    ) - resource_samples[0].get("elapsed_seconds", 0.0)
     avg_intensity = (
-        round(total_intensity_sum / n_with_intensity, 1) if n_with_intensity else None
+        round(total_intensity_sum / n_with_intensity, 1)
+        if n_with_intensity
+        else None
     )
     avg_power_w = round(total_power_w_sum / n_intervals, 2)
 
@@ -1061,7 +1092,8 @@ def estimate_job_co2_from_samples(
     }
     if coverage_s:
         result["intensity_coverage"] = {
-            kind: round(seconds, 2) for kind, seconds in sorted(coverage_s.items())
+            kind: round(seconds, 2)
+            for kind, seconds in sorted(coverage_s.items())
         }
         result["measured_fraction"] = round(measured_fraction(coverage_s), 4)
     return result
@@ -1155,9 +1187,11 @@ def pipeline_power_curve(
                         "memory_rss_mb_avg": pt0.get("mem_gb", 0.0) * 1024.0,
                         "gpu_power_w_avg": pt0.get("gpu_w", 0.0),
                     }
-                    power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
+                    power_w = estimate_power_w(
+                        sample_rc, cpu_tdp_w, partition_config
+                    )
                     intervals.append((ts0, ts1, power_w))
-                except (KeyError, ValueError, TypeError):
+                except KeyError, ValueError, TypeError:
                     continue
         elif rc.get("duration_seconds", 0.0) > 0:
             # Job ran too fast for a second timeline point — synthesise a single
@@ -1173,9 +1207,11 @@ def pipeline_power_curve(
                     "memory_rss_mb_avg": rc.get("memory_rss_mb_avg", 0.0),
                     "gpu_power_w_avg": rc.get("gpu_power_w_avg", 0.0),
                 }
-                power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
+                power_w = estimate_power_w(
+                    sample_rc, cpu_tdp_w, partition_config
+                )
                 intervals.append((ts0, ts1, power_w))
-            except (KeyError, ValueError, TypeError):
+            except KeyError, ValueError, TypeError:
                 continue
 
     if not intervals:
@@ -1201,7 +1237,9 @@ def pipeline_power_curve(
         b1 = max(0, min(int((iv_end - t_start) / bin_size), n_bins - 1))
         for b in range(b0, b1 + 1):
             bin_start = t_start + b * bin_size
-            overlap = min(iv_end, bin_start + bin_size) - max(iv_start, bin_start)
+            overlap = min(iv_end, bin_start + bin_size) - max(
+                iv_start, bin_start
+            )
             if overlap <= 0:
                 continue
             power_contrib[b] += power_w * overlap / bin_size
@@ -1209,7 +1247,9 @@ def pipeline_power_curve(
 
     return [
         {
-            "t": dt.datetime.fromtimestamp(t_start + (i + 0.5) * bin_size).isoformat(),
+            "t": dt.datetime.fromtimestamp(
+                t_start + (i + 0.5) * bin_size
+            ).isoformat(),
             "power_w": round(power_contrib[i], 1),
             "energy_wh": round(energy_wh[i], 6),
         }
@@ -1236,7 +1276,7 @@ def _read_rapl_energy_uj() -> Optional[float]:
                 with open(energy_file) as f:
                     total += float(f.read().strip())
                 found = True
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return total if found else None
 
@@ -1299,7 +1339,10 @@ def benchmark_partition_power(duration_s: float = 20.0) -> Dict[str, Any]:
         n = os.cpu_count() or 1
         e2 = _read_rapl_energy_uj()
         t2 = time.monotonic()
-        procs = [subprocess.Popen([sys.executable, "-c", busy_code]) for _ in range(n)]
+        procs = [
+            subprocess.Popen([sys.executable, "-c", busy_code])
+            for _ in range(n)
+        ]
         for p in procs:
             p.wait()
         t3 = time.monotonic()
