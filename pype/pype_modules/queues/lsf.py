@@ -37,6 +37,7 @@ from pype.__config__ import (
     PYPE_QUEUE_PARTITIONS_CONFIG,
     PYPE_QUEUE_POLL_INTERVAL,
 )
+from pype.exceptions import PypeError
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
@@ -1224,3 +1225,43 @@ def execute(log: Any) -> None:
     queuelog.log.info("LSF Queue with Quota Management")
     queuelog.log.info("=" * 80)
     LsfQueue(queuelog).execute()
+
+
+class QueueAdmin:
+    """LSF cli helpers."""
+
+    def __init__(self):
+        self.name = "lsf"
+        self.description = "Companion scripts for the LSF queue"
+
+    def add_parser(self, subparsers: Any) -> Any:
+        """Add argument parser for this queue admin."""
+        return subparsers.add_parser(self.name, help=self.description, add_help=False)
+
+    def queue_admin(self, subparser, module_name, argv, log):
+        parser = self.add_parser(subparser)
+        actions = parser.add_subparsers(dest="action")
+        config = actions.add_parser(
+            "partition-config",
+            help="Write the live queue table to lsf_queues.yaml",
+        )
+        config.add_argument(
+            "-o", "--output", dest="output", default=os.getcwd(),
+            help="Directory to write the config into. Default: the current directory",
+        )
+        args = parser.parse_args(argv)
+        if getattr(args, "action", None) is None:
+            parser.print_help()
+            return
+
+        out_path = _generate_partition_config(args.output)
+        if out_path is None:
+            raise PypeError(
+                "Could not read the live LSF configuration. `bqueues` has to be "
+                "available on this host, so run this on a submission node."
+            )
+        log.log.info(f"Wrote {out_path}")
+        log.log.info(
+            "Check the per-queue HOSTS: comments and trim `nodes:` by hand, then: "
+            f"export PYPE_QUEUE_PARTITIONS_CONFIG={out_path}"
+        )

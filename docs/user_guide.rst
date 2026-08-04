@@ -26,6 +26,7 @@ If you instead want to *author* snippets, pipelines and profiles, see the
    run
    profiles
    queues
+   scaleway
 
 .. toctree::
    :maxdepth: 2

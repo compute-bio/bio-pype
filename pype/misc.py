@@ -329,7 +329,7 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
     CATEGORIES = {
         "Simplified": ["run"],
         "Run": ["pipelines", "snippets", "resume"],
-        "Manage": ["profiles", "registry"],
+        "Manage": ["profiles", "queues", "registry"],
         "Diagnostics": ["validate"],
         "API Integration": ["compute_bio"],
     }
@@ -398,6 +398,41 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
                     lines.append(f"{indent}{name:<{name_width}}")
 
         return "\n".join(lines) + "\n"
+
+
+class _DummyLogger:
+    """Dummy logger for snippet argument extraction."""
+
+    def info(self, msg):
+        pass
+
+    def error(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def debug(self, msg):
+        pass
+
+
+class _DummyLog:
+    """Dummy log object for snippet argument extraction."""
+
+    def __init__(self):
+        self.log = _DummyLogger()
+        self.__path__ = "/tmp"
+
+
+class _DummyProfile:
+    """Dummy profile for snippet argument extraction."""
+
+    def __init__(self):
+        self.files = {}
+        self.genome_build = "unknown"
+        self.programs = {}
+        self.__path__ = os.devnull
+        self.__name__ = "dummy"
 
 
 class DefaultHelpParser(argparse.ArgumentParser):

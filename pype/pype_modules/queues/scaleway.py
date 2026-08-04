@@ -11,7 +11,11 @@ Additional env vars (instance-side):
 
 Queue sizing:
   SCW_SERVER_TYPE   — Scaleway instance type (default DEV1-S)
-  SCW_IMAGE_LABEL   — base OS image label (default ubuntu_jammy)
+  SCW_IMAGE_LABEL   — base OS image label (default ubuntu_noble)
+
+Bootstrap helpers (creating the coordinator instance and the pre-built worker
+image) are exposed through the QueueAdmin class at the end of this file:
+  pype queues scaleway {spawn,save-image,terminate}
 """
 
 import collections
@@ -21,6 +25,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -37,6 +42,7 @@ from pype.__config__ import (
     PYPE_QUEUE_POLL_INTERVAL,
     PYPE_SNAPSHOT_REGISTRY,
 )
+from pype.exceptions import PypeError
 from pype.utils.overlay import OverlayVolume
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.queue_base import BaseQueue
@@ -56,6 +62,12 @@ SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
 # raise SCW_SCRATCH_SIZE_GB for snippets that produce very large outputs.
 _DEFAULT_SCRATCH_SIZE_GB: int = int(os.environ.get("SCW_SCRATCH_SIZE_GB", "100"))
 
+# Base OS image label.  One constant for both the queue and the `pype queues
+# scaleway` helpers on purpose: the label is part of the worker image name, so
+# if the two disagree the queue silently fails to find the image the helper
+# saved and re-provisions every worker from the base OS instead.
+DEFAULT_IMAGE_LABEL: str = os.environ.get("SCW_IMAGE_LABEL", "ubuntu_noble")
+
 
 MAX_JOBS_IN_QUEUE: int = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 10
 POLL_INTERVAL: int = PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 15
@@ -67,7 +79,8 @@ _UNRESPONSIVE_TIMEOUT_S: int = int(os.environ.get("SCW_UNRESPONSIVE_TIMEOUT_MINU
 # Worker image versioning and provisioning
 #
 # Bump PYPE_SCW_WORKER_VERSION whenever the init script changes so that stale
-# pre-built images are not reused.  spawn_instance.py imports this directly.
+# pre-built images are not reused: images are looked up by name only, so an
+# image built from an older script keeps being used forever otherwise.
 # ===========================================================================
 
 PYPE_SCW_WORKER_VERSION: str = "1.0.0"
@@ -133,6 +146,109 @@ echo "[pype-init] micromamba: $(micromamba --version)"
 echo "[pype-init] done $(date -u)"
 touch /var/lib/cloud/pype-worker-ready
 """
+
+SSH_KEY_CANDIDATES: Tuple[str, ...] = ("~/.ssh/id_ed25519.pub", "~/.ssh/id_rsa.pub")
+
+
+def _indent(text: str, spaces: int = 6) -> str:
+    """Indent every line, to embed a file body in a cloud-config block."""
+    pad = " " * spaces
+    return "\n".join(pad + line for line in text.splitlines())
+
+
+def read_ssh_pubkey() -> str:
+    """Return the first SSH public key found, for injection into cloud-init.
+
+    Only used by the `pype queues scaleway` helpers, which hand an instance
+    over to a person.  The queue itself generates a throwaway keypair per run
+    and never injects the user's key into a worker.
+    """
+    for candidate in SSH_KEY_CANDIDATES:
+        path = Path(candidate).expanduser()
+        if path.exists():
+            return path.read_text().strip()
+    raise PypeError(
+        "No SSH public key found (looked for %s). Generate one with "
+        "`ssh-keygen -t ed25519`." % ", ".join(SSH_KEY_CANDIDATES)
+    )
+
+
+def bootstrap_cloud_init(ssh_key: str, include_init: bool) -> str:
+    """Cloud-config for an instance driven by hand rather than by the queue.
+
+    With include_init the instance provisions itself from the base OS with
+    WORKER_INIT_SCRIPT; on a pre-built worker image everything is already
+    there and only the key is needed.
+    """
+    lines = ["#cloud-config", "ssh_authorized_keys:", f"  - {ssh_key}"]
+    if include_init:
+        lines += [
+            "write_files:",
+            "  - path: /tmp/pype-init.sh",
+            "    permissions: '0755'",
+            "    content: |",
+            _indent(WORKER_INIT_SCRIPT),
+            "runcmd:",
+            "  - bash /tmp/pype-init.sh",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def wait_ssh(
+    ip: str,
+    key_path: Optional[str] = None,
+    timeout: int = 180,
+    log: Any = None,
+) -> bool:
+    """Poll until SSH accepts connections on *ip*.  True if reachable in time.
+
+    key_path is the queue's per-run key; without it the caller's own agent or
+    default key is used, which is the `pype queues scaleway spawn` case.
+    """
+    cmd = ["ssh"]
+    if key_path:
+        cmd += ["-i", key_path]
+    cmd += [
+        "-o", "StrictHostKeyChecking=no",
+        "-o", "ConnectTimeout=5",
+        f"ubuntu@{ip}", "true",
+    ]
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0:
+                return True
+        except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
+            if log:
+                log.warning(f"SSH readiness check failed for {ip}: {e}")
+        time.sleep(5)
+    return False
+
+
+def wait_worker_ready(ip: str, log: Any, timeout: int = 600) -> bool:
+    """Poll an instance for WORKER_READY_MARKER, i.e. provisioning finished.
+
+    The queue does this from inside the job script; a hand-driven instance has
+    no job script, so the caller waits here instead.
+    """
+    log.info(f"Waiting for provisioning (follow: ssh ubuntu@{ip} tail -f /var/log/pype-init.log)")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            result = subprocess.run(
+                [
+                    "ssh", "-o", "StrictHostKeyChecking=no",
+                    "-o", "ConnectTimeout=10",
+                    f"ubuntu@{ip}", f"test -f {WORKER_READY_MARKER}",
+                ],
+                capture_output=True, timeout=20,
+            )
+            if result.returncode == 0:
+                return True
+        except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
+            log.warning(f"Ready-marker check failed for {ip}: {e}")
+        time.sleep(15)
+    return False
 
 
 # ===========================================================================
@@ -439,6 +555,108 @@ class ScalewayComputeAPI:
         raise TimeoutError(
             f"Server {server_id}: state={server.get('state')!r}, waited {timeout}s for {target!r}"
         )
+
+    def _wait_available(self, path: str, key: str, what: str, timeout: int) -> Dict:
+        """Poll an instance-API resource until its state is 'available'."""
+        deadline = time.time() + timeout
+        state = None
+        while time.time() < deadline:
+            data = self._request("GET", path)[key]
+            state = data.get("state")
+            if state == "available":
+                return data
+            if state == "error":
+                raise RuntimeError(f"{what} entered error state")
+            time.sleep(5)
+        raise TimeoutError(f"{what}: state={state!r}, not available after {timeout}s")
+
+    def _detach_extra_volumes(self, server_id: str, volumes: Dict, log: Any) -> None:
+        """Leave only the root volume attached; imaging fails otherwise."""
+        extra = {idx: vol for idx, vol in volumes.items() if idx != "0"}
+        if not extra:
+            return
+        log.info(f"Detaching {len(extra)} extra volume(s) before imaging")
+        try:
+            self._request(
+                "PATCH", f"servers/{server_id}",
+                {"volumes": {"0": {"id": volumes["0"]["id"]}}},
+            )
+        except RuntimeError as e:
+            log.warning(f"Could not detach extra volumes: {e}")
+
+    def create_worker_image(
+        self, server_id: str, name: str, log: Any, timeout: int = 600
+    ) -> str:
+        """Snapshot a prepared instance into a named private image.
+
+        Two paths, picked from the root volume type, because Scaleway does not
+        accept the same flow on both:
+
+        - Block storage (``sbs_volume`` / ``b_ssd``): the instance must be
+          *stopped*, the root volume is snapshotted explicitly, and the image
+          is built from that snapshot.  The instance is powered back on after.
+        - Local storage (``l_ssd``, the DEV1-* range): the ``backup`` action
+          snapshots live through the hypervisor and requires the instance to be
+          *running*.  Stopping it first returns HTTP 500.
+
+        Returns the image id.  Name it with worker_image_name() so that
+        _initialize_queue finds it on the next run.
+        """
+        server = self.get_server(server_id)
+        volumes = server.get("volumes", {})
+        root_vol = volumes.get("0", {})
+        arch = server.get("arch", "x86_64")
+
+        if root_vol.get("volume_type", "") in ("b_ssd", "sbs_volume"):
+            if server["state"] != "stopped":
+                log.info(f"Stopping {server_id} for a clean snapshot")
+                self.server_action(server_id, "poweroff")
+                self.wait_server(server_id, target="stopped", timeout=120)
+            self._detach_extra_volumes(server_id, volumes, log)
+
+            log.info(f"Snapshotting root volume {root_vol['id']}")
+            snap_body: Dict = {"name": name, "volume_id": root_vol["id"]}
+            if self.project_id:
+                snap_body["project"] = self.project_id
+            snap_id = self._request("POST", "snapshots", snap_body)["snapshot"]["id"]
+            self._wait_available(
+                f"snapshots/{snap_id}", "snapshot", f"Snapshot {snap_id}", timeout
+            )
+
+            log.info(f"Creating image {name!r} from snapshot {snap_id}")
+            img_body: Dict = {
+                "name": name, "arch": arch, "root_volume": snap_id, "public": False,
+            }
+            if self.project_id:
+                img_body["project"] = self.project_id
+            img_id = self._request("POST", "images", img_body)["image"]["id"]
+            self._wait_available(
+                f"images/{img_id}", "image", f"Image {name!r}", timeout
+            )
+            log.info(f"Worker image ready: {img_id}; powering the instance back on")
+            self.server_action(server_id, "poweron")
+            return img_id
+
+        # Local storage: back up in place, and poll by name because the backup
+        # action does not return the image id.
+        if server["state"] != "running":
+            log.info("Powering on: the backup action needs a running instance")
+            self.server_action(server_id, "poweron")
+            self.wait_server(server_id, target="running", timeout=180)
+        self._detach_extra_volumes(server_id, volumes, log)
+
+        log.info(f"Creating image {name!r} via the backup action")
+        self._request(
+            "POST", f"servers/{server_id}/action", {"action": "backup", "name": name}
+        )
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            found = self.find_worker_image(name)
+            if found is not None and found.get("state") == "available":
+                log.info(f"Worker image ready: {found['id']}")
+                return found["id"]
+            time.sleep(10)
+        raise TimeoutError(f"Image {name!r} not available after {timeout}s")
 
 
 # ===========================================================================
@@ -1357,7 +1575,7 @@ class ScalewayQueue(BaseQueue):
         self._project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
         self._zone = os.environ["SCW_DEFAULT_ZONE"]
         self._server_type = os.environ.get("SCW_SERVER_TYPE", "DEV1-S")
-        self._image_label = os.environ.get("SCW_IMAGE_LABEL", "ubuntu_jammy")
+        self._image_label = DEFAULT_IMAGE_LABEL
 
         self._compute_api = ScalewayComputeAPI(self._secret_key, self._zone, self._project_id)
         self._storage_api = ScalewayStorageAPI(self._secret_key, self._zone, self._project_id)
@@ -1435,7 +1653,7 @@ class ScalewayQueue(BaseQueue):
             self.log.log.warning(
                 f"Pre-built worker image '{wimg_name}' not found — "
                 f"workers will provision from base OS (~10 min first boot). "
-                f"Run: python spawn_instance.py --save-image <server-id> "
+                f"Run: pype queues scaleway save-image <server-id> "
                 f"to snapshot a prepared instance for PYPE_SCW_WORKER_VERSION={PYPE_SCW_WORKER_VERSION}"
             )
             self._image_id = self._compute_api.find_image(self._image_label)["id"]
@@ -1610,10 +1828,6 @@ class ScalewayQueue(BaseQueue):
             "while true; do sleep 60; done",
         ]
         job_script = "\n".join(job_script_lines)
-
-        def _indent(text: str, spaces: int = 6) -> str:
-            pad = " " * spaces
-            return "\n".join(pad + line for line in text.splitlines())
 
         parts = [
             "#cloud-config",
@@ -1795,24 +2009,7 @@ class ScalewayQueue(BaseQueue):
 
     def _wait_ssh(self, ip: str, timeout: int = 180) -> bool:
         """Poll until SSH accepts connections. Returns True if reachable within timeout."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                r = subprocess.run(
-                    [
-                        "ssh", "-i", self._ssh_key_path,
-                        "-o", "StrictHostKeyChecking=no",
-                        "-o", "ConnectTimeout=5",
-                        f"ubuntu@{ip}", "true",
-                    ],
-                    capture_output=True, timeout=10,
-                )
-                if r.returncode == 0:
-                    return True
-            except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
-                self.log.log.warning(f"SSH readiness check failed for {ip}: {e}")
-            time.sleep(5)
-        return False
+        return wait_ssh(ip, self._ssh_key_path, timeout, self.log.log)
 
     _WORKER_PYPE_HOME = "/home/ubuntu/.bio_pype"
 
@@ -1954,3 +2151,151 @@ def execute(log: Any) -> None:
     queuelog.log.info("Scaleway Cloud Queue")
     queuelog.log.info("=" * 80)
     ScalewayQueue(queuelog).execute()
+
+
+
+
+class QueueAdmin:
+    """Scaleway cli helpers.
+
+    Everything here is bootstrap work that has to happen *before* a run: the
+    queue creates and destroys its own workers, but nothing creates the
+    coordinator instance or the pre-built worker image the queue looks for.
+    """
+
+    def __init__(self):
+        self.name = "scaleway"
+        self.description = "Companion scripts for the Scaleway queue"
+
+    def add_parser(self, subparsers: Any) -> Any:
+        """Add argument parser for this queue admin."""
+        return subparsers.add_parser(self.name, help=self.description, add_help=False)
+
+    def queue_admin(self, subparser, module_name, argv, log):
+        args = self._parse(subparser, module_name, argv)
+        api = self._compute_api()
+        if args.action == "spawn":
+            self._spawn(api, args, log)
+        elif args.action == "save-image":
+            image_name = args.image_name or worker_image_name(args.image)
+            api.create_worker_image(args.server_id, image_name, log.log)
+        elif args.action == "terminate":
+            api.server_action(args.server_id, "terminate")
+            log.log.info(f"Terminated {args.server_id}")
+
+    def _parse(self, subparser, module_name, argv):
+        """Build the verb parsers and parse what queues.py did not consume."""
+        parser = self.add_parser(subparser)
+        actions = parser.add_subparsers(dest="action")
+
+        spawn = actions.add_parser(
+            "spawn",
+            help="Create an instance to use as coordinator or to prepare a worker image",
+        )
+        spawn.add_argument(
+            "--type", dest="type", default=os.environ.get("SCW_SERVER_TYPE", "DEV1-S"),
+            help="Scaleway instance type. Default: %(default)s",
+        )
+        spawn.add_argument(
+            "--name", dest="name", default="pype-coordinator",
+            help="Instance name. Default: %(default)s",
+        )
+        spawn.add_argument(
+            "--image", dest="image", default=DEFAULT_IMAGE_LABEL,
+            help="Base OS image label. Default: %(default)s",
+        )
+
+        save = actions.add_parser(
+            "save-image",
+            help="Snapshot a prepared instance as the pre-built worker image",
+        )
+        save.add_argument("server_id", help="Instance to snapshot")
+        save.add_argument(
+            "--image", dest="image", default=DEFAULT_IMAGE_LABEL,
+            help="Base OS label the image was built from. Default: %(default)s",
+        )
+        save.add_argument(
+            "--image-name", dest="image_name", default=None,
+            help=(
+                "Override the image name. Defaults to the name the queue looks "
+                "for, pype-worker-<version>-<label>"
+            ),
+        )
+
+        terminate = actions.add_parser(
+            "terminate", help="Terminate an instance"
+        )
+        terminate.add_argument("server_id", help="Instance to terminate")
+
+        args = parser.parse_args(argv)
+        if getattr(args, "action", None) is None:
+            parser.print_help()
+            sys.exit(0)
+        return args
+
+    def _compute_api(self) -> ScalewayComputeAPI:
+        """Build the API client, naming the variable that is missing."""
+        missing = [v for v in ("SCW_SECRET_KEY", "SCW_DEFAULT_ZONE") if not os.environ.get(v)]
+        if missing:
+            raise PypeError(
+                "Scaleway credentials incomplete: %s not set. See the Scaleway "
+                "console, Identity and Access Management." % ", ".join(missing)
+            )
+        return ScalewayComputeAPI(
+            os.environ["SCW_SECRET_KEY"],
+            os.environ["SCW_DEFAULT_ZONE"],
+            os.environ.get("SCW_DEFAULT_PROJECT_ID"),
+        )
+
+    def _spawn(self, api: ScalewayComputeAPI, args: Any, log: Any) -> None:
+        """Create an instance, wait for it, and print how to reach it.
+
+        Boots from the pre-built worker image when one exists, which is also
+        what the queue does, so what you get here is what a worker gets.
+        """
+        ssh_key = read_ssh_pubkey()
+        image_label = args.image
+        wimg_name = worker_image_name(image_label)
+        wimg = api.find_worker_image(wimg_name)
+        if wimg:
+            log.log.info(f"Using pre-built worker image {wimg_name} ({wimg['id']})")
+            image_id = wimg["id"]
+            needs_init = False
+        else:
+            log.log.info(
+                f"No image named {wimg_name}, booting {image_label} and provisioning "
+                f"in place (~10 min). Snapshot it afterwards with: "
+                f"pype queues scaleway save-image <server-id>"
+            )
+            image_id = api.find_image(image_label)["id"]
+            needs_init = True
+
+        log.log.info(f"Creating {args.type} instance {args.name!r}")
+        server = api.create_server(
+            args.name, args.type, image_id, bootstrap_cloud_init(ssh_key, needs_init)
+        )
+        server_id = server["id"]
+        api.server_action(server_id, "poweron")
+        server = api.wait_server(server_id, target="running", timeout=180)
+        ip = server.get("public_ip", {}).get("address")
+        log.log.info(f"Instance {server_id} running at {ip}")
+
+        if not wait_ssh(ip, timeout=180, log=log.log):
+            log.log.warning(f"SSH not reachable on {ip} after 180s; check the console")
+            return
+        if needs_init and not wait_worker_ready(ip, log.log):
+            log.log.warning(
+                f"Provisioning did not finish in time; check "
+                f"ssh ubuntu@{ip} tail -f /var/log/pype-init.log"
+            )
+            return
+
+        log.log.info(f"Ready. ssh ubuntu@{ip}")
+        log.log.info(
+            "On the instance, export: "
+            "PATH=/opt/pype-venv/bin:$PATH PYPE_OVERLAY_MODE=scaleway "
+            "PYPE_DOCKER=singularity PYPE_SINGULARITY_CACHE=%s "
+            "PYPE_SNAPSHOT_REGISTRY=%s, plus the SCW_* credentials"
+            % (ScalewayQueue._WORKER_SIF_CACHE, ScalewayQueue._WORKER_SNAPSHOT_REGISTRY)
+        )
+        log.log.info(f"Terminate with: pype queues scaleway terminate {server_id}")

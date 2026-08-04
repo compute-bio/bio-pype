@@ -39,7 +39,10 @@ from pype.validation.core import (
     ValidationContext,
     ValidationResult,
 )
-
+from pype.misc import (
+    _DummyLog,
+    _DummyProfile
+)
 logger = logging.getLogger("bio_pype_lsp.validation")
 
 
@@ -56,39 +59,6 @@ def _argument_flags(arg: Any) -> List[str]:
         flags.append("--%s" % arg.long_alias)
     flags.append("--%s" % arg.name)
     return flags
-
-
-class _DummyLogger:
-    """Dummy logger for snippet argument extraction."""
-
-    def info(self, msg):
-        pass
-
-    def error(self, msg):
-        pass
-
-    def warning(self, msg):
-        pass
-
-    def debug(self, msg):
-        pass
-
-
-class _DummyLog:
-    """Dummy log object for snippet argument extraction."""
-
-    def __init__(self):
-        self.log = _DummyLogger()
-        self.__path__ = "/tmp"
-
-
-class _DummyProfile:
-    """Dummy profile for snippet argument extraction."""
-
-    def __init__(self):
-        self.files = {}
-        self.genome_build = "unknown"
-        self.programs = {}
 
 
 class PipelineValidator(DiagnosticCollector):

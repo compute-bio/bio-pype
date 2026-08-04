@@ -1,3 +1,17 @@
+/* Scaleway logo: the official asset is white, so it needs a dark plate to be
+   readable in the light theme.  In the dark theme it sits on the page as is. */
+img.provider-logo {
+   height: 32px;
+   width: auto;
+   box-sizing: content-box;
+   border-radius: 6px;
+   padding: 0.6rem 0.9rem;
+}
+
+html[data-theme="light"] img.provider-logo {
+   background-color: #4f0599;
+}
+
 /* override table width restrictions */
 @media screen and (min-width: 360px) {
 

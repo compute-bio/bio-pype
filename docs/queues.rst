@@ -105,7 +105,8 @@ Scaleway (cloud)
 ``--queue scaleway`` runs jobs on Scaleway cloud instances, moving data via
 block-volume snapshots. It is designed to work together with the Scaleway
 storage backend; see :ref:`storage_backends` for how inputs, programs and
-outputs are staged.
+outputs are staged, and :ref:`scaleway` for the end to end walkthrough:
+coordinator setup, worker image, warm-up and teardown.
 
 Dry run
 ^^^^^^^
