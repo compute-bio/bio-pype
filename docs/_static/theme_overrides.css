@@ -1,5 +1,16 @@
 /* Scaleway logo: the official asset is white, so it needs a dark plate to be
-   readable in the light theme.  In the dark theme it sits on the page as is. */
+   readable in the light theme.  In the dark theme it sits on the page as is.
+
+   The class goes on the <img>, not on the wrapping <a>: docutils' image
+   directive applies :class: to the image node and adds its own
+   "reference external image-reference" anchor around it when :target: is set.
+   Selectors written against a.provider-logo match nothing.
+
+   The plate is the unconditional default rather than html[data-theme="light"]
+   because the early inline script in <head> sets data-theme to
+   localStorage.getItem("theme") || "", so a first-time visitor has an *empty*
+   data-theme until the main JS resolves the mode.  A light-theme-only selector
+   does not match during that window, leaving a white logo on a white page. */
 img.provider-logo {
    height: 32px;
    width: auto;
@@ -7,6 +18,24 @@ img.provider-logo {
    border-radius: 6px;
    padding: 0.6rem 0.9rem;
    background-color: #4f0599;
+}
+
+/* pydata-sphinx-theme paints a white plate behind every content image in dark
+   mode, so that images with dark content on transparency stay readable:
+
+     html[data-theme=dark] .bd-content img:not(.only-dark,.dark-light)
+        { background-color: #fff; border-radius: .25rem }
+     html[data-theme=dark] img:not(.only-dark,.dark-light)
+        { filter: brightness(.8) contrast(1.2) }
+
+   This asset is already white, so that plate hides it completely.  Opting out
+   needs (0,3,2) specificity to match the theme's selector, and !important on
+   top because on RTD the common stylesheets load after this one.  Keyed on the
+   class rather than on the rst side (:class: provider-logo dark-light), so a
+   second provider page cannot forget it. */
+html[data-theme="dark"] .bd-content img.provider-logo {
+   background-color: transparent !important;
+   filter: none !important;
 }
 
 /* override table width restrictions */
