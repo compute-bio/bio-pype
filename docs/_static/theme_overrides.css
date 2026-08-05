@@ -8,7 +8,7 @@ img.provider-logo {
    padding: 0.6rem 0.9rem;
 }
 
-html[data-theme="light"] img.provider-logo {
+html img.provider-logo {
    background-color: #4f0599;
 }
 
