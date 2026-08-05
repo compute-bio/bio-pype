@@ -6,9 +6,6 @@ img.provider-logo {
    box-sizing: content-box;
    border-radius: 6px;
    padding: 0.6rem 0.9rem;
-}
-
-html img.provider-logo {
    background-color: #4f0599;
 }
 
