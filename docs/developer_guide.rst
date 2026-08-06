@@ -16,6 +16,13 @@ are installed and run before authoring your own.
 
    snippets
    pipelines
+   profiles
+   profile_specs
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Pipeline arguments
+
    composite_arguments_guide
    batch_arguments
    batch_list_arguments_guide

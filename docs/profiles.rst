@@ -1160,8 +1160,11 @@ re-run without repeating completed work.
      - Spec-specific arguments (e.g. ``--ref-dir``), auto-discovered from the
        spec; see below.  Each is required.
 
-The ``.yaml.spec`` file
-~~~~~~~~~~~~~~~~~~~~~~~~~
+The build runs the snippets **sequentially in-process** (not through a queue),
+so it works the same on a laptop or a login node without scheduler access.
+
+Writing a spec
+~~~~~~~~~~~~~~
 
 A spec has the same structure as a finished profile (``info``, ``programs``,
 ``variables``) with two additions: an optional ``info.arguments`` block and a
@@ -1177,61 +1180,18 @@ hard-coding it.
 
    files:
      genome_fa:
-       source:
-         urls:
-           - https://example.com/hg38.fa.gz
+       depends_on: []
        build:
-         snippet: _download_files
+         snippet: _dowload_files
          args:
-           --urls: '%(source_urls)s'
-           --output-dir: '%(ref_dir)s'
+           --urls: https://example.com/hg38.fa.gz
+           --output: "%(ref_dir)s"
+           --tmp: "%(tmp)s"
        target:
-         results_key: genome_fa
+         results_key: file_0
 
-     genome_len:
-       depends_on:
-         - genome_fa
-       build:
-         snippet: _len_from_fai
-       target:
-         results_key: genome_len
-
-Each entry under ``files`` supports:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 24 76
-
-   * - Field
-     - Meaning
-   * - ``source.urls``
-     - Optional list of URLs, injected into ``build.args`` as a space-separated
-       ``%(source_urls)s`` string.
-   * - ``depends_on``
-     - File keys that must be built first; drives the topological build order.
-   * - ``build.snippet``
-     - Name of the snippet that produces this file.
-   * - ``build.args``
-     - Arguments passed to the snippet; values support ``%(key)s`` substitution.
-   * - ``target.results_key``
-     - Which key of the snippet's ``results()`` holds the produced path; that
-       path becomes the profile entry and is available to later steps as
-       ``%(<file_key>)s``.
-
-**Arguments are auto-discovered.**  Any ``%(key)s`` reference in ``build.args``
-or ``variables`` that is not satisfied by a spec variable, a built file, or a
-``source.urls`` injection becomes a required CLI argument (e.g. ``%(ref_dir)s``
-→ ``--ref-dir``).  ``info.arguments`` is optional and only supplies
-human-readable descriptions for ``--help``; it does not define which arguments
-exist.  A typo in a ``%(key)s`` reference therefore surfaces immediately as an
-unexpected required argument.
-
-Variables available for substitution in a build step are: the CLI arguments, the
-spec's ``variables`` section, that entry's own ``source.urls``, and the output
-paths of all previously built files.
-
-The build runs the snippets **sequentially in-process** (not through a queue),
-so it works the same on a laptop or a login node without scheduler access.
+The full format, including how build steps chain their outputs together and how
+CLI arguments are discovered, is documented in :ref:`profile_specs`.
 
 --------------
 
