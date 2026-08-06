@@ -15,10 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
-
-import yaml
 
 from pype.registry.git_utils import GitInfo
 
@@ -62,7 +60,7 @@ class Interface:
 
 @dataclass
 class SnippetMetadata:
-    """Metadata for a single snippet - lean format for indexing.
+    """Metadata for a single snippet, in the lean form published for indexing.
 
     Contains all extracted information about a snippet including its interface,
     requirements, and provenance information from git.
@@ -77,19 +75,17 @@ class SnippetMetadata:
     semantic_hash: str = ""
     interface_hash: str = ""
     interface: Interface = field(default_factory=Interface)
-    references: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
     keywords_auto: list[str] = field(default_factory=list)
     git_info: Optional[GitInfo] = None
     canonical_url: str = ""  # Browser view URL
     raw_url: str = ""  # Raw download URL
 
-    def to_dict(self, lean: bool = True) -> dict:
-        """Convert to dictionary.
+    def to_dict(self) -> dict:
+        """Convert to dictionary for the published version YAML.
 
-        Args:
-            lean: If True, output minimal metadata for indexing.
-                  If False, include full interface details.
+        `interface.profile_vars` names exactly which profile-provided reference
+        data this snippet consumes; the profile entry lists what it provides.
         """
         result = {
             "path": self.path,
@@ -103,8 +99,6 @@ class SnippetMetadata:
             result["tools"] = self.tools
         if self.keywords_auto:
             result["keywords"] = self.keywords_auto
-        if self.references:
-            result["references"] = self.references
         if self.canonical_url:
             result["url"] = self.canonical_url
         if self.raw_url:
@@ -116,40 +110,32 @@ class SnippetMetadata:
             "interface": self.interface_hash,
         }
 
-        if lean:
-            result["interface"] = {
-                "args": [a.name for a in self.interface.arguments],
-                "results": self.interface.results,
-                "namespaces": self.interface.namespaces,
-            }
-            if self.interface.profile_vars:
-                result["interface"][
-                    "profile_vars"
-                ] = self.interface.profile_vars
-        else:
-            result["interface"] = {
-                "arguments": [asdict(a) for a in self.interface.arguments],
-                "results": self.interface.results,
-                "profile_vars": self.interface.profile_vars,
-                "namespaces": self.interface.namespaces,
-                "inputs": self.interface.inputs,
-                "outputs": self.interface.outputs,
-            }
-            result["snippet_type"] = self.snippet_type
-            if self.git_info:
-                result["git"] = self.git_info.to_dict()
+        result["interface"] = {
+            "args": [a.name for a in self.interface.arguments],
+            "results": self.interface.results,
+            "namespaces": self.interface.namespaces,
+        }
+        if self.interface.profile_vars:
+            result["interface"]["profile_vars"] = self.interface.profile_vars
 
         return result
 
 
 @dataclass
 class ProfileMetadata:
-    """Metadata from a profile.
+    """Metadata from a profile, and the spec that builds it.
 
     Profiles in the same workflow share structure but differ in:
     - genome_build (hg19, hg38, t2t, etc.)
     - execution environment (docker, env_module, conda, etc.)
     - mode (tumorOnly, tumorNormal, etc.)
+
+    A workflow may ship the profile, the co-located ``.yaml.spec`` that builds
+    it, or both. One entry covers the pair: ``path``/``raw_url`` address the
+    profile and ``spec_path``/``spec_raw_url`` the spec, and either side may be
+    empty. Metadata is read from the profile whenever it is shipped, since a
+    spec and the profile it builds describe the same thing and the profile is
+    the resolved form.
     """
 
     path: str
@@ -157,20 +143,35 @@ class ProfileMetadata:
     description: str = ""
     genome_build: str = ""
     provides_vars: list[str] = field(default_factory=list)
-    references: list[str] = field(default_factory=list)
-    namespaces: dict[str, str] = field(default_factory=dict)
+    namespaces: dict[str, dict] = field(default_factory=dict)
     tools: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     canonical_url: str = ""
     raw_url: str = ""
+    spec_path: str = ""
+    spec_canonical_url: str = ""
+    spec_raw_url: str = ""
+    # Arguments `pype profiles build` will ask for; empty without a spec
+    build_arguments: list[str] = field(default_factory=list)
 
-    def to_dict(self, lean: bool = True) -> dict:
-        """Convert to dictionary for manifest."""
+    def to_dict(self) -> dict:
+        """Convert to dictionary for the published version YAML."""
         result = {
             "name": self.name,
             "path": self.path,
         }
 
+        if self.description:
+            result["description"] = self.description
+        if self.genome_build:
+            result["genome_build"] = self.genome_build
+        # The reference data this profile defines, declared rather than
+        # guessed. A snippet's interface.profile_vars names which of these it
+        # consumes.
+        if self.provides_vars:
+            result["provides_vars"] = self.provides_vars
+        if self.tools:
+            result["tools"] = self.tools
         if self.tags:
             result["tags"] = self.tags
 
@@ -179,15 +180,17 @@ class ProfileMetadata:
         if self.raw_url:
             result["raw_url"] = self.raw_url
 
-        if not lean:
-            if self.description:
-                result["description"] = self.description
-            if self.genome_build:
-                result["genome_build"] = self.genome_build
-            if self.references:
-                result["references"] = self.references
-            if self.tools:
-                result["tools"] = self.tools
+        # The spec travels with the profile so `pype profiles build` works on
+        # the installing machine; build_arguments tells the user what it needs
+        # before they install.
+        if self.spec_path:
+            result["spec_path"] = self.spec_path
+        if self.spec_canonical_url:
+            result["spec_url"] = self.spec_canonical_url
+        if self.spec_raw_url:
+            result["spec_raw_url"] = self.spec_raw_url
+        if self.build_arguments:
+            result["build_arguments"] = self.build_arguments
 
         return result
 
@@ -213,8 +216,8 @@ class PipelineMetadata:
     canonical_url: str = ""
     raw_url: str = ""
 
-    def to_dict(self, lean: bool = True) -> dict:
-        """Convert to dictionary for manifest."""
+    def to_dict(self) -> dict:
+        """Convert to dictionary for the published version YAML."""
         result = {
             "path": self.path,
             "name": self.name,
@@ -228,17 +231,9 @@ class PipelineMetadata:
         if self.nested_pipelines:
             result["nested_pipelines"] = self.nested_pipelines
 
-        if lean:
-            # Lean: argument names only for discoverability
-            if self.arguments:
-                result["arguments"] = [a.name for a in self.arguments]
-        else:
-            if self.snippets_used:
-                result["snippets"] = self.snippets_used
-            if self.arguments:
-                result["arguments"] = [asdict(a) for a in self.arguments]
-            if self.batches:
-                result["batches"] = self.batches
+        # Argument names only, for discoverability
+        if self.arguments:
+            result["arguments"] = [a.name for a in self.arguments]
 
         if self.canonical_url:
             result["url"] = self.canonical_url
@@ -263,21 +258,3 @@ class WorkflowManifest:
     profiles: list[ProfileMetadata] = field(default_factory=list)
     pipelines: list[PipelineMetadata] = field(default_factory=list)
     dependencies: list[dict] = field(default_factory=list)
-
-    def save(self, path: str, lean: bool = True):
-        """Save manifest to YAML file."""
-        workflow_info = {"name": self.name, "version": self.version}
-        if self.description:
-            workflow_info["description"] = self.description
-
-        data = {
-            "workflow": workflow_info,
-            "snippets": [s.to_dict(lean=lean) for s in self.snippets],
-            "pipelines": [p.to_dict(lean=lean) for p in self.pipelines],
-        }
-
-        if self.profiles:
-            data["profiles"] = [p.to_dict(lean=lean) for p in self.profiles]
-
-        with open(path, "w") as f:
-            yaml.dump(data, f, default_flow_style=False, sort_keys=False)

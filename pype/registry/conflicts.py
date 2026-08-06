@@ -47,13 +47,6 @@ class ConflictDetector:
             / version
         )
 
-    def has_changes(self, package_name: str, version: str) -> bool:
-        """Return True if the user has modified any files in the installed version."""
-        path = self._version_dir(package_name, version)
-        if not path or not (path / ".git").exists():
-            return False
-        return bool(run_git(path, ["status", "--porcelain"]).stdout.strip())
-
     def changed_files(self, package_name: str, version: str) -> list[str]:
         """Return list of modified/added/deleted files relative to install state."""
         path = self._version_dir(package_name, version)

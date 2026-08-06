@@ -14,19 +14,29 @@ from pathlib import Path
 import yaml
 
 from pype import __config__
+from pype.registry.builder import RegistryBuilder
 from pype.registry.conflicts import ConflictDetector
 from pype.registry.database import PackageDatabase
 from pype.registry.git_utils import run_git
-from pype.registry.installer import PackageInstaller
+from pype.registry.installer import InstallResult, PackageInstaller
 from pype.registry.manager import RegistryManager
 
 logger = logging.getLogger(__name__)
 
 
-def _cache_dir(cache_dir):
-    if cache_dir is None:
-        return Path(__config__.PYPE_HOME) / "cache"
-    return Path(cache_dir)
+def _cache_dir(cache_dir, args=None):
+    """Resolve the cache directory.
+
+    An explicit argument wins (library callers and tests pass one), then the
+    --cache flag, then PYPE_HOME. Without the args fallback --cache parsed
+    fine and was never read, so every command silently used PYPE_HOME.
+    """
+    if cache_dir is not None:
+        return Path(cache_dir)
+    cache_arg = getattr(args, "cache", None)
+    if cache_arg:
+        return Path(cache_arg)
+    return Path(__config__.PYPE_HOME) / "cache"
 
 
 def _parse_atom(atom: str) -> tuple:
@@ -56,19 +66,6 @@ def _parse_atom(atom: str) -> tuple:
     return registry, category, atom, version
 
 
-def _resolve_package(
-    db, name: str, registry: str = "", category: str = ""
-) -> list:
-    """Return all installed (registry_name, category) matches for a package name.
-
-    Used to detect ambiguity: if more than one match exists and the atom is
-    unqualified, the caller should warn and ask the user to qualify.
-    """
-    return db.find_package_matches(
-        name, registry_name=registry, category=category
-    )
-
-
 def _all_registries(cache_dir: Path):
     """Yield a RegistryManager for each synced registry found in cache_dir/registries/."""
     registries_dir = cache_dir / "registries"
@@ -85,7 +82,14 @@ def _all_registries(cache_dir: Path):
                 sync_url = (yaml.safe_load(f) or {}).get("sync_url", "") or str(
                     reg_dir
                 )
-        except Exception:
+        except Exception as e:
+            # Usable as a local registry, but `sync` will not know where to
+            # pull from, so say why rather than falling back in silence.
+            logger.warning(
+                "Could not read %s (%s); using the local path as its sync url",
+                repo_yaml,
+                e,
+            )
             sync_url = str(reg_dir)
         yield RegistryManager(sync_url, cache_dir)
 
@@ -99,7 +103,7 @@ def cmd_sync(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 if nothing to sync)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
 
     url = getattr(args, "url", None)
 
@@ -177,7 +181,7 @@ def cmd_install(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
 
     reg_filter, cat_filter, package_name, version = _parse_atom(args.package)
 
@@ -243,10 +247,14 @@ def cmd_install(args, cache_dir: Path = None):
 
     installer = PackageInstaller(cache_dir, db)
     logger.info("Installing %s %s...", package_name, version)
-    if not installer.install(
+    result = installer.install(
         metadata, version, category=category, registry_name=registry_name
-    ):
+    )
+    if result is InstallResult.FAILED:
         return 1
+    if result is InstallResult.ALREADY_INSTALLED:
+        # Nothing was written, so there is nothing to carry changes into.
+        return 0
 
     if source_version:
         install_path = (
@@ -272,7 +280,7 @@ def cmd_list(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
 
     db = PackageDatabase(cache_dir / "db" / "installed.db")
     packages = db.get_installed_packages()
@@ -312,7 +320,7 @@ def cmd_search(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
 
     # Collect (pkg, reg) pairs from all synced registries — keep all, including duplicates
     all_entries = []  # list of (pkg_name, RegistryManager)
@@ -400,7 +408,7 @@ def cmd_update(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
 
     reg_filter, cat_filter, package_name, _ = _parse_atom(args.package)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
@@ -477,12 +485,15 @@ def cmd_update(args, cache_dir: Path = None):
 
     installer = PackageInstaller(cache_dir, db)
     logger.info("Downloading %s %s...", package_name, new_version)
-    if not installer.install(
-        new_metadata,
-        new_version,
-        force=True,
-        category=category,
-        registry_name=registry_name,
+    if (
+        installer.install(
+            new_metadata,
+            new_version,
+            force=True,
+            category=category,
+            registry_name=registry_name,
+        )
+        is InstallResult.FAILED
     ):
         logger.error("Installation failed")
         return 1
@@ -510,7 +521,7 @@ def cmd_remove(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
 
     reg_filter, cat_filter, package_name, version = _parse_atom(args.package)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
@@ -585,12 +596,6 @@ def cmd_publish(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    try:
-        from pype.registry.builder import RegistryBuilder
-    except ImportError:
-        logger.error("RegistryBuilder module not found")
-        return 1
-
     module_path = Path(args.module).expanduser().resolve()
     package_dir = Path(args.package_dir).expanduser().resolve()
 
@@ -641,12 +646,6 @@ def cmd_init(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    try:
-        from pype.registry.builder import RegistryBuilder
-    except ImportError:
-        logger.error("RegistryBuilder module not found")
-        return 1
-
     path_arg = getattr(args, "path", None)
     target_path = (
         Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
@@ -696,12 +695,6 @@ def cmd_manifest(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    try:
-        from pype.registry.builder import RegistryBuilder
-    except ImportError:
-        logger.error("RegistryBuilder module not found")
-        return 1
-
     path_arg = getattr(args, "path", None)
     target_path = (
         Path(path_arg).expanduser().resolve() if path_arg else Path.cwd()
@@ -773,7 +766,7 @@ def cmd_path(args, cache_dir: Path = None):
     Returns:
         Exit code (0 for success, 1 for failure)
     """
-    cache_dir = _cache_dir(cache_dir)
+    cache_dir = _cache_dir(cache_dir, args)
     db = PackageDatabase(cache_dir / "db" / "installed.db")
 
     reg_filter, cat_filter, package_name, version = _parse_atom(args.package)

@@ -9,7 +9,6 @@ Registry-specific work retained here:
 - Git URL generation
 - Markdown title extraction
 - IO declaration extraction (_input_ / _output_ markers)
-- Tool name detection
 - Keyword extraction for search indexing
 """
 
@@ -65,7 +64,7 @@ class SnippetMetadataExtractor:
             title = name
             inputs, outputs = [], []
 
-        tools = self._extract_tools(content, iface_fields["namespaces"])
+        tools = self._extract_tools(iface_fields["namespaces"])
         keywords = self._extract_keywords(
             path,
             title,
@@ -164,40 +163,20 @@ class SnippetMetadataExtractor:
             outputs = output_match.group(1).split()
         return inputs, outputs
 
-    def _extract_tools(self, content: str, namespaces: list[str]) -> list[str]:
-        """Detect tool names from content and namespaces."""
-        tools = set(namespaces)
-        known_tools = [
-            "samtools",
-            "minimap2",
-            "bwa",
-            "gatk",
-            "bcftools",
-            "bedtools",
-            "picard",
-            "fastqc",
-            "star",
-            "hisat2",
-            "bowtie2",
-            "salmon",
-            "kallisto",
-            "mutect2",
-            "strelka",
-            "manta",
-            "delly",
-            "snpeff",
-            "freebayes",
-            "varscan",
-            "cnvkit",
-            "lumpy",
-            "svaba",
-            "gridss",
-        ]
-        content_lower = content.lower()
-        for tool in known_tools:
-            if tool in content_lower:
-                tools.add(tool)
-        return list(tools)
+    def _extract_tools(self, namespaces: list[str]) -> list[str]:
+        """Return the tools a snippet uses, which are its namespaces.
+
+        A namespace names the tool, sometimes with a flavour (samtools_conda,
+        samtools_docker). SnippetRegistry._resolve_references then replaces
+        these with the concrete image or environment where a profile defines
+        one.
+
+        This used to also scan the snippet body against a hardcoded tool list,
+        which had to be extended for every new tool and matched substrings, so
+        "star" fired on any snippet containing "start". Deduplicated and sorted
+        because unordered output made every republish a spurious diff.
+        """
+        return sorted(set(namespaces))
 
     def _compute_semantic_hash(
         self, content: str, is_python: bool = False

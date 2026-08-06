@@ -127,9 +127,9 @@ This is the same command used in the ``export PYPE_MODULES=$(...)`` pattern.
 Publishing Workflows
 --------------------
 
-If you are a workflow developer who wants to publish to a registry, see the
-``pype registry init``, ``pype registry manifest``, and
-``pype registry publish`` commands.
+The commands on this page are split the same way in ``pype registry --help``:
+everything above is listed under *Using workflows*, and ``init``, ``publish``
+and ``manifest`` below under *Publishing workflows (developers)*.
 
 **Initialize a new registry**::
 
@@ -140,10 +140,38 @@ should be a git repository that you push to a remote (e.g., Codeberg or GitHub).
 
 **Publish a new workflow version**::
 
-    pype registry publish registry_module_path workflow_package_dir
+    pype registry publish workflow_module_path registry_package_dir
 
-Where ``registry_module_path`` is your local registry directory and
-``workflow_package_dir`` is the directory containing the workflow to publish.
+Where ``workflow_module_path`` is the workflow module you want to publish and
+``registry_package_dir`` is the destination package directory inside your
+registry, for example::
+
+    pype registry publish ~/pype_modules/somatic \
+        ~/my-registry/sci-genomics/somatic
+
+The module must have no uncommitted changes: the published version records a
+commit hash, and the file URLs point at that commit, so a dirty tree would
+describe something that is not what anyone downloads. Untracked files are
+skipped with a warning rather than published, for the same reason.
+
+**Ship both the profile and its spec**
+
+When a workflow provides a profile spec, committing the built ``.yaml``
+alongside the ``.yaml.spec`` is recommended:
+
+- The plain profile is far easier to read than the spec, whose ``files``
+  section describes how paths are produced rather than what they end up being.
+- It proves the spec resolves to the intended result.
+- Local groups can ship a profile whose paths cannot reasonably be expressed
+  as build rules at all.
+- On update, a profile that was shipped is a *tracked* file, so your local
+  edits carry forward as a merge against the new version. A profile that only
+  ever existed as build output is untracked and is carried forward by plain
+  copy instead.
+
+Neither file is required. A package may ship the profile, the spec, or both,
+and ``pype registry publish`` records whichever are present as a single profile
+entry.
 
 **Rebuild the manifest** (after manually editing version files)::
 

@@ -336,7 +336,12 @@ from pype.utils.templates import (  # noqa: E402,F401
 
 
 class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
-    """Custom formatter that groups subcommands by category."""
+    """Custom formatter that groups subcommands by category.
+
+    Subclass and override CATEGORIES to group a module's own subcommands (see
+    pype.modules.registry). Commands absent from CATEGORIES are listed under
+    "Other", so a new subcommand is never hidden by forgetting to file it.
+    """
 
     # Command categories for organized help output
     CATEGORIES: ClassVar[dict[str, list[str]]] = {
@@ -362,13 +367,21 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
             for cmd in commands:
                 cmd_to_category[cmd] = category
 
+        # One-line text per subcommand: argparse keeps `help=` on the pseudo
+        # actions and `description=` on the subparser itself, and a subparser
+        # commonly sets only one of the two.
+        choice_help = {
+            choice.dest: choice.help or ""
+            for choice in getattr(action, "_choices_actions", [])
+        }
+
         # Group choices by category
         categorized = {cat: [] for cat in self.CATEGORIES}
         uncategorized = []
 
         for name, parser in action.choices.items():
             category = cmd_to_category.get(name)
-            help_text = parser.description or ""
+            help_text = choice_help.get(name) or parser.description or ""
             entry = (name, help_text)
             if category:
                 categorized[category].append(entry)

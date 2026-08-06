@@ -21,7 +21,10 @@ def main():
     other exception is a bug in bio_pype and still raises normally.
     """
     try:
-        return _run()
+        # Only an int is an exit code; a module returning anything else (or
+        # nothing) means success.
+        result = _run()
+        return result if isinstance(result, int) else 0
     except PypeError as error:
         if PYPE_TRACEBACK:
             raise
@@ -84,8 +87,11 @@ def _run():
         use_module = args.module
         use_profile = args.profile
         if use_module in modules.keys():
-            modules[use_module](subparsers, use_module, extra, use_profile)
-            return None
+            # Propagate the module's exit code so a failed command is
+            # detectable by a caller; modules returning None still exit 0.
+            return modules[use_module](
+                subparsers, use_module, extra, use_profile
+            )
         if args.module is None:
             return parser.print_help()
         return parser.parse_args(args)
@@ -94,4 +100,4 @@ def _run():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

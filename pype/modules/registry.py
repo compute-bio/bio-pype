@@ -1,7 +1,9 @@
 import logging
 from pathlib import Path
+from typing import ClassVar
 
 from pype import __config__, argparse
+from pype.misc import SubcommandHelpFormatter
 
 # Import command handlers
 from pype.registry.commands import (
@@ -18,12 +20,33 @@ from pype.registry.commands import (
 )
 
 
+class RegistryHelpFormatter(SubcommandHelpFormatter):
+    """Separates the commands a workflow user needs from the publishing ones.
+
+    Reading the flat list gave no clue which half of the tool a command
+    belonged to; the split mirrors how docs/registry.rst is organised.
+    """
+
+    CATEGORIES: ClassVar[dict[str, list[str]]] = {
+        "Using workflows": [
+            "sync",
+            "search",
+            "install",
+            "list",
+            "path",
+            "update",
+            "remove",
+        ],
+        "Publishing workflows (developers)": ["init", "publish", "manifest"],
+    }
+
+
 def add_parser(subparsers, module_name):
     return subparsers.add_parser(
         module_name,
         help="Manage bio-pype workflows",
         description="Workflow manager for bio-pype",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=RegistryHelpFormatter,
         add_help=False,
     )
 
@@ -184,5 +207,9 @@ def registry_args(parser, argv):
 
 
 def registry(subparsers, module_name, argv, profile):
-    """Main entry point for registry command."""
-    registry_args(add_parser(subparsers, module_name), argv)
+    """Main entry point for registry command.
+
+    Returns the handler's exit code so a failed command is detectable by a
+    caller; dropping it made every failure exit 0.
+    """
+    return registry_args(add_parser(subparsers, module_name), argv)

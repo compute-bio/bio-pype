@@ -168,7 +168,3 @@ class PackageDatabase:
             params.append(category)
         cursor.execute(query, params)
         self.conn.commit()
-
-    def close(self):
-        """Close database connection."""
-        self.conn.close()

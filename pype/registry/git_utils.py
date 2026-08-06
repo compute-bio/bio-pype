@@ -3,10 +3,13 @@
 Extracted from snippet_registry.py for better modularity.
 """
 
+import logging
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -31,15 +34,31 @@ class GitInfo:
         }
 
     def _normalize_remote_url(self) -> str:
-        """Convert git remote URL to HTTPS format."""
+        """Convert git remote URL to HTTPS format.
+
+        Every URL a registry publishes is fetched over HTTP by the installer,
+        so an ssh remote has to be rewritten. Both spellings git uses for ssh
+        are handled: the scp-style git@host:path and the ssh://git@host/path
+        URL form.
+        """
         if not self.remote_url:
             return ""
-        url = self.remote_url
-        if url.startswith("git@"):
-            # git@bitbucket.org:user/repo.git -> https://bitbucket.org/user/repo
-            parts = url[4:].split(":", 1)
-            if len(parts) == 2:
-                url = f"https://{parts[0]}/{parts[1]}"
+        url = self.remote_url.strip()
+        for scheme in ("ssh://", "git://"):
+            if url.startswith(scheme):
+                # ssh://git@codeberg.org:22/user/repo.git
+                #   -> https://codeberg.org/user/repo.git
+                host, _, tail = url[len(scheme) :].partition("/")
+                host = host.split("@")[-1].split(":")[0]
+                url = f"https://{host}/{tail}"
+                break
+        else:
+            if url.startswith("git@"):
+                # git@bitbucket.org:user/repo.git
+                #   -> https://bitbucket.org/user/repo.git
+                parts = url[4:].split(":", 1)
+                if len(parts) == 2:
+                    url = f"https://{parts[0]}/{parts[1]}"
         if url.endswith(".git"):
             url = url[:-4]
         return url
@@ -175,12 +194,11 @@ def get_git_info(repo_path: Path) -> Optional[GitInfo]:
     Returns:
         GitInfo object or None if not a git repository
     """
+    def git_cmd(work_dir, args: list) -> str:
+        result = run_git(work_dir, args, timeout=5)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
     try:
-
-        def git_cmd(work_dir, args: list) -> str:
-            result = run_git(work_dir, args, timeout=5)
-            return result.stdout.strip() if result.returncode == 0 else ""
-
         # Check if it's a git repo
         if not git_cmd(repo_path, ["rev-parse", "--git-dir"]):
             return None
@@ -213,5 +231,9 @@ def get_git_info(repo_path: Path) -> Optional[GitInfo]:
             is_dirty=bool(git_cmd(repo_root, ["status", "--porcelain"])),
             repo_root=repo_root,
         )
-    except Exception:
+    except Exception as e:
+        # Callers treat None as "not a git repository", which is a misleading
+        # thing to report for a git that failed for any other reason (the
+        # publish path turns it into "module is not in a git repository").
+        logger.warning("Could not read git info for %s: %s", repo_path, e)
         return None

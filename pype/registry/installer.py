@@ -9,6 +9,7 @@ import random
 import shutil
 import time
 import urllib.request
+from enum import Enum
 from pathlib import Path
 
 from pype import __config__
@@ -17,6 +18,18 @@ logger = logging.getLogger(__name__)
 from pype.registry.database import PackageDatabase
 from pype.registry.git_utils import run_git
 from pype.registry.hashing import ensure_dir
+
+
+class InstallResult(str, Enum):
+    """Outcome of an install attempt.
+
+    ALREADY_INSTALLED is a success with nothing to do, and must stay
+    distinguishable from FAILED so callers do not report an error for it.
+    """
+
+    INSTALLED = "installed"
+    ALREADY_INSTALLED = "already_installed"
+    FAILED = "failed"
 
 
 class PackageInstaller:
@@ -47,7 +60,7 @@ class PackageInstaller:
         force: bool = False,
         category: str = None,
         registry_name: str = "",
-    ) -> bool:
+    ) -> "InstallResult":
         """Install a package from metadata.
 
         Args:
@@ -59,7 +72,9 @@ class PackageInstaller:
             registry_name: Registry directory name (e.g., 'workflows-registry')
 
         Returns:
-            True if successful
+            InstallResult. ALREADY_INSTALLED is not FAILED: this used to return
+            False for both, so re-installing the current version reported an
+            error and exited non-zero.
         """
         workflow = metadata.get("workflow", {})
         package_name = workflow.get("name")
@@ -69,7 +84,7 @@ class PackageInstaller:
 
         if not package_name:
             logger.error("Package name not found in metadata")
-            return False
+            return InstallResult.FAILED
 
         # Check if already installed
         existing = self.db.get_package(
@@ -80,7 +95,7 @@ class PackageInstaller:
                 logger.info(
                     "Package already installed: %s @ %s", package_name, version
                 )
-                return False
+                return InstallResult.ALREADY_INSTALLED
 
         # Create versioned installation directory
         version_dir = self._create_version_dir(
@@ -116,10 +131,17 @@ class PackageInstaller:
                     else:
                         failed.append(dest.name)
 
+            # A profile entry may carry the profile, its .yaml.spec, or both;
+            # the spec is what `pype profiles build` reads after install.
             for profile in metadata.get("profiles", []):
-                raw_url = profile.get("raw_url", "")
-                if raw_url:
-                    dest = profiles_dir / Path(profile.get("path", "")).name
+                for url_key, path_key in (
+                    ("raw_url", "path"),
+                    ("spec_raw_url", "spec_path"),
+                ):
+                    raw_url = profile.get(url_key, "")
+                    if not raw_url:
+                        continue
+                    dest = profiles_dir / Path(profile.get(path_key, "")).name
                     if self._download_file(raw_url, dest):
                         file_count += 1
                     else:
@@ -154,14 +176,14 @@ class PackageInstaller:
                 version_dir,
             )
 
-            return True
+            return InstallResult.INSTALLED
 
         except Exception as e:
             logger.error("Installation failed: %s", e)
             # Cleanup on failure
             if version_dir.exists():
                 shutil.rmtree(version_dir)
-            return False
+            return InstallResult.FAILED
 
     def _create_version_dir(
         self, package_name: str, category: str, registry_name: str, version: str

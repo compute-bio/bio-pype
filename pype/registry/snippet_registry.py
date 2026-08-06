@@ -29,7 +29,7 @@ from pype.registry.metadata import (
 )
 from pype.utils.introspect import get_pipeline_interface, get_profile_interface
 from pype.utils.pipeline import Pipeline
-from pype.utils.profiles import Profile
+from pype.utils.profiles import Profile, ProfileSpec
 
 
 class SnippetRegistry:
@@ -175,91 +175,133 @@ class SnippetRegistry:
         return snippets
 
     def _parse_profiles(self) -> list[ProfileMetadata]:
-        """Parse all profile YAML files using existing Profile class.
+        """Parse all profiles and profile specs, pairing co-located ones.
+
+        A workflow may ship ``t2t.yaml``, ``t2t.yaml.spec``, or both; the two
+        describe the same profile, so they produce one entry. Shipping both is
+        the recommended practice, and the spec must be published either way or
+        `pype profiles build` has nothing to work from after install.
 
         Returns:
             List of ProfileMetadata objects
         """
-        profiles = []
         tracked = self._git_tracked_files()
+
+        def keep(path: Path, label: str) -> bool:
+            if path.name.startswith("_") or "__pycache__" in str(path):
+                return False
+            if tracked and path.resolve() not in tracked:
+                logger.warning(
+                    "Skipping untracked %s (not in git): %s",
+                    label,
+                    path.relative_to(self.root),
+                )
+                return False
+            return True
+
+        # Keyed by the profile path, so a spec lands on the same key as the
+        # .yaml it builds (t2t.yaml.spec -> t2t.yaml).
+        pairs: dict[Path, dict[str, Path]] = {}
         for pattern in ["**/profiles/**/*.yaml", "**/profile/**/*.yaml"]:
             for path in self.root.glob(pattern):
-                if path.name.startswith("_") or "__pycache__" in str(path):
-                    continue
-                if tracked and path.resolve() not in tracked:
-                    logger.warning(
-                        "Skipping untracked profile (not in git): %s",
-                        path.relative_to(self.root),
-                    )
-                    continue
-                try:
-                    profiles.append(self._parse_profile(path))
-                except Exception as e:
-                    logger.warning("Failed to parse profile %s: %s", path, e)
+                if keep(path, "profile"):
+                    pairs.setdefault(path, {})["profile"] = path
+        for pattern in [
+            "**/profiles/**/*.yaml.spec",
+            "**/profile/**/*.yaml.spec",
+        ]:
+            for path in self.root.glob(pattern):
+                if keep(path, "profile spec"):
+                    pairs.setdefault(path.with_suffix(""), {})["spec"] = path
+
+        profiles = []
+        for key, entry in sorted(pairs.items()):
+            try:
+                profiles.append(
+                    self._parse_profile(entry.get("profile"), entry.get("spec"))
+                )
+            except Exception as e:
+                logger.warning("Failed to parse profile %s: %s", key, e)
         return profiles
 
-    def _parse_profile(self, path: Path) -> ProfileMetadata:
-        """Parse a single profile YAML file using existing Profile class.
+    def _parse_profile(
+        self, path: Optional[Path], spec_path: Optional[Path] = None
+    ) -> ProfileMetadata:
+        """Parse a profile and/or its spec into a single ProfileMetadata.
 
         Args:
-            path: Path to profile YAML file
+            path: Path to the profile YAML, or None if only a spec is shipped
+            spec_path: Path to the co-located .yaml.spec, or None
 
         Returns:
             ProfileMetadata object
         """
-        # Use existing Profile class for parsing
-        profile = Profile(str(path), path.stem)
+        # The profile is the metadata source when shipped; a spec-only package
+        # falls back to the spec, whose files section names the same keys.
+        source = path or spec_path
+        name = (
+            source.name[: -len(".yaml.spec")]
+            if source.name.endswith(".yaml.spec")
+            else source.stem
+        )
+        profile = (
+            Profile(str(path), name)
+            if path is not None
+            else ProfileSpec(str(spec_path), name)
+        )
         pi = get_profile_interface(profile)
 
-        # Extract genome/database references from file content (registry-specific)
-        references = []
-        content_lower = path.read_text().lower()
-        for ref in [
-            "hg38",
-            "hg19",
-            "grch38",
-            "grch37",
-            "mm10",
-            "mm39",
-            "t2t",
-            "chm13",
-            "cosmic",
-            "dbsnp",
-            "gnomad",
-            "clinvar",
-        ]:
-            if ref in content_lower:
-                references.append(ref)
+        provides_vars = pi.provides_vars
+        build_arguments: list[str] = []
+        if spec_path is not None:
+            spec = (
+                profile
+                if path is None
+                else ProfileSpec(str(spec_path), name)
+            )
+            build_arguments = spec.user_arguments()
+            # ProfileSpec empties .files during build, so get_profile_interface
+            # reports nothing for a spec-only package.
+            if not provides_vars:
+                provides_vars = list(spec.spec_files.keys())
 
         # Build distinctive tags for search (registry-specific)
         namespace_types = {p["type"] for p in pi.programs.values() if p["type"]}
         tags = self._extract_profile_tags(
-            path.stem, pi.genome_build, pi.programs_load, namespace_types
+            name, pi.genome_build, pi.programs_load, namespace_types
         )
 
-        # Build URLs
-        rel_path = str(path.relative_to(self.root))
-        canonical_url = ""
-        raw_url = ""
-        if self.git_info:
-            # Use full path to get correct repo-relative path
-            repo_rel_path = self.git_info.get_path_from_repo_root(path)
-            canonical_url = self.git_info.canonical_url(repo_rel_path)
-            raw_url = self.git_info.raw_url(repo_rel_path)
+        urls = self._file_urls(path)
+        spec_urls = self._file_urls(spec_path)
 
         return ProfileMetadata(
-            path=rel_path,
-            name=path.stem,
+            path=str(path.relative_to(self.root)) if path else "",
+            name=name,
             description=pi.description,
             genome_build=pi.genome_build,
-            provides_vars=pi.provides_vars,
-            references=references,
+            provides_vars=provides_vars,
             namespaces=pi.programs,
             tools=pi.tools,
             tags=tags,
-            canonical_url=canonical_url,
-            raw_url=raw_url,
+            canonical_url=urls["canonical_url"],
+            raw_url=urls["raw_url"],
+            spec_path=(
+                str(spec_path.relative_to(self.root)) if spec_path else ""
+            ),
+            spec_canonical_url=spec_urls["canonical_url"],
+            spec_raw_url=spec_urls["raw_url"],
+            build_arguments=build_arguments,
         )
+
+    def _file_urls(self, path: Optional[Path]) -> dict[str, str]:
+        """Return canonical and raw URLs for a file, empty without git info."""
+        if path is None or not self.git_info:
+            return {"canonical_url": "", "raw_url": ""}
+        repo_rel_path = self.git_info.get_path_from_repo_root(path)
+        return {
+            "canonical_url": self.git_info.canonical_url(repo_rel_path),
+            "raw_url": self.git_info.raw_url(repo_rel_path),
+        }
 
     def _extract_profile_tags(
         self,
@@ -322,18 +364,16 @@ class SnippetRegistry:
         return sorted(tags)
 
     def _resolve_references(self, snippets: list[SnippetMetadata]):
-        """Resolve profile references for each snippet.
+        """Enrich each snippet's tools from the profiles that define them.
 
-        For each snippet:
-        - Look up its namespaces (e.g., ['gatk4']) in profiles
-        - Extract the tool type and name (e.g., docker@aidenlab/juicer -> ['docker', 'aidenlab/juicer'])
-        - Add references from profiles that provide the snippet's profile_vars
+        A namespace is the tool: the profile resolves it to a concrete image or
+        environment (docker@aidenlab/juicer -> ['docker', 'aidenlab/juicer']),
+        which is more than the namespace name alone. A snippet whose namespaces
+        no profile defines keeps the namespace names it already carries.
         """
         for snippet in snippets:
-            references = set()
             tools = []
 
-            # Look up tools from namespaces used in the snippet
             for ns in snippet.interface.namespaces:
                 for profile in self._profiles.values():
                     if ns in profile.namespaces:
@@ -349,13 +389,6 @@ class SnippetRegistry:
                             tools.extend(prog_info.get("dependencies", []))
                         break  # Found in one profile, no need to check others
 
-            # Look up references from profile vars (for genome/database references)
-            for profile_var in snippet.interface.profile_vars:
-                for profile in self._profiles.values():
-                    if profile_var in profile.provides_vars:
-                        references.update(profile.references)
-
-            snippet.references = sorted(references)
             # Remove duplicates while preserving order
             seen = set()
             unique_tools = []

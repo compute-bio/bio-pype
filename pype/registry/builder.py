@@ -179,13 +179,21 @@ class RegistryBuilder:
 
         profiles_with_hashes = []
         for profile in manifest.profiles:
-            profile_dict = profile.to_dict(lean=True)
-            if profile.raw_url:
-                profile_path = module_path / profile.path
-                if profile_path.exists():
-                    profile_dict["hashes"] = {
-                        "content": compute_file_hash(profile_path)
-                    }
+            profile_dict = profile.to_dict()
+            # A profile entry covers up to two files: the profile and the spec
+            # that builds it. Either may be absent.
+            hashes = {}
+            for key, rel_path in (
+                ("content", profile.path),
+                ("spec", profile.spec_path),
+            ):
+                if not rel_path:
+                    continue
+                file_path = module_path / rel_path
+                if file_path.exists():
+                    hashes[key] = compute_file_hash(file_path)
+            if hashes:
+                profile_dict["hashes"] = hashes
             profiles_with_hashes.append(profile_dict)
 
         version_data = {
@@ -214,8 +222,8 @@ class RegistryBuilder:
                 "maintainer": meta.get("maintainer", ""),
                 "tags": meta.get("tags", []),
             },
-            "snippets": [s.to_dict(lean=True) for s in manifest.snippets],
-            "pipelines": [p.to_dict(lean=True) for p in manifest.pipelines],
+            "snippets": [s.to_dict() for s in manifest.snippets],
+            "pipelines": [p.to_dict() for p in manifest.pipelines],
             "profiles": profiles_with_hashes,
         }
 
