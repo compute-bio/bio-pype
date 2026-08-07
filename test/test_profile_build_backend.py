@@ -23,10 +23,12 @@ from pype.pype_modules.queues.scaleway import (
     _MARKER_JOB_STARTED,
     _PROVISION_TIMEOUT_S,
     _WORKER_STATE_DIR,
+    ScalewayCommandHandler,
     ScalewayQueue,
     SnapshotRegistry,
     StorageBackend,
 )
+from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.runtime import JobStatus
 from pype.utils.overlay import (
     _BUILD_CONTEXT,
@@ -592,6 +594,39 @@ class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
             queue._provision_instance("r1", info)
         self.assertIsNotNone(info["last_ssh_ok_at"])
 
+    def test_a_cache_written_during_seeding_is_still_pushed(self):
+        """The coordinator often fetches the hour's intensity mid-provisioning.
+
+        Stamping carbon_pushed_at from the mtime *after* the rsync marks that
+        file as delivered when it was not, and an hour's value is written
+        once, so the re-push never fires again: the job runs on the flat
+        fallback while the coordinator holds a real measurement.
+        """
+        queue = self._queue()
+        info = self._info()
+        queue._compute_api.wait_server.return_value = {
+            "public_ip": {"address": "1.2.3.4"}
+        }
+        mtimes = iter([100.0, 200.0])  # before seeding, then after
+
+        with mock.patch.object(queue, "_wait_ssh", return_value=True), \
+             mock.patch.object(queue, "_seed_worker_home"), \
+             mock.patch.object(
+                 queue, "_carbon_cache_mtime", side_effect=lambda: next(mtimes)
+             ):
+            queue._provision_instance("r1", info)
+
+        self.assertEqual(info["carbon_pushed_at"], 100.0)
+        # The file written at 200.0 must still look pushable.
+        with mock.patch.object(
+            queue, "_carbon_cache_mtime", return_value=200.0
+        ), mock.patch.object(
+            queue, "_push_carbon_cache", return_value=True
+        ) as push:
+            queue._refresh_carbon_cache(info)
+        push.assert_called_once_with("1.2.3.4")
+        self.assertEqual(info["carbon_pushed_at"], 200.0)
+
     def test_finalize_marks_the_instance_abandoned(self):
         queue = self._queue()
         info = self._info(seeded=True, ip="1.2.3.4")
@@ -599,6 +634,78 @@ class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
         queue.handler = mock.Mock()
         queue._finalize_instance("r1", info)
         self.assertTrue(info["abandoned"])
+
+
+class TestARunningJobsLogsAreReachable(unittest.TestCase):
+    """A cloud job's log exists only on its instance until the job ends.
+
+    The coordinator's copy arrives with _rsync_logs at termination, so without
+    fetching on demand a running job is uninspectable for its whole life —
+    exactly when somebody wants to look at it.
+    """
+
+    def _handler(self, info=None, key="/tmp/key"):
+        handler = ScalewayCommandHandler(mock.Mock(), 10, log=mock.MagicMock())
+        handler.attach_instances(lambda _rid: info, lambda: key)
+        return handler
+
+    def test_it_reads_the_log_off_the_instance(self):
+        handler = self._handler({"ip": "1.2.3.4"})
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 0, "Traceback...\nImportError: libGL.so.1\n", ""
+            )
+            out = handler._fetch_remote_logs(
+                "r1", {}, "/home/ubuntu/logs/run/step/stderr", 100
+            )
+        self.assertIn("libGL", out)
+        argv = run.call_args[0][0]
+        self.assertIn("ubuntu@1.2.3.4", argv)
+        self.assertIn("tail -n 100 /home/ubuntu/logs/run/step/stderr", argv[-1])
+
+    def test_it_asks_for_the_whole_file_when_no_limit_is_given(self):
+        handler = self._handler({"ip": "1.2.3.4"})
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "x", "")
+            handler._fetch_remote_logs("r1", {}, "/logs/stderr", None)
+        self.assertIn("cat /logs/stderr", run.call_args[0][0][-1])
+
+    def test_a_job_with_no_instance_yields_nothing(self):
+        """Already finished, or not yet provisioned."""
+        handler = self._handler(None)
+        self.assertIsNone(
+            handler._fetch_remote_logs("r1", {}, "/logs/stderr", 10)
+        )
+
+    def test_an_unreachable_instance_is_reported_not_swallowed(self):
+        handler = self._handler({"ip": "1.2.3.4"})
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 255, "", "Connection refused"
+            )
+            out = handler._fetch_remote_logs("r1", {}, "/logs/stderr", 10)
+        self.assertIsNone(out)
+        self.assertTrue(handler.log.log.warning.called)
+
+    def test_other_queues_are_unaffected(self):
+        """A scheduler writes to shared storage; the local file is the live view."""
+
+        class PlainHandler(QueueCommandHandler):
+            def submit_job(self, *a, **k):
+                raise NotImplementedError
+
+            def check_job_status(self, *a, **k):
+                raise NotImplementedError
+
+            def get_queue_load(self, *a, **k):
+                raise NotImplementedError
+
+            def _cancel_job_impl(self, *a, **k):
+                raise NotImplementedError
+
+        self.assertIsNone(
+            PlainHandler()._fetch_remote_logs("r1", {}, "/logs/stderr", 10)
+        )
 
 
 if __name__ == "__main__":

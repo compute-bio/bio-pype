@@ -467,6 +467,24 @@ class QueueCommandHandler(ABC):
     # ===== CONCRETE METHODS - Queue-Naive Operations =====
     # Generic implementations that don't need to be overridden
 
+    def _fetch_remote_logs(
+        self,
+        task_id: str,
+        job_data: dict[str, Any],
+        log_path: str,
+        log_lines: Optional[int] = None,
+    ) -> Optional[str]:
+        """Return a running job's log from wherever it is being written, or None.
+
+        Default: nothing to do.  Every scheduler-backed queue writes stdout and
+        stderr to storage the coordinator shares, so the local file already is
+        the live view.  Override where the job runs on a machine of its own.
+
+        `log_path` is the same absolute path on both sides, so an override
+        usually needs only a way to reach the host.
+        """
+        return None
+
     def _read_snippet_logs(
         self,
         runtime_file: str,
@@ -545,6 +563,18 @@ class QueueCommandHandler(ABC):
                     if log_lines:
                         lines = lines[-log_lines:]
                     std_log_content = "".join(lines)
+            else:
+                # Nothing locally.  On a queue whose jobs run on a machine of
+                # their own, the file exists only there until the job ends and
+                # its logs are collected, so a running job would otherwise be
+                # uninspectable for its whole life. Fetching on demand beats
+                # streaming continuously: this runs on the command thread, not
+                # the main loop, and only when somebody actually asks.
+                remote = self._fetch_remote_logs(
+                    task_id, job_data, str(std_log_file), log_lines
+                )
+                if remote is not None:
+                    std_log_content = remote
 
             if std_log_content == "":
                 std_log_content = "<no content>"

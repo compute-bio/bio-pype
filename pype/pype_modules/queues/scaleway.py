@@ -18,7 +18,6 @@ image) are exposed through the QueueAdmin class at the end of this file:
   pype queues scaleway {spawn,save-image,terminate}
 """
 
-import collections
 import hashlib
 import json
 import math
@@ -1964,61 +1963,6 @@ class StorageBackend:
 
 
 # ===========================================================================
-# Live log streaming via SSH
-# ===========================================================================
-
-
-class InstanceLogStream:
-    """Tail a log file on a remote instance via SSH; buffer recent lines in memory."""
-
-    def __init__(self, ip: str, log_path: str, ssh_key: str):
-        self._ip = ip
-        self._log_path = log_path
-        self._ssh_key = ssh_key
-        self._lines: collections.deque = collections.deque(maxlen=2000)
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._tail, daemon=True)
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-
-    def recent(self, n: int = 200) -> list[str]:
-        return list(self._lines)[-n:]
-
-    def _tail(self) -> None:
-        cmd = _ssh_argv(
-            self._ssh_key,
-            (
-                "-o",
-                "ConnectTimeout=10",
-                f"ubuntu@{self._ip}",
-                f"tail -F {self._log_path}",
-            ),
-        )
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-            for line in proc.stdout:
-                if self._stop.is_set():
-                    break
-                self._lines.append(line.rstrip())
-            proc.terminate()
-        except Exception as e:
-            import logging
-
-            logging.getLogger(__name__).warning(
-                f"InstanceLogStream._tail failed: {e}"
-            )
-
-
-# ===========================================================================
 # Quota management
 # ===========================================================================
 
@@ -2076,6 +2020,68 @@ class ScalewayCommandHandler(QueueCommandHandler):
         self._compute_api = compute_api
         self.quota_mgr = ScalewayQuotaManager(max_jobs)
         self.log = log
+        # Set by ScalewayQueue once it has them: how to reach a job's instance.
+        # Absent for the listener daemon, which has no queue and so no live
+        # jobs to fetch from.
+        self._instance_lookup: Optional[Any] = None
+        self._ssh_key_path: Optional[str] = None
+
+    def attach_instances(self, lookup: Any, ssh_key_path_getter: Any) -> None:
+        """Let log fetches find a job's instance.  Called by the queue."""
+        self._instance_lookup = lookup
+        self._ssh_key_path = ssh_key_path_getter
+
+    def _fetch_remote_logs(
+        self,
+        task_id: str,
+        job_data: dict[str, Any],
+        log_path: str,
+        log_lines: Optional[int] = None,
+    ) -> Optional[str]:
+        """Read the log off the instance still running the job.
+
+        The worker writes stdout and stderr at the same absolute path the
+        coordinator will later rsync them to, so only the address is needed.
+        Runs on the command thread, so it never delays the main loop, and only
+        when somebody asks — unlike a permanent tail, which cost two SSH
+        processes per instance and was read by nothing.
+        """
+        if self._instance_lookup is None:
+            return None
+        info = self._instance_lookup(task_id)
+        key_path = self._ssh_key_path() if self._ssh_key_path else None
+        if not info or not info.get("ip") or not key_path:
+            return None
+        tail = f"tail -n {int(log_lines)}" if log_lines else "cat"
+        try:
+            result = subprocess.run(
+                _ssh_argv(
+                    key_path,
+                    (
+                        "-o",
+                        "ConnectTimeout=5",
+                        f"ubuntu@{info['ip']}",
+                        f"{tail} {shlex.quote(log_path)} 2>/dev/null",
+                    ),
+                ),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except Exception as e:
+            if self.log:
+                self.log.log.warning(
+                    f"Could not fetch {log_path} from {info.get('ip')}: {e}"
+                )
+            return None
+        if result.returncode != 0:
+            if self.log:
+                self.log.log.warning(
+                    f"Could not fetch {log_path} from {info.get('ip')}: "
+                    f"{result.stderr.strip()}"
+                )
+            return None
+        return result.stdout
 
     def coordinator_host_info(self) -> dict[str, Any]:
         """Name this instance the way the Scaleway console does.
@@ -2163,8 +2169,12 @@ class ScalewayQueue(BaseQueue):
 
         # run_id → {server_id, ip, log_path, local_log_dir, last_ssh_ok_at}
         self._instance_info: dict[str, dict] = {}
-        self._log_streams: dict[str, InstanceLogStream] = {}
-        self._stderr_log_streams: dict[str, InstanceLogStream] = {}
+        # The handler serves log requests on the command thread and needs to
+        # reach a running job's instance.  The key path is passed as a getter
+        # because it is generated later, in _initialize_queue.
+        handler.attach_instances(
+            self._instance_info.get, lambda: self._ssh_key_path
+        )
         # Working registry: snapshot IDs accumulated from completed steps; persisted
         # alongside pipeline_runtime.yaml so resume picks up where it left off.
         self._working_registry_path = os.path.join(
@@ -2313,12 +2323,6 @@ class ScalewayQueue(BaseQueue):
 
     def _cleanup_queue(self) -> None:
         for run_id, info in list(self._instance_info.items()):
-            stream = self._log_streams.pop(run_id, None)
-            if stream:
-                stream.stop()
-            stderr_stream = self._stderr_log_streams.pop(run_id, None)
-            if stderr_stream:
-                stderr_stream.stop()
             try:
                 self._compute_api.server_action(info["server_id"], "terminate")
             except Exception as e:
@@ -2454,22 +2458,17 @@ class ScalewayQueue(BaseQueue):
             if info["abandoned"]:
                 return
 
+            # Sample the cache's mtime *before* the rsync that ships it.
+            # Reading it afterwards records anything written in between as
+            # already pushed, and since an hour's value is written once,
+            # `newest` never moves again and _refresh_carbon_cache never fires:
+            # the worker runs the whole hour on the flat fallback while the
+            # coordinator holds a real measurement.  Re-pushing a cache the
+            # worker already has costs one small rsync; skipping one costs the
+            # job's entire carbon record.
+            carbon_mtime_before_seed = self._carbon_cache_mtime()
             self._seed_worker_home(ip)
-            info["carbon_pushed_at"] = self._carbon_cache_mtime()
-
-            local_log_dir = info.get("local_log_dir")
-            if local_log_dir and not info["abandoned"]:
-                qlog = QueueLogDir(local_log_dir)
-                stdout_stream = InstanceLogStream(
-                    ip, qlog.stdout, self._ssh_key_path
-                )
-                stderr_stream = InstanceLogStream(
-                    ip, qlog.stderr, self._ssh_key_path
-                )
-                stdout_stream.start()
-                stderr_stream.start()
-                self._log_streams[run_id] = stdout_stream
-                self._stderr_log_streams[run_id] = stderr_stream
+            info["carbon_pushed_at"] = carbon_mtime_before_seed
 
             info["seeded_at"] = time.time()
             # Seeding proves SSH works.  Without seeding it here, an instance
@@ -2535,7 +2534,7 @@ class ScalewayQueue(BaseQueue):
         # Send the job's own output to the two files every reader already
         # expects, the way parallel.py's _run_command does: QueueLogDir owns
         # these paths, they are what _rsync_logs brings back, what
-        # InstanceLogStream tails, and what rotate_streams/get_snippet_logs
+        # a live log fetch reads, and what rotate_streams/get_snippet_logs
         # operate on.  Without this the output went only to job.log, which is
         # never collected and dies with the instance — so a failed cloud job
         # left no stderr anywhere, and live log streaming had nothing to tail.
@@ -2883,15 +2882,9 @@ class ScalewayQueue(BaseQueue):
         self, run_id: str, info: dict, status: Optional[JobStatus] = None
     ) -> None:
         # A provisioning thread may still be waiting on boot or SSH for an
-        # instance we are about to destroy; tell it to stop before it starts
-        # log streams against a terminated host.
+        # instance we are about to destroy; tell it to stop before it seeds a
+        # host that is going away.
         info["abandoned"] = True
-        stream = self._log_streams.pop(run_id, None)
-        if stream:
-            stream.stop()
-        stderr_stream = self._stderr_log_streams.pop(run_id, None)
-        if stderr_stream:
-            stderr_stream.stop()
         if status == JobStatus.FAILED and _KEEP_FAILED_INSTANCES:
             self.log.log.warning(
                 f"Keeping failed instance {info['server_id']} "
