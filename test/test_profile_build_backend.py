@@ -28,6 +28,7 @@ from pype.pype_modules.queues.scaleway import (
     SnapshotRegistry,
     StorageBackend,
 )
+from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.runtime import JobStatus
 from pype.utils.overlay import (
@@ -634,6 +635,56 @@ class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
         queue.handler = mock.Mock()
         queue._finalize_instance("r1", info)
         self.assertTrue(info["abandoned"])
+
+
+class TestLogsArriveBeforeTheStatusIsWritten(unittest.TestCase):
+    """Runtime attaches a job's resource files when it writes a terminal status.
+
+    That is the only moment it looks. Rsyncing them afterwards, as
+    _on_job_terminal did, put them on disk seconds too late: every cloud run
+    ended with jobs_with_co2: 0 and no per-job resource record, while correct
+    resource_consumption.json and resource_samples.json sat in the log dir.
+    """
+
+    def _queue(self):
+        queue = ScalewayQueue.__new__(ScalewayQueue)
+        queue.log = mock.MagicMock()
+        queue._instance_info = {
+            "r1": {
+                "server_id": "srv-1",
+                "ip": "1.2.3.4",
+                "log_path": "/logs/step",
+                "local_log_dir": "/logs/step",
+            }
+        }
+        return queue
+
+    def test_artifacts_are_collected_for_a_finished_job(self):
+        queue = self._queue()
+        with mock.patch.object(queue, "_rsync_logs") as rsync:
+            queue._collect_job_artifacts("r1", {})
+        rsync.assert_called_once()
+        self.assertTrue(queue._instance_info["r1"]["logs_collected"])
+
+    def test_collection_happens_once_not_twice(self):
+        """_on_job_terminal still runs afterwards; it must not re-fetch."""
+        queue = self._queue()
+        with mock.patch.object(queue, "_rsync_logs") as rsync:
+            queue._collect_job_artifacts("r1", {})
+            queue._collect_job_artifacts("r1", {})
+        rsync.assert_called_once()
+
+    def test_a_job_with_no_instance_is_harmless(self):
+        queue = self._queue()
+        with mock.patch.object(queue, "_rsync_logs") as rsync:
+            queue._collect_job_artifacts("unknown", {})
+        rsync.assert_not_called()
+
+    def test_other_queues_do_nothing_here(self):
+        """Their jobs already wrote to storage the coordinator shares."""
+        self.assertIsNone(
+            BaseQueue._collect_job_artifacts(mock.Mock(), "r1", {})
+        )
 
 
 class TestARunningJobsLogsAreReachable(unittest.TestCase):

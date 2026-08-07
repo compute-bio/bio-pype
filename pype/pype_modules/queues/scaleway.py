@@ -2790,12 +2790,36 @@ class ScalewayQueue(BaseQueue):
 
         return (JobStatus.PENDING, None)
 
+    def _collect_job_artifacts(
+        self, run_id: str, job_data: dict[str, Any]
+    ) -> None:
+        """Bring the finished job's logs over before its status is written.
+
+        This has to happen here rather than in _on_job_terminal: Runtime
+        attaches resource_consumption, data_sizes and snapshot_registry to the
+        job entry when it records the terminal status, and that is the only
+        time it looks.  Rsyncing afterwards put the files on disk seconds too
+        late, so every cloud run reported jobs_with_co2: 0 and no per-job
+        resource record, with perfectly good files sitting in the log dir.
+        """
+        info = self._instance_info.get(run_id)
+        if info and not info.get("logs_collected"):
+            self._rsync_logs(info)
+            info["logs_collected"] = True
+
     def _on_job_terminal(self, run_id: str, status: JobStatus) -> None:
-        """Rsync logs, merge registry, clean up stranded volumes, terminate instance."""
+        """Merge registry, clean up stranded volumes, terminate instance.
+
+        Logs have already been collected by _collect_job_artifacts; this only
+        rsyncs again if that did not happen (a path that reaches a terminal
+        state without going through the monitor).
+        """
         info = self._instance_info.get(run_id)
         if not info:
             return
-        self._rsync_logs(info)
+        if not info.get("logs_collected"):
+            self._rsync_logs(info)
+            info["logs_collected"] = True
         snippet_log = QueueLogDir(info["local_log_dir"]).find_snippet_log()
         snap_reg = snippet_log.read_snapshot_registry() if snippet_log else None
         if snap_reg:

@@ -883,6 +883,19 @@ class BaseQueue(ABC):
         """
         return self.scheduler.get_submitted_jobs()
 
+    def _collect_job_artifacts(
+        self, run_id: str, job_data: dict[str, Any]
+    ) -> None:
+        """Put a finished job's log files where the coordinator can read them.
+
+        Called just before the terminal status is written, because that write
+        is the only moment Runtime attaches them to the job entry.  Default:
+        nothing to do, since a scheduler-backed queue's job wrote them to
+        storage the coordinator already shares.  Override where the job ran on
+        a machine of its own.
+        """
+        pass
+
     def _on_job_terminal(self, run_id: str, status: str) -> None:
         """Hook called once when a job reaches a terminal state.
 
@@ -992,6 +1005,16 @@ class BaseQueue(ABC):
                 point = self._poll_running_job_resources(run_id, job_data)
                 if point:
                     resource_points[run_id] = point
+
+                # Before the status write, not after: Runtime.update attaches
+                # resource_consumption, data_sizes and snapshot_registry from
+                # the job's log directory at the moment it records a terminal
+                # status, and never looks again.  A queue whose jobs write
+                # those files somewhere else has to put them in place first,
+                # or they are silently dropped — the run ends with
+                # jobs_with_co2: 0 and no per-job resource record, while the
+                # files sit on disk seconds later.
+                self._collect_job_artifacts(run_id, job_data)
 
                 if status == "completed":
                     if self.runtime.update(
