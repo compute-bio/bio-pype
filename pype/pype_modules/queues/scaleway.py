@@ -834,11 +834,74 @@ def _sudo(cmd: list[str]) -> list[str]:
     return cmd if os.getuid() == 0 else ["sudo"] + cmd
 
 
-def _volume_size(data_bytes: int, buffer: float = 0.15) -> int:
-    """Volume size: data + buffer%, rounded up to nearest 100 MB, min 1 GB (Scaleway floor)."""
+def _tree_footprint(root: Path) -> tuple[int, int]:
+    """(apparent bytes, entry count) for a file or a directory tree.
+
+    The entry count is what `_volume_size` needs to charge for block rounding,
+    so it counts every inode the copy will create: files, directories and
+    symlinks alike.  Symlinks inside a tree are counted but not sized, which
+    is only correct because `stage_program` copies with `symlinks=True`; under
+    `copytree`'s dereferencing default each one would become a full copy of
+    its target and this would undercount a conda env prefix badly.  A symlink
+    given as the root is sized by its target, since that path uses `copy2`.
+    """
+    if root.is_file():
+        return root.stat().st_size, 1
+    data, entries = 0, 1  # the root directory itself
+    for path in root.rglob("*"):
+        entries += 1
+        if path.is_symlink():
+            continue
+        try:
+            if path.is_file():
+                data += path.stat().st_size
+        except OSError:
+            # Broken symlink target or a file that vanished mid-walk; it costs
+            # an inode (already counted) but no data blocks.
+            continue
+    return data, entries
+
+
+# ext4 charges for more than the bytes it stores, and a conda env prefix pays
+# all of it: every file rounds up to a 4 KiB block, and the journal is a fixed
+# up-front cost.  Sizing on apparent bytes alone is what made a 1.21 GiB env
+# overflow a 1.4 GiB volume.  These volumes are also formatted with `-m 0`
+# (see _provision_and_mount) because the 5% root reserve buys nothing on a
+# single-purpose data volume that is snapshotted and destroyed.
+_EXT4_BLOCK_BYTES = 4096
+_EXT4_JOURNAL_BYTES = 128 * 1024 * 1024
+
+
+def _volume_size(
+    data_bytes: int, entries: int = 1, buffer: float = 0.15
+) -> int:
+    """Volume size: data + buffer% + filesystem overhead, min 1 GB (Scaleway floor).
+
+    `entries` is the number of inodes the volume will hold (see
+    `_tree_footprint`); each is charged a full block for rounding.
+    """
     _100mb = 100 * 1024 * 1024
     _scw_min = 1_000_000_000
-    return max(_scw_min, math.ceil(data_bytes * (1 + buffer) / _100mb) * _100mb)
+    total = (
+        data_bytes * (1 + buffer)
+        + entries * _EXT4_BLOCK_BYTES
+        + _EXT4_JOURNAL_BYTES
+    )
+    return max(_scw_min, math.ceil(total / _100mb) * _100mb)
+
+
+def _volume_inodes(entries: int, size_bytes: int) -> Optional[int]:
+    """Inode count to format with, or None to keep the mkfs.ext4 default.
+
+    The default ratio (one inode per 16 KiB) is generous for a SIF volume and
+    tight for a tree of small files, where running out of inodes reports the
+    same ENOSPC as running out of blocks.  Only ever raises the count: asking
+    for fewer than the default would save a little inode table at the cost of
+    a hard ceiling if the estimate is low.
+    """
+    default = size_bytes // 16384
+    wanted = int(entries * 1.5) + 1024
+    return wanted if wanted > default else None
 
 
 def _get_disk_devices() -> set[str]:
@@ -892,6 +955,7 @@ def _provision_and_mount(
     vol_name: str,
     size_bytes: int,
     mountpoint: Path,
+    inodes: Optional[int] = None,
 ) -> tuple[str, str]:
     """Create empty volume → attach → format ext4 → mount rw. Returns (volume_id, device)."""
     vol = api.create_empty_volume(vol_name, size_bytes)
@@ -902,9 +966,14 @@ def _provision_and_mount(
     device = _wait_new_device(before)
     # Set the ext4 root dir owner to the calling user so writes work without sudo.
     uid, gid = os.getuid(), os.getgid()
-    subprocess.run(
-        _sudo(["mkfs.ext4", "-F", device]), check=True, capture_output=True
-    )
+    # -m 0: the 5% root reserve exists to keep a system disk writable and
+    # unfragmented.  These volumes are written once, snapshotted and destroyed,
+    # so the reserve is pure loss — and loss the caller cannot see, since it
+    # sizes the volume from the data it intends to write.
+    mkfs = ["mkfs.ext4", "-F", "-m", "0"]
+    if inodes is not None:
+        mkfs += ["-N", str(inodes)]
+    subprocess.run(_sudo(mkfs + [device]), check=True, capture_output=True)
     mountpoint.mkdir(parents=True, exist_ok=True)
     subprocess.run(_sudo(["mount", device, str(mountpoint)]), check=True)
     subprocess.run(
@@ -1052,6 +1121,37 @@ class StorageBackend:
             path.write_text(json.dumps(data, indent=2))
         except OSError as e:
             self.log.log.warning(f"Failed to write volume manifest: {e}")
+
+    def _discard_volume(self, vol_id: str, mount: Path) -> None:
+        """Umount, detach and delete a transient volume after a failed write.
+
+        Best effort throughout: this runs on an exception path, and the error
+        being unwound is the one worth reporting.  Every step is logged so a
+        volume that really is left behind can be found, rather than only
+        surfacing on the next bill.
+        """
+        result = subprocess.run(
+            _sudo(["umount", str(mount)]), capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            self.log.log.warning(
+                f"discard: umount {mount} failed: {result.stderr.strip()}"
+            )
+        for label, action in (
+            ("detach", lambda: self._storage_api.detach_volume(
+                self._server_id, vol_id
+            )),
+            ("wait", lambda: self._storage_api.wait_volume(
+                vol_id, target="available", timeout=60
+            )),
+            ("delete", lambda: self._storage_api.delete_volume(vol_id)),
+        ):
+            try:
+                action()
+            except Exception as e:
+                self.log.log.warning(f"discard: {label} {vol_id} failed: {e}")
+        self._manifest_remove(vol_id)
+        shutil.rmtree(str(mount), ignore_errors=True)
 
     def _manifest_read(self) -> dict:
         path = self._manifest_path()
@@ -1315,15 +1415,21 @@ class StorageBackend:
             return
 
         total_bytes = sum(f.stat().st_size for f in output_files)
+        # Every file lands under its full original path, so the parent
+        # directories are inodes too; count the whole upper tree, not just the
+        # files being copied.
+        _, entry_count = _tree_footprint(upper)
         ts = _pype_ts()
 
+        vol_size = _volume_size(total_bytes, entry_count)
         mount = Path(tempfile.mkdtemp(prefix="cow-harvest-"))
         vol_id, _ = _provision_and_mount(
             self._storage_api,
             self._server_id,
             f"pype-tmp-harvest-{ts}",
-            _volume_size(total_bytes),
+            vol_size,
             mount,
+            inodes=_volume_inodes(entry_count, vol_size),
         )
         self._manifest_add(vol_id, "harvest")
 
@@ -1332,23 +1438,27 @@ class StorageBackend:
         # the file at merged_dir/home/ubuntu/data/ref/.../filename — exactly where
         # the input bind-mount code looks for it.
         path_map: dict[str, str] = {}  # original_path → in_snap_path
-        for f in output_files:
-            rel = f.relative_to(upper)
-            original_path = str(original_dir / rel)
-            in_snap = original_path.lstrip("/")
-            dest = mount / in_snap
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(str(f), str(dest))
-            path_map[original_path] = in_snap
+        try:
+            for f in output_files:
+                rel = f.relative_to(upper)
+                original_path = str(original_dir / rel)
+                in_snap = original_path.lstrip("/")
+                dest = mount / in_snap
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(f), str(dest))
+                path_map[original_path] = in_snap
 
-        subprocess.run(_sudo(["umount", str(mount)]), check=True)
-        snap_name = (
-            f"pype-out-{self._profile_slug}-{self._run_fingerprint}"
-            f"-{self._step_label}-{ts}"
-        )
-        snap_id = _snapshot_and_detach(
-            self._storage_api, self._server_id, vol_id, snap_name
-        )
+            subprocess.run(_sudo(["umount", str(mount)]), check=True)
+            snap_name = (
+                f"pype-out-{self._profile_slug}-{self._run_fingerprint}"
+                f"-{self._step_label}-{ts}"
+            )
+            snap_id = _snapshot_and_detach(
+                self._storage_api, self._server_id, vol_id, snap_name
+            )
+        except Exception:
+            self._discard_volume(vol_id, mount)
+            raise
         self._manifest_remove(vol_id)
 
         entries: dict[str, dict] = {
@@ -1638,15 +1748,10 @@ class StorageBackend:
             )
             return
 
+        size_bytes, entries = _tree_footprint(artifact_path)
         if artifact_path.is_file():
-            size_bytes = artifact_path.stat().st_size
             bind_path = str(artifact_path.parent)
         else:
-            size_bytes = sum(
-                f.stat().st_size
-                for f in artifact_path.rglob("*")
-                if f.is_file()
-            )
             bind_path = str(artifact_path)
 
         # Preserve full path relative to root so overlayfs exposes it at the
@@ -1655,28 +1760,44 @@ class StorageBackend:
         in_snap_path = str(artifact_path)
         ts = _pype_ts()
 
+        vol_size = _volume_size(size_bytes, entries)
         mount = Path(tempfile.mkdtemp(prefix="cow-prog-"))
         vol_id, _ = _provision_and_mount(
             self._storage_api,
             self._server_id,
             f"pype-tmp-stage-{ts}",
-            _volume_size(size_bytes),
+            vol_size,
             mount,
+            inodes=_volume_inodes(entries, vol_size),
         )
         self._manifest_add(vol_id, f"stage:{_slug(program_key, 16)}")
 
-        dest = mount / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if artifact_path.is_file():
-            shutil.copy2(str(artifact_path), str(dest))
-        else:
-            shutil.copytree(str(artifact_path), str(dest))
+        try:
+            dest = mount / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if artifact_path.is_file():
+                shutil.copy2(str(artifact_path), str(dest))
+            else:
+                # symlinks=True: a conda env prefix is dense with links
+                # (lib/libfoo.so → libfoo.so.1.2).  Dereferencing them copies
+                # every target twice over, and the snapshot is bind-mounted
+                # back at its original path, so the links resolve as they did
+                # in the source tree.
+                shutil.copytree(
+                    str(artifact_path), str(dest), symlinks=True
+                )
 
-        subprocess.run(_sudo(["umount", str(mount)]), check=True)
-        snap_name = f"pype-prof-{self._workflow_slug}-{_slug(profile_name)}-{_slug(program_key)}"
-        snap_id = _snapshot_and_detach(
-            self._storage_api, self._server_id, vol_id, snap_name
-        )
+            subprocess.run(_sudo(["umount", str(mount)]), check=True)
+            snap_name = f"pype-prof-{self._workflow_slug}-{_slug(profile_name)}-{_slug(program_key)}"
+            snap_id = _snapshot_and_detach(
+                self._storage_api, self._server_id, vol_id, snap_name
+            )
+        except Exception:
+            # Nothing tracks this volume in self._vol_ids (it is meant to live
+            # only until the snapshot exists), so cleanup() would not reclaim
+            # it and it would stay attached to the instance.
+            self._discard_volume(vol_id, mount)
+            raise
         self._manifest_remove(vol_id)
 
         self._registry.put(reg_key, snap_id, in_snap_path, bind_path)
