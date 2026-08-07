@@ -207,6 +207,31 @@ class OverlayStorageBackend:
         pass
 
 
+# Process-wide labelling context for whatever the current run is doing.
+# A backend that names durable artifacts (a cloud snapshot, say) has no other
+# way to know it is building profile X, step Y: the snippet constructs its own
+# backend deep inside Command.run(), so a setter on the caller's instance would
+# never reach it.  Keys are advisory — a backend uses what it recognises and
+# ignores the rest, and every backend must work with the context empty.
+_BUILD_CONTEXT: dict = {}
+
+
+def set_build_context(**context) -> None:
+    """Record what the process is currently working on, for artifact naming.
+
+    Values of None are dropped rather than stored, so a caller that knows only
+    some of the fields does not erase the others.
+    """
+    _BUILD_CONTEXT.update(
+        {k: v for k, v in context.items() if v is not None}
+    )
+
+
+def get_build_context() -> dict:
+    """The current labelling context; empty unless a caller set one."""
+    return dict(_BUILD_CONTEXT)
+
+
 def _resolve_backend(log):
     """Return the storage backend for the current PYPE_OVERLAY_MODE."""
     if PYPE_OVERLAY_MODE == "overlay":

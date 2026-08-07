@@ -44,7 +44,7 @@ from pype.__config__ import (
 )
 from pype.exceptions import PypeError
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
-from pype.utils.overlay import OverlayVolume
+from pype.utils.overlay import OverlayVolume, get_build_context
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
@@ -286,11 +286,25 @@ class SnapshotRegistry:
     Two key spaces:
       data entries    keyed by file path: "/data/sample.bam"
       program entries keyed by "{profile_name}/programs/{program_key}"
+
+    One process routinely holds more than one of these.  A profile build keeps
+    a StorageBackend for its whole run while each snippet it executes builds
+    its own inside Command.run(), and the snippet's harvest is what registers
+    the built file.  So the file on disk, not any instance's dict, is the
+    authority: reads re-read it and writes merge into it.
+
+    Caching the dict at construction instead is what made `pype profiles build`
+    fail on the first build of any reference file — the build-level instance
+    was still holding the registry as it looked before the harvest, reported
+    the result missing, and only a second run (which loaded a file that by then
+    contained the entry) appeared to work.
     """
 
     def __init__(self, path: Path):
         self.path = path
-        self._data: dict[str, dict] = self._load()
+        self._mtime_ns: Optional[int] = None
+        self._data: dict[str, dict] = {}
+        self._refresh()
 
     def _load(self) -> dict:
         if self.path.exists():
@@ -300,11 +314,38 @@ class SnapshotRegistry:
                 return {}
         return {}
 
+    def _refresh(self) -> None:
+        """Reload if the file changed since this instance last looked at it."""
+        try:
+            mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            # Not written yet, or gone.  Keep what we have; a write recreates it.
+            return
+        if mtime_ns != self._mtime_ns:
+            self._data = self._load()
+            self._mtime_ns = mtime_ns
+
     def save(self) -> None:
+        """Merge this instance's entries into the file and replace it atomically.
+
+        Merging rather than overwriting is what keeps two instances from
+        undoing each other: whole-dict writes meant the last writer to hold a
+        stale dict silently dropped everything registered since it loaded.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self._data, indent=2))
+        merged = self._load()
+        merged.update(self._data)
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(merged, indent=2))
+        os.replace(str(tmp), str(self.path))
+        self._data = merged
+        try:
+            self._mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            self._mtime_ns = None
 
     def get(self, key: str) -> Optional[dict]:
+        self._refresh()
         return self._data.get(key)
 
     def put(
@@ -320,14 +361,17 @@ class SnapshotRegistry:
         }
         if bind_path:
             entry["bind_path"] = bind_path
+        self._refresh()
         self._data[key] = entry
         self.save()
 
     def merge(self, other: dict) -> None:
+        self._refresh()
         self._data.update(other)
         self.save()
 
     def data(self) -> dict:
+        self._refresh()
         return dict(self._data)
 
 
@@ -1039,18 +1083,27 @@ class StorageBackend:
         self._secret_key = os.environ["SCW_SECRET_KEY"]
         self._project_id = os.environ.get("SCW_DEFAULT_PROJECT_ID")
         self._zone = os.environ["SCW_DEFAULT_ZONE"]
-        # Naming context — set by coordinator via cloud-init env vars.
+        # Naming context.  On a worker the coordinator supplies it through
+        # cloud-init env vars; on the coordinator itself nothing sets them, so
+        # a profile build used to name every snapshot pype-out-unknown-000000-
+        # step-*.  The in-process build context fills that gap and takes
+        # precedence, since it describes what this process is doing now.
+        ctx = get_build_context()
         self._workflow_slug = _slug(
-            os.environ.get("PYPE_SCW_WORKFLOW_SLUG", "default")
+            ctx.get("workflow")
+            or os.environ.get("PYPE_SCW_WORKFLOW_SLUG", "default")
         )
         self._profile_slug = _slug(
-            os.environ.get("PYPE_SCW_PROFILE_SLUG", "unknown")
+            ctx.get("profile")
+            or os.environ.get("PYPE_SCW_PROFILE_SLUG", "unknown")
         )
         self._step_label = _slug(
-            os.environ.get("PYPE_SCW_STEP_LABEL", "step"), 16
+            ctx.get("step") or os.environ.get("PYPE_SCW_STEP_LABEL", "step"),
+            16,
         )
-        self._run_fingerprint = os.environ.get(
-            "PYPE_SCW_RUN_FINGERPRINT", "000000"
+        self._run_fingerprint = str(
+            ctx.get("run")
+            or os.environ.get("PYPE_SCW_RUN_FINGERPRINT", "000000")
         )[:6]
 
         self._storage_api = ScalewayStorageAPI(
@@ -1403,11 +1456,11 @@ class StorageBackend:
     def harvest(self, upper: Path, original_dir: Path) -> None:
         """Snapshot the overlayfs upper layer; write snapshot_registry.json to log subdir.
 
-        On coordinator instances (running as non-root, e.g. during profile build)
-        the files are also copied back to their original paths on the filesystem so
-        that the result checker and subsequent build steps can find them.
-        On worker instances (running as root via cloud-init) this copy is skipped —
-        subsequent pipeline steps restore their inputs from snapshots.
+        Nothing is copied back to the original paths, on a worker or on the
+        coordinator: the snapshot plus its registry entry *is* the record, and
+        every consumer reaches it through the backend — `check_outputs` for
+        existence, `prepare_inputs` for a bind mount at the original path.  A
+        caller that stats the filesystem instead will not find these files.
         """
         output_files = [f for f in upper.rglob("*") if f.is_file()]
         if not output_files:
@@ -1627,7 +1680,10 @@ class StorageBackend:
         # Restore already-staged program snapshots as read-only lower dirs.
         # These are accumulated locally; they must not mix into self._lower_dirs
         # which is reserved for snippet-execution input lower dirs.
-        prog_lower_dirs: list[str] = []
+        # Keyed by the build path each snapshot belongs to: with more than one
+        # build path (the singularity cache and the conda env dir) a flat list
+        # would stack conda envs under /opt/sif and SIFs under the env dir.
+        prog_lower_dirs: dict[str, list[str]] = {p: [] for p in paths}
         for prog_key in program_keys or []:
             entry = self._registry.get(prog_key)
             if entry is None:
@@ -1670,7 +1726,7 @@ class StorageBackend:
             # /opt/sif must point to lower/opt/sif so the SIF appears at the right path.
             lower_sub = lower / matched_path.lstrip("/")
             if lower_sub.exists():
-                prog_lower_dirs.append(str(lower_sub))
+                prog_lower_dirs[matched_path].append(str(lower_sub))
                 self.log.log.info(f"Restored {prog_key} as build lower dir")
             else:
                 self.log.log.warning(
@@ -1700,8 +1756,9 @@ class StorageBackend:
             work = scratch_mount / f"work_{i}"
             upper.mkdir()
             work.mkdir()
-            # Lower dir stack: program snapshots (highest priority) + original path.
-            lower_str = ":".join(prog_lower_dirs + [path])
+            # Lower dir stack: this path's program snapshots (highest
+            # priority) + the original path.
+            lower_str = ":".join(prog_lower_dirs[path] + [path])
             subprocess.run(
                 _sudo(
                     [
@@ -1720,7 +1777,8 @@ class StorageBackend:
 
         self.log.log.info(
             f"Profile scratch {scratch_vol_id} ({_DEFAULT_SCRATCH_SIZE_GB} GB) mounted; "
-            f"overlayfs over {len(paths)} path(s) with {len(prog_lower_dirs)} program lower dir(s)"
+            f"overlayfs over {len(paths)} path(s) with "
+            f"{sum(len(v) for v in prog_lower_dirs.values())} program lower dir(s)"
         )
 
     def stage_program(

@@ -22,7 +22,12 @@ from typing import Any, Optional, Union
 
 import yaml
 
-from pype.__config__ import PYPE_CONDA, PYPE_PROFILES, PYPE_PULL_TIMEOUT
+from pype.__config__ import (
+    PYPE_CONDA,
+    PYPE_PROFILES,
+    PYPE_PULL_TIMEOUT,
+    PYPE_SINGULARITY_CACHE,
+)
 from pype.exceptions import ProfileError
 from pype.misc import package_files
 from pype.process import Command, DockerConfig, Namespace
@@ -85,25 +90,68 @@ class ProfileProgram:
     environment: Optional[dict] = None
 
 
-def check_profile_files(profile: "Profile") -> dict[str, dict[str, Any]]:
+def check_profile_files(
+    profile: "Profile", log: Any = None
+) -> dict[str, dict[str, Any]]:
     """Validate all file paths in profile.
+
+    Existence is asked of the storage backend, not of the filesystem: under a
+    cloud backend a reference file built during `pype profiles build` lives in
+    a snapshot and never lands on local disk, so an `os.path` check reports it
+    missing however well the build went.  `DirectStorageBackend` answers with
+    the same semantics this used to implement inline, so nothing changes for
+    the default mode.
 
     Args:
         profile: Profile to validate
+        log: Logger used to construct the storage backend.  Without one the
+            check falls back to the filesystem, which is correct only in
+            direct mode.
 
     Returns:
         Dict mapping file keys to validation result dicts with keys:
         - success: bool indicating if file exists
         - message: str with file path or error message
     """
-    check_dict = {}
-    for key in profile.files:
-        resource = profile.files[key]
-        if os.path.isfile(resource) or os.path.isdir(resource):
-            check_dict[key] = {"success": True, "message": resource}
-        else:
-            check_dict[key] = {"success": False, "message": resource}
-    return check_dict
+    resources = {key: profile.files[key] for key in profile.files}
+    if log is None:
+        found = {
+            path: os.path.isfile(path) or os.path.isdir(path)
+            for path in resources.values()
+        }
+    else:
+        from pype.utils.overlay import _resolve_backend
+
+        sizes = _resolve_backend(log).check_outputs(list(resources.values()))
+        found = {path: size is not None for path, size in sizes.items()}
+    return {
+        key: {"success": found.get(path, False), "message": path}
+        for key, path in resources.items()
+    }
+
+
+def program_artifact_dirs(profile: "Profile") -> list[str]:
+    """Directories a profile build writes program artifacts into.
+
+    The singularity image cache plus the parent directory of every conda
+    environment the profile declares.  A cloud backend puts these under its
+    build overlay so the artifacts are captured into snapshots rather than
+    left on the instance's own disk; direct and overlay modes ignore them.
+
+    Listing only the singularity cache is what left conda environments on the
+    root filesystem: their snapshots matched no build path, so they were never
+    restored and micromamba rebuilt every environment on each build.
+    """
+    dirs: list[str] = []
+    if PYPE_SINGULARITY_CACHE:
+        dirs.append(PYPE_SINGULARITY_CACHE)
+    for program in profile.programs.values():
+        namespace = getattr(program, "namespace", "") or ""
+        path = getattr(program, "path", None)
+        if namespace.split("@", 1)[0] == "conda" and path:
+            dirs.append(path)
+    seen: set = set()
+    return [d for d in dirs if not (d in seen or seen.add(d))]
 
 
 def validate_program(

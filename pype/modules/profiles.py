@@ -32,13 +32,14 @@ from pype.misc import (
     generate_uid,
     resolve_templates,
 )
-from pype.utils.overlay import _resolve_backend
+from pype.utils.overlay import _resolve_backend, set_build_context
 from pype.utils.profiles import (
     Profile,
     check_profile_files,
     get_profiles,
     get_profiles_specs,
     print_checks,
+    program_artifact_dirs,
     pull_profile_images,
     validate_all_programs,
 )
@@ -163,7 +164,7 @@ def check_profiles(parser, profiles_list, argv):
         files = args.files
         programs = args.programs
     if files is True:
-        files_check = check_profile_files(profiles_list[args.name])
+        files_check = check_profile_files(profiles_list[args.name], log)
         print_checks(files_check, profile.files)
     if programs is True:
         programs_check = validate_all_programs(profile, log)
@@ -457,8 +458,9 @@ def build_profiles(parser, profiles_specs_list, argv):
     log.log.info(f"Building profile : {args.name}")
     log.log.info(f"Output           : {spec.output_profile_path()}")
 
+    set_build_context(profile=current_profile.__name__, run="build")
     backend = _resolve_backend(log)
-    build_paths = [p for p in [PYPE_SINGULARITY_CACHE] if p]
+    build_paths = program_artifact_dirs(current_profile)
     program_keys = [
         f"{current_profile.__name__}/programs/{k}"
         for k in current_profile.programs
@@ -543,6 +545,9 @@ def build_profiles(parser, profiles_specs_list, argv):
 
             log.log.info(f"  RUN  {file_key} ({snippet_name})...")
 
+            # Names whatever the snippet's own backend snapshots below.
+            set_build_context(step=file_key)
+
             step_uid = "%s_%s" % (generate_uid(), snippet_name)
             log.add_log(step_uid)
             step_log = log.programs_logs[step_uid]
@@ -597,7 +602,7 @@ def build_profiles(parser, profiles_specs_list, argv):
         check_log = PypeLogger(
             f"{spec.__name__}_profile_check", PYPE_LOGDIR, final_profile
         )
-        files_check = check_profile_files(final_profile)
+        files_check = check_profile_files(final_profile, check_log)
         print_checks(files_check, final_profile.files)
         programs_check = validate_all_programs(final_profile, check_log)
         print_checks(programs_check, final_profile.programs)
