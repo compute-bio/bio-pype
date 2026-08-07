@@ -135,7 +135,7 @@ echo "[pype-init] singularity: $(singularity --version)"
 # Python venv with bio-pype
 python3 -m venv /opt/pype-venv
 /opt/pype-venv/bin/pip install --upgrade pip --quiet
-/opt/pype-venv/bin/pip install git+https://codeberg.org/bio-pype/bio-pype.git@scaleway
+/opt/pype-venv/bin/pip install git+https://codeberg.org/bio-pype/bio-pype.git
 
 # Runtime dirs (writable by ubuntu)
 mkdir -p /opt/sif /var/lib/pype
