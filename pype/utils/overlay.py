@@ -53,7 +53,12 @@ class DirectStorageBackend:
     ) -> None:
         pass
 
-    def restore_program(self, profile_name: str, program_key: str) -> None:
+    def restore_program(
+        self,
+        profile_name: str,
+        program_key: str,
+        namespace_type: Optional[str] = None,
+    ) -> None:
         pass
 
     def prepare_outputs(
@@ -108,7 +113,12 @@ class OverlayStorageBackend:
             for item in (inp if isinstance(inp, list) else [inp])
         ]
 
-    def restore_program(self, profile_name: str, program_key: str) -> None:
+    def restore_program(
+        self,
+        profile_name: str,
+        program_key: str,
+        namespace_type: Optional[str] = None,
+    ) -> None:
         pass
 
     def prepare_outputs(

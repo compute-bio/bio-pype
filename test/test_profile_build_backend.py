@@ -9,17 +9,31 @@ harvested, and "File ERROR" from a profile check that stat'ed the filesystem.
 """
 
 import json
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from pype.pype_modules.queues.scaleway import SnapshotRegistry
+from pype.exceptions import PypeError
+from pype.pype_modules.queues.scaleway import (
+    _JOB_START_GRACE_S,
+    _MARKER_EXIT_CODE,
+    _MARKER_JOB_STARTED,
+    _PROVISION_TIMEOUT_S,
+    _WORKER_STATE_DIR,
+    ScalewayQueue,
+    SnapshotRegistry,
+    StorageBackend,
+)
+from pype.utils.runtime import JobStatus
 from pype.utils.overlay import (
     _BUILD_CONTEXT,
     get_build_context,
     set_build_context,
 )
+from pype.utils.logs import QueueLogDir
 from pype.utils.profiles import check_profile_files, program_artifact_dirs
 
 
@@ -221,6 +235,370 @@ class TestBuildContext(unittest.TestCase):
         set_build_context(profile="yolov8m")
         get_build_context()["profile"] = "tampered"
         self.assertEqual(get_build_context()["profile"], "yolov8m")
+
+
+class TestWorkersAreSeededFromTheBuildRegistry(unittest.TestCase):
+    """The queue seeds workers from a registry the profile build never wrote to.
+
+    `pype profiles build` writes programs and reference files to
+    PYPE_SNAPSHOT_REGISTRY; the queue used to load only
+    <run_dir>/snapshot_registry.json, which is empty on a fresh run. So a
+    worker received no conda env and no image, and failed as a missing
+    micromamba prefix with nothing pointing back here.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.build = self.root / "build_registry.json"
+        self.run_local = self.root / "run" / "snapshot_registry.json"
+        self.run_local.parent.mkdir()
+
+        self.queue = ScalewayQueue.__new__(ScalewayQueue)
+        self.queue.log = mock.MagicMock()
+        self.queue._working_registry_path = str(self.run_local)
+
+    def _load(self):
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.PYPE_SNAPSHOT_REGISTRY",
+            str(self.build),
+        ):
+            return self.queue._load_working_registry()
+
+    def test_program_entries_from_the_build_reach_the_worker(self):
+        self.build.write_text(
+            json.dumps(
+                {
+                    "yolov8m/programs/ffmpeg": {
+                        "snapshot_id": "21595951",
+                        "in_snapshot_path": "/home/ubuntu/conda_envs/ffmpeg",
+                        "bind_path": "/home/ubuntu/conda_envs/ffmpeg",
+                    }
+                }
+            )
+        )
+        self.assertIn("yolov8m/programs/ffmpeg", self._load())
+
+    def test_this_runs_harvests_win_over_the_build(self):
+        """A harvested output is newer than anything the build recorded."""
+        self.build.write_text(
+            json.dumps({"/data/out.bam": {"snapshot_id": "old"}})
+        )
+        self.run_local.write_text(
+            json.dumps({"/data/out.bam": {"snapshot_id": "new"}})
+        )
+        self.assertEqual(self._load()["/data/out.bam"]["snapshot_id"], "new")
+
+    def test_both_key_spaces_survive_the_merge(self):
+        self.build.write_text(
+            json.dumps({"yolov8m/programs/onnx": {"snapshot_id": "a"}})
+        )
+        self.run_local.write_text(
+            json.dumps({"/data/chunk_000.mp4": {"snapshot_id": "b"}})
+        )
+        self.assertEqual(
+            set(self._load()),
+            {"yolov8m/programs/onnx", "/data/chunk_000.mp4"},
+        )
+
+    def test_a_missing_build_registry_is_not_an_error(self):
+        """Direct-mode users and first runs have never written one."""
+        self.run_local.write_text(json.dumps({"/data/x": {"snapshot_id": "b"}}))
+        self.assertEqual(set(self._load()), {"/data/x"})
+
+    def test_a_corrupt_build_registry_warns_rather_than_raising(self):
+        self.build.write_text("{ truncated")
+        self.run_local.write_text(json.dumps({"/data/x": {"snapshot_id": "b"}}))
+        self.assertEqual(set(self._load()), {"/data/x"})
+        self.assertTrue(self.queue.log.log.warning.called)
+
+
+class TestRestoreProgramNamesWhatIsMissing(unittest.TestCase):
+    """A staged namespace with no snapshot cannot possibly work."""
+
+    def _backend(self, entry):
+        backend = StorageBackend.__new__(StorageBackend)
+        backend.log = mock.MagicMock()
+        backend._registry = mock.Mock()
+        backend._registry.get.return_value = entry
+        return backend
+
+    def test_a_missing_conda_env_raises_naming_the_key(self):
+        backend = self._backend(None)
+        with self.assertRaises(PypeError) as ctx:
+            backend.restore_program("yolov8m", "ffmpeg", namespace_type="conda")
+        self.assertIn("yolov8m/programs/ffmpeg", str(ctx.exception))
+
+    def test_a_missing_image_raises_too(self):
+        backend = self._backend(None)
+        with self.assertRaises(PypeError):
+            backend.restore_program(
+                "yolov8m", "ffmpeg_docker", namespace_type="docker"
+            )
+
+    def test_a_path_namespace_has_nothing_to_restore(self):
+        """path@ and env_module@ are never staged; silence is correct."""
+        backend = self._backend(None)
+        for namespace_type in ("path", "env_module"):
+            backend.restore_program("yolov8m", "grep", namespace_type)
+        backend.log.log.warning.assert_not_called()
+
+    def test_an_unknown_namespace_type_does_not_raise(self):
+        """Callers predating the argument must keep working."""
+        backend = self._backend(None)
+        backend.restore_program("yolov8m", "ffmpeg")
+
+
+class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
+    """A cloud job's output has to land where QueueLogDir says it lives.
+
+    Sending it only to /var/lib/pype/job.log meant a failed job left no
+    stderr anywhere the coordinator could reach: job.log is never rsynced and
+    dies with the instance. It also left InstanceLogStream tailing files that
+    were never created, so live streaming was a no-op.
+    """
+
+    def _queue(self):
+        queue = ScalewayQueue.__new__(ScalewayQueue)
+        queue.log = mock.MagicMock()
+        queue._working_registry = {}
+        queue._secret_key = "secret"
+        queue._project_id = None
+        queue._zone = "fr-par-1"
+        queue._workflow_slug = "wf"
+        queue._run_fingerprint = "abc123"
+        queue._ssh_pub_key = "ssh-rsa AAAA"
+        queue._using_prebuilt_image = True
+        return queue
+
+    def test_the_command_redirects_into_the_queue_log_dir(self):
+        log_dir = "/home/ubuntu/logs/run_1/step_1"
+        cloud_init = self._queue()._build_cloud_init("pype snippets foo", log_dir)
+        qlog = QueueLogDir(log_dir)
+        self.assertIn(
+            f"pype snippets foo > {qlog.stdout} 2> {qlog.stderr}", cloud_init
+        )
+
+    def test_the_log_dir_is_created_before_the_job_runs(self):
+        log_dir = "/home/ubuntu/logs/run_1/step_1"
+        cloud_init = self._queue()._build_cloud_init("pype snippets foo", log_dir)
+        script = cloud_init.replace("      ", "")
+        self.assertLess(
+            script.index(f"mkdir -p {log_dir}"),
+            script.index("pype snippets foo >"),
+        )
+
+    def test_the_exit_code_still_reflects_the_command_not_the_redirect(self):
+        cloud_init = self._queue()._build_cloud_init(
+            "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
+        )
+        script = cloud_init.replace("      ", "")
+        self.assertLess(
+            script.index("pype snippets foo >"),
+            script.index(f"echo $? > {_MARKER_EXIT_CODE}"),
+        )
+
+    def test_the_started_marker_is_touched_just_before_the_command(self):
+        """A worker stuck in a wait loop otherwise looks identical to a busy one."""
+        cloud_init = self._queue()._build_cloud_init(
+            "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
+        )
+        script = cloud_init.replace("      ", "")
+        self.assertLess(
+            script.index(f"touch {_MARKER_JOB_STARTED}"),
+            script.index("pype snippets foo >"),
+        )
+
+    def test_worker_state_lives_outside_tmp(self):
+        """write_files stages in the init phase; runcmd runs minutes later."""
+        cloud_init = self._queue()._build_cloud_init(
+            "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
+        )
+        self.assertNotIn("/tmp/pype", cloud_init)
+
+    def test_the_state_dir_is_owned_before_anything_writes_to_it(self):
+        """cloud-init creates it root:root; the job's log redirect runs as ubuntu."""
+        cloud_init = self._queue()._build_cloud_init(
+            "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
+        )
+        self.assertLess(
+            cloud_init.index(f"chown ubuntu:ubuntu {_WORKER_STATE_DIR}"),
+            cloud_init.index("nohup"),
+        )
+
+    def test_a_job_without_a_log_dir_still_runs(self):
+        """extract_log_path returns None when the command carries no --log."""
+        cloud_init = self._queue()._build_cloud_init("pype snippets foo", None)
+        self.assertIn("mkdir -p /var/log/pype-jobs", cloud_init)
+        self.assertNotIn("2> ", cloud_init)
+
+    def test_paths_are_quoted(self):
+        log_dir = "/home/ubuntu/logs/a b/step"
+        cloud_init = self._queue()._build_cloud_init("pype snippets foo", log_dir)
+        self.assertIn("'/home/ubuntu/logs/a b/step'", cloud_init)
+
+
+class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
+    """Boot, SSH and seeding happen off the main loop.
+
+    They used to run inside _submit_ready_jobs' serial pass, so filling ten
+    slots took about fifteen minutes with no polling at all: completions went
+    unnoticed, samples were not collected, and finished instances idled at
+    full price. The loop now reads a flag the provisioning thread sets.
+    """
+
+    def _queue(self):
+        queue = ScalewayQueue.__new__(ScalewayQueue)
+        queue.log = mock.MagicMock()
+        queue._instance_info = {}
+        queue._log_streams = {}
+        queue._stderr_log_streams = {}
+        queue._ssh_key_path = "/tmp/key"
+        queue._compute_api = mock.Mock()
+        queue._storage_api = mock.Mock()
+        return queue
+
+    def _info(self, **over):
+        info = {
+            "server_id": "srv-1",
+            "ip": None,
+            "log_path": None,
+            "local_log_dir": None,
+            "submitted_at": time.time(),
+            "seeded": False,
+            "seeded_at": None,
+            "provision_error": None,
+            "abandoned": False,
+        }
+        info.update(over)
+        return info
+
+    def test_an_unseeded_instance_is_pending_not_running(self):
+        """Its job script is still blocked on the ready marker."""
+        queue = self._queue()
+        queue._instance_info["r1"] = self._info()
+        self.assertEqual(queue._check_job_status("r1", {})[0], JobStatus.PENDING)
+
+    def test_a_provisioning_error_fails_the_job(self):
+        queue = self._queue()
+        queue._instance_info["r1"] = self._info(
+            provision_error="SSH not reachable on 1.2.3.4 after 180s"
+        )
+        status, reason = queue._check_job_status("r1", {})
+        self.assertEqual(status, JobStatus.FAILED)
+        self.assertIn("SSH not reachable", reason)
+
+    def test_an_instance_that_never_provisions_is_failed_not_left_pending(self):
+        queue = self._queue()
+        queue._instance_info["r1"] = self._info(
+            submitted_at=time.time() - (_PROVISION_TIMEOUT_S + 60)
+        )
+        status, reason = queue._check_job_status("r1", {})
+        self.assertEqual(status, JobStatus.FAILED)
+        self.assertIn("not provisioned", reason)
+
+    def test_seeding_records_when_it_finished(self):
+        """Grace periods must be measured from seeded, not from submitted."""
+        queue = self._queue()
+        info = self._info()
+        queue._compute_api.wait_server.return_value = {
+            "public_ip": {"address": "1.2.3.4"}
+        }
+        with mock.patch.object(queue, "_wait_ssh", return_value=True), \
+             mock.patch.object(queue, "_seed_worker_home"), \
+             mock.patch.object(queue, "_carbon_cache_mtime", return_value=0.0):
+            queue._provision_instance("r1", info)
+        self.assertTrue(info["seeded"])
+        self.assertIsNotNone(info["seeded_at"])
+        self.assertIsNone(info["provision_error"])
+
+    def test_an_unreachable_instance_records_why(self):
+        queue = self._queue()
+        info = self._info()
+        queue._compute_api.wait_server.return_value = {
+            "public_ip": {"address": "1.2.3.4"}
+        }
+        with mock.patch.object(queue, "_wait_ssh", return_value=False):
+            queue._provision_instance("r1", info)
+        self.assertFalse(info["seeded"])
+        self.assertIn("SSH not reachable", info["provision_error"])
+
+    def test_an_instance_with_no_ip_records_why(self):
+        queue = self._queue()
+        info = self._info()
+        queue._compute_api.wait_server.return_value = {"public_ip": {}}
+        queue._provision_instance("r1", info)
+        self.assertIn("no public IP", info["provision_error"])
+
+    def test_an_exception_becomes_a_reported_failure(self):
+        """Never silent: the job script would wait on its marker forever."""
+        queue = self._queue()
+        info = self._info()
+        queue._compute_api.wait_server.side_effect = RuntimeError("boom")
+        queue._provision_instance("r1", info)
+        self.assertIn("boom", info["provision_error"])
+        self.assertTrue(queue.log.log.warning.called)
+
+    def test_abandoning_stops_the_thread_before_it_seeds(self):
+        """The loop may destroy an instance while provisioning still runs."""
+        queue = self._queue()
+        info = self._info(abandoned=True)
+        queue._compute_api.wait_server.return_value = {
+            "public_ip": {"address": "1.2.3.4"}
+        }
+        with mock.patch.object(queue, "_seed_worker_home") as seed:
+            queue._provision_instance("r1", info)
+        seed.assert_not_called()
+        self.assertFalse(info["seeded"])
+
+    def test_a_job_that_never_starts_is_failed_not_run_forever(self):
+        """Stuck in a wait loop: SSH answers, no exit code ever appears."""
+        queue = self._queue()
+        queue._instance_info["r1"] = self._info(
+            seeded=True,
+            ip="1.2.3.4",
+            seeded_at=time.time() - (_JOB_START_GRACE_S + 60),
+        )
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            status, reason = queue._check_job_status("r1", {})
+        self.assertEqual(status, JobStatus.FAILED)
+        self.assertIn("never started", reason)
+
+    def test_a_started_job_without_an_exit_code_is_still_running(self):
+        queue = self._queue()
+        queue._instance_info["r1"] = self._info(
+            seeded=True,
+            ip="1.2.3.4",
+            seeded_at=time.time() - (_JOB_START_GRACE_S + 60),
+            job_started_at=time.time(),
+        )
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            status, _ = queue._check_job_status("r1", {})
+        self.assertEqual(status, JobStatus.RUNNING)
+
+    def test_seeding_counts_as_proof_ssh_works(self):
+        """Otherwise the never-reachable instance is exempt from the timeout."""
+        queue = self._queue()
+        info = self._info()
+        queue._compute_api.wait_server.return_value = {
+            "public_ip": {"address": "1.2.3.4"}
+        }
+        with mock.patch.object(queue, "_wait_ssh", return_value=True), \
+             mock.patch.object(queue, "_seed_worker_home"), \
+             mock.patch.object(queue, "_carbon_cache_mtime", return_value=0.0):
+            queue._provision_instance("r1", info)
+        self.assertIsNotNone(info["last_ssh_ok_at"])
+
+    def test_finalize_marks_the_instance_abandoned(self):
+        queue = self._queue()
+        info = self._info(seeded=True, ip="1.2.3.4")
+        queue._instance_info["r1"] = info
+        queue.handler = mock.Mock()
+        queue._finalize_instance("r1", info)
+        self.assertTrue(info["abandoned"])
 
 
 if __name__ == "__main__":

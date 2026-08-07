@@ -23,6 +23,7 @@ import hashlib
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -82,6 +83,23 @@ POLL_INTERVAL: int = (
 _UNRESPONSIVE_TIMEOUT_S: int = (
     int(os.environ.get("SCW_UNRESPONSIVE_TIMEOUT_MINUTES", "30")) * 60
 )
+# Give up on an instance that never finishes provisioning (boot, SSH, seeding).
+# Generous by default: a base-OS image installs singularity and a venv before
+# it touches its ready marker.  Override with SCW_PROVISION_TIMEOUT_MINUTES.
+_PROVISION_TIMEOUT_S: int = (
+    int(os.environ.get("SCW_PROVISION_TIMEOUT_MINUTES", "20")) * 60
+)
+# How long after seeding a job may take to reach its first line before we call
+# it stuck.  Measured from seeding, not submission: everything it waits on has
+# happened by then.  Override with SCW_JOB_START_GRACE_MINUTES.
+_JOB_START_GRACE_S: int = (
+    int(os.environ.get("SCW_JOB_START_GRACE_MINUTES", "10")) * 60
+)
+# Leave a failed job's instance running so it can be inspected.  Off by
+# default: an instance kept is an instance billed, and nothing reclaims it.
+_KEEP_FAILED_INSTANCES: bool = os.environ.get(
+    "SCW_KEEP_FAILED_INSTANCES", ""
+).lower() in ("1", "true", "yes")
 
 # ===========================================================================
 # Worker image versioning and provisioning
@@ -96,6 +114,52 @@ PYPE_SCW_WORKER_VERSION: str = "1.0.0"
 # Path the init script touches when provisioning is complete.
 # The job script polls for this file before running any pype command.
 WORKER_READY_MARKER: str = "/var/lib/cloud/pype-worker-ready"
+
+# Where cloud-init stages the init script.  Not /tmp: write_files runs in the
+# init stage and runcmd minutes later in the final stage, and a file left in
+# /tmp did not survive between them — runcmd reported "No such file or
+# directory", so the instance never installed singularity, never created
+# /var/lib/pype, and ran no job at all while reporting itself healthy.
+_WORKER_INIT_SCRIPT_PATH: str = "/var/lib/cloud/pype-init.sh"
+
+# Fallback when PYPE_SNAPSHOT_REGISTRY is unset.  The same path on a worker,
+# where cloud-init writes the registry the coordinator seeded.
+_DEFAULT_SNAPSHOT_REGISTRY: str = "/var/lib/pype/snapshot_registry.json"
+
+# Worker-side state.  Not /tmp: cloud-init's write_files stage and its runcmd
+# stage are minutes apart, and a file staged in /tmp did not survive between
+# them — which is how a worker ended up running no init script at all.  These
+# also have to outlive the job, since the coordinator reads the exit code after
+# the fact.  /var/lib/pype is created and chowned to ubuntu by the init script.
+_WORKER_STATE_DIR: str = "/var/lib/pype"
+_MARKER_MODULES_READY: str = f"{_WORKER_STATE_DIR}/modules_ready"
+_MARKER_JOB_STARTED: str = f"{_WORKER_STATE_DIR}/job_started"
+_MARKER_EXIT_CODE: str = f"{_WORKER_STATE_DIR}/exit_code"
+
+# One place for the SSH options every call here needs.  UserKnownHostsFile is
+# not laziness about host keys: Scaleway recycles public IPs, so a stale entry
+# makes ssh refuse the connection outright (StrictHostKeyChecking=no permits a
+# *new* key, never a changed one), and the coordinator then cannot reach its
+# own worker.  These instances live minutes and authenticate with a keypair
+# this run generated for itself.
+_SSH_OPTS: tuple[str, ...] = (
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    "-o",
+    "LogLevel=ERROR",
+)
+
+
+def _ssh_argv(key_path: str, extra: tuple[str, ...] = ()) -> list[str]:
+    """`ssh -i <key>` with the standard options, plus any extras."""
+    return ["ssh", "-i", key_path, *_SSH_OPTS, *extra]
+
+
+def _ssh_rsh(key_path: str) -> str:
+    """The same options as one string, for rsync's -e."""
+    return " ".join(["ssh", "-i", key_path, *_SSH_OPTS])
 
 
 def worker_image_name(base_image_label: str) -> str:
@@ -195,12 +259,12 @@ def bootstrap_cloud_init(ssh_key: str, include_init: bool) -> str:
     if include_init:
         lines += [
             "write_files:",
-            "  - path: /tmp/pype-init.sh",
+            f"  - path: {_WORKER_INIT_SCRIPT_PATH}",
             "    permissions: '0755'",
             "    content: |",
             _indent(WORKER_INIT_SCRIPT),
             "runcmd:",
-            "  - bash /tmp/pype-init.sh",
+            f"  - bash {_WORKER_INIT_SCRIPT_PATH}",
         ]
     return "\n".join(lines) + "\n"
 
@@ -220,8 +284,7 @@ def wait_ssh(
     if key_path:
         cmd += ["-i", key_path]
     cmd += [
-        "-o",
-        "StrictHostKeyChecking=no",
+        *_SSH_OPTS,
         "-o",
         "ConnectTimeout=5",
         f"ubuntu@{ip}",
@@ -257,8 +320,7 @@ def wait_worker_ready(ip: str, log: Any, timeout: int = 600) -> bool:
             result = subprocess.run(
                 [
                     "ssh",
-                    "-o",
-                    "StrictHostKeyChecking=no",
+                    *_SSH_OPTS,
                     "-o",
                     "ConnectTimeout=10",
                     f"ubuntu@{ip}",
@@ -300,8 +362,9 @@ class SnapshotRegistry:
     contained the entry) appeared to work.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, log: Any = None):
         self.path = path
+        self.log = log
         self._mtime_ns: Optional[int] = None
         self._data: dict[str, dict] = {}
         self._refresh()
@@ -310,7 +373,15 @@ class SnapshotRegistry:
         if self.path.exists():
             try:
                 return json.loads(self.path.read_text())
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError) as e:
+                # Reading as empty is the safe behaviour, but it is never
+                # harmless: every program and reference this run needs is in
+                # here, and losing them surfaces much later as a missing conda
+                # prefix or a re-pulled image.
+                if self.log:
+                    self.log.log.warning(
+                        f"Snapshot registry unreadable at {self.path}: {e}"
+                    )
                 return {}
         return {}
 
@@ -1112,9 +1183,9 @@ class StorageBackend:
         self._server_id = _get_instance_id()
 
         registry_path = Path(
-            PYPE_SNAPSHOT_REGISTRY or "/var/lib/pype/snapshot_registry.json"
+            PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
         )
-        self._registry = SnapshotRegistry(registry_path)
+        self._registry = SnapshotRegistry(registry_path, log=self.log)
 
         self._lower_dirs: list[str] = (
             []
@@ -1212,7 +1283,11 @@ class StorageBackend:
             return {}
         try:
             return json.loads(path.read_text())
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError) as e:
+            # This manifest is how the coordinator finds volumes a worker left
+            # attached.  Unreadable means they are never reclaimed, and the
+            # only symptom is the bill.
+            self.log.log.warning(f"Volume manifest unreadable at {path}: {e}")
             return {}
 
     def prepare_inputs(
@@ -1257,13 +1332,37 @@ class StorageBackend:
                     )
                 )
 
-    def restore_program(self, profile_name: str, program_key: str) -> None:
+    # Namespace types whose artifact is staged into a snapshot by
+    # pull_profile_images, and so must be restorable here.  A path@ or
+    # env_module@ program has nothing to restore and never will.
+    _STAGED_NAMESPACES = ("docker", "conda")
+
+    def restore_program(
+        self,
+        profile_name: str,
+        program_key: str,
+        namespace_type: Optional[str] = None,
+    ) -> None:
         """Restore program snapshot as an additional lower dir for the overlayfs."""
         reg_key = f"{profile_name}/programs/{program_key}"
         entry = self._registry.get(reg_key)
         if entry is None:
-            self.log.log.warning(
-                f"No registry entry for {reg_key}, skipping restore"
+            if namespace_type in self._STAGED_NAMESPACES:
+                # Nothing on this instance can supply the artifact: the env or
+                # image exists only in a snapshot, and without it the job dies
+                # further along as an unrelated-looking error (micromamba
+                # reporting a prefix that does not exist).  Fail here, naming
+                # the key that is actually missing.
+                raise PypeError(
+                    f"No snapshot registered for {reg_key} "
+                    f"({namespace_type} namespace). The worker cannot restore "
+                    f"it, and {program_key} will not be available. Run "
+                    f"'pype profiles build' for this profile, and check that "
+                    f"the registry it writes is the one the queue seeds."
+                )
+            self.log.log.debug(
+                f"No registry entry for {reg_key} "
+                f"(namespace {namespace_type or 'unknown'}), nothing to restore"
             )
             return
 
@@ -1890,17 +1989,15 @@ class InstanceLogStream:
         return list(self._lines)[-n:]
 
     def _tail(self) -> None:
-        cmd = [
-            "ssh",
-            "-i",
+        cmd = _ssh_argv(
             self._ssh_key,
-            "-o",
-            "StrictHostKeyChecking=no",
-            "-o",
-            "ConnectTimeout=10",
-            f"ubuntu@{self._ip}",
-            f"tail -F {self._log_path}",
-        ]
+            (
+                "-o",
+                "ConnectTimeout=10",
+                f"ubuntu@{self._ip}",
+                f"tail -F {self._log_path}",
+            ),
+        )
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -1970,9 +2067,15 @@ class ScalewayQuotaManager(ResourceManager):
 class ScalewayCommandHandler(QueueCommandHandler):
     """Scaleway-specific handler: cancel via server terminate action."""
 
-    def __init__(self, compute_api: ScalewayComputeAPI, max_jobs: int):
+    def __init__(
+        self,
+        compute_api: ScalewayComputeAPI,
+        max_jobs: int,
+        log: Any = None,
+    ):
         self._compute_api = compute_api
         self.quota_mgr = ScalewayQuotaManager(max_jobs)
+        self.log = log
 
     def coordinator_host_info(self) -> dict[str, Any]:
         """Name this instance the way the Scaleway console does.
@@ -2011,7 +2114,13 @@ class ScalewayCommandHandler(QueueCommandHandler):
         try:
             self._compute_api.server_action(queue_id, "terminate")
             return True
-        except Exception:
+        except Exception as e:
+            # A cancel that quietly fails leaves an instance running and
+            # billing for the rest of the day.
+            if self.log:
+                self.log.log.warning(
+                    f"Failed to terminate instance {queue_id}: {e}"
+                )
             return False
 
     def cancel_jobs(self, queue_ids: list[str]) -> bool:
@@ -2045,7 +2154,9 @@ class ScalewayQueue(BaseQueue):
         self._storage_api = ScalewayStorageAPI(
             self._secret_key, self._zone, self._project_id
         )
-        handler = ScalewayCommandHandler(self._compute_api, MAX_JOBS_IN_QUEUE)
+        handler = ScalewayCommandHandler(
+            self._compute_api, MAX_JOBS_IN_QUEUE, log=log
+        )
         super().__init__(
             log, runtime_file, handler=handler, poll_interval=POLL_INTERVAL
         )
@@ -2060,6 +2171,7 @@ class ScalewayQueue(BaseQueue):
             root_dir, "snapshot_registry.json"
         )
         self._working_registry: dict = self._load_working_registry()
+        self._save_working_registry()
         self._ssh_key_path: Optional[str] = None
         self._ssh_pub_key: Optional[str] = None
         self._image_id: Optional[str] = None
@@ -2070,13 +2182,49 @@ class ScalewayQueue(BaseQueue):
         self._workflow_slug: str = "default"
         self._run_fingerprint: str = "000000"
 
+    def _read_registry_file(self, path: str, label: str) -> dict:
+        if not os.path.exists(path):
+            return {}
+        try:
+            return json.loads(Path(path).read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            self.log.log.warning(f"Failed to load {label} at {path}: {e}")
+            return {}
+
     def _load_working_registry(self) -> dict:
-        if os.path.exists(self._working_registry_path):
-            try:
-                return json.loads(Path(self._working_registry_path).read_text())
-            except (json.JSONDecodeError, OSError) as e:
-                self.log.log.warning(f"Failed to load working registry: {e}")
-        return {}
+        """Seed from the profile build's registry, then this run's own harvests.
+
+        Two registries, two questions.  PYPE_SNAPSHOT_REGISTRY is machine-level
+        and durable: the programs and reference files `pype profiles build`
+        produced, shared by every pipeline on this coordinator.  The run-local
+        file accumulates the outputs *this* run harvested, and is kept next to
+        pipeline_runtime.yaml so a resume picks up where it left off; it is
+        per-run on purpose, since two concurrent pipelines writing the same
+        output path would otherwise collide in one shared file.
+
+        Only this merged view is seeded into workers, so skipping the first
+        file meant no worker ever saw a conda env or SIF staged at build time —
+        the job failed later and elsewhere, as a missing conda prefix.
+
+        Run-local wins: a harvested output is newer than anything the build
+        recorded.  The key spaces do not overlap anyway (programs are keyed
+        "profile/programs/key", data by absolute path).
+        """
+        build_registry = PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
+        merged = self._read_registry_file(
+            build_registry, "profile build registry"
+        )
+        if merged:
+            self.log.log.info(
+                f"Seeded {len(merged)} registry entr(y/ies) from "
+                f"{build_registry}"
+            )
+        merged.update(
+            self._read_registry_file(
+                self._working_registry_path, "working registry"
+            )
+        )
+        return merged
 
     def _save_working_registry(self) -> None:
         try:
@@ -2232,10 +2380,6 @@ class ScalewayQueue(BaseQueue):
             )
             server_id = server["id"]
             self._compute_api.server_action(server_id, "poweron")
-            server = self._compute_api.wait_server(
-                server_id, target="running", timeout=180
-            )
-            ip = server.get("public_ip", {}).get("address")
         except Exception as e:
             msg = str(e)
             if any(tok in msg for tok in ("quota", "429", "403", "limit")):
@@ -2247,42 +2391,105 @@ class ScalewayQueue(BaseQueue):
             self.log.log.error(f"Failed to launch instance for {run_id}: {e}")
             return None
 
-        self._instance_info[run_id] = {
+        # Everything past poweron is waiting: boot, SSH, two rsyncs.  It used
+        # to run here, inside the loop's serial submission pass, so filling ten
+        # slots cost about fifteen minutes during which nothing was polled, no
+        # completion was noticed, no samples were collected, and finished
+        # instances idled at full price.  A thread does the waiting instead.
+        info = {
             "server_id": server_id,
-            "ip": ip,
+            "ip": None,
             "log_path": local_log_dir,
             "local_log_dir": local_log_dir,
+            "submitted_at": time.time(),
+            "seeded": False,
+            "seeded_at": None,
+            "provision_error": None,
+            "abandoned": False,
         }
-
-        if ip and self._ssh_key_path:
-            if self._wait_ssh(ip):
-                self._seed_worker_home(ip)
-                self._instance_info[run_id][
-                    "carbon_pushed_at"
-                ] = self._carbon_cache_mtime()
-            else:
-                self.log.log.warning(
-                    f"SSH not reachable on {ip} after 180s; job will stall waiting for pype_modules_ready"
-                )
-
-        if ip and local_log_dir and self._ssh_key_path:
-            qlog = QueueLogDir(local_log_dir)
-            stdout_stream = InstanceLogStream(
-                ip, qlog.stdout, self._ssh_key_path
-            )
-            stderr_stream = InstanceLogStream(
-                ip, qlog.stderr, self._ssh_key_path
-            )
-            stdout_stream.start()
-            stderr_stream.start()
-            self._log_streams[run_id] = stdout_stream
-            self._stderr_log_streams[run_id] = stderr_stream
+        self._instance_info[run_id] = info
+        thread = threading.Thread(
+            target=self._provision_instance,
+            args=(run_id, info),
+            daemon=True,
+            name=f"scw-provision-{run_id}",
+        )
+        thread.start()
 
         self.handler.quota_mgr.allocate()
-        self.log.log.info(f"Launched instance {server_id} ({ip}) for {run_id}")
+        self.log.log.info(
+            f"Launched instance {server_id} for {run_id}; provisioning"
+        )
         return server_id
 
-    _WORKER_SNAPSHOT_REGISTRY = "/var/lib/pype/snapshot_registry.json"
+    def _provision_instance(self, run_id: str, info: dict) -> None:
+        """Wait for boot and SSH, seed the instance, start its log streams.
+
+        Runs on its own thread, one per instance.  It mutates only *info*,
+        which is queue-local state: the pipeline runtime stays the main loop's
+        to write, so the single-writer rule holds without any locking here.
+        The loop reads `seeded` and `provision_error` and decides what to do.
+        """
+        try:
+            server = self._compute_api.wait_server(
+                info["server_id"], target="running", timeout=180
+            )
+            ip = server.get("public_ip", {}).get("address")
+            if info["abandoned"]:
+                return
+            info["ip"] = ip
+            if not ip:
+                info["provision_error"] = "Instance has no public IP"
+                return
+            if not self._ssh_key_path:
+                # No key: nothing can be seeded, and the job script would wait
+                # for a marker nobody can touch.
+                info["provision_error"] = "No SSH key for this run"
+                return
+            if not self._wait_ssh(ip):
+                info["provision_error"] = (
+                    f"SSH not reachable on {ip} after 180s"
+                )
+                return
+            if info["abandoned"]:
+                return
+
+            self._seed_worker_home(ip)
+            info["carbon_pushed_at"] = self._carbon_cache_mtime()
+
+            local_log_dir = info.get("local_log_dir")
+            if local_log_dir and not info["abandoned"]:
+                qlog = QueueLogDir(local_log_dir)
+                stdout_stream = InstanceLogStream(
+                    ip, qlog.stdout, self._ssh_key_path
+                )
+                stderr_stream = InstanceLogStream(
+                    ip, qlog.stderr, self._ssh_key_path
+                )
+                stdout_stream.start()
+                stderr_stream.start()
+                self._log_streams[run_id] = stdout_stream
+                self._stderr_log_streams[run_id] = stderr_stream
+
+            info["seeded_at"] = time.time()
+            # Seeding proves SSH works.  Without seeding it here, an instance
+            # that never answers a *poll* keeps last_ssh_ok_at unset, and the
+            # unresponsiveness timeout below is written as `if last_ok and
+            # ...` — so the one instance that was never reachable was the one
+            # exempt from the check meant to catch it.
+            info["last_ssh_ok_at"] = time.time()
+            info["seeded"] = True
+            self.log.log.info(f"Instance {info['server_id']} ({ip}) seeded")
+        except Exception as e:
+            # The loop turns this into a failed job; it must never be silent,
+            # because the job script would otherwise wait on its ready marker
+            # for the lifetime of the run.
+            info["provision_error"] = f"Provisioning failed: {e}"
+            self.log.log.warning(
+                f"Provisioning {info['server_id']} for {run_id} failed: {e}"
+            )
+
+    _WORKER_SNAPSHOT_REGISTRY = _DEFAULT_SNAPSHOT_REGISTRY
     # SIF cache path used during pype profiles build on the worker instance.
     # restore_program bind-mounts it from /mnt/merged back to this real path,
     # so singularity finds SIFs here without any path substitution.
@@ -2324,9 +2531,25 @@ class ScalewayQueue(BaseQueue):
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
 
         env_block = "\n".join(f"export {k}='{v}'" for k, v in env_vars.items())
-        log_mkdir = (
-            f"mkdir -p {log_dir}" if log_dir else "mkdir -p /var/log/pype-jobs"
-        )
+
+        # Send the job's own output to the two files every reader already
+        # expects, the way parallel.py's _run_command does: QueueLogDir owns
+        # these paths, they are what _rsync_logs brings back, what
+        # InstanceLogStream tails, and what rotate_streams/get_snippet_logs
+        # operate on.  Without this the output went only to job.log, which is
+        # never collected and dies with the instance — so a failed cloud job
+        # left no stderr anywhere, and live log streaming had nothing to tail.
+        # job.log keeps the wrapper's own output (marker waits, exit code).
+        if log_dir:
+            qlog = QueueLogDir(log_dir)
+            log_mkdir = f"mkdir -p {shlex.quote(log_dir)}"
+            run_line = (
+                f"{command} > {shlex.quote(qlog.stdout)} "
+                f"2> {shlex.quote(qlog.stderr)}"
+            )
+        else:
+            log_mkdir = "mkdir -p /var/log/pype-jobs"
+            run_line = command
 
         job_script_lines = [
             "#!/bin/bash",
@@ -2337,9 +2560,14 @@ class ScalewayQueue(BaseQueue):
             # Wait for worker provisioning (no-op on pre-built image, file already exists).
             f"while [ ! -f {WORKER_READY_MARKER} ]; do sleep 10; done",
             # Wait for PYPE_MODULES to be synced by the coordinator.
-            "while [ ! -f /tmp/pype_modules_ready ]; do sleep 2; done",
-            command,
-            "echo $? > /tmp/pype_exit_code",
+            f"while [ ! -f {_MARKER_MODULES_READY} ]; do sleep 2; done",
+            # Proof the job actually started.  Without it a worker stuck in
+            # either wait loop above is indistinguishable, from the
+            # coordinator's side, from one busy doing the work: SSH answers
+            # either way and no exit code appears.
+            f"touch {_MARKER_JOB_STARTED}",
+            run_line,
+            f"echo $? > {_MARKER_EXIT_CODE}",
             "while true; do sleep 60; done",
         ]
         job_script = "\n".join(job_script_lines)
@@ -2360,7 +2588,7 @@ class ScalewayQueue(BaseQueue):
         if not self._using_prebuilt_image:
             # Embed the init script so the base OS instance provisions itself.
             parts += [
-                "  - path: /tmp/pype-init.sh",
+                f"  - path: {_WORKER_INIT_SCRIPT_PATH}",
                 "    content: |",
                 _indent(WORKER_INIT_SCRIPT),
                 "    owner: root:root",
@@ -2375,11 +2603,19 @@ class ScalewayQueue(BaseQueue):
             "    permissions: '0755'",
             "",
             "runcmd:",
+            # First, unconditionally: cloud-init's write_files creates this
+            # directory implicitly as root:root when it puts the registry
+            # there, and only the init script would later chown it.  On a
+            # pre-built image the init script does not run, so the job's own
+            # `nohup ... >job.log` redirect failed as ubuntu with permission
+            # denied and the script never executed a single line.
+            f"  - mkdir -p {_WORKER_STATE_DIR}",
+            f"  - chown ubuntu:ubuntu {_WORKER_STATE_DIR}",
         ]
 
         if not self._using_prebuilt_image:
             # Run init synchronously first; it touches WORKER_READY_MARKER when done.
-            parts.append("  - bash /tmp/pype-init.sh")
+            parts.append(f"  - bash {_WORKER_INIT_SCRIPT_PATH}")
 
         parts += [
             "  - su -s /bin/bash ubuntu -c 'nohup /var/lib/pype/run_job.sh >/var/lib/pype/job.log 2>&1 &'",
@@ -2387,6 +2623,72 @@ class ScalewayQueue(BaseQueue):
         ]
 
         return "\n".join(parts)
+
+    # Separates the two payloads of the poll script below.  Chosen so it can
+    # never appear in an exit code or in the JSON of a sample.
+    _POLL_SEPARATOR = "__PYPE_SAMPLES__"
+    _POLL_STARTED_SEPARATOR = "__PYPE_EXIT__"
+
+    def _poll_script(self, info: dict) -> str:
+        """One remote command returning the exit code and the samples so far.
+
+        The status poll already SSHes into every running instance each cycle,
+        so the samples ride along rather than costing a second round trip.
+        Without this there is no live resource timeline for a cloud job at all:
+        the base class reads resource_samples.json from the coordinator's own
+        disk, where it does not exist until the job ends and its logs are
+        rsynced back.
+        """
+        script = f"test -f {_MARKER_JOB_STARTED} && echo started; "
+        script += f"echo {self._POLL_STARTED_SEPARATOR}; "
+        script += f"cat {_MARKER_EXIT_CODE} 2>/dev/null; echo; "
+        script += f"echo {self._POLL_SEPARATOR}; "
+        log_dir = info.get("local_log_dir")
+        if log_dir:
+            samples = os.path.join(shlex.quote(log_dir), "*", "resource_samples.json")
+            # Unquoted glob on purpose: the snippet subdirectory is named at
+            # runtime on the instance, so the shell has to expand it.
+            script += f"cat {samples} 2>/dev/null"
+        return script
+
+    def _split_poll_output(self, result, info: dict):
+        """Split the poll output, stashing samples and leaving the exit code.
+
+        Returns a result-alike whose stdout is just the exit code, so the
+        status logic below is unchanged.
+        """
+        started, _, head = result.stdout.partition(
+            self._POLL_STARTED_SEPARATOR
+        )
+        if "started" in started and not info.get("job_started_at"):
+            info["job_started_at"] = time.time()
+        head, _, tail = head.partition(self._POLL_SEPARATOR)
+        if tail.strip():
+            try:
+                info["resource_samples"] = json.loads(tail.strip())
+            except json.JSONDecodeError as e:
+                # A partially flushed file is expected mid-write; say so at
+                # debug level, but never swallow it entirely.
+                self.log.log.debug(
+                    f"Ignoring unparsable samples from "
+                    f"{info.get('server_id')}: {e}"
+                )
+        return subprocess.CompletedProcess(
+            result.args, result.returncode, head, result.stderr
+        )
+
+    def _read_job_resource_samples(
+        self, run_id: str, job_data: dict[str, Any]
+    ) -> Optional[list[dict[str, Any]]]:
+        """Samples fetched by the status poll, not read from local disk.
+
+        The file lives on the instance until the job ends; the coordinator only
+        receives it via _rsync_logs at termination, far too late for a timeline.
+        """
+        info = self._instance_info.get(run_id)
+        if info is None:
+            return None
+        return info.get("resource_samples")
 
     def _check_job_status(
         self, run_id: str, job_data: dict[str, Any]
@@ -2399,26 +2701,40 @@ class ScalewayQueue(BaseQueue):
         ip = info.get("ip")
         server_id = info["server_id"]
 
+        # Provisioning runs on its own thread (see _provision_instance).
+        if info.get("provision_error"):
+            return (JobStatus.FAILED, info["provision_error"])
+        if not info.get("seeded"):
+            waited = time.time() - info.get("submitted_at", time.time())
+            if waited > _PROVISION_TIMEOUT_S:
+                mins = _PROVISION_TIMEOUT_S // 60
+                return (
+                    JobStatus.FAILED,
+                    f"Instance not provisioned within {mins}min",
+                )
+            # The job script is blocked on its ready marker until seeding
+            # touches it, so there is nothing to poll for yet.
+            return (JobStatus.PENDING, None)
+
         if ip and self._ssh_key_path:
             try:
                 result = subprocess.run(
-                    [
-                        "ssh",
-                        "-i",
+                    _ssh_argv(
                         self._ssh_key_path,
-                        "-o",
-                        "StrictHostKeyChecking=no",
-                        "-o",
-                        "ConnectTimeout=5",
-                        f"ubuntu@{ip}",
-                        "cat /tmp/pype_exit_code 2>/dev/null",
-                    ],
+                        (
+                            "-o",
+                            "ConnectTimeout=5",
+                            f"ubuntu@{ip}",
+                            self._poll_script(info),
+                        ),
+                    ),
                     capture_output=True,
                     text=True,
-                    timeout=10,
+                    timeout=15,
                 )
                 # SSH connection succeeded — record last-seen time regardless of exit code.
                 info["last_ssh_ok_at"] = time.time()
+                result = self._split_poll_output(result, info)
                 # Cheap: a local walk every poll, an rsync only when the
                 # coordinator's cache actually gained a new value.
                 self._refresh_carbon_cache(info)
@@ -2432,7 +2748,20 @@ class ScalewayQueue(BaseQueue):
                         ),
                         None if code == "0" else f"Exit code: {code}",
                     )
-                # Connected but job still running (no exit code file yet).
+                # Connected, no exit code yet: either working, or stuck in a
+                # wait loop before the command.  The started marker tells them
+                # apart; without this check the second case reported RUNNING
+                # for the lifetime of the run.
+                if not info.get("job_started_at"):
+                    since = time.time() - (info.get("seeded_at") or time.time())
+                    if since > _JOB_START_GRACE_S:
+                        mins = _JOB_START_GRACE_S // 60
+                        return (
+                            JobStatus.FAILED,
+                            f"Job never started on the instance "
+                            f"({mins}min after seeding); check "
+                            f"{_WORKER_STATE_DIR}/job.log",
+                        )
                 return (JobStatus.RUNNING, None)
             except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
                 self.log.log.warning(
@@ -2474,7 +2803,7 @@ class ScalewayQueue(BaseQueue):
             self._working_registry.update(snap_reg)
             self._save_working_registry()
         self._cleanup_stranded_volumes(info)
-        self._finalize_instance(run_id, info)
+        self._finalize_instance(run_id, info, status)
 
     def _cleanup_stranded_volumes(self, info: dict) -> None:
         """Read the worker's volume manifest and delete any volumes left behind."""
@@ -2486,7 +2815,13 @@ class ScalewayQueue(BaseQueue):
             return
         try:
             manifest: dict = json.loads(manifest_path.read_text())
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError) as e:
+            # Same stakes as _manifest_read: unreadable means any volume this
+            # worker left attached is never reclaimed.
+            self.log.log.warning(
+                f"Volume manifest unreadable at {manifest_path}, "
+                f"stranded volumes will not be reclaimed: {e}"
+            )
             return
         if not manifest:
             return
@@ -2517,28 +2852,56 @@ class ScalewayQueue(BaseQueue):
             return
         try:
             os.makedirs(local_log_dir, exist_ok=True)
-            subprocess.run(
+            result = subprocess.run(
                 [
                     "rsync",
                     "-a",
                     "-e",
-                    f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
+                    _ssh_rsh(self._ssh_key_path),
                     f"ubuntu@{ip}:{log_path}/",
                     f"{local_log_dir}/",
                 ],
                 timeout=120,
                 capture_output=True,
+                text=True,
             )
         except Exception as e:
             self.log.log.warning(f"Log rsync failed for {ip}: {e}")
+            return
+        # This is the only path that brings a job's evidence back before the
+        # instance is destroyed, so a non-zero exit must not pass unremarked:
+        # rsync reports it in its status, not by raising.
+        if result.returncode != 0:
+            self.log.log.warning(
+                f"Log rsync from {ip}:{log_path} exited "
+                f"{result.returncode}: {result.stderr.strip()}"
+            )
+        else:
+            self.log.log.debug(f"Logs collected from {ip}:{log_path}")
 
-    def _finalize_instance(self, run_id: str, info: dict) -> None:
+    def _finalize_instance(
+        self, run_id: str, info: dict, status: Optional[JobStatus] = None
+    ) -> None:
+        # A provisioning thread may still be waiting on boot or SSH for an
+        # instance we are about to destroy; tell it to stop before it starts
+        # log streams against a terminated host.
+        info["abandoned"] = True
         stream = self._log_streams.pop(run_id, None)
         if stream:
             stream.stop()
         stderr_stream = self._stderr_log_streams.pop(run_id, None)
         if stderr_stream:
             stderr_stream.stop()
+        if status == JobStatus.FAILED and _KEEP_FAILED_INSTANCES:
+            self.log.log.warning(
+                f"Keeping failed instance {info['server_id']} "
+                f"({info.get('ip')}) for inspection "
+                f"(SCW_KEEP_FAILED_INSTANCES). Terminate it yourself when "
+                f"done: ssh -i {self._ssh_key_path} ubuntu@{info.get('ip')}"
+            )
+            self.handler.quota_mgr.release()
+            self._instance_info.pop(run_id, None)
+            return
         try:
             self._compute_api.server_action(info["server_id"], "terminate")
             self.log.log.info(f"Terminated instance {info['server_id']}")
@@ -2569,7 +2932,7 @@ class ScalewayQueue(BaseQueue):
             "rsync",
             "-a",
             "-e",
-            f"ssh -i {self._ssh_key_path} -o StrictHostKeyChecking=no",
+            _ssh_rsh(self._ssh_key_path),
         ]
         if delete:
             cmd.append("--delete")
@@ -2674,24 +3037,31 @@ class ScalewayQueue(BaseQueue):
                 label="PYPE_MODULES",
             )
         try:
-            subprocess.run(
-                [
-                    "ssh",
-                    "-i",
+            result = subprocess.run(
+                _ssh_argv(
                     self._ssh_key_path,
-                    "-o",
-                    "StrictHostKeyChecking=no",
-                    "-o",
-                    "ConnectTimeout=5",
-                    f"ubuntu@{ip}",
-                    "touch /tmp/pype_modules_ready",
-                ],
+                    (
+                        "-o",
+                        "ConnectTimeout=5",
+                        f"ubuntu@{ip}",
+                        f"mkdir -p {_WORKER_STATE_DIR} && "
+                        f"touch {_MARKER_MODULES_READY}",
+                    ),
+                ),
                 timeout=10,
                 capture_output=True,
+                text=True,
             )
         except Exception as e:
-            self.log.log.warning(
-                f"Could not signal pype_modules_ready on {ip}: {e}"
+            raise PypeError(
+                f"Could not signal modules-ready on {ip}: {e}"
+            ) from e
+        if result.returncode != 0:
+            # Without this marker the job script waits forever, so a failure
+            # here has to reach the loop rather than log and move on.
+            raise PypeError(
+                f"Could not signal modules-ready on {ip}: "
+                f"{result.stderr.strip()}"
             )
 
     def _get_resource_manager(self):

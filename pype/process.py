@@ -484,7 +484,9 @@ class Command:
         self.backend.prepare_inputs(self.inputs, self.overlay_volumes)
         if hasattr(self, "namespace") and self.namespace.name:
             self.backend.restore_program(
-                self.profile.__name__, self.namespace.name
+                self.profile.__name__,
+                self.namespace.name,
+                namespace_type=self.namespace.type,
             )
         self.backend.prepare_outputs(
             self.outputs, self._output_harvest, self.overlay_volumes

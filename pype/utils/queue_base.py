@@ -895,25 +895,35 @@ class BaseQueue(ABC):
         """
         pass
 
+    def _read_job_resource_samples(
+        self, run_id: str, job_data: dict[str, Any]
+    ) -> Optional[list[dict[str, Any]]]:
+        """Return every sample the job has flushed so far, or None.
+
+        Default: read the file the snippet writes, which works wherever the
+        coordinator shares a filesystem with the job (SLURM, LSF, local).
+        Override where it does not — a cloud queue's samples sit on an instance
+        and have to be fetched — and the epoch and resampling logic in
+        _poll_running_job_resources is then reused unchanged.
+        """
+        log_base_dir = QueueLogDir.from_command(job_data.get("command", ""))
+        if log_base_dir is None:
+            return None
+        snippet_log = QueueLogDir(log_base_dir.path).find_snippet_log()
+        if not snippet_log:
+            return None
+        return snippet_log.read_resource_samples()
+
     def _poll_running_job_resources(
         self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[dict]:
-        """Read resource_samples.json and return a timeline point if new samples exist.
+        """Resample a job's new samples into one timeline point.
 
         Returns the point dict, or None if there are no new samples or on error.
         The caller batches all points and writes them in a single operation.
         """
         try:
-            command = job_data.get("command", "")
-            log_base_dir = QueueLogDir.from_command(command)
-            if log_base_dir is None:
-                return None
-            log_base_dir = log_base_dir.path
-
-            snippet_log = QueueLogDir(log_base_dir).find_snippet_log()
-            if not snippet_log:
-                return None
-            samples = snippet_log.read_resource_samples()
+            samples = self._read_job_resource_samples(run_id, job_data)
             if not samples or not isinstance(samples, list):
                 return None
 
