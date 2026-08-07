@@ -110,6 +110,10 @@ class Volume:
 
         self.volume_str = "--volume=%(host_file)s:%(docker_file)s:%(mode)s"
         self.mode = "rw" if self.output else "ro"
+        # Cleared by Command._reconcile_overlapping_volumes when another volume
+        # already mounts this path; the volume stays in self.volumes for path
+        # substitution but is no longer bound on its own.
+        self.mounted = True
 
         # For outputs, bind the parent directory, but handle top-level directories specially
         if self.output:
@@ -364,6 +368,68 @@ class Command:
                 volume.replace_bind_dirname(self.volumes[i].bind_volume)
         self.volumes.append(volume)
 
+    def _reconcile_overlapping_volumes(self) -> None:
+        """Resolve read-only volumes that sit inside a writable mount.
+
+        ``add_volume`` never merges volumes of different modes, so a snippet
+        declaring an input and an output in the same directory gets both a
+        read-only mount of the input file and a read-write mount of the
+        directory.  A script deriving the output name from the *input* path
+        (``cram="${bam%.bam}.cram"``) then writes into the read-only mount.
+
+        This pass runs once, on the finished volume set, so it is independent
+        of the order in which inputs and outputs were declared:
+
+        1. A path declared as both input and output is a read-write volume that
+           still binds the file itself (``add_volume`` upgrades the mode but not
+           the mount root).  Widen it to its parent directory, as any other
+           output, so sibling writes reach the host.  ``output`` is False on
+           exactly these volumes, which is what distinguishes them from the
+           root-level special case where ``to_bind == path`` legitimately.
+        2. Every read-only volume directly inside a writable directory adopts a
+           path within that directory's mount and stops being bound on its own.
+           The input becomes writable in the container, which is inherent to
+           having a single mount for the directory.
+
+        Read-write volumes are never absorbed into each other: unmounting one
+        would stop the container runtime from creating intermediate output
+        directories that only exist because they are bind targets.
+        """
+        for volume in self.volumes:
+            if volume.mode == "rw" and not volume.output:
+                parent = os.path.dirname(volume.path)
+                if parent not in ("/", "") and volume.to_bind == volume.path:
+                    volume.to_bind = parent
+                    volume.bind_volume = os.path.dirname(volume.bind_file)
+
+        # Host directory -> container directory, for every writable mount.
+        # Mount roots are registered first so a directory reachable both as a
+        # mount root and as an output argument resolves the same way whatever
+        # order the volumes were added in.
+        writable_dirs: dict[str, str] = {}
+        for volume in self.volumes:
+            if volume.mode == "rw":
+                writable_dirs.setdefault(volume.to_bind, volume.bind_volume)
+        for volume in self.volumes:
+            if volume.mode == "rw" and volume.path != volume.to_bind:
+                writable_dirs.setdefault(volume.path, volume.bind_file)
+
+        for volume in self.volumes:
+            if volume.mode != "ro":
+                continue
+            if volume.path in writable_dirs:
+                bind = writable_dirs[volume.path]
+            elif os.path.dirname(volume.path) in writable_dirs:
+                bind = os.path.join(
+                    writable_dirs[os.path.dirname(volume.path)],
+                    os.path.basename(volume.path),
+                )
+            else:
+                continue
+            volume.bind_file = bind
+            volume.bind_volume = bind
+            volume.mounted = False
+
     def normalize_volumes(self) -> list:
         """Normalize volumes to avoid duplicates for bind mounts.
 
@@ -376,6 +442,8 @@ class Command:
         _bind_volumes_ = []
 
         for volume in self.volumes:
+            if not volume.mounted:
+                continue
             # Keep volume only if BOTH source path AND container path are unique
             if (
                 volume.bind_volume not in _bind_volumes_
@@ -472,9 +540,15 @@ class Command:
         self.add_volume(str(self.tmp), output=True)
 
         volumes_files = []
-        if local_script:
-            exec_file = self.cmd[-1]
+        exec_file = self.cmd[-1] if local_script else None
+        if exec_file is not None:
             self.add_volume(exec_file)
+
+        # Every volume is declared at this point: resolve read-only paths that
+        # sit inside a writable mount before any path is substituted.
+        self._reconcile_overlapping_volumes()
+
+        if exec_file is not None:
             self.replace_values_in_code(exec_file)
 
         tmp_vol = next(v for v in self.volumes if v.path == str(self.tmp))

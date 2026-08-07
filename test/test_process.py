@@ -1038,26 +1038,44 @@ class TestVolumeComprehensive(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_mixed_same_path_input_and_output(self):
-        """Same path registered as input then output: ro is upgraded to rw, one volume."""
+        """Same path registered as input then output: ro is upgraded to rw, one volume.
+
+        Reconciliation then widens the mount to the parent directory, so a
+        sibling write derived from that path reaches the host.
+        """
         cmd = self._cmd()
         cmd.add_volume("/a/b/f.txt", output=False)
         cmd.add_volume("/a/b/f.txt", output=True)
         self.assertEqual(len(cmd.volumes), 1)
         self.assertEqual(cmd.volumes[0].mode, "rw")
+        self.assertEqual(cmd.volumes[0].to_bind, "/a/b/f.txt")
+
+        cmd._reconcile_overlapping_volumes()
+        self.assertEqual(cmd.volumes[0].to_bind, "/a/b")
+        self._assert_bind_file_ends(cmd.volumes[0], "/f.txt")
 
     def test_mixed_input_file_inside_output_dir(self):
-        """Input file inside an output directory: different modes → separate binds."""
+        """Input file inside an output directory: one writable mount covers both."""
         cmd = self._cmd()
         cmd.add_volume("/a/b", output=True)  # rw, to_bind=/a
         cmd.add_volume("/a/b/f.txt", output=False)  # ro, to_bind=/a/b/f.txt
-        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+        out_vol, in_vol = cmd.volumes
+
+        cmd._reconcile_overlapping_volumes()
+        self.assertEqual(in_vol.bind_file, out_vol.bind_file + "/f.txt")
+        self.assertEqual(cmd.normalize_volumes(), [out_vol])
 
     def test_mixed_sibling_files_different_modes(self):
-        """Input and output files in the same dir: mode mismatch → separate binds."""
+        """Input and output files in the same dir: one writable mount covers both."""
         cmd = self._cmd()
         cmd.add_volume("/a/f.txt", output=False)  # ro
         cmd.add_volume("/a/g.txt", output=True)  # rw
-        self._assert_separate(cmd.volumes[0], cmd.volumes[1])
+        in_vol, out_vol = cmd.volumes
+
+        cmd._reconcile_overlapping_volumes()
+        self.assertEqual(in_vol.bind_file, out_vol.bind_volume + "/f.txt")
+        self.assertEqual(cmd.normalize_volumes(), [out_vol])
+        self.assertEqual(out_vol.to_bind, "/a")
 
     def test_mixed_many_inputs_many_outputs(self):
         """Multiple inputs and outputs: each mode group merges within itself, never cross-mode.
@@ -1398,8 +1416,13 @@ class TestVolumeComprehensive(unittest.TestCase):
             "Files from different host dirs must not share container parent prefix",
         )
 
-    def test_wildcard_star_mixed_with_output_no_cross_merge(self):
-        """(*)-expanded input files do not merge with output files in the same dir."""
+    def test_wildcard_star_mixed_with_output_in_same_dir(self):
+        """(*)-expanded inputs sharing a directory with an output land in its mount.
+
+        Before reconciliation the two modes are kept apart; afterwards the
+        writable directory mount is the only one, and the inputs are addressed
+        inside it so a path derived from an input is writable.
+        """
         cmd = self._cmd()
         # Input index files
         for f in ["/data/ref.fa", "/data/ref.fa.bwt"]:
@@ -1407,16 +1430,224 @@ class TestVolumeComprehensive(unittest.TestCase):
         # Output file in the same directory
         cmd.add_volume("/data/result.bam", output=True)
 
-        # Input volumes (ro) must not share bind_volume with output volume (rw)
         in_vols = [v for v in cmd.volumes if v.mode == "ro"]
-        out_vols = [v for v in cmd.volumes if v.mode == "rw"]
-        self.assertEqual(len(out_vols), 1)
+        out_vol = next(v for v in cmd.volumes if v.mode == "rw")
         for iv in in_vols:
-            self.assertNotEqual(
-                iv.bind_volume,
-                out_vols[0].bind_volume,
-                "Input and output volumes must never share bind_volume",
+            self.assertNotEqual(iv.bind_volume, out_vol.bind_volume)
+
+        cmd._reconcile_overlapping_volumes()
+        for iv in in_vols:
+            self.assertEqual(
+                iv.bind_file,
+                out_vol.bind_volume + "/" + os.path.basename(iv.path),
             )
+        self.assertEqual(cmd.normalize_volumes(), [out_vol])
+
+
+class TestVolumeReconciliation(unittest.TestCase):
+    """Read-only volumes inside a writable mount, resolved on the finished set.
+
+    add_volume keeps modes apart, so an input and an output in the same
+    directory produce a ro mount of the input and a rw mount of the directory.
+    _reconcile_overlapping_volumes folds the ro ones into the rw mount, which
+    is what makes an output path *derived* from an input path writable.
+    """
+
+    def setUp(self):
+        self.mock_log = MagicMock()
+        self.mock_log.log = MagicMock()
+        self.mock_profile = MagicMock()
+
+    def _cmd(self, *declarations):
+        """Build a Command from (path, output) pairs and reconcile it."""
+        cmd = Command("test", self.mock_log, self.mock_profile)
+        for path, output in declarations:
+            cmd.add_volume(path, output=output)
+        cmd._reconcile_overlapping_volumes()
+        return cmd
+
+    def _mounts(self, cmd):
+        """Host mount roots actually bound, with their mode."""
+        return sorted((v.to_bind, v.mode) for v in cmd.normalize_volumes())
+
+    def _layout(self, cmd):
+        """path -> (host mount root, container path relative to that mount).
+
+        Independent of the random container directories, so two declaration
+        orders can be compared directly.  Also asserts the invariant that every
+        volume is reachable through a mount that is actually bound.
+        """
+        roots = {v.bind_volume: v.to_bind for v in cmd.normalize_volumes()}
+        layout = {}
+        for volume in cmd.volumes:
+            bind = next(
+                (
+                    r
+                    for r in roots
+                    if volume.bind_file == r
+                    or volume.bind_file.startswith(r + "/")
+                ),
+                None,
+            )
+            self.assertIsNotNone(
+                bind,
+                f"{volume.path!r} binds to {volume.bind_file!r}, "
+                f"which no mounted volume covers",
+            )
+            layout[volume.path] = (
+                roots[bind],
+                os.path.relpath(volume.bind_file, bind),
+            )
+        return layout
+
+    # ------------------------------------------------------------------
+    # The failure this exists for
+    # ------------------------------------------------------------------
+
+    def test_output_derived_from_input_path_is_writable(self):
+        """Regression (bam_to_cram_cleanup): an input BAM and a CRAM written next
+        to it must share one rw mount, so ``${bam%.bam}.cram`` is writable."""
+        bam = "/proj/sample/bam/s.bam"
+        cmd = self._cmd(
+            (bam, False),
+            (bam + ".bai", False),
+            (bam + ".validation", False),
+            ("/ref/genome.fa", False),
+            ("/proj/sample/bam/s.cram", True),
+        )
+        bam_vol = next(v for v in cmd.volumes if v.path == bam)
+        cram_vol = next(v for v in cmd.volumes if v.path.endswith(".cram"))
+
+        # The container path derived from the input resolves inside the rw mount
+        derived = bam_vol.bind_file[: -len(".bam")] + ".cram"
+        self.assertEqual(derived, cram_vol.bind_file)
+        self.assertTrue(cram_vol.mounted)
+        self.assertEqual(
+            self._mounts(cmd),
+            [("/proj/sample/bam", "rw"), ("/ref/genome.fa", "ro")],
+        )
+
+    def test_input_in_an_unrelated_dir_keeps_its_own_readonly_mount(self):
+        """A reference genome outside the output directory is untouched."""
+        cmd = self._cmd(("/ref/genome.fa", False), ("/out/s.bam", True))
+        ref = cmd.volumes[0]
+        self.assertTrue(ref.mounted)
+        self.assertEqual(ref.mode, "ro")
+        self.assertEqual(
+            self._mounts(cmd), [("/out", "rw"), ("/ref/genome.fa", "ro")]
+        )
+
+    # ------------------------------------------------------------------
+    # Declaration order must not matter
+    # ------------------------------------------------------------------
+
+    def test_declaration_order_does_not_change_the_result(self):
+        """Snippet inputs come before outputs; a .py Snippet may declare either
+        order.  Both must produce the same mounts and the same container
+        layout."""
+        declarations = [
+            ("/proj/bam/s.bam", False),
+            ("/proj/bam/s.bam.bai", False),
+            ("/ref/genome.fa", False),
+            ("/proj/bam/s.cram", True),
+            ("/proj/qc/s.txt", True),
+        ]
+        inputs_first = self._cmd(*declarations)
+        outputs_first = self._cmd(
+            *sorted(declarations, key=lambda d: not d[1])
+        )
+        interleaved = self._cmd(*reversed(declarations))
+
+        self.assertEqual(self._mounts(inputs_first), self._mounts(outputs_first))
+        self.assertEqual(self._mounts(inputs_first), self._mounts(interleaved))
+        self.assertEqual(self._layout(inputs_first), self._layout(outputs_first))
+        self.assertEqual(self._layout(inputs_first), self._layout(interleaved))
+
+    def test_same_path_as_input_and_output_in_either_order(self):
+        """A path declared both ways binds its parent directory rw, so sibling
+        writes (``$bam.validation``) reach the host, whichever order it was
+        declared in."""
+        for declarations in (
+            (("/proj/bam/s.bam", False), ("/proj/bam/s.bam", True)),
+            (("/proj/bam/s.bam", True), ("/proj/bam/s.bam", False)),
+        ):
+            with self.subTest(order=[d[1] for d in declarations]):
+                cmd = self._cmd(*declarations)
+                self.assertEqual(len(cmd.volumes), 1)
+                volume = cmd.volumes[0]
+                self.assertEqual(volume.mode, "rw")
+                self.assertEqual(volume.to_bind, "/proj/bam")
+                self.assertEqual(
+                    volume.bind_file, volume.bind_volume + "/s.bam"
+                )
+                self.assertEqual(self._mounts(cmd), [("/proj/bam", "rw")])
+
+    def test_input_directory_matching_an_output_directory(self):
+        """A (~) directory input covering the output directory is not a second
+        mount: the writable one covers it."""
+        for declarations in (
+            (("/proj/bam", False), ("/proj/bam/s.cram", True)),
+            (("/proj/bam/s.cram", True), ("/proj/bam", False)),
+        ):
+            with self.subTest(order=[d[1] for d in declarations]):
+                cmd = self._cmd(*declarations)
+                self.assertEqual(self._mounts(cmd), [("/proj/bam", "rw")])
+                in_vol = next(v for v in cmd.volumes if v.path == "/proj/bam")
+                out_vol = next(v for v in cmd.volumes if v.mounted)
+                self.assertEqual(in_vol.bind_file, out_vol.bind_volume)
+
+    # ------------------------------------------------------------------
+    # Writable mounts are never folded into each other
+    # ------------------------------------------------------------------
+
+    def test_output_subdirectories_keep_their_own_mounts(self):
+        """Regression guard: output dirs nested under another output dir stay
+        independent mounts, since the runtime creates them as bind targets."""
+        cmd = self._cmd(
+            ("/proj/qc/bam", True),
+            ("/proj/qc/bam/bqsr/r.tsv", True),
+            ("/proj/qc/bam/dups/d.tsv", True),
+        )
+        self.assertEqual(
+            self._mounts(cmd),
+            [
+                ("/proj/qc", "rw"),
+                ("/proj/qc/bam/bqsr", "rw"),
+                ("/proj/qc/bam/dups", "rw"),
+            ],
+        )
+        for volume in cmd.volumes:
+            self.assertTrue(volume.mounted)
+
+    def test_sibling_outputs_still_share_one_mount(self):
+        """Unchanged all-rw behaviour: siblings share the directory mount."""
+        cmd = self._cmd(
+            ("/bam/out.bam", True),
+            ("/bam/out.bam.bai", True),
+        )
+        self.assertEqual(self._mounts(cmd), [("/bam", "rw")])
+
+    def test_all_readonly_declarations_are_untouched(self):
+        """With no writable volume the pass does nothing."""
+        cmd = Command("test", self.mock_log, self.mock_profile)
+        for path in ["/data/a.fastq", "/data/b.fastq", "/ref/genome.fa"]:
+            cmd.add_volume(path, output=False)
+        before = [(v.to_bind, v.bind_file, v.mounted) for v in cmd.volumes]
+        cmd._reconcile_overlapping_volumes()
+        after = [(v.to_bind, v.bind_file, v.mounted) for v in cmd.volumes]
+        self.assertEqual(before, after)
+
+    def test_reconciliation_is_idempotent(self):
+        """Running the pass twice must not move anything a second time."""
+        cmd = self._cmd(
+            ("/proj/bam/s.bam", False),
+            ("/proj/bam/s.bam", True),
+            ("/proj/bam/s.cram", True),
+            ("/ref/genome.fa", False),
+        )
+        first = self._layout(cmd)
+        cmd._reconcile_overlapping_volumes()
+        self.assertEqual(first, self._layout(cmd))
 
 
 if __name__ == "__main__":
