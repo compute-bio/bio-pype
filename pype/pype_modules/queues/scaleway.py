@@ -132,6 +132,16 @@ _WORKER_INIT_SCRIPT_PATH: str = "/var/lib/cloud/pype-init.sh"
 # where cloud-init writes the registry the coordinator seeded.
 _DEFAULT_SNAPSHOT_REGISTRY: str = "/var/lib/pype/snapshot_registry.json"
 
+# `_volume_size`'s default 15% margin covers a destination whose allocation may
+# differ from the source. Compaction has measured exactly what it will copy, so
+# it needs only enough slack for filesystem variance; at 15% a nominally 1 GB
+# bin held about 0.6 GB of data and nothing ever merged.
+_COMPACT_BUFFER: float = 0.02
+
+
+class _NothingToDo(Exception):
+    """Internal signal: unwind compaction's setup without reporting a failure."""
+
 # Worker-side state.  Not /tmp: cloud-init's write_files stage and its runcmd
 # stage are minutes apart, and a file staged in /tmp did not survive between
 # them — which is how a worker ended up running no init script at all.  These
@@ -545,34 +555,14 @@ class ScalewayStorageAPI:
         return self._block_request("GET", f"volumes/{volume_id}")
 
     def list_volumes(self, name_prefix: Optional[str] = None) -> list[dict]:
-        """Every block volume in the zone, optionally filtered by name prefix.
+        """Block volumes in the zone, optionally filtered by name prefix.
 
-        Transient volumes are named pype-tmp-*.  Terminating an instance from
-        the console does not necessarily take its volumes with it, and the
-        manifest that would have named them is in the run directory of a
-        coordinator that is no longer running.
+        Transient volumes are named pype-tmp-*. Terminating an instance from
+        the console does not necessarily take its volumes with it.
         """
-        volumes: list[dict] = []
-        page = 1
-        while True:
-            data = self._block_request(
-                "GET", f"volumes?page_size=100&page={page}"
-            )
-            batch = data.get("volumes", [])
-            if not batch:
-                break
-            volumes.extend(batch)
-            if len(batch) < 100:
-                break
-            page += 1
-        if name_prefix:
-            volumes = [
-                v for v in volumes if (v.get("name") or "").startswith(name_prefix)
-            ]
-        return volumes
-
-    def delete_volume(self, volume_id: str) -> None:
-        self._block_request("DELETE", f"volumes/{volume_id}")
+        return _by_name_prefix(
+            _paged(self._block_request, "volumes", "volumes"), name_prefix
+        )
 
     def _get_server_volumes(self, server_id: str) -> dict:
         server = self._instance_request("GET", f"servers/{server_id}")["server"]
@@ -638,38 +628,18 @@ class ScalewayStorageAPI:
         name_prefix: Optional[str] = None,
         tags: Optional[list[str]] = None,
     ) -> list[dict]:
-        """Every snapshot in the zone, optionally filtered by name or tags.
+        """Snapshots in the zone, optionally filtered by name prefix or tags.
 
-        pype names them pype-prof-* (programs and reference data) and
-        pype-out-* (harvested step outputs).  Nothing else knows they exist once
-        the registry naming them is gone, so this is the only way to find them.
-
-        Tag filtering is server side and ANDed by the API; the name prefix is
-        applied here because the API filters on the whole name.
+        Tag filtering is server side; the name prefix is applied here because
+        the API filters on the whole name.
         """
-        query = ""
-        for tag in tags or []:
-            query += f"&tags={urllib.parse.quote(tag)}"
-        snapshots: list[dict] = []
-        page = 1
-        while True:
-            data = self._block_request(
-                "GET", f"snapshots?page_size=100&page={page}{query}"
-            )
-            batch = data.get("snapshots", [])
-            if not batch:
-                break
-            snapshots.extend(batch)
-            if len(batch) < 100:
-                break
-            page += 1
-        if name_prefix:
-            snapshots = [
-                s
-                for s in snapshots
-                if (s.get("name") or "").startswith(name_prefix)
-            ]
-        return snapshots
+        extra = "".join(
+            f"&tags={urllib.parse.quote(t)}" for t in tags or []
+        )
+        return _by_name_prefix(
+            _paged(self._block_request, "snapshots", "snapshots", extra=extra),
+            name_prefix,
+        )
 
     def delete_snapshot(self, snapshot_id: str) -> None:
         self._block_request("DELETE", f"snapshots/{snapshot_id}")
@@ -823,31 +793,16 @@ class ScalewayComputeAPI:
         return self._request("GET", f"servers/{server_id}")["server"]
 
     def list_servers(self, name_prefix: Optional[str] = None) -> list[dict]:
-        """Every server in the zone, optionally filtered by name prefix.
+        """Servers in the zone, optionally filtered by name prefix.
 
         Used to find workers a coordinator left behind: they are named
         pype-wkr-*, and once the coordinator is gone nothing else knows they
         exist.
         """
-        servers: list[dict] = []
-        page = 1
-        while True:
-            data = self._request("GET", f"servers?per_page=100&page={page}")
-            batch = data.get("servers", [])
-            if not batch:
-                break
-            servers.extend(batch)
-            if len(batch) < 100:
-                break
-            page += 1
-        if name_prefix:
-            servers = [
-                s for s in servers if (s.get("name") or "").startswith(name_prefix)
-            ]
-        return servers
-
-    def delete_server(self, server_id: str) -> None:
-        self._request("DELETE", f"servers/{server_id}")
+        return _by_name_prefix(
+            _paged(self._request, "servers", "servers", "per_page"),
+            name_prefix,
+        )
 
     def wait_server(
         self, server_id: str, target: str = "running", timeout: int = 300
@@ -1046,6 +1001,95 @@ def _select_instance_type(
 
     candidates.sort()
     return candidates[0][3]
+
+
+def _paged(
+    request: Any,
+    path: str,
+    key: str,
+    size_param: str = "page_size",
+    extra: str = "",
+) -> list[dict]:
+    """Walk a paginated Scaleway list endpoint. `request` is the API's method.
+
+    The instance API spells the page size `per_page`, the block API
+    `page_size`.
+    """
+    out: list[dict] = []
+    page = 1
+    while True:
+        data = request("GET", f"{path}?{size_param}=100&page={page}{extra}")
+        batch = data.get(key, [])
+        out.extend(batch)
+        if len(batch) < 100:
+            return out
+        page += 1
+
+
+def _umount(mount: Any, log: Any, context: str = "") -> None:
+    """Umount, reporting failure without raising."""
+    result = subprocess.run(
+        _sudo(["umount", str(mount)]), capture_output=True, text=True
+    )
+    if result.returncode != 0 and log is not None:
+        prefix = f"{context}: " if context else ""
+        log.log.warning(f"{prefix}umount {mount} failed: {result.stderr.strip()}")
+
+
+def _detach_and_delete(
+    api: Any,
+    server_id: str,
+    vol_id: str,
+    log: Any = None,
+    context: str = "",
+    detach: bool = True,
+) -> None:
+    """Release one volume, best effort, reporting each step that fails.
+
+    Best effort because callers are tearing down: the error being unwound
+    matters more than this one. But nothing is silent, since a volume left
+    behind only surfaces on the next bill.
+    """
+    steps = []
+    if detach:
+        steps.append(("detach", lambda: api.detach_volume(server_id, vol_id)))
+    steps += [
+        (
+            "wait",
+            lambda: api.wait_volume(vol_id, target="available", timeout=60),
+        ),
+        ("delete", lambda: api.delete_volume(vol_id)),
+    ]
+    for label, action in steps:
+        try:
+            action()
+        except Exception as e:
+            if log is not None:
+                prefix = f"{context}: " if context else ""
+                log.log.warning(f"{prefix}{label} {vol_id} failed: {e}")
+
+
+def _discard_mounted_volume(
+    api: Any,
+    server_id: str,
+    vol_id: str,
+    mount: Any,
+    log: Any = None,
+    context: str = "",
+) -> None:
+    """Umount, release and remove the mountpoint of a transient volume."""
+    if mount is not None:
+        _umount(mount, log, context)
+    _detach_and_delete(api, server_id, vol_id, log, context)
+    if mount is not None:
+        shutil.rmtree(str(mount), ignore_errors=True)
+
+
+def _by_name_prefix(items: list[dict], prefix: Optional[str]) -> list[dict]:
+    """Filter on a name prefix; the API only filters on a whole name."""
+    if not prefix:
+        return items
+    return [i for i in items if (i.get("name") or "").startswith(prefix)]
 
 
 def _sudo(cmd: list[str]) -> list[str]:
@@ -1360,35 +1404,11 @@ class StorageBackend:
             self.log.log.warning(f"Failed to write volume manifest: {e}")
 
     def _discard_volume(self, vol_id: str, mount: Path) -> None:
-        """Umount, detach and delete a transient volume after a failed write.
-
-        Best effort throughout: this runs on an exception path, and the error
-        being unwound is the one worth reporting.  Every step is logged so a
-        volume that really is left behind can be found, rather than only
-        surfacing on the next bill.
-        """
-        result = subprocess.run(
-            _sudo(["umount", str(mount)]), capture_output=True, text=True
+        """Release a transient volume after a failed write."""
+        _discard_mounted_volume(
+            self._storage_api, self._server_id, vol_id, mount, self.log, "discard"
         )
-        if result.returncode != 0:
-            self.log.log.warning(
-                f"discard: umount {mount} failed: {result.stderr.strip()}"
-            )
-        for label, action in (
-            ("detach", lambda: self._storage_api.detach_volume(
-                self._server_id, vol_id
-            )),
-            ("wait", lambda: self._storage_api.wait_volume(
-                vol_id, target="available", timeout=60
-            )),
-            ("delete", lambda: self._storage_api.delete_volume(vol_id)),
-        ):
-            try:
-                action()
-            except Exception as e:
-                self.log.log.warning(f"discard: {label} {vol_id} failed: {e}")
         self._manifest_remove(vol_id)
-        shutil.rmtree(str(mount), ignore_errors=True)
 
     def _manifest_read(self) -> dict:
         path = self._manifest_path()
@@ -1797,36 +1817,15 @@ class StorageBackend:
                         local.stat().st_size if local.exists() else None
                     )
             finally:
-                umount_r = subprocess.run(
-                    _sudo(["umount", str(mount)]),
-                    capture_output=True,
-                    text=True,
-                )
-                if umount_r.returncode != 0:
-                    self.log.log.warning(
-                        f"umount {mount} failed: {umount_r.stderr.strip()}"
-                    )
+                _umount(mount, self.log, "check_outputs")
                 if vol_id:
-                    try:
-                        self._storage_api.detach_volume(self._server_id, vol_id)
-                    except Exception as e:
-                        self.log.log.warning(
-                            f"check_outputs: detach {vol_id} failed: {e}"
-                        )
-                    try:
-                        self._storage_api.wait_volume(
-                            vol_id, target="available", timeout=60
-                        )
-                    except Exception as e:
-                        self.log.log.warning(
-                            f"check_outputs: wait {vol_id} failed: {e}"
-                        )
-                    try:
-                        self._storage_api.delete_volume(vol_id)
-                    except Exception as e:
-                        self.log.log.warning(
-                            f"check_outputs: delete {vol_id} failed: {e}"
-                        )
+                    _detach_and_delete(
+                        self._storage_api,
+                        self._server_id,
+                        vol_id,
+                        self.log,
+                        "check_outputs",
+                    )
                 shutil.rmtree(str(mount), ignore_errors=True)
 
         return result
@@ -1846,23 +1845,10 @@ class StorageBackend:
                     f"umount {mnt} failed: {result.stderr.strip()}"
                 )
         for vol_id in self._vol_ids:
-            try:
-                self._storage_api.detach_volume(self._server_id, vol_id)
-            except Exception as e:
-                self.log.log.warning(f"detach volume {vol_id} failed: {e}")
-            try:
-                self._storage_api.wait_volume(
-                    vol_id, target="available", timeout=60
-                )
-            except Exception as e:
-                self.log.log.warning(
-                    f"wait volume {vol_id} available failed: {e}"
-                )
-            try:
-                self._storage_api.delete_volume(vol_id)
-                self._manifest_remove(vol_id)
-            except Exception as e:
-                self.log.log.warning(f"delete volume {vol_id} failed: {e}")
+            _detach_and_delete(
+                self._storage_api, self._server_id, vol_id, self.log, "cleanup"
+            )
+            self._manifest_remove(vol_id)
         self._mounts.clear()
         self._vol_ids.clear()
         self._lower_dirs.clear()
@@ -3684,7 +3670,7 @@ class QueueAdmin:
 
         threshold = int(args.max_size_gb * 1_000_000_000)
         wasteful: list[str] = []
-        billed_before = 0
+        billed_per_snapshot: dict[str, int] = {}
         for snap_id in by_snapshot:
             try:
                 snapshot = storage.get_snapshot(snap_id)
@@ -3694,7 +3680,7 @@ class QueueAdmin:
             size = snapshot.get("size") or 0
             if size <= threshold:
                 wasteful.append(snap_id)
-                billed_before += size
+                billed_per_snapshot[snap_id] = size
             else:
                 log.log.info(
                     f"Leaving {snap_id} alone "
@@ -3712,7 +3698,8 @@ class QueueAdmin:
         log.log.info(
             f"Merging {len(wasteful)} snapshots covering "
             f"{sum(len(by_snapshot[s]) for s in wasteful)} registry entries, "
-            f"billing {billed_before / 1_000_000_000:.1f} GB today"
+            f"billing {sum(billed_per_snapshot.values()) / 1_000_000_000:.1f}"
+            f" GB today"
         )
         if args.dry_run:
             for snap_id in wasteful:
@@ -3728,7 +3715,7 @@ class QueueAdmin:
             args,
             log,
             label=self._profiles_label(entries),
-            billed_before=billed_before,
+            billed_per_snapshot=billed_per_snapshot,
         )
 
     @staticmethod
@@ -3762,7 +3749,7 @@ class QueueAdmin:
         args,
         log,
         label: str = "default",
-        billed_before: int = 0,
+        billed_per_snapshot: Optional[dict[str, int]] = None,
     ) -> None:
         """Restore, pack into capped volumes, snapshot each, rewrite, delete.
 
@@ -3777,6 +3764,7 @@ class QueueAdmin:
         a snapshot holds a reference to it. So every restored volume has to be
         gone before any old snapshot can be removed.
         """
+        billed_per_snapshot = billed_per_snapshot or {}
         cap_bytes = int(args.bin_size_gb * 1_000_000_000)
         measured: list[tuple] = []  # (snap_id, vol_id, mount, bytes, entries)
         snapshot_map: dict[str, str] = {}  # old snapshot -> new snapshot
@@ -3797,16 +3785,37 @@ class QueueAdmin:
                     f"Restored {snap_id} ({size / 1_000_000_000:.2f} GB)"
                 )
 
-            bins = self._pack_bins(measured, cap_bytes)
+            # A bin holding one source would copy that snapshot's data into a
+            # fresh snapshot of the same billed size: work, risk and no gain.
+            # Leave those alone, untouched and still registered.
+            packed = self._pack_bins(measured, cap_bytes)
+            bins = [b for b in packed if len(b) > 1]
+            alone = [b[0] for b in packed if len(b) == 1]
+            for snap_id, _vol, _mount, size, _e in alone:
+                log.log.info(
+                    f"Leaving {snap_id} alone: nothing else fits beside its "
+                    f"{size / 1_000_000_000:.2f} GB within "
+                    f"{args.bin_size_gb} GB"
+                )
+            if not bins:
+                log.log.info(
+                    f"Nothing to merge at --bin-size-gb {args.bin_size_gb}: no "
+                    f"two snapshots fit in one volume. A larger cap merges "
+                    f"more, at the cost of a step restoring a bigger volume "
+                    f"for one small file."
+                )
+                raise _NothingToDo()
             log.log.info(
-                f"Packing {len(measured)} snapshots into {len(bins)} volume(s) "
-                f"of at most {args.bin_size_gb} GB"
+                f"Packing {sum(len(b) for b in bins)} snapshots into "
+                f"{len(bins)} volume(s) of at most {args.bin_size_gb} GB"
             )
 
             for index, members in enumerate(bins):
                 bin_bytes = sum(m[3] for m in members)
                 bin_entries = sum(m[4] for m in members)
-                dest_size = _volume_size(bin_bytes, bin_entries)
+                dest_size = _volume_size(
+                    bin_bytes, bin_entries, buffer=_COMPACT_BUFFER
+                )
                 dest_mount = Path(
                     tempfile.mkdtemp(prefix="cow-compact-dest-")
                 )
@@ -3858,6 +3867,12 @@ class QueueAdmin:
                     f"{dest_size / 1_000_000_000:.1f} GB volume -> "
                     f"{new_snap_id}"
                 )
+        except _NothingToDo:
+            for _snap, vol_id, mountpoint, _s, _e in measured:
+                self._discard_volume(
+                    storage, server_id, vol_id, mountpoint, log
+                )
+            return
         except Exception:
             log.log.error(
                 "Compaction failed before the registry was touched; the "
@@ -3869,19 +3884,39 @@ class QueueAdmin:
                 )
             raise
 
-        if billed_before:
-            saved = billed_before - new_total
-            log.log.info(
-                f"{billed_before / 1_000_000_000:.1f} GB billed becomes "
-                f"{new_total / 1_000_000_000:.1f} GB, saving "
-                f"{saved / 1_000_000_000:.1f} GB"
+        merged_before = sum(
+            billed_per_snapshot.get(m[0], 0)
+            for members in bins
+            for m in members
+        )
+        saved = merged_before - new_total
+        log.log.info(
+            f"{merged_before / 1_000_000_000:.1f} GB billed becomes "
+            f"{new_total / 1_000_000_000:.1f} GB, saving "
+            f"{saved / 1_000_000_000:.1f} GB"
+        )
+        if saved <= 0:
+            # Do not commit a no-op that destroys its own inputs: leave the
+            # originals registered and delete the volumes just written.
+            log.log.warning(
+                "The merged volumes are no smaller than the snapshots they "
+                "replace, so nothing was changed. The registry still points "
+                "at the originals. Try a larger --bin-size-gb."
             )
-            if saved <= 0:
-                log.log.warning(
-                    "The merged volumes are no smaller than the snapshots "
-                    "they replace. The sources were not mostly floor waste, "
-                    "so there was nothing to gain here."
+            for _snap, vol_id, mountpoint, _s, _e in measured:
+                self._discard_volume(
+                    storage, server_id, vol_id, mountpoint, log
                 )
+            for new_snap_id in set(snapshot_map.values()):
+                try:
+                    storage.delete_snapshot(new_snap_id)
+                    log.log.info(f"Discarded unused snapshot {new_snap_id}")
+                except Exception as e:
+                    log.log.warning(
+                        f"Could not discard {new_snap_id}: {e}. Remove it with "
+                        f"'pype queues scaleway delete-snapshot {new_snap_id}'."
+                    )
+            return
 
         # Sources are still attached; release them before deleting anything.
         for _snap, vol_id, mountpoint, _s, _e in measured:
@@ -3930,34 +3965,44 @@ class QueueAdmin:
     def _pack_bins(measured: list[tuple], cap_bytes: int) -> list[list[tuple]]:
         """Group sources into bins no larger than one volume's worth.
 
-        Greedy and order preserving: fill the current bin while the volume it
-        would need stays under the cap, then seal it. Any future grouping
-        strategy is therefore a *sort* applied before this and changes nothing
-        here.
+        First fit decreasing. Largest first, then each source goes into the
+        first open bin it fits, so two small sources pair up even when a large
+        one separated them in registry order. Next fit, which only considered
+        the bin currently open, left 0.24 GB and 0.10 GB in separate volumes
+        because a 0.58 GB source came between them.
 
-        The cap is checked with `_volume_size`, the same function that will
-        size the destination, rather than against a guessed data budget: the
-        journal, inode table and per file rounding are exactly what makes a
-        naive 1 GB of data need a much larger volume.
+        Sorting is a separate step from placing on purpose: a future grouping
+        strategy (co-occurrence, say) replaces the sort and leaves the packer
+        alone.
 
-        A source too big for an empty bin gets a bin of its own; splitting one
-        source across volumes is not possible.
+        Sized with `_COMPACT_BUFFER` rather than `_volume_size`'s default: that
+        margin exists for a destination whose allocation may differ from the
+        source, and compaction has already measured exactly what it will copy.
+        At 15% a nominally 1 GB bin held only about 0.6 GB and nothing ever
+        merged.
+
+        A source too big for an empty bin gets one of its own; a source cannot
+        be split.
         """
         bins: list[list[tuple]] = []
-        current: list[tuple] = []
-        cur_bytes = cur_entries = 0
-        for item in measured:
-            _snap_id, _vol_id, _mount, size, entries = item
-            if current and _volume_size(
-                cur_bytes + size, cur_entries + entries
-            ) > cap_bytes:
-                bins.append(current)
-                current, cur_bytes, cur_entries = [], 0, 0
-            current.append(item)
-            cur_bytes += size
-            cur_entries += entries
-        if current:
-            bins.append(current)
+        totals: list[tuple[int, int]] = []  # (bytes, entries) per bin
+        for item in sorted(measured, key=lambda m: m[3], reverse=True):
+            size, entries = item[3], item[4]
+            for index, (bin_bytes, bin_entries) in enumerate(totals):
+                if (
+                    _volume_size(
+                        bin_bytes + size,
+                        bin_entries + entries,
+                        buffer=_COMPACT_BUFFER,
+                    )
+                    <= cap_bytes
+                ):
+                    bins[index].append(item)
+                    totals[index] = (bin_bytes + size, bin_entries + entries)
+                    break
+            else:
+                bins.append([item])
+                totals.append((size, entries))
         return bins
 
     @staticmethod
@@ -4258,7 +4303,7 @@ class QueueAdmin:
         compact.add_argument(
             "--bin-size-gb",
             type=float,
-            default=1.0,
+            default=2.0,
             help=(
                 "Cap on each merged volume. Below Scaleway's 1 GB floor a "
                 "volume costs the same as a 1 GB one, so bins of this size "

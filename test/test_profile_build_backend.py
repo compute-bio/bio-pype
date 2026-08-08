@@ -21,6 +21,7 @@ import yaml
 
 from pype.exceptions import PypeError
 from pype.pype_modules.queues.scaleway import (
+    _COMPACT_BUFFER,
     _volume_size,
     _JOB_START_GRACE_S,
     _MARKER_EXIT_CODE,
@@ -884,9 +885,40 @@ class TestProfileCompaction(unittest.TestCase):
         self.assertGreater(len(bins), 1)
         for members in bins:
             size = _volume_size(
-                sum(m[3] for m in members), sum(m[4] for m in members)
+                sum(m[3] for m in members),
+                sum(m[4] for m in members),
+                buffer=_COMPACT_BUFFER,
             )
             self.assertLessEqual(size, gb)
+
+    def test_sources_merge_instead_of_each_getting_a_volume(self):
+        """The real profile: next fit gave four bins for four sources.
+
+        It only ever considered the bin currently open, so a large source
+        between two small ones stopped them ever meeting. First fit decreasing
+        merges what fits, whichever order they arrived in.
+        """
+        measured = [
+            ("big", "v0", Path("/m0"), 670_000_000, 100),
+            ("a", "v1", Path("/m1"), 240_000_000, 100),
+            ("mid", "v2", Path("/m2"), 580_000_000, 100),
+            ("b", "v3", Path("/m3"), 100_000_000, 100),
+        ]
+        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        self.assertLess(len(bins), len(measured))
+        self.assertTrue(any(len(members) > 1 for members in bins))
+
+    def test_a_bigger_cap_merges_more(self):
+        """Why the default is 2 GB: conda envs are hundreds of MB each."""
+        measured = [
+            ("big", "v0", Path("/m0"), 670_000_000, 100),
+            ("a", "v1", Path("/m1"), 240_000_000, 100),
+            ("mid", "v2", Path("/m2"), 580_000_000, 100),
+            ("b", "v3", Path("/m3"), 100_000_000, 100),
+        ]
+        self.assertEqual(
+            len(QueueAdmin._pack_bins(measured, 2_000_000_000)), 1
+        )
 
     def test_every_source_lands_in_exactly_one_bin(self):
         measured = [
@@ -917,15 +949,22 @@ class TestProfileCompaction(unittest.TestCase):
         bins = QueueAdmin._pack_bins(measured, 100_000_000_000)
         self.assertEqual(len(bins), 1)
 
-    def test_packing_preserves_order(self):
-        """Any future grouping strategy is a sort applied before packing."""
+    def test_the_margin_is_tighter_than_the_general_one(self):
+        """At 15% a nominally 1 GB bin held 0.6 GB and nothing ever merged."""
+        data = 750_000_000
+        self.assertLessEqual(
+            _volume_size(data, 1000, buffer=_COMPACT_BUFFER), 1_000_000_000
+        )
+        self.assertGreater(_volume_size(data, 1000), 1_000_000_000)
+
+    def test_a_lone_source_is_left_alone_rather_than_recopied(self):
+        """Re-snapshotting one source costs the same 1 GB floor for no gain."""
         measured = [
-            (f"s{i}", f"v{i}", Path(f"/m{i}"), 300_000_000, 50)
-            for i in range(6)
+            ("only", "v0", Path("/m0"), 900_000_000, 100),
+            ("other", "v1", Path("/m1"), 900_000_000, 100),
         ]
         bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
-        placed = [m[0] for members in bins for m in members]
-        self.assertEqual(placed, [m[0] for m in measured])
+        self.assertTrue(all(len(members) == 1 for members in bins))
 
     def test_dry_run_changes_nothing(self):
         self._registry(
