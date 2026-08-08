@@ -365,17 +365,10 @@ class SnapshotRegistry:
       data entries    keyed by file path: "/data/sample.bam"
       program entries keyed by "{profile_name}/programs/{program_key}"
 
-    One process routinely holds more than one of these.  A profile build keeps
-    a StorageBackend for its whole run while each snippet it executes builds
-    its own inside Command.run(), and the snippet's harvest is what registers
-    the built file.  So the file on disk, not any instance's dict, is the
-    authority: reads re-read it and writes merge into it.
-
-    Caching the dict at construction instead is what made `pype profiles build`
-    fail on the first build of any reference file — the build-level instance
-    was still holding the registry as it looked before the harvest, reported
-    the result missing, and only a second run (which loaded a file that by then
-    contained the entry) appeared to work.
+    One process routinely holds several of these: a profile build keeps one
+    for its whole run while each snippet builds its own inside Command.run().
+    So the file on disk, not any instance's dict, is the authority: reads
+    re-read it and writes merge into it.
     """
 
     def __init__(self, path: Path, log: Any = None):
@@ -563,6 +556,9 @@ class ScalewayStorageAPI:
         return _by_name_prefix(
             _paged(self._block_request, "volumes", "volumes"), name_prefix
         )
+
+    def delete_volume(self, volume_id: str) -> None:
+        self._block_request("DELETE", f"volumes/{volume_id}")
 
     def _get_server_volumes(self, server_id: str) -> dict:
         server = self._instance_request("GET", f"servers/{server_id}")["server"]
@@ -1285,24 +1281,9 @@ class StorageBackend:
     """Cloud storage backend for Scaleway block volume snapshots.
 
     Instantiated by Command.run() on the worker instance when
-    PYPE_OVERLAY_MODE is a cloud backend name.  The log parameter is the
-    ExtLog provider (has .__path__ attribute) passed from Command.
-
-    Call sequence:
-        prepare_inputs(inputs, overlay_volumes)
-            — restore data snapshots as read-only lower dirs; register inputs
-        restore_program(profile_name, key)
-            — restore program snapshot as lower dir; record bind_path
-        prepare_outputs(outputs, output_harvest, overlay_volumes)
-            — provision scratch block volume; mount overlayfs on it; bind-mount
-              programs at their original paths; build output OverlayVolumes;
-              backfill bind_file on input OverlayVolumes
-
-    Then after execution:
-        harvest(upper, original_dir)
-            — copy upper layer to a new block volume; snapshot it; write registry
-        cleanup()
-            — umount all mounts in reverse order; detach+delete all volumes
+    PYPE_OVERLAY_MODE names a cloud backend.  `log` is the ExtLog provider,
+    which carries .__path__.  Called in the order prepare_inputs,
+    restore_program, prepare_outputs, then harvest and cleanup.
     """
 
     def __init__(self, log: Any) -> None:
@@ -2303,23 +2284,12 @@ class ScalewayQueue(BaseQueue):
             return {}
 
     def _load_working_registry(self) -> dict:
-        """Seed from the profile build's registry, then this run's own harvests.
+        """Seed from the profile build's registry, then this run's harvests.
 
-        Two registries, two questions.  PYPE_SNAPSHOT_REGISTRY is machine-level
-        and durable: the programs and reference files `pype profiles build`
-        produced, shared by every pipeline on this coordinator.  The run-local
-        file accumulates the outputs *this* run harvested, and is kept next to
-        pipeline_runtime.yaml so a resume picks up where it left off; it is
-        per-run on purpose, since two concurrent pipelines writing the same
-        output path would otherwise collide in one shared file.
-
-        Only this merged view is seeded into workers, so skipping the first
-        file meant no worker ever saw a conda env or SIF staged at build time —
-        the job failed later and elsewhere, as a missing conda prefix.
-
-        Run-local wins: a harvested output is newer than anything the build
-        recorded.  The key spaces do not overlap anyway (programs are keyed
-        "profile/programs/key", data by absolute path).
+        PYPE_SNAPSHOT_REGISTRY is machine level and durable (what `pype
+        profiles build` produced); the run-local file accumulates this run's
+        outputs and is per run so concurrent pipelines cannot collide.  Only
+        this merged view is seeded into workers.  Run-local wins, being newer.
         """
         build_registry = PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
         merged = self._read_registry_file(
@@ -3439,19 +3409,14 @@ class QueueAdmin:
     def _check_registry(self, args, log) -> None:
         """Report registry entries whose snapshot no longer exists.
 
-        A dangling entry does not fail until a worker tries to restore it,
-        which is after instance creation, boot, SSH and seeding: two to four
-        minutes per job, and since submission is non blocking, every ready job
-        burns an instance in parallel before any of them reports why. One API
-        call here turns that into an immediate answer.
+        A dangling entry otherwise fails only when a worker tries to restore
+        it, minutes in and once per job in parallel.
 
-        Deliberately one directional. Reporting snapshots that *nothing*
-        references would also flag the worker image's backing snapshot and the
-        registry bundles, which are unreferenced by design, and acting on that
-        report would break the image. Use `snapshots` and delete by id.
+        One directional on purpose: reporting snapshots that nothing
+        references would flag the worker image's backing snapshot and the
+        registry bundles, which are unreferenced by design.
 
-        Needs no volumes, so unlike compact and the registry commands it runs
-        anywhere the registry file is readable.
+        Needs no volumes, so it runs anywhere the registry file is readable.
         """
         registry_path = Path(
             args.registry or PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
@@ -3630,24 +3595,16 @@ class QueueAdmin:
     # --- compaction -----------------------------------------------------
 
     def _compact(self, args, log) -> None:
-        """Merge the profile registry's small snapshots into one.
+        """Merge the profile registry's sub-floor snapshots and rewrite it.
 
-        Scaleway's minimum snapshot is 1 GB, and a conda env or reference file
-        is usually far smaller, so every entry wastes most of a gigabyte. This
-        merges the wasteful ones into a single snapshot and rewrites the
-        registry to point at it.
+        Scaleway's minimum snapshot is 1 GB and most artifacts are smaller, so
+        each wastes most of a gigabyte.  Snapshots at or above the floor are
+        left alone: they waste nothing, and isolating them keeps volumes small
+        for jobs that do not need them.
 
-        Snapshots at or above the floor are left alone: they waste nothing, and
-        isolating them keeps volumes small for the jobs that do not need them.
-        A step needing one small file would otherwise have to provision a volume
-        holding the profile's whole reference set.
-
-        Manual by design, and it must run on the coordinator instance: it
-        attaches volumes, so it needs a Scaleway instance to attach them to, and
-        the profile registry it rewrites lives there.
-
-        Selection reads snapshot sizes from the API, so nothing is restored to
-        decide what to merge.
+        Selection reads sizes from the API, so nothing is restored to decide.
+        Must run on the coordinator instance, which is where the volumes attach
+        and the registry lives.
         """
         registry_path = Path(
             PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
@@ -3753,16 +3710,12 @@ class QueueAdmin:
     ) -> None:
         """Restore, pack into capped volumes, snapshot each, rewrite, delete.
 
-        Bins are capped rather than merged into one volume: twenty small
-        entries summing to 10 GB would otherwise become a single 10 GB
-        snapshot, and a step needing one 30 KB BED file would restore all of
-        it. Capping keeps the storage saving and leaves every restore at the
-        floor.
+        Bins are capped so a step needing one small file does not restore the
+        whole profile.
 
-        Deletion order is forced by the API, not chosen: DeleteSnapshot
-        requires the snapshot "must not be in use", and a volume restored from
-        a snapshot holds a reference to it. So every restored volume has to be
-        gone before any old snapshot can be removed.
+        Deletion order is forced by the API: DeleteSnapshot requires the
+        snapshot "must not be in use", and a volume restored from one holds a
+        reference, so every restored volume must be gone first.
         """
         billed_per_snapshot = billed_per_snapshot or {}
         cap_bytes = int(args.bin_size_gb * 1_000_000_000)
@@ -3965,24 +3918,14 @@ class QueueAdmin:
     def _pack_bins(measured: list[tuple], cap_bytes: int) -> list[list[tuple]]:
         """Group sources into bins no larger than one volume's worth.
 
-        First fit decreasing. Largest first, then each source goes into the
-        first open bin it fits, so two small sources pair up even when a large
-        one separated them in registry order. Next fit, which only considered
-        the bin currently open, left 0.24 GB and 0.10 GB in separate volumes
-        because a 0.58 GB source came between them.
+        First fit decreasing: largest first, each into the first open bin it
+        fits.  Next fit considered only the bin currently open, so a large
+        source between two small ones stopped them ever meeting.
 
-        Sorting is a separate step from placing on purpose: a future grouping
-        strategy (co-occurrence, say) replaces the sort and leaves the packer
-        alone.
+        Sorting is separate from placing on purpose: a future grouping strategy
+        replaces the sort and leaves the packer alone.
 
-        Sized with `_COMPACT_BUFFER` rather than `_volume_size`'s default: that
-        margin exists for a destination whose allocation may differ from the
-        source, and compaction has already measured exactly what it will copy.
-        At 15% a nominally 1 GB bin held only about 0.6 GB and nothing ever
-        merged.
-
-        A source too big for an empty bin gets one of its own; a source cannot
-        be split.
+        A source too big for an empty bin gets one of its own.
         """
         bins: list[list[tuple]] = []
         totals: list[tuple[int, int]] = []  # (bytes, entries) per bin
@@ -4007,33 +3950,9 @@ class QueueAdmin:
 
     @staticmethod
     def _discard_volume(storage, server_id, vol_id, mountpoint, log) -> None:
-        """Umount, detach and delete one transient volume. Best effort."""
-        if mountpoint is not None:
-            result = subprocess.run(
-                _sudo(["umount", str(mountpoint)]),
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                log.log.debug(
-                    f"umount {mountpoint}: {result.stderr.strip()}"
-                )
-        for label, action in (
-            ("detach", lambda: storage.detach_volume(server_id, vol_id)),
-            (
-                "wait",
-                lambda: storage.wait_volume(
-                    vol_id, target="available", timeout=60
-                ),
-            ),
-            ("delete", lambda: storage.delete_volume(vol_id)),
-        ):
-            try:
-                action()
-            except Exception as e:
-                log.log.warning(f"compaction: {label} {vol_id} failed: {e}")
-        if mountpoint is not None:
-            shutil.rmtree(str(mountpoint), ignore_errors=True)
+        _discard_mounted_volume(
+            storage, server_id, vol_id, mountpoint, log, "compaction"
+        )
 
     # --- listing --------------------------------------------------------
     #
