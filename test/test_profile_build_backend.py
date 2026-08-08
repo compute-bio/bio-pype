@@ -21,6 +21,7 @@ import yaml
 
 from pype.exceptions import PypeError
 from pype.pype_modules.queues.scaleway import (
+    _volume_size,
     _JOB_START_GRACE_S,
     _MARKER_EXIT_CODE,
     _MARKER_JOB_STARTED,
@@ -872,6 +873,60 @@ class TestProfileCompaction(unittest.TestCase):
             QueueAdmin._profiles_label({"/ref/genome.fa": {}}), "default"
         )
 
+    def test_bins_are_capped_so_a_small_file_restores_a_small_volume(self):
+        """One merged volume would make a 30 KB BED file restore 10 GB."""
+        gb = 1_000_000_000
+        measured = [
+            (f"s{i}", f"v{i}", Path(f"/m{i}"), 400_000_000, 100)
+            for i in range(6)
+        ]
+        bins = QueueAdmin._pack_bins(measured, gb)
+        self.assertGreater(len(bins), 1)
+        for members in bins:
+            size = _volume_size(
+                sum(m[3] for m in members), sum(m[4] for m in members)
+            )
+            self.assertLessEqual(size, gb)
+
+    def test_every_source_lands_in_exactly_one_bin(self):
+        measured = [
+            (f"s{i}", f"v{i}", Path(f"/m{i}"), 300_000_000, 50)
+            for i in range(7)
+        ]
+        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        placed = [m[0] for members in bins for m in members]
+        self.assertEqual(sorted(placed), sorted(m[0] for m in measured))
+
+    def test_a_source_too_big_for_a_bin_gets_its_own(self):
+        """Splitting one source across volumes is not possible."""
+        measured = [
+            ("small", "v1", Path("/m1"), 10_000, 5),
+            ("huge", "v2", Path("/m2"), 5_000_000_000, 10),
+            ("small2", "v3", Path("/m3"), 10_000, 5),
+        ]
+        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        huge_bin = [b for b in bins if any(m[0] == "huge" for m in b)]
+        self.assertEqual(len(huge_bin), 1)
+        self.assertEqual(len(huge_bin[0]), 1)
+
+    def test_a_generous_cap_reproduces_one_volume(self):
+        measured = [
+            (f"s{i}", f"v{i}", Path(f"/m{i}"), 400_000_000, 100)
+            for i in range(6)
+        ]
+        bins = QueueAdmin._pack_bins(measured, 100_000_000_000)
+        self.assertEqual(len(bins), 1)
+
+    def test_packing_preserves_order(self):
+        """Any future grouping strategy is a sort applied before packing."""
+        measured = [
+            (f"s{i}", f"v{i}", Path(f"/m{i}"), 300_000_000, 50)
+            for i in range(6)
+        ]
+        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        placed = [m[0] for members in bins for m in members]
+        self.assertEqual(placed, [m[0] for m in measured])
+
     def test_dry_run_changes_nothing(self):
         self._registry(
             {
@@ -1137,6 +1192,65 @@ class TestRegistryDurability(unittest.TestCase):
         self.admin._restore_modules(mount, self._args(force=True), self.log)
         self.assertTrue((existing / "new.yaml").is_file())
         self.assertFalse((existing / "old.yaml").exists())
+
+    def _check(self, entries, existing_ids):
+        self.registry_path.write_text(json.dumps(entries))
+        self.storage.list_snapshots.return_value = [
+            {"id": i} for i in existing_ids
+        ]
+        args = self._args()
+        args.registry = str(self.registry_path)
+        with mock.patch.object(
+            self.admin, "_storage_api", return_value=self.storage
+        ):
+            self.admin._check_registry(args, self.log)
+
+    def test_a_coherent_registry_passes_quietly(self):
+        self._check(
+            {"p/programs/a": {"snapshot_id": "s1"}}, ["s1", "unrelated"]
+        )
+        self.log.log.warning.assert_not_called()
+
+    def test_a_missing_program_is_fatal(self):
+        """No job can succeed without its programs."""
+        with self.assertRaises(SystemExit) as ctx:
+            self._check({"p/programs/a": {"snapshot_id": "gone"}}, ["other"])
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertTrue(self.log.log.error.called)
+
+    def test_a_missing_output_is_reported_but_not_fatal(self):
+        """Outputs accumulate from earlier runs; this pipeline may not need them."""
+        self._check(
+            {
+                "p/programs/a": {"snapshot_id": "s1"},
+                "/data/old_run.bam": {"snapshot_id": "gone"},
+            },
+            ["s1"],
+        )
+        warning = " ".join(
+            str(c[0][0]) for c in self.log.log.warning.call_args_list
+        )
+        self.assertIn("missing output", warning)
+        self.log.log.error.assert_not_called()
+
+    def test_it_names_every_entry_sharing_a_dead_snapshot(self):
+        with self.assertRaises(SystemExit):
+            self._check(
+                {
+                    "p/programs/a": {"snapshot_id": "gone"},
+                    "p/programs/b": {"snapshot_id": "gone"},
+                },
+                [],
+            )
+        warning = " ".join(
+            str(c[0][0]) for c in self.log.log.warning.call_args_list
+        )
+        self.assertIn("p/programs/a", warning)
+        self.assertIn("p/programs/b", warning)
+
+    def test_an_empty_registry_is_not_an_error(self):
+        self._check({}, [])
+        self.log.log.warning.assert_not_called()
 
     def test_restoring_with_no_match_names_the_tags(self):
         self.storage.list_snapshots.return_value = []
