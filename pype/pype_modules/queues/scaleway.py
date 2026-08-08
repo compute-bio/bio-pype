@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import yaml
@@ -614,27 +615,46 @@ class ScalewayStorageAPI:
             f"Volume {volume_id}: status={vol.get('status')!r}, waited {timeout}s for {target!r}"
         )
 
-    def create_snapshot(self, volume_id: str, name: str) -> dict:
+    def create_snapshot(
+        self,
+        volume_id: str,
+        name: str,
+        tags: Optional[list[str]] = None,
+    ) -> dict:
         body: dict = {"name": name, "volume_id": volume_id}
         if self.project_id:
             body["project_id"] = self.project_id
+        if tags:
+            # Scaleway tags are a flat list of strings, so key=value pairs are
+            # a convention of ours rather than a structure the API knows about.
+            body["tags"] = tags
         return self._block_request("POST", "snapshots", body)
 
     def get_snapshot(self, snapshot_id: str) -> dict:
         return self._block_request("GET", f"snapshots/{snapshot_id}")
 
-    def list_snapshots(self, name_prefix: Optional[str] = None) -> list[dict]:
-        """Every snapshot in the zone, optionally filtered by name prefix.
+    def list_snapshots(
+        self,
+        name_prefix: Optional[str] = None,
+        tags: Optional[list[str]] = None,
+    ) -> list[dict]:
+        """Every snapshot in the zone, optionally filtered by name or tags.
 
         pype names them pype-prof-* (programs and reference data) and
         pype-out-* (harvested step outputs).  Nothing else knows they exist once
         the registry naming them is gone, so this is the only way to find them.
+
+        Tag filtering is server side and ANDed by the API; the name prefix is
+        applied here because the API filters on the whole name.
         """
+        query = ""
+        for tag in tags or []:
+            query += f"&tags={urllib.parse.quote(tag)}"
         snapshots: list[dict] = []
         page = 1
         while True:
             data = self._block_request(
-                "GET", f"snapshots?page_size=100&page={page}"
+                "GET", f"snapshots?page_size=100&page={page}{query}"
             )
             batch = data.get("snapshots", [])
             if not batch:
@@ -1182,12 +1202,21 @@ def _provision_and_mount(
 
 
 def _snapshot_and_detach(
-    api: ScalewayStorageAPI, server_id: str, vol_id: str, snap_name: str
+    api: ScalewayStorageAPI,
+    server_id: str,
+    vol_id: str,
+    snap_name: str,
+    tags: Optional[list[str]] = None,
 ) -> str:
-    """Detach volume, snapshot it, delete volume. Returns snapshot_id."""
+    """Detach volume, snapshot it, delete volume. Returns snapshot_id.
+
+    Tags are set at creation rather than patched afterwards, so a snapshot is
+    never briefly untagged: anything found by tag would otherwise be able to
+    miss it.
+    """
     api.detach_volume(server_id, vol_id)
     api.wait_volume(vol_id)
-    snap = api.create_snapshot(vol_id, snap_name)
+    snap = api.create_snapshot(vol_id, snap_name, tags=tags)
     api.wait_snapshot(snap["id"])
     api.delete_volume(vol_id)
     return snap["id"]
@@ -3250,6 +3279,12 @@ class QueueAdmin:
         elif args.action == "save-image":
             image_name = args.image_name or worker_image_name(args.image)
             api.create_worker_image(args.server_id, image_name, log.log)
+        elif args.action == "compact":
+            self._compact(args, log)
+        elif args.action == "save-registry":
+            self._save_registry(args, log)
+        elif args.action == "restore-registry":
+            self._restore_registry(args, log)
         elif args.action == "instances":
             self._list_instances(api, args, log)
         elif args.action == "volumes":
@@ -3266,6 +3301,385 @@ class QueueAdmin:
             self._delete_resources(
                 args.ids, self._storage_api().delete_snapshot, "snapshot", log
             )
+
+    # --- registry durability --------------------------------------------
+    #
+    # The profile registry lives on the coordinator's disk. Lose that instance
+    # and the snapshots survive but nothing maps paths to them, so they become
+    # unfindable garbage that still bills, and the only recovery is a full
+    # profile rebuild. Keeping a copy in a snapshot means a brand new
+    # coordinator can pick up an existing profile without building anything.
+    #
+    # The registry cannot live inside a snapshot it describes (the id does not
+    # exist until the snapshot does), but a *separate* snapshot only references
+    # the program snapshots, so it stores the file verbatim.
+    #
+    # Restored once at bootstrap and then discarded: no volume stays attached,
+    # and the standing cost is one 1 GB snapshot per profile version.
+
+    _REGISTRY_KIND_TAG = "pype-kind=profile-registry"
+    _REGISTRY_IN_SNAPSHOT_NAME = "snapshot_registry.json"
+
+    @staticmethod
+    def _registry_tags(args, include_kind: bool = True) -> list[str]:
+        """Tags identifying one profile registry.
+
+        Scaleway tags are flat strings, so key=value is a convention of ours.
+        Including the version is what makes a registry snapshot immutable: a
+        workflow update produces a new version, so it produces a new snapshot,
+        and the old one keeps describing the old version correctly.
+        """
+        tags = [QueueAdmin._REGISTRY_KIND_TAG] if include_kind else []
+        for field in ("workflow", "profile", "version"):
+            value = getattr(args, field, None)
+            if value:
+                tags.append(f"pype-{field}={value}")
+        return tags
+
+    def _save_registry(self, args, log) -> None:
+        """Snapshot the profile registry so a future coordinator can find it."""
+        registry_path = Path(
+            PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
+        )
+        if not registry_path.is_file():
+            raise PypeError(
+                f"No registry at {registry_path}. Build a profile first, or "
+                f"set PYPE_SNAPSHOT_REGISTRY to the right path."
+            )
+        entries = json.loads(registry_path.read_text())
+        storage = self._storage_api()
+        server_id = _get_instance_id()
+        tags = self._registry_tags(args)
+
+        mount = Path(tempfile.mkdtemp(prefix="cow-registry-"))
+        vol_id, _ = _provision_and_mount(
+            storage,
+            server_id,
+            f"pype-tmp-registry-{_pype_ts()}",
+            _volume_size(registry_path.stat().st_size, 2),
+            mount,
+        )
+        try:
+            shutil.copy2(
+                str(registry_path), str(mount / self._REGISTRY_IN_SNAPSHOT_NAME)
+            )
+            subprocess.run(_sudo(["umount", str(mount)]), check=True)
+            snap_id = _snapshot_and_detach(
+                storage,
+                server_id,
+                vol_id,
+                f"pype-registry-{_pype_ts()}",
+                tags=tags,
+            )
+        except Exception:
+            self._discard_volume(storage, server_id, vol_id, mount, log)
+            raise
+        shutil.rmtree(str(mount), ignore_errors=True)
+
+        log.log.info(
+            f"Saved {len(entries)} registry entries to snapshot {snap_id} "
+            f"[{', '.join(tags)}]"
+        )
+
+    def _restore_registry(self, args, log) -> None:
+        """Find the registry snapshot by tag and write it to disk."""
+        registry_path = Path(
+            PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
+        )
+        storage = self._storage_api()
+        server_id = _get_instance_id()
+
+        tags = self._registry_tags(args)
+        candidates = storage.list_snapshots(tags=tags)
+        if not candidates:
+            raise PypeError(
+                f"No registry snapshot matching [{', '.join(tags)}]. List what "
+                f"exists with 'pype queues scaleway snapshots'."
+            )
+        # Newest wins. Normally there is exactly one per version; a rebuild of
+        # the same version is the case that produces more.
+        candidates.sort(key=lambda s: s.get("created_at") or "", reverse=True)
+        snapshot = candidates[0]
+        if len(candidates) > 1:
+            log.log.info(
+                f"{len(candidates)} matching snapshots; using the newest "
+                f"({snapshot['id']}, {snapshot.get('created_at')})"
+            )
+
+        mount = Path(tempfile.mkdtemp(prefix="cow-registry-restore-"))
+        vol_id, _ = _restore_and_mount(
+            storage,
+            server_id,
+            snapshot["id"],
+            f"pype-tmp-registry-{_pype_ts()}",
+            mount,
+        )
+        try:
+            source = mount / self._REGISTRY_IN_SNAPSHOT_NAME
+            if not source.is_file():
+                raise PypeError(
+                    f"Snapshot {snapshot['id']} has no "
+                    f"{self._REGISTRY_IN_SNAPSHOT_NAME}; it is tagged as a "
+                    f"profile registry but does not contain one"
+                )
+            entries = json.loads(source.read_text())
+            registry_path.parent.mkdir(parents=True, exist_ok=True)
+            if registry_path.is_file():
+                # Never silently replace a registry: whatever it names is the
+                # only handle on those snapshots.
+                backup = registry_path.with_name(
+                    f"{registry_path.name}.{_pype_ts()}.bak"
+                )
+                shutil.copy2(str(registry_path), str(backup))
+                log.log.warning(
+                    f"{registry_path} existed; kept a copy at {backup}"
+                )
+            shutil.copy2(str(source), str(registry_path))
+        finally:
+            self._discard_volume(storage, server_id, vol_id, mount, log)
+        log.log.info(
+            f"Restored {len(entries)} registry entries from "
+            f"{snapshot['id']} to {registry_path}"
+        )
+
+    # --- compaction -----------------------------------------------------
+
+    def _compact(self, args, log) -> None:
+        """Merge the profile registry's small snapshots into one.
+
+        Scaleway's minimum snapshot is 1 GB, and a conda env or reference file
+        is usually far smaller, so every entry wastes most of a gigabyte. This
+        merges the wasteful ones into a single snapshot and rewrites the
+        registry to point at it.
+
+        Snapshots at or above the floor are left alone: they waste nothing, and
+        isolating them keeps volumes small for the jobs that do not need them.
+        A step needing one small file would otherwise have to provision a volume
+        holding the profile's whole reference set.
+
+        Manual by design, and it must run on the coordinator instance: it
+        attaches volumes, so it needs a Scaleway instance to attach them to, and
+        the profile registry it rewrites lives there.
+
+        Selection reads snapshot sizes from the API, so nothing is restored to
+        decide what to merge.
+        """
+        registry_path = Path(
+            PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
+        )
+        registry = SnapshotRegistry(registry_path, log=log)
+        entries = registry.data()
+        if not entries:
+            log.log.info(f"No registry entries in {registry_path}")
+            return
+
+        storage = self._storage_api()
+        server_id = _get_instance_id()
+
+        # Several entries routinely share a snapshot, so work per snapshot.
+        by_snapshot: dict[str, list[str]] = {}
+        for key, entry in entries.items():
+            snap_id = entry.get("snapshot_id")
+            if snap_id:
+                by_snapshot.setdefault(snap_id, []).append(key)
+
+        threshold = int(args.max_size_gb * 1_000_000_000)
+        wasteful: list[str] = []
+        for snap_id in by_snapshot:
+            try:
+                snapshot = storage.get_snapshot(snap_id)
+            except Exception as e:
+                log.log.warning(f"Skipping {snap_id}, cannot read it: {e}")
+                continue
+            size = snapshot.get("size") or 0
+            if size <= threshold:
+                wasteful.append(snap_id)
+            else:
+                log.log.info(
+                    f"Leaving {snap_id} alone "
+                    f"({size / 1_000_000_000:.1f} GB, above the floor)"
+                )
+
+        if len(wasteful) < 2:
+            log.log.info(
+                "Nothing to gain: fewer than two snapshots are below the "
+                "floor. Compaction merges wasteful snapshots; a single one is "
+                "already as small as it can be billed."
+            )
+            return
+
+        saving = (len(wasteful) - 1) * 1_000_000_000 / 1_000_000_000
+        log.log.info(
+            f"Merging {len(wasteful)} snapshots covering "
+            f"{sum(len(by_snapshot[s]) for s in wasteful)} registry entries; "
+            f"up to about {saving:.0f} GB of floor waste recovered"
+        )
+        if args.dry_run:
+            for snap_id in wasteful:
+                log.log.info(f"  would merge {snap_id}")
+            return
+
+        self._merge_snapshots(
+            storage, server_id, registry, by_snapshot, wasteful, args, log
+        )
+
+    def _merge_snapshots(
+        self, storage, server_id, registry, by_snapshot, wasteful, args, log
+    ) -> None:
+        """Restore, copy into one volume, snapshot, rewrite, delete.
+
+        Deletion order is forced by the API, not chosen: DeleteSnapshot
+        requires that the snapshot "must not be in use", and a volume restored
+        from a snapshot holds a reference to it. So every restored volume has
+        to be gone before any old snapshot can be removed.
+        """
+        mounts: list[tuple[str, Path]] = []  # (volume_id, mountpoint)
+        dest_mount: Optional[Path] = None
+        dest_vol_id: Optional[str] = None
+        try:
+            for snap_id in wasteful:
+                mountpoint = Path(tempfile.mkdtemp(prefix="cow-compact-src-"))
+                vol_id, _ = _restore_and_mount(
+                    storage,
+                    server_id,
+                    snap_id,
+                    f"pype-tmp-compact-{_pype_ts()}",
+                    mountpoint,
+                )
+                mounts.append((vol_id, mountpoint))
+                log.log.info(f"Restored {snap_id}")
+
+            total_bytes = 0
+            total_entries = 0
+            for _vol_id, mountpoint in mounts:
+                data, count = _tree_footprint(mountpoint)
+                total_bytes += data
+                total_entries += count
+
+            dest_size = _volume_size(total_bytes, total_entries)
+            dest_mount = Path(tempfile.mkdtemp(prefix="cow-compact-dest-"))
+            dest_vol_id, _ = _provision_and_mount(
+                storage,
+                server_id,
+                f"pype-tmp-compact-dest-{_pype_ts()}",
+                dest_size,
+                dest_mount,
+                inodes=_volume_inodes(total_entries, dest_size),
+            )
+            log.log.info(
+                f"Destination volume {dest_size / 1_000_000_000:.1f} GB for "
+                f"{total_bytes / 1_000_000_000:.2f} GB of data"
+            )
+
+            for _vol_id, mountpoint in mounts:
+                # Every file is stored at its full path relative to root, so
+                # merging is a plain overlay of one tree onto another and
+                # in_snapshot_path stays valid unchanged.
+                shutil.copytree(
+                    str(mountpoint),
+                    str(dest_mount),
+                    symlinks=True,
+                    dirs_exist_ok=True,
+                    # mkfs.ext4 puts a root-owned 0700 lost+found at the root
+                    # of every volume. Reading it as ubuntu raises, and it is
+                    # filesystem bookkeeping rather than anything staged.
+                    ignore=shutil.ignore_patterns("lost+found"),
+                )
+
+            subprocess.run(_sudo(["umount", str(dest_mount)]), check=True)
+            new_snap_id = _snapshot_and_detach(
+                storage,
+                server_id,
+                dest_vol_id,
+                f"pype-prof-compact-{_pype_ts()}",
+            )
+            dest_vol_id = None  # _snapshot_and_detach deleted it
+            log.log.info(f"Wrote compacted snapshot {new_snap_id}")
+        except Exception:
+            log.log.error(
+                "Compaction failed before the registry was touched; the "
+                "original snapshots are untouched and still authoritative"
+            )
+            if dest_vol_id:
+                self._discard_volume(storage, server_id, dest_vol_id, dest_mount, log)
+            for vol_id, mountpoint in mounts:
+                self._discard_volume(storage, server_id, vol_id, mountpoint, log)
+            raise
+
+        # Sources are still attached; release them before deleting anything.
+        for vol_id, mountpoint in mounts:
+            self._discard_volume(storage, server_id, vol_id, mountpoint, log)
+        if dest_mount:
+            shutil.rmtree(str(dest_mount), ignore_errors=True)
+
+        rewritten = 0
+        for snap_id in wasteful:
+            for key in by_snapshot[snap_id]:
+                entry = registry.get(key)
+                if entry is None:
+                    continue
+                registry.put(
+                    key,
+                    new_snap_id,
+                    entry["in_snapshot_path"],
+                    entry.get("bind_path"),
+                )
+                rewritten += 1
+        log.log.info(f"Rewrote {rewritten} registry entries")
+
+        if args.keep_originals:
+            log.log.info(
+                "Keeping the original snapshots (--keep-originals). Delete "
+                "them with 'pype queues scaleway delete-snapshot <id>...' once "
+                "you are satisfied."
+            )
+            for snap_id in wasteful:
+                log.log.info(f"  superseded: {snap_id}")
+            return
+
+        for snap_id in wasteful:
+            try:
+                snapshot = storage.get_snapshot(snap_id)
+                if snapshot.get("references"):
+                    log.log.warning(
+                        f"Not deleting {snap_id}: still referenced by "
+                        f"{len(snapshot['references'])} resource(s)"
+                    )
+                    continue
+                storage.delete_snapshot(snap_id)
+                log.log.info(f"Deleted superseded snapshot {snap_id}")
+            except Exception as e:
+                log.log.warning(f"Could not delete {snap_id}: {e}")
+
+    @staticmethod
+    def _discard_volume(storage, server_id, vol_id, mountpoint, log) -> None:
+        """Umount, detach and delete one transient volume. Best effort."""
+        if mountpoint is not None:
+            result = subprocess.run(
+                _sudo(["umount", str(mountpoint)]),
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                log.log.debug(
+                    f"umount {mountpoint}: {result.stderr.strip()}"
+                )
+        for label, action in (
+            ("detach", lambda: storage.detach_volume(server_id, vol_id)),
+            (
+                "wait",
+                lambda: storage.wait_volume(
+                    vol_id, target="available", timeout=60
+                ),
+            ),
+            ("delete", lambda: storage.delete_volume(vol_id)),
+        ):
+            try:
+                action()
+            except Exception as e:
+                log.log.warning(f"compaction: {label} {vol_id} failed: {e}")
+        if mountpoint is not None:
+            shutil.rmtree(str(mountpoint), ignore_errors=True)
 
     # --- listing --------------------------------------------------------
     #
@@ -3438,6 +3852,70 @@ class QueueAdmin:
                 "Override the image name. Defaults to the name the queue looks "
                 "for, pype-worker-<version>-<label>"
             ),
+        )
+
+        for verb, helptext in (
+            (
+                "save-registry",
+                "Snapshot the profile registry so a future coordinator can "
+                "adopt this profile without rebuilding it. Run on the "
+                "coordinator, after compact.",
+            ),
+            (
+                "restore-registry",
+                "Find a saved profile registry by tag and write it to "
+                "PYPE_SNAPSHOT_REGISTRY. Run on a fresh coordinator.",
+            ),
+        ):
+            registry_parser = actions.add_parser(verb, help=helptext)
+            registry_parser.add_argument(
+                "--workflow",
+                default=None,
+                help="Workflow name, recorded as a tag",
+            )
+            registry_parser.add_argument(
+                "--profile", default=None, help="Profile name, recorded as a tag"
+            )
+            registry_parser.add_argument(
+                "--version",
+                default=None,
+                help=(
+                    "Workflow version. Including it makes the saved registry "
+                    "immutable: a new version saves a new snapshot and the old "
+                    "one keeps describing the old version."
+                ),
+            )
+
+        compact = actions.add_parser(
+            "compact",
+            help=(
+                "Merge the profile registry's sub-1GB snapshots into one, "
+                "recovering the minimum-snapshot-size waste. Run on the "
+                "coordinator instance."
+            ),
+        )
+        compact.add_argument(
+            "--max-size-gb",
+            type=float,
+            default=1.0,
+            help=(
+                "Merge snapshots at or below this size. Above it a snapshot "
+                "wastes nothing and is left alone so jobs needing small files "
+                "do not have to restore large ones. Default: %(default)s"
+            ),
+        )
+        compact.add_argument(
+            "--keep-originals",
+            action="store_true",
+            help=(
+                "Rewrite the registry but do not delete the superseded "
+                "snapshots, so they can be checked first"
+            ),
+        )
+        compact.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Report what would be merged and stop",
         )
 
         instances = actions.add_parser(

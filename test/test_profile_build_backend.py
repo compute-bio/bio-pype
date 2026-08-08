@@ -747,6 +747,294 @@ class TestInstancesAreNotLeftRunning(unittest.TestCase):
         self.assertIn("terminate <id>", warning)
 
 
+class TestProfileCompaction(unittest.TestCase):
+    """Merging sub-floor snapshots, without merging away the point of it.
+
+    Scaleway's 1 GB minimum means each small conda env or reference file wastes
+    most of a gigabyte. Merging recovers that, but merging everything would
+    force a step needing a 4 KB file to provision a volume holding the whole
+    profile, so anything already above the floor is left alone.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.registry_path = Path(self.tmp.name) / "snapshot_registry.json"
+        self.admin = QueueAdmin()
+        self.log = mock.MagicMock()
+
+    def _registry(self, entries):
+        self.registry_path.write_text(json.dumps(entries))
+
+    def _args(self, **over):
+        args = mock.Mock(
+            max_size_gb=1.0, keep_originals=False, dry_run=True
+        )
+        for k, v in over.items():
+            setattr(args, k, v)
+        return args
+
+    def _run(self, sizes, args=None):
+        storage = mock.Mock()
+        storage.get_snapshot.side_effect = lambda sid: {
+            "id": sid,
+            "size": sizes[sid],
+        }
+        with mock.patch.object(
+            self.admin, "_storage_api", return_value=storage
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.PYPE_SNAPSHOT_REGISTRY",
+            str(self.registry_path),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._get_instance_id",
+            return_value="srv-self",
+        ), mock.patch.object(
+            self.admin, "_merge_snapshots"
+        ) as merge:
+            self.admin._compact(args or self._args(), self.log)
+        return merge
+
+    def _messages(self):
+        return " ".join(
+            str(c[0][0]) for c in self.log.log.info.call_args_list
+        )
+
+    def test_small_snapshots_are_selected(self):
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "p/programs/b": {"snapshot_id": "s2", "in_snapshot_path": "/b"},
+            }
+        )
+        self._run({"s1": 900_000_000, "s2": 500_000_000})
+        self.assertIn("Merging 2 snapshots", self._messages())
+
+    def test_a_large_snapshot_is_left_alone(self):
+        """Merging a 20 GB annotation would penalise every small-file step."""
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "p/programs/b": {"snapshot_id": "s2", "in_snapshot_path": "/b"},
+                "/ref/big.fa": {"snapshot_id": "big", "in_snapshot_path": "/r"},
+            }
+        )
+        self._run(
+            {
+                "s1": 900_000_000,
+                "s2": 500_000_000,
+                "big": 20_000_000_000,
+            }
+        )
+        messages = self._messages()
+        self.assertIn("Leaving big alone", messages)
+        self.assertIn("Merging 2 snapshots", messages)
+
+    def test_one_small_snapshot_is_not_worth_merging(self):
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "/ref/big.fa": {"snapshot_id": "big", "in_snapshot_path": "/r"},
+            }
+        )
+        merge = self._run({"s1": 900_000_000, "big": 20_000_000_000})
+        merge.assert_not_called()
+        self.assertIn("Nothing to gain", self._messages())
+
+    def test_entries_sharing_a_snapshot_are_counted_once(self):
+        """A previous compaction, or a multi-file harvest, shares an id."""
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "p/programs/b": {"snapshot_id": "s1", "in_snapshot_path": "/b"},
+                "p/programs/c": {"snapshot_id": "s2", "in_snapshot_path": "/c"},
+            }
+        )
+        self._run({"s1": 900_000_000, "s2": 500_000_000})
+        self.assertIn("Merging 2 snapshots covering 3 registry", self._messages())
+
+    def test_dry_run_changes_nothing(self):
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "p/programs/b": {"snapshot_id": "s2", "in_snapshot_path": "/b"},
+            }
+        )
+        merge = self._run({"s1": 900_000_000, "s2": 500_000_000})
+        merge.assert_not_called()
+
+    def test_an_empty_registry_is_not_an_error(self):
+        self._registry({})
+        merge = self._run({})
+        merge.assert_not_called()
+
+    def test_an_unreadable_snapshot_is_skipped_loudly(self):
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "p/programs/b": {"snapshot_id": "gone", "in_snapshot_path": "/b"},
+                "p/programs/c": {"snapshot_id": "s2", "in_snapshot_path": "/c"},
+            }
+        )
+        storage = mock.Mock()
+
+        def get(sid):
+            if sid == "gone":
+                raise RuntimeError("404")
+            return {"id": sid, "size": 500_000_000}
+
+        storage.get_snapshot.side_effect = get
+        with mock.patch.object(
+            self.admin, "_storage_api", return_value=storage
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.PYPE_SNAPSHOT_REGISTRY",
+            str(self.registry_path),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._get_instance_id",
+            return_value="srv-self",
+        ), mock.patch.object(self.admin, "_merge_snapshots"):
+            self.admin._compact(self._args(), self.log)
+        self.assertTrue(self.log.log.warning.called)
+        self.assertIn("Merging 2 snapshots", self._messages())
+
+
+class TestRegistryDurability(unittest.TestCase):
+    """A lost coordinator must not mean a lost profile.
+
+    The snapshots survive the instance, but nothing maps paths to them without
+    the registry, so they become unfindable garbage that still bills and the
+    only recovery is a full rebuild.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.registry_path = Path(self.tmp.name) / "snapshot_registry.json"
+        self.admin = QueueAdmin()
+        self.log = mock.MagicMock()
+        self.storage = mock.Mock()
+
+    def _args(self, **over):
+        args = mock.Mock(workflow=None, profile=None, version=None)
+        for k, v in over.items():
+            setattr(args, k, v)
+        return args
+
+    def _patches(self):
+        return (
+            mock.patch.object(
+                self.admin, "_storage_api", return_value=self.storage
+            ),
+            mock.patch(
+                "pype.pype_modules.queues.scaleway.PYPE_SNAPSHOT_REGISTRY",
+                str(self.registry_path),
+            ),
+            mock.patch(
+                "pype.pype_modules.queues.scaleway._get_instance_id",
+                return_value="srv-self",
+            ),
+        )
+
+    def test_tags_identify_workflow_profile_and_version(self):
+        tags = QueueAdmin._registry_tags(
+            self._args(workflow="video", profile="yolov8m", version="1.2.3")
+        )
+        self.assertEqual(
+            tags,
+            [
+                "pype-kind=profile-registry",
+                "pype-workflow=video",
+                "pype-profile=yolov8m",
+                "pype-version=1.2.3",
+            ],
+        )
+
+    def test_absent_fields_are_simply_omitted(self):
+        tags = QueueAdmin._registry_tags(self._args(profile="yolov8m"))
+        self.assertEqual(
+            tags, ["pype-kind=profile-registry", "pype-profile=yolov8m"]
+        )
+
+    def test_saving_without_a_registry_says_so(self):
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, self.assertRaises(PypeError) as ctx:
+            self.admin._save_registry(self._args(), self.log)
+        self.assertIn("No registry at", str(ctx.exception))
+
+    def test_the_snapshot_is_tagged_at_creation(self):
+        """A briefly untagged snapshot could be missed by a tag search."""
+        self.registry_path.write_text(json.dumps({"k": {"snapshot_id": "s"}}))
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, mock.patch(
+            "pype.pype_modules.queues.scaleway._provision_and_mount",
+            return_value=("vol-1", "/dev/sdx"),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._snapshot_and_detach",
+            return_value="snap-new",
+        ) as snap, mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copy2"
+        ), mock.patch("subprocess.run"):
+            self.admin._save_registry(
+                self._args(profile="yolov8m"), self.log
+            )
+        self.assertEqual(
+            snap.call_args.kwargs["tags"],
+            ["pype-kind=profile-registry", "pype-profile=yolov8m"],
+        )
+
+    def test_restoring_with_no_match_names_the_tags(self):
+        self.storage.list_snapshots.return_value = []
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, self.assertRaises(PypeError) as ctx:
+            self.admin._restore_registry(
+                self._args(profile="yolov8m"), self.log
+            )
+        self.assertIn("pype-profile=yolov8m", str(ctx.exception))
+
+    def test_restoring_prefers_the_newest_match(self):
+        self.storage.list_snapshots.return_value = [
+            {"id": "old", "created_at": "2026-01-01T00:00:00Z"},
+            {"id": "new", "created_at": "2026-08-01T00:00:00Z"},
+        ]
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, mock.patch(
+            "pype.pype_modules.queues.scaleway._restore_and_mount",
+            return_value=("vol-1", "/dev/sdx"),
+        ) as restore, mock.patch.object(
+            self.admin, "_discard_volume"
+        ), mock.patch.object(
+            Path, "is_file", return_value=True
+        ), mock.patch.object(
+            Path, "read_text", return_value="{}"
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copy2"
+        ):
+            self.admin._restore_registry(self._args(), self.log)
+        self.assertEqual(restore.call_args[0][2], "new")
+
+    def test_an_existing_registry_is_backed_up_not_clobbered(self):
+        """Whatever it names is the only handle on those snapshots."""
+        self.registry_path.write_text(json.dumps({"existing": {}}))
+        self.storage.list_snapshots.return_value = [
+            {"id": "snap", "created_at": "2026-08-01T00:00:00Z"}
+        ]
+        copies = []
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, mock.patch(
+            "pype.pype_modules.queues.scaleway._restore_and_mount",
+            return_value=("vol-1", "/dev/sdx"),
+        ), mock.patch.object(self.admin, "_discard_volume"), mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copy2",
+            side_effect=lambda a, b: copies.append((str(a), str(b))),
+        ), mock.patch.object(
+            Path, "is_file", return_value=True
+        ), mock.patch.object(
+            Path, "read_text", return_value="{}"
+        ):
+            self.admin._restore_registry(self._args(), self.log)
+        self.assertTrue(any(".bak" in dest for _src, dest in copies))
+        self.assertTrue(self.log.log.warning.called)
+
+
 class TestResourceCleanupCli(unittest.TestCase):
     """Listing is read-only; destruction takes ids the operator typed.
 
