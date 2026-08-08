@@ -644,13 +644,30 @@ class BaseQueue(ABC):
                 self._wait_for_next_cycle()
 
         finally:
-            self._discard_pending_commands()
-            # Before _finalize, so the carbon roll-up sees the coordinator.
-            self._stop_coordinator_monitor()
-            self._finalize(total_jobs)
-            # Flush after _finalize so carbon metadata (update_metadata) is included
-            self.runtime.flush()
-            self._cleanup_queue()
+            # Release the queue's resources first.  These are the only steps
+            # with a running cost: a cloud queue's instances keep billing until
+            # something terminates them, while everything below is bookkeeping
+            # that can be redone from the run directory.  Ordering cleanup last
+            # meant an exception, or a second Ctrl+C landing in _finalize,
+            # stranded every live instance.
+            #
+            # Each step is isolated for the same reason: one failure must not
+            # skip the rest.  KeyboardInterrupt is caught explicitly because it
+            # is not an Exception, and interrupting a shutdown is exactly when
+            # this matters most.
+            for label, step in (
+                ("queue cleanup", self._cleanup_queue),
+                ("discard pending commands", self._discard_pending_commands),
+                # Before _finalize, so the carbon roll-up sees the coordinator.
+                ("stop coordinator monitor", self._stop_coordinator_monitor),
+                ("finalize", lambda: self._finalize(total_jobs)),
+                # After _finalize so carbon metadata (update_metadata) is included
+                ("flush runtime", self.runtime.flush),
+            ):
+                try:
+                    step()
+                except (Exception, KeyboardInterrupt) as e:
+                    self.log.log.warning(f"Shutdown step '{label}' failed: {e}")
 
     # ===== Abstract Methods - Must Implement in Subclass =====
 

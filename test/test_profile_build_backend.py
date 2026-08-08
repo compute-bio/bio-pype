@@ -8,6 +8,7 @@ build had not run: "missing result files" for a file that had just been
 harvested, and "File ERROR" from a profile check that stat'ed the filesystem.
 """
 
+import datetime as _dt
 import json
 import subprocess
 import tempfile
@@ -16,6 +17,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from pype.exceptions import PypeError
 from pype.pype_modules.queues.scaleway import (
     _JOB_START_GRACE_S,
@@ -23,12 +26,14 @@ from pype.pype_modules.queues.scaleway import (
     _MARKER_JOB_STARTED,
     _PROVISION_TIMEOUT_S,
     _WORKER_STATE_DIR,
+    QueueAdmin,
     ScalewayCommandHandler,
     ScalewayQueue,
     SnapshotRegistry,
     StorageBackend,
 )
 from pype.utils.queue_base import BaseQueue
+from pype.utils.runlock import CoordinatorLock
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.runtime import JobStatus
 from pype.utils.overlay import (
@@ -685,6 +690,163 @@ class TestLogsArriveBeforeTheStatusIsWritten(unittest.TestCase):
         self.assertIsNone(
             BaseQueue._collect_job_artifacts(mock.Mock(), "r1", {})
         )
+
+
+class TestInstancesAreNotLeftRunning(unittest.TestCase):
+    """An instance nobody terminates keeps billing.
+
+    A Ctrl+C left eleven of them: instance termination was the last of five
+    unguarded shutdown steps, so anything that raised ahead of it — including
+    a second Ctrl+C landing in _finalize — skipped it entirely.
+    """
+
+    def _queue(self, n=3):
+        queue = ScalewayQueue.__new__(ScalewayQueue)
+        queue.log = mock.MagicMock()
+        queue._compute_api = mock.Mock()
+        queue._instance_info = {
+            f"r{i}": {"server_id": f"srv-{i}", "ip": f"1.2.3.{i}"}
+            for i in range(n)
+        }
+        return queue
+
+    def test_every_tracked_instance_is_terminated(self):
+        queue = self._queue()
+        queue._terminate_tracked_instances("test")
+        self.assertEqual(queue._compute_api.server_action.call_count, 3)
+        self.assertEqual(queue._instance_info, {})
+
+    def test_one_failure_does_not_strand_the_others(self):
+        queue = self._queue()
+        queue._compute_api.server_action.side_effect = [
+            RuntimeError("boom"),
+            None,
+            None,
+        ]
+        queue._terminate_tracked_instances("test")
+        self.assertEqual(queue._compute_api.server_action.call_count, 3)
+        self.assertTrue(queue.log.log.warning.called)
+
+    def test_it_is_idempotent(self):
+        """atexit and _cleanup_queue must not fight over the same server."""
+        queue = self._queue()
+        queue._terminate_tracked_instances("first")
+        queue._terminate_instances_atexit()
+        self.assertEqual(queue._compute_api.server_action.call_count, 3)
+
+    def test_the_atexit_hook_does_nothing_when_all_is_well(self):
+        queue = self._queue(n=0)
+        queue._terminate_instances_atexit()
+        queue._compute_api.server_action.assert_not_called()
+
+    def test_a_failure_names_the_recovery_command(self):
+        queue = self._queue(n=1)
+        queue._compute_api.server_action.side_effect = RuntimeError("nope")
+        queue._terminate_tracked_instances("test")
+        warning = queue.log.log.warning.call_args[0][0]
+        self.assertIn("terminate <id>", warning)
+
+
+class TestResourceCleanupCli(unittest.TestCase):
+    """Listing is read-only; destruction takes ids the operator typed.
+
+    The previous `orphans` command tried to work out which instances a live
+    coordinator claimed. That only works on the coordinator, cannot see runs on
+    another host, and fell back to instance age, which is meaningless when a
+    genomics step legitimately runs for 24 hours.
+    """
+
+    def setUp(self):
+        self.admin = QueueAdmin()
+        self.log = mock.MagicMock()
+
+    def _messages(self):
+        return " ".join(
+            str(c[0][0]) for c in self.log.log.info.call_args_list
+        )
+
+    def test_listing_instances_terminates_nothing(self):
+        api = mock.Mock()
+        api.list_servers.return_value = [
+            {
+                "id": "srv-1",
+                "name": "pype-wkr-a",
+                "state": "running",
+                "commercial_type": "DEV1-S",
+                "creation_date": "2026-08-08T00:00:00Z",
+            }
+        ]
+        self.admin._list_instances(
+            api, mock.Mock(all=False), self.log
+        )
+        api.server_action.assert_not_called()
+        self.assertIn("srv-1", self._messages())
+
+    def test_listing_warns_that_some_may_be_live(self):
+        api = mock.Mock()
+        api.list_servers.return_value = [
+            {"id": "srv-1", "name": "pype-wkr-a", "creation_date": None}
+        ]
+        self.admin._list_instances(api, mock.Mock(all=False), self.log)
+        self.assertIn("running pipeline", self._messages())
+
+    def test_terminate_deletes_exactly_the_ids_given(self):
+        api = mock.Mock()
+        args = mock.Mock(ids=["srv-1", "srv-2"], older_than_hours=None)
+        self.admin._terminate(api, args, self.log)
+        self.assertEqual(
+            [c[0][0] for c in api.server_action.call_args_list],
+            ["srv-1", "srv-2"],
+        )
+        api.list_servers.assert_not_called()
+
+    def test_terminate_with_no_ids_does_nothing(self):
+        api = mock.Mock()
+        args = mock.Mock(ids=[], older_than_hours=None)
+        self.admin._terminate(api, args, self.log)
+        api.server_action.assert_not_called()
+
+    def test_older_than_selects_by_age_and_keeps_explicit_ids(self):
+        api = mock.Mock()
+        now = _dt.datetime.now(_dt.timezone.utc)
+        api.list_servers.return_value = [
+            {
+                "id": "srv-old",
+                "creation_date": (now - _dt.timedelta(hours=30)).isoformat(),
+            },
+            {
+                "id": "srv-young",
+                "creation_date": (now - _dt.timedelta(hours=1)).isoformat(),
+            },
+        ]
+        args = mock.Mock(ids=["srv-named"], older_than_hours=26)
+        self.admin._terminate(api, args, self.log)
+        terminated = [c[0][0] for c in api.server_action.call_args_list]
+        self.assertIn("srv-named", terminated)
+        self.assertIn("srv-old", terminated)
+        self.assertNotIn("srv-young", terminated)
+
+    def test_one_failure_does_not_stop_the_rest(self):
+        """An attached volume refuses while its instance shuts down."""
+        delete = mock.Mock(side_effect=[RuntimeError("in use"), None, None])
+        QueueAdmin._delete_resources(
+            ["a", "b", "c"], delete, "volume", self.log
+        )
+        self.assertEqual(delete.call_count, 3)
+        self.assertTrue(self.log.log.warning.called)
+
+    def test_age_is_rendered_for_humans(self):
+        now = _dt.datetime.now(_dt.timezone.utc)
+        self.assertTrue(
+            QueueAdmin._age((now - _dt.timedelta(hours=3)).isoformat())
+            .endswith("h")
+        )
+        self.assertTrue(
+            QueueAdmin._age((now - _dt.timedelta(days=5)).isoformat())
+            .endswith("d")
+        )
+        self.assertEqual(QueueAdmin._age(None), "?")
+        self.assertEqual(QueueAdmin._age("not a date"), "?")
 
 
 class TestARunningJobsLogsAreReachable(unittest.TestCase):

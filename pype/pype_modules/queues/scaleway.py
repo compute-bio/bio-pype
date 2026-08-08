@@ -18,6 +18,8 @@ image) are exposed through the QueueAdmin class at the end of this file:
   pype queues scaleway {spawn,save-image,terminate}
 """
 
+import atexit
+import datetime as _dt
 import hashlib
 import json
 import math
@@ -31,11 +33,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+import yaml
 from pathlib import Path
 from typing import Any, Optional
 
 from pype.__config__ import (
     PYPE_CARBON_CACHE,
+    PYPE_LOGDIR,
     PYPE_CARBON_COUNTRY,
     PYPE_CO2EQ_SRC,
     PYPE_MAX_JOBS_IN_QUEUE,
@@ -43,6 +48,7 @@ from pype.__config__ import (
     PYPE_SNAPSHOT_REGISTRY,
 )
 from pype.exceptions import PypeError
+from pype.utils.runlock import CoordinatorLock
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.overlay import OverlayVolume, get_build_context
 from pype.utils.queue_base import BaseQueue
@@ -537,6 +543,33 @@ class ScalewayStorageAPI:
     def get_volume(self, volume_id: str) -> dict:
         return self._block_request("GET", f"volumes/{volume_id}")
 
+    def list_volumes(self, name_prefix: Optional[str] = None) -> list[dict]:
+        """Every block volume in the zone, optionally filtered by name prefix.
+
+        Transient volumes are named pype-tmp-*.  Terminating an instance from
+        the console does not necessarily take its volumes with it, and the
+        manifest that would have named them is in the run directory of a
+        coordinator that is no longer running.
+        """
+        volumes: list[dict] = []
+        page = 1
+        while True:
+            data = self._block_request(
+                "GET", f"volumes?page_size=100&page={page}"
+            )
+            batch = data.get("volumes", [])
+            if not batch:
+                break
+            volumes.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        if name_prefix:
+            volumes = [
+                v for v in volumes if (v.get("name") or "").startswith(name_prefix)
+            ]
+        return volumes
+
     def delete_volume(self, volume_id: str) -> None:
         self._block_request("DELETE", f"volumes/{volume_id}")
 
@@ -589,6 +622,34 @@ class ScalewayStorageAPI:
 
     def get_snapshot(self, snapshot_id: str) -> dict:
         return self._block_request("GET", f"snapshots/{snapshot_id}")
+
+    def list_snapshots(self, name_prefix: Optional[str] = None) -> list[dict]:
+        """Every snapshot in the zone, optionally filtered by name prefix.
+
+        pype names them pype-prof-* (programs and reference data) and
+        pype-out-* (harvested step outputs).  Nothing else knows they exist once
+        the registry naming them is gone, so this is the only way to find them.
+        """
+        snapshots: list[dict] = []
+        page = 1
+        while True:
+            data = self._block_request(
+                "GET", f"snapshots?page_size=100&page={page}"
+            )
+            batch = data.get("snapshots", [])
+            if not batch:
+                break
+            snapshots.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        if name_prefix:
+            snapshots = [
+                s
+                for s in snapshots
+                if (s.get("name") or "").startswith(name_prefix)
+            ]
+        return snapshots
 
     def delete_snapshot(self, snapshot_id: str) -> None:
         self._block_request("DELETE", f"snapshots/{snapshot_id}")
@@ -740,6 +801,30 @@ class ScalewayComputeAPI:
 
     def get_server(self, server_id: str) -> dict:
         return self._request("GET", f"servers/{server_id}")["server"]
+
+    def list_servers(self, name_prefix: Optional[str] = None) -> list[dict]:
+        """Every server in the zone, optionally filtered by name prefix.
+
+        Used to find workers a coordinator left behind: they are named
+        pype-wkr-*, and once the coordinator is gone nothing else knows they
+        exist.
+        """
+        servers: list[dict] = []
+        page = 1
+        while True:
+            data = self._request("GET", f"servers?per_page=100&page={page}")
+            batch = data.get("servers", [])
+            if not batch:
+                break
+            servers.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        if name_prefix:
+            servers = [
+                s for s in servers if (s.get("name") or "").startswith(name_prefix)
+            ]
+        return servers
 
     def delete_server(self, server_id: str) -> None:
         self._request("DELETE", f"servers/{server_id}")
@@ -2175,6 +2260,7 @@ class ScalewayQueue(BaseQueue):
         handler.attach_instances(
             self._instance_info.get, lambda: self._ssh_key_path
         )
+        atexit.register(self._terminate_instances_atexit)
         # Working registry: snapshot IDs accumulated from completed steps; persisted
         # alongside pipeline_runtime.yaml so resume picks up where it left off.
         self._working_registry_path = os.path.join(
@@ -2321,14 +2407,41 @@ class ScalewayQueue(BaseQueue):
         )
         self._initialize_api_watchers()
 
-    def _cleanup_queue(self) -> None:
+    def _terminate_tracked_instances(self, reason: str) -> None:
+        """Terminate every instance this queue still knows about.
+
+        Idempotent: each entry is dropped as it goes, so the atexit hook and
+        _cleanup_queue cannot fight over the same server, and whichever runs
+        second finds nothing to do.
+        """
         for run_id, info in list(self._instance_info.items()):
+            server_id = info.get("server_id")
+            self._instance_info.pop(run_id, None)
+            if not server_id:
+                continue
             try:
-                self._compute_api.server_action(info["server_id"], "terminate")
+                self._compute_api.server_action(server_id, "terminate")
+                self.log.log.info(f"Terminated {server_id} ({reason})")
             except Exception as e:
                 self.log.log.warning(
-                    f"Failed to terminate {info['server_id']} during cleanup: {e}"
+                    f"Failed to terminate {server_id} during {reason}: {e}. "
+                    f"Run 'pype queues scaleway terminate <id>' to "
+                    f"reclaim it."
                 )
+
+    def _terminate_instances_atexit(self) -> None:
+        """Last resort for a path that never reaches execute()'s finally.
+
+        An interpreter torn down by an unhandled exception, or a shutdown whose
+        cleanup itself was interrupted, would otherwise leave instances running
+        and billing with nothing left that knows their ids.
+        """
+        if not self._instance_info:
+            return
+        self._terminate_tracked_instances("interpreter exit")
+
+    def _cleanup_queue(self) -> None:
+        self._terminate_tracked_instances("queue cleanup")
         if self._ssh_key_path:
             shutil.rmtree(
                 os.path.dirname(self._ssh_key_path), ignore_errors=True
@@ -3137,9 +3250,146 @@ class QueueAdmin:
         elif args.action == "save-image":
             image_name = args.image_name or worker_image_name(args.image)
             api.create_worker_image(args.server_id, image_name, log.log)
+        elif args.action == "instances":
+            self._list_instances(api, args, log)
+        elif args.action == "volumes":
+            self._list_volumes(log)
+        elif args.action == "snapshots":
+            self._list_snapshots(log)
         elif args.action == "terminate":
-            api.server_action(args.server_id, "terminate")
-            log.log.info(f"Terminated {args.server_id}")
+            self._terminate(api, args, log)
+        elif args.action == "delete-volume":
+            self._delete_resources(
+                args.ids, self._storage_api().delete_volume, "volume", log
+            )
+        elif args.action == "delete-snapshot":
+            self._delete_resources(
+                args.ids, self._storage_api().delete_snapshot, "snapshot", log
+            )
+
+    # --- listing --------------------------------------------------------
+    #
+    # Read-only, deliberately.  These say what exists; they never decide what
+    # is safe to remove.  Working out which instances a live coordinator is
+    # driving is only possible on that coordinator, cannot see runs on another
+    # host, and cannot use instance age as a proxy (a genomics step routinely
+    # runs 4 to 24 hours).  So the operator reads the list, removes the ids
+    # they know are live, and deletes the rest.
+
+    @staticmethod
+    def _age(created: Optional[str]) -> str:
+        if not created:
+            return "?"
+        try:
+            when = _dt.datetime.fromisoformat(created.replace("Z", "+00:00"))
+        except ValueError:
+            return "?"
+        delta = _dt.datetime.now(_dt.timezone.utc) - when
+        hours = delta.total_seconds() / 3600
+        return f"{hours:.1f}h" if hours < 48 else f"{hours / 24:.1f}d"
+
+    def _list_instances(self, api, args, log) -> None:
+        servers = api.list_servers(
+            name_prefix=None if args.all else "pype-wkr-"
+        )
+        if not servers:
+            log.log.info("No instances found")
+            return
+        for server in servers:
+            log.log.info(
+                f"{server['id']}  {self._age(server.get('creation_date')):>6}  "
+                f"{server.get('state', '?'):<10} "
+                f"{server.get('commercial_type', '?'):<12} "
+                f"{(server.get('public_ip') or {}).get('address') or '-':<15} "
+                f"{server.get('name')}"
+            )
+        log.log.info(
+            f"{len(servers)} instance(s). Some may belong to a running "
+            f"pipeline: terminate only ids you know are idle."
+        )
+
+    def _list_volumes(self, log) -> None:
+        volumes = self._storage_api().list_volumes(name_prefix="pype-")
+        if not volumes:
+            log.log.info("No pype-* volumes found")
+            return
+        for volume in volumes:
+            attached = "attached" if volume.get("references") else "free"
+            log.log.info(
+                f"{volume['id']}  {self._age(volume.get('created_at')):>6}  "
+                f"{volume.get('status', '?'):<12} {attached:<9} "
+                f"{(volume.get('size') or 0) / 1_000_000_000:>7.1f} GB  "
+                f"{volume.get('name')}"
+            )
+        log.log.info(f"{len(volumes)} volume(s)")
+
+    def _list_snapshots(self, log) -> None:
+        snapshots = self._storage_api().list_snapshots(name_prefix="pype-")
+        if not snapshots:
+            log.log.info("No pype-* snapshots found")
+            return
+        total = 0
+        for snapshot in snapshots:
+            size = (snapshot.get("size") or 0) / 1_000_000_000
+            total += size
+            log.log.info(
+                f"{snapshot['id']}  "
+                f"{self._age(snapshot.get('created_at')):>6}  "
+                f"{snapshot.get('status', '?'):<12} {size:>7.1f} GB  "
+                f"{snapshot.get('name')}"
+            )
+        log.log.info(f"{len(snapshots)} snapshot(s), {total:.1f} GB total")
+
+    # --- destruction ----------------------------------------------------
+
+    def _terminate(self, api, args, log) -> None:
+        ids = list(args.ids)
+        if args.older_than_hours is not None:
+            cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(
+                hours=args.older_than_hours
+            )
+            for server in api.list_servers(name_prefix="pype-wkr-"):
+                created = server.get("creation_date")
+                if not created:
+                    continue
+                try:
+                    when = _dt.datetime.fromisoformat(
+                        created.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    continue
+                if when < cutoff and server["id"] not in ids:
+                    ids.append(server["id"])
+        if not ids:
+            log.log.info("Nothing to terminate")
+            return
+        self._delete_resources(
+            ids,
+            lambda sid: api.server_action(sid, "terminate"),
+            "instance",
+            log,
+        )
+
+    @staticmethod
+    def _delete_resources(ids, delete, label, log) -> None:
+        """Delete each id, reporting every outcome.
+
+        One failure never stops the rest: a volume that is still attached is
+        expected to refuse while its instance shuts down, and the operator
+        should still see the others go.
+        """
+        failed = 0
+        for resource_id in ids:
+            try:
+                delete(resource_id)
+                log.log.info(f"Deleted {label} {resource_id}")
+            except Exception as e:
+                failed += 1
+                log.log.warning(f"Failed to delete {label} {resource_id}: {e}")
+        if failed:
+            log.log.warning(
+                f"{failed} of {len(ids)} {label}(s) could not be deleted"
+            )
 
     def _parse(self, subparser, module_name, argv):
         """Build the verb parsers and parse what queues.py did not consume."""
@@ -3190,10 +3440,57 @@ class QueueAdmin:
             ),
         )
 
-        terminate = actions.add_parser(
-            "terminate", help="Terminate an instance"
+        instances = actions.add_parser(
+            "instances",
+            help="List pype worker instances (read-only)",
         )
-        terminate.add_argument("server_id", help="Instance to terminate")
+        instances.add_argument(
+            "--all",
+            action="store_true",
+            help="Include instances not named pype-wkr-*",
+        )
+        actions.add_parser(
+            "volumes", help="List pype block volumes (read-only)"
+        )
+        actions.add_parser(
+            "snapshots", help="List pype snapshots (read-only)"
+        )
+
+        terminate = actions.add_parser(
+            "terminate",
+            help=(
+                "Terminate instances by id. These may include workers of a "
+                "running pipeline: list them first and pass only ids you know "
+                "are idle."
+            ),
+        )
+        terminate.add_argument(
+            "ids", nargs="*", help="Instance ids to terminate"
+        )
+        terminate.add_argument(
+            "--older-than-hours",
+            type=int,
+            default=None,
+            help=(
+                "Also terminate every pype-wkr-* instance older than this. A "
+                "genomics step can legitimately run for many hours, so choose "
+                "a value larger than your longest job."
+            ),
+        )
+
+        delete_volume = actions.add_parser(
+            "delete-volume", help="Delete block volumes by id"
+        )
+        delete_volume.add_argument(
+            "ids", nargs="+", help="Volume ids to delete"
+        )
+
+        delete_snapshot = actions.add_parser(
+            "delete-snapshot", help="Delete snapshots by id"
+        )
+        delete_snapshot.add_argument(
+            "ids", nargs="+", help="Snapshot ids to delete"
+        )
 
         args = parser.parse_args(argv)
         if getattr(args, "action", None) is None:
@@ -3214,6 +3511,14 @@ class QueueAdmin:
                 "console, Identity and Access Management." % ", ".join(missing)
             )
         return ScalewayComputeAPI(
+            os.environ["SCW_SECRET_KEY"],
+            os.environ["SCW_DEFAULT_ZONE"],
+            os.environ.get("SCW_DEFAULT_PROJECT_ID"),
+        )
+
+    def _storage_api(self) -> ScalewayStorageAPI:
+        """Block-storage client, same credentials as _compute_api."""
+        return ScalewayStorageAPI(
             os.environ["SCW_SECRET_KEY"],
             os.environ["SCW_DEFAULT_ZONE"],
             os.environ.get("SCW_DEFAULT_PROJECT_ID"),
