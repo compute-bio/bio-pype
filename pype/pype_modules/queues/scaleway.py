@@ -3319,6 +3319,26 @@ class QueueAdmin:
 
     _REGISTRY_KIND_TAG = "pype-kind=profile-registry"
     _REGISTRY_IN_SNAPSHOT_NAME = "snapshot_registry.json"
+    # The workflow itself travels with the registry. The registry names
+    # snapshots, but the built profile YAML and the snippets live in
+    # PYPE_MODULES, so a coordinator holding only the registry has nothing to
+    # run: it reports the workflow as not installed and finds no pipelines.
+    _MODULES_IN_SNAPSHOT_NAME = "pype_modules"
+    _BUNDLE_MANIFEST_NAME = "pype_bundle.json"
+
+    @staticmethod
+    def _name_suffix(args, *fields: str) -> str:
+        """Slugged `-a-b-c` from whichever of *fields* are set, or ''.
+
+        Tags are what the commands search on, but a name is what a human reads
+        in the console and in `snapshots`, so both carry the identity.
+        """
+        parts = [
+            _slug(str(getattr(args, field)), 24)
+            for field in fields
+            if getattr(args, field, None)
+        ]
+        return "-" + "-".join(parts) if parts else ""
 
     @staticmethod
     def _registry_tags(args, include_kind: bool = True) -> list[str]:
@@ -3351,24 +3371,70 @@ class QueueAdmin:
         server_id = _get_instance_id()
         tags = self._registry_tags(args)
 
+        modules_dir = args.modules_dir or os.environ.get("PYPE_MODULES") or ""
+        modules_path = Path(modules_dir) if modules_dir else None
+        if modules_path and not modules_path.is_dir():
+            raise PypeError(
+                f"PYPE_MODULES points at {modules_path}, which is not a "
+                f"directory. Pass --modules-dir, or --no-modules to save the "
+                f"registry alone."
+            )
+        if args.no_modules:
+            modules_path = None
+        if modules_path is None:
+            log.log.warning(
+                "Saving the registry without the workflow modules. A fresh "
+                "coordinator will have the snapshot ids but no pipelines or "
+                "built profile, and will report the workflow as not installed."
+            )
+
+        data_bytes = registry_path.stat().st_size
+        entry_count = 2
+        if modules_path:
+            mod_bytes, mod_entries = _tree_footprint(modules_path)
+            data_bytes += mod_bytes
+            entry_count += mod_entries
+
         mount = Path(tempfile.mkdtemp(prefix="cow-registry-"))
         vol_id, _ = _provision_and_mount(
             storage,
             server_id,
             f"pype-tmp-registry-{_pype_ts()}",
-            _volume_size(registry_path.stat().st_size, 2),
+            _volume_size(data_bytes, entry_count),
             mount,
+            inodes=_volume_inodes(
+                entry_count, _volume_size(data_bytes, entry_count)
+            ),
         )
         try:
             shutil.copy2(
                 str(registry_path), str(mount / self._REGISTRY_IN_SNAPSHOT_NAME)
+            )
+            manifest = {
+                "registry_path": str(registry_path),
+                "modules_path": str(modules_path) if modules_path else None,
+                "saved_at": _dt.datetime.now(
+                    _dt.timezone.utc
+                ).isoformat(),
+                "tags": tags,
+            }
+            if modules_path:
+                shutil.copytree(
+                    str(modules_path),
+                    str(mount / self._MODULES_IN_SNAPSHOT_NAME),
+                    symlinks=True,
+                )
+            (mount / self._BUNDLE_MANIFEST_NAME).write_text(
+                json.dumps(manifest, indent=2)
             )
             subprocess.run(_sudo(["umount", str(mount)]), check=True)
             snap_id = _snapshot_and_detach(
                 storage,
                 server_id,
                 vol_id,
-                f"pype-registry-{_pype_ts()}",
+                f"pype-registry"
+                f"{self._name_suffix(args, 'workflow', 'profile', 'version')}"
+                f"-{_pype_ts()}",
                 tags=tags,
             )
         except Exception:
@@ -3377,8 +3443,9 @@ class QueueAdmin:
         shutil.rmtree(str(mount), ignore_errors=True)
 
         log.log.info(
-            f"Saved {len(entries)} registry entries to snapshot {snap_id} "
-            f"[{', '.join(tags)}]"
+            f"Saved {len(entries)} registry entries"
+            + (f" and {modules_path}" if modules_path else "")
+            + f" to snapshot {snap_id} [{', '.join(tags)}]"
         )
 
     def _restore_registry(self, args, log) -> None:
@@ -3435,12 +3502,71 @@ class QueueAdmin:
                     f"{registry_path} existed; kept a copy at {backup}"
                 )
             shutil.copy2(str(source), str(registry_path))
+            restored_modules = self._restore_modules(mount, args, log)
         finally:
             self._discard_volume(storage, server_id, vol_id, mount, log)
         log.log.info(
             f"Restored {len(entries)} registry entries from "
             f"{snapshot['id']} to {registry_path}"
         )
+        if restored_modules:
+            log.log.info(
+                f"Restored workflow modules to {restored_modules}. Point "
+                f"PYPE_MODULES at it (export PYPE_MODULES={restored_modules})."
+            )
+
+    def _restore_modules(self, mount: Path, args, log) -> Optional[Path]:
+        """Write the bundled workflow modules out, or explain why not.
+
+        Destination, in order: --modules-dir, the path recorded when the
+        bundle was saved, then PYPE_MODULES. Preferring the recorded path keeps
+        the new coordinator's layout identical to the old one, which matters
+        because each job's command carries an absolute PYPE_MODULES.
+        """
+        source = mount / self._MODULES_IN_SNAPSHOT_NAME
+        if not source.is_dir():
+            log.log.warning(
+                "This bundle carries no workflow modules; it was saved with "
+                "--no-modules or by an older pype. Install the workflow with "
+                "'pype registry install' before running a pipeline."
+            )
+            return None
+
+        manifest_file = mount / self._BUNDLE_MANIFEST_NAME
+        recorded = None
+        if manifest_file.is_file():
+            try:
+                recorded = json.loads(manifest_file.read_text()).get(
+                    "modules_path"
+                )
+            except (json.JSONDecodeError, OSError) as e:
+                log.log.warning(f"Bundle manifest unreadable: {e}")
+
+        target = Path(
+            args.modules_dir
+            or recorded
+            or os.environ.get("PYPE_MODULES")
+            or ""
+        )
+        if not str(target):
+            log.log.warning(
+                "Modules are in the bundle but there is nowhere to put them: "
+                "no --modules-dir, no path recorded in the bundle, and "
+                "PYPE_MODULES is unset."
+            )
+            return None
+
+        if target.exists() and any(target.iterdir()):
+            if not args.force:
+                log.log.warning(
+                    f"{target} already exists and is not empty; leaving it "
+                    f"alone. Pass --force to replace it."
+                )
+                return None
+            shutil.rmtree(str(target))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(str(source), str(target), symlinks=True)
+        return target
 
     # --- compaction -----------------------------------------------------
 
@@ -3520,11 +3646,47 @@ class QueueAdmin:
             return
 
         self._merge_snapshots(
-            storage, server_id, registry, by_snapshot, wasteful, args, log
+            storage,
+            server_id,
+            registry,
+            by_snapshot,
+            wasteful,
+            args,
+            log,
+            label=self._profiles_label(entries),
         )
 
+    @staticmethod
+    def _profiles_label(entries: dict) -> str:
+        """Which profiles a set of registry entries belongs to, for naming.
+
+        Program keys are `<profile>/programs/<key>`; reference files are keyed
+        by path and say nothing about their profile. A name is only a label, so
+        report what can be known and fall back rather than guessing.
+        """
+        profiles = sorted(
+            {
+                key.split("/", 1)[0]
+                for key in entries
+                if "/programs/" in key
+            }
+        )
+        if not profiles:
+            return "default"
+        if len(profiles) == 1:
+            return _slug(profiles[0], 24)
+        return f"{_slug(profiles[0], 16)}-and-{len(profiles) - 1}-more"
+
     def _merge_snapshots(
-        self, storage, server_id, registry, by_snapshot, wasteful, args, log
+        self,
+        storage,
+        server_id,
+        registry,
+        by_snapshot,
+        wasteful,
+        args,
+        log,
+        label: str = "default",
     ) -> None:
         """Restore, copy into one volume, snapshot, rewrite, delete.
 
@@ -3591,7 +3753,7 @@ class QueueAdmin:
                 storage,
                 server_id,
                 dest_vol_id,
-                f"pype-prof-compact-{_pype_ts()}",
+                f"pype-prof-compact-{label}-{_pype_ts()}",
             )
             dest_vol_id = None  # _snapshot_and_detach deleted it
             log.log.info(f"Wrote compacted snapshot {new_snap_id}")
@@ -3885,6 +4047,34 @@ class QueueAdmin:
                     "one keeps describing the old version."
                 ),
             )
+            registry_parser.add_argument(
+                "--modules-dir",
+                default=None,
+                help=(
+                    "Workflow modules to bundle, or where to restore them. "
+                    "Defaults to PYPE_MODULES on save, and on restore to the "
+                    "path recorded when the bundle was saved."
+                ),
+            )
+            if verb == "save-registry":
+                registry_parser.add_argument(
+                    "--no-modules",
+                    action="store_true",
+                    help=(
+                        "Save the registry alone. A fresh coordinator will "
+                        "then need 'pype registry install' before it can run "
+                        "anything."
+                    ),
+                )
+            else:
+                registry_parser.add_argument(
+                    "--force",
+                    action="store_true",
+                    help=(
+                        "Replace the modules directory if it already exists "
+                        "and is not empty"
+                    ),
+                )
 
         compact = actions.add_parser(
             "compact",

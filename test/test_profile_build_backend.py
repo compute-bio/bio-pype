@@ -852,6 +852,26 @@ class TestProfileCompaction(unittest.TestCase):
         self._run({"s1": 900_000_000, "s2": 500_000_000})
         self.assertIn("Merging 2 snapshots covering 3 registry", self._messages())
 
+    def test_the_compacted_snapshot_is_named_for_its_profile(self):
+        self.assertEqual(
+            QueueAdmin._profiles_label(
+                {"yolov8m/programs/onnx": {}, "/ref/genome.fa": {}}
+            ),
+            "yolov8m",
+        )
+
+    def test_several_profiles_are_summarised_rather_than_guessed(self):
+        label = QueueAdmin._profiles_label(
+            {"a/programs/x": {}, "b/programs/y": {}, "c/programs/z": {}}
+        )
+        self.assertEqual(label, "a-and-2-more")
+
+    def test_reference_only_entries_fall_back(self):
+        """Files keyed by path say nothing about which profile built them."""
+        self.assertEqual(
+            QueueAdmin._profiles_label({"/ref/genome.fa": {}}), "default"
+        )
+
     def test_dry_run_changes_nothing(self):
         self._registry(
             {
@@ -914,7 +934,14 @@ class TestRegistryDurability(unittest.TestCase):
         self.storage = mock.Mock()
 
     def _args(self, **over):
-        args = mock.Mock(workflow=None, profile=None, version=None)
+        args = mock.Mock(
+            workflow=None,
+            profile=None,
+            version=None,
+            modules_dir=None,
+            no_modules=True,
+            force=False,
+        )
         for k, v in over.items():
             setattr(args, k, v)
         return args
@@ -954,6 +981,29 @@ class TestRegistryDurability(unittest.TestCase):
             tags, ["pype-kind=profile-registry", "pype-profile=yolov8m"]
         )
 
+    def test_the_name_carries_the_identity_too(self):
+        """Tags are what commands search on; the name is what a human reads."""
+        suffix = QueueAdmin._name_suffix(
+            self._args(
+                workflow="video_processing",
+                profile="yolov8m",
+                version="2026.08.07-1",
+            ),
+            "workflow",
+            "profile",
+            "version",
+        )
+        self.assertEqual(suffix, "-video-processing-yolov8m-2026-08-07-1")
+
+    def test_the_name_omits_fields_that_were_not_given(self):
+        suffix = QueueAdmin._name_suffix(
+            self._args(profile="yolov8m"), "workflow", "profile", "version"
+        )
+        self.assertEqual(suffix, "-yolov8m")
+        self.assertEqual(
+            QueueAdmin._name_suffix(self._args(), "workflow", "profile"), ""
+        )
+
     def test_saving_without_a_registry_says_so(self):
         p1, p2, p3 = self._patches()
         with p1, p2, p3, self.assertRaises(PypeError) as ctx:
@@ -980,6 +1030,113 @@ class TestRegistryDurability(unittest.TestCase):
             snap.call_args.kwargs["tags"],
             ["pype-kind=profile-registry", "pype-profile=yolov8m"],
         )
+
+    def test_the_workflow_modules_travel_with_the_registry(self):
+        """A registry alone leaves a fresh coordinator with nothing to run.
+
+        The snapshot ids are useless without the built profile YAML and the
+        snippets, which live in PYPE_MODULES: pype reports the workflow as not
+        installed and finds no pipelines.
+        """
+        modules = Path(self.tmp.name) / "modules"
+        (modules / "profiles").mkdir(parents=True)
+        (modules / "profiles" / "yolov8m.yaml").write_text("info: {}\n")
+        self.registry_path.write_text(json.dumps({"k": {"snapshot_id": "s"}}))
+
+        copied = []
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, mock.patch(
+            "pype.pype_modules.queues.scaleway._provision_and_mount",
+            return_value=("vol-1", "/dev/sdx"),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._snapshot_and_detach",
+            return_value="snap-new",
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copytree",
+            side_effect=lambda s, d, **k: copied.append((str(s), str(d))),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copy2"
+        ), mock.patch(
+            "pathlib.Path.write_text"
+        ), mock.patch("subprocess.run"):
+            self.admin._save_registry(
+                self._args(no_modules=False, modules_dir=str(modules)),
+                self.log,
+            )
+        self.assertTrue(
+            any(src == str(modules) for src, _dst in copied),
+            f"modules were not bundled: {copied}",
+        )
+
+    def test_saving_without_modules_warns(self):
+        self.registry_path.write_text(json.dumps({"k": {"snapshot_id": "s"}}))
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3, mock.patch(
+            "pype.pype_modules.queues.scaleway._provision_and_mount",
+            return_value=("vol-1", "/dev/sdx"),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._snapshot_and_detach",
+            return_value="snap-new",
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copy2"
+        ), mock.patch("pathlib.Path.write_text"), mock.patch(
+            "subprocess.run"
+        ):
+            self.admin._save_registry(self._args(no_modules=True), self.log)
+        warning = " ".join(
+            str(c[0][0]) for c in self.log.log.warning.call_args_list
+        )
+        self.assertIn("not installed", warning)
+
+    def test_a_bundle_without_modules_says_what_to_do(self):
+        mount = Path(self.tmp.name) / "mount"
+        mount.mkdir()
+        result = self.admin._restore_modules(mount, self._args(), self.log)
+        self.assertIsNone(result)
+        warning = " ".join(
+            str(c[0][0]) for c in self.log.log.warning.call_args_list
+        )
+        self.assertIn("pype registry install", warning)
+
+    def test_modules_go_to_the_path_recorded_at_save_time(self):
+        """Each job's command carries an absolute PYPE_MODULES."""
+        mount = Path(self.tmp.name) / "mount"
+        (mount / QueueAdmin._MODULES_IN_SNAPSHOT_NAME).mkdir(parents=True)
+        (mount / QueueAdmin._MODULES_IN_SNAPSHOT_NAME / "x.yaml").write_text("")
+        recorded = Path(self.tmp.name) / "recorded_modules"
+        (mount / QueueAdmin._BUNDLE_MANIFEST_NAME).write_text(
+            json.dumps({"modules_path": str(recorded)})
+        )
+        target = self.admin._restore_modules(mount, self._args(), self.log)
+        self.assertEqual(target, recorded)
+        self.assertTrue((recorded / "x.yaml").is_file())
+
+    def test_an_existing_modules_dir_is_left_alone_without_force(self):
+        mount = Path(self.tmp.name) / "mount"
+        (mount / QueueAdmin._MODULES_IN_SNAPSHOT_NAME).mkdir(parents=True)
+        existing = Path(self.tmp.name) / "existing"
+        existing.mkdir()
+        (existing / "keep.me").write_text("mine")
+        (mount / QueueAdmin._BUNDLE_MANIFEST_NAME).write_text(
+            json.dumps({"modules_path": str(existing)})
+        )
+        result = self.admin._restore_modules(mount, self._args(), self.log)
+        self.assertIsNone(result)
+        self.assertTrue((existing / "keep.me").is_file())
+
+    def test_force_replaces_an_existing_modules_dir(self):
+        mount = Path(self.tmp.name) / "mount"
+        (mount / QueueAdmin._MODULES_IN_SNAPSHOT_NAME).mkdir(parents=True)
+        (mount / QueueAdmin._MODULES_IN_SNAPSHOT_NAME / "new.yaml").write_text("")
+        existing = Path(self.tmp.name) / "existing"
+        existing.mkdir()
+        (existing / "old.yaml").write_text("stale")
+        (mount / QueueAdmin._BUNDLE_MANIFEST_NAME).write_text(
+            json.dumps({"modules_path": str(existing)})
+        )
+        self.admin._restore_modules(mount, self._args(force=True), self.log)
+        self.assertTrue((existing / "new.yaml").is_file())
+        self.assertFalse((existing / "old.yaml").exists())
 
     def test_restoring_with_no_match_names_the_tags(self):
         self.storage.list_snapshots.return_value = []
