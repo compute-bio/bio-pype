@@ -856,18 +856,13 @@ class ScalewayComputeAPI:
     ) -> str:
         """Snapshot a prepared instance into a named private image.
 
-        Two paths, picked from the root volume type, because Scaleway does not
-        accept the same flow on both:
+        Two paths, because Scaleway rejects the same flow on both root volume
+        types: block storage must be *stopped* and snapshotted explicitly,
+        while local storage (l_ssd, the DEV1-* range) uses the `backup` action
+        and must be *running* (stopping it first returns HTTP 500).
 
-        - Block storage (``sbs_volume`` / ``b_ssd``): the instance must be
-          *stopped*, the root volume is snapshotted explicitly, and the image
-          is built from that snapshot.  The instance is powered back on after.
-        - Local storage (``l_ssd``, the DEV1-* range): the ``backup`` action
-          snapshots live through the hypervisor and requires the instance to be
-          *running*.  Stopping it first returns HTTP 500.
-
-        Returns the image id.  Name it with worker_image_name() so that
-        _initialize_queue finds it on the next run.
+        Returns the image id. Name it with worker_image_name() so
+        _initialize_queue finds it next run.
         """
         server = self.get_server(server_id)
         volumes = server.get("volumes", {})
@@ -1121,12 +1116,9 @@ def _tree_footprint(root: Path) -> tuple[int, int]:
     return data, entries
 
 
-# ext4 charges for more than the bytes it stores, and a conda env prefix pays
-# all of it: every file rounds up to a 4 KiB block, and the journal is a fixed
-# up-front cost.  Sizing on apparent bytes alone is what made a 1.21 GiB env
-# overflow a 1.4 GiB volume.  These volumes are also formatted with `-m 0`
-# (see _provision_and_mount) because the 5% root reserve buys nothing on a
-# single-purpose data volume that is snapshotted and destroyed.
+# ext4 charges for more than the bytes it stores: every file rounds up to a
+# 4 KiB block and the journal is a fixed cost. Sizing on apparent bytes alone
+# made a 1.21 GiB env overflow a 1.4 GiB volume.
 _EXT4_BLOCK_BYTES = 4096
 _EXT4_JOURNAL_BYTES = 128 * 1024 * 1024
 
@@ -1843,15 +1835,11 @@ class StorageBackend:
     def prepare_build(
         self, paths: list[str], program_keys: Optional[list[str]] = None
     ) -> None:
-        """Provision scratch volume; restore known program snapshots as lower dirs.
+        """Provision scratch volume; restore program snapshots as lower dirs.
 
-        For each program key found in the registry a CoW read-only volume is
-        restored and mounted.  The overlayfs over each path in `paths` is then
-        mounted with those lower dirs stacked above the original directory, making
-        already-staged SIFs visible at their original paths.  pull_profile_images
-        therefore sees sif_path.exists() == True and skips re-pulling them.
-
-        All volumes and mounts are tracked and torn down by cleanup().
+        Each known program is restored read-only and stacked over its original
+        directory, so pull_profile_images sees the artifact already present and
+        skips re-pulling it. Everything is tracked and torn down by cleanup().
         """
         if not paths:
             return
@@ -1963,16 +1951,12 @@ class StorageBackend:
     def stage_program(
         self, profile_name: str, program_key: str, artifact_path: Path
     ) -> None:
-        """Bootstrap: snapshot a SIF file or conda env prefix; record in registry.
+        """Snapshot a SIF file or conda env prefix; record it in the registry.
 
-        Called from pull_profile_images() after each successful singularity pull
-        or conda env create when storage_backend is provided.
-
-        bind_path is computed automatically:
-          - file  → artifact_path.parent  (directory containing the file)
-          - dir   → artifact_path         (the directory itself)
-        restore_program later bind-mounts merged_path(bind_path) → bind_path so
-        the tool finds its artifact at the original path without any substitution.
+        Called from pull_profile_images() after each pull or env create.
+        bind_path is the artifact's parent for a file and the directory itself
+        for a directory; restore_program later bind-mounts it back to that
+        original path, so no substitution is needed.
         """
         reg_key = f"{profile_name}/programs/{program_key}"
         if self._registry.get(reg_key) is not None:
@@ -2167,16 +2151,11 @@ class ScalewayCommandHandler(QueueCommandHandler):
     def coordinator_host_info(self) -> dict[str, Any]:
         """Name this instance the way the Scaleway console does.
 
-        There is no scheduler job id here, and a hostname does not locate an
-        instance in the console, so without this a cloud coordinator cannot be
-        matched to the machine it is billing. Raises when the metadata endpoint
-        is unreachable, which the caller treats as "no cloud identity" rather
-        than as a failure: the coordinator is provisioned outside pype
-        (_build_cloud_init only ever configures job instances) and need not be
-        a Scaleway instance at all.
-
-        Hostname and pid come from the caller's defaults, so they are recorded
-        either way.
+        A hostname does not locate an instance in the console, and there is no
+        scheduler job id here. Raises when the metadata endpoint is
+        unreachable; the caller treats that as "no cloud identity" and keeps
+        its hostname and pid defaults, since a coordinator need not be a
+        Scaleway instance at all.
         """
         return {"instance_id": _get_instance_id()}
 
@@ -2493,11 +2472,9 @@ class ScalewayQueue(BaseQueue):
             self.log.log.error(f"Failed to launch instance for {run_id}: {e}")
             return None
 
-        # Everything past poweron is waiting: boot, SSH, two rsyncs.  It used
-        # to run here, inside the loop's serial submission pass, so filling ten
-        # slots cost about fifteen minutes during which nothing was polled, no
-        # completion was noticed, no samples were collected, and finished
-        # instances idled at full price.  A thread does the waiting instead.
+        # Everything past poweron is waiting: boot, SSH, two rsyncs. Doing it
+        # here blocked the loop's submission pass for minutes per job, so a
+        # thread does the waiting instead.
         info = {
             "server_id": server_id,
             "ip": None,
@@ -2556,14 +2533,10 @@ class ScalewayQueue(BaseQueue):
             if info["abandoned"]:
                 return
 
-            # Sample the cache's mtime *before* the rsync that ships it.
-            # Reading it afterwards records anything written in between as
-            # already pushed, and since an hour's value is written once,
-            # `newest` never moves again and _refresh_carbon_cache never fires:
-            # the worker runs the whole hour on the flat fallback while the
-            # coordinator holds a real measurement.  Re-pushing a cache the
-            # worker already has costs one small rsync; skipping one costs the
-            # job's entire carbon record.
+            # Sample the mtime *before* the rsync that ships it. Reading it
+            # after records anything written in between as already pushed, and
+            # an hour's value is written once, so the catch-up push never fires
+            # and the worker runs the hour on the flat fallback.
             carbon_mtime_before_seed = self._carbon_cache_mtime()
             self._seed_worker_home(ip)
             info["carbon_pushed_at"] = carbon_mtime_before_seed
@@ -2629,14 +2602,9 @@ class ScalewayQueue(BaseQueue):
 
         env_block = "\n".join(f"export {k}='{v}'" for k, v in env_vars.items())
 
-        # Send the job's own output to the two files every reader already
-        # expects, the way parallel.py's _run_command does: QueueLogDir owns
-        # these paths, they are what _rsync_logs brings back, what
-        # a live log fetch reads, and what rotate_streams/get_snippet_logs
-        # operate on.  Without this the output went only to job.log, which is
-        # never collected and dies with the instance — so a failed cloud job
-        # left no stderr anywhere, and live log streaming had nothing to tail.
-        # job.log keeps the wrapper's own output (marker waits, exit code).
+        # Send the job's output to the two files every reader expects, as
+        # parallel.py's _run_command does. job.log keeps only the wrapper's own
+        # output, and is never collected.
         if log_dir:
             qlog = QueueLogDir(log_dir)
             log_mkdir = f"mkdir -p {shlex.quote(log_dir)}"
@@ -3064,16 +3032,11 @@ class ScalewayQueue(BaseQueue):
     def _seed_worker_home(self, ip: str) -> None:
         """Seed a fresh instance and signal that its job may start.
 
-        Two rsyncs.  PYPE_MODULES carries the workflow being developed, and
-        PYPE_HOME carries the registry built by the warm-up step plus the
-        carbon cache, which is what keeps the instance from calling the carbon
-        API for itself: it runs as a follower and reads only what is seeded
-        here (see _build_cloud_init).  ``logs`` is excluded because
-        PYPE_LOGDIR defaults inside PYPE_HOME and grows per run, and no
-        instance has any use for the coordinator's log history.
-
-        No --delete on PYPE_HOME: a pre-built image may already carry config
-        there that this coordinator does not have.
+        Two rsyncs: PYPE_MODULES for the workflow, PYPE_HOME for the registry
+        and the carbon cache a follower reads instead of calling the API.
+        `logs` is excluded (PYPE_LOGDIR lives inside and grows per run), and
+        PYPE_HOME takes no --delete since a pre-built image may carry config
+        this coordinator does not have.
         """
         pype_home = os.environ.get("PYPE_HOME") or os.path.join(
             os.path.expanduser("~"), ".bio_pype"
@@ -4121,10 +4084,7 @@ class QueueAdmin:
             "--image-name",
             dest="image_name",
             default=None,
-            help=(
-                "Override the image name. Defaults to the name the queue looks "
-                "for, pype-worker-<version>-<label>"
-            ),
+            help="Override the name; default pype-worker-<version>-<label>",
         )
 
         for verb, helptext in (
@@ -4153,18 +4113,16 @@ class QueueAdmin:
                 "--version",
                 default=None,
                 help=(
-                    "Workflow version. Including it makes the saved registry "
-                    "immutable: a new version saves a new snapshot and the old "
-                    "one keeps describing the old version."
+                    "Workflow version. Including it makes the saved bundle "
+                    "immutable: a new version saves a new snapshot."
                 ),
             )
             registry_parser.add_argument(
                 "--modules-dir",
                 default=None,
                 help=(
-                    "Workflow modules to bundle, or where to restore them. "
-                    "Defaults to PYPE_MODULES on save, and on restore to the "
-                    "path recorded when the bundle was saved."
+                    "Modules to bundle, or where to restore them. Defaults to "
+                    "PYPE_MODULES, or on restore the path recorded at save."
                 ),
             )
             if verb == "save-registry":
@@ -4172,27 +4130,22 @@ class QueueAdmin:
                     "--no-modules",
                     action="store_true",
                     help=(
-                        "Save the registry alone. A fresh coordinator will "
-                        "then need 'pype registry install' before it can run "
-                        "anything."
+                        "Save the registry alone; a fresh coordinator will "
+                        "then need 'pype registry install'."
                     ),
                 )
             else:
                 registry_parser.add_argument(
                     "--force",
                     action="store_true",
-                    help=(
-                        "Replace the modules directory if it already exists "
-                        "and is not empty"
-                    ),
+                    help="Replace a non-empty modules directory",
                 )
 
         check_registry = actions.add_parser(
             "check-registry",
             help=(
-                "Report registry entries whose snapshot no longer exists. "
-                "Exits non-zero if a program is missing, since no job can "
-                "succeed without it."
+                "Report registry entries whose snapshot is gone. Exits "
+                "non-zero if a program is missing."
             ),
         )
         check_registry.add_argument(
@@ -4204,9 +4157,8 @@ class QueueAdmin:
         compact = actions.add_parser(
             "compact",
             help=(
-                "Merge the profile registry's sub-1GB snapshots into one, "
-                "recovering the minimum-snapshot-size waste. Run on the "
-                "coordinator instance."
+                "Merge the registry's sub-floor snapshots, recovering the "
+                "minimum-snapshot-size waste. Run on the coordinator."
             ),
         )
         compact.add_argument(
@@ -4214,9 +4166,8 @@ class QueueAdmin:
             type=float,
             default=1.0,
             help=(
-                "Merge snapshots at or below this size. Above it a snapshot "
-                "wastes nothing and is left alone so jobs needing small files "
-                "do not have to restore large ones. Default: %(default)s"
+                "Merge snapshots at or below this size; larger ones waste "
+                "nothing and are left alone. Default: %(default)s"
             ),
         )
         compact.add_argument(
@@ -4279,8 +4230,7 @@ class QueueAdmin:
             default=None,
             help=(
                 "Also terminate every pype-wkr-* instance older than this. A "
-                "genomics step can legitimately run for many hours, so choose "
-                "a value larger than your longest job."
+                "step can legitimately run for hours; choose a larger value."
             ),
         )
 
