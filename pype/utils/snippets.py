@@ -810,6 +810,8 @@ class ChunksCommands:
         self.profile = profile
         self.commands = {}
         self.run_order = []
+        self.pending_io: dict = {}
+        self.pipes: dict = {}
 
     def add_chunks(
         self,
@@ -862,59 +864,7 @@ class ChunksCommands:
                 self.profile,
                 chunk.id,
             )
-            for input_file in chunk.input:
-                if input_file in ("None", "None(*)", "None(~)", "None(..)"):
-                    continue
-                if input_file.endswith("(*)"):
-                    input_file = input_file[:-3]
-                    self.commands[chunk.id].add_input(
-                        input_file, match="recursive"
-                    )
-                elif input_file.endswith("(~)"):
-                    # (~) binds the parent directory as read-only (a single mount
-                    # for the whole folder, e.g. a reference genome directory).
-                    # Risk: if any output file lives inside that same directory,
-                    # the container runtime will see a ro directory mount AND a rw
-                    # file mount for the same host path.  Docker resolves this with
-                    # last-mount-wins semantics; Singularity may error or silently
-                    # keep the ro constraint.  Either way the behaviour is undefined,
-                    # so we emit a warning when the overlap is detected.
-                    input_path = os.path.dirname(input_file)
-                    self.commands[chunk.id].add_input(input_path)
-                    overlapping = [
-                        out
-                        for out in chunk.output
-                        if out == input_path
-                        or out.startswith(input_path + os.sep)
-                    ]
-                    if overlapping:
-                        self.log.log.warning(
-                            "(~) wildcard binds '%s' as read-only, but output(s) %s "
-                            "reside inside the same directory. Container runtimes handle "
-                            "overlapping ro/rw bind mounts inconsistently; the output "
-                            "write may silently fail. Consider using a separate output "
-                            "directory or removing the (~) annotation.",
-                            input_path,
-                            overlapping,
-                        )
-                elif input_file.endswith("(..)"):
-                    input_file = input_file[:-4]
-                    input_file = os.path.join(
-                        os.path.dirname(input_file),
-                        basename_no_extension(input_file),
-                    )
-                    self.commands[chunk.id].add_input(
-                        input_file, match="recursive"
-                    )
-                else:
-                    self.commands[chunk.id].add_input(input_file)
-            for output in chunk.output:
-                if output == "None":
-                    continue
-                harvest = any(
-                    Path(r).is_relative_to(output) for r in result_paths
-                )
-                self.commands[chunk.id].add_output(output, harvest=harvest)
+            self.pending_io[chunk.id] = (chunk, result_paths)
             try:
                 self.commands[chunk.id].add_namespace(
                     self.profile.programs[chunk.attr["namespace"]]
@@ -927,15 +877,94 @@ class ChunksCommands:
         for chunk in chunks:
             try:
                 stdout_to = chunk.attr["stdout"]
-                self.commands[stdout_to].pipe_in(
-                    self.commands[chunk.id], local_script=True
-                )
+                if stdout_to not in self.commands:
+                    raise KeyError(stdout_to)
+                self.pipes.setdefault(stdout_to, []).append(chunk.id)
             except KeyError:
                 self.run_order.append(chunk.id)
+
+    def bind_io(self, chunk: CodeChunk, result_paths: set) -> None:
+        """Register a chunk's inputs/outputs on its Command.
+
+        Deferred until execution time so wildcard inputs are matched against
+        the filesystem as it is when the chunk runs.
+        """
+        command = self.commands[chunk.id]
+        for input_file in chunk.input:
+            if input_file in ("None", "None(*)", "None(~)", "None(..)"):
+                continue
+            if input_file.endswith("(*)"):
+                input_file = input_file[:-3]
+                command.add_input(input_file, match="recursive")
+            elif input_file.endswith("(~)"):
+                # (~) binds the parent directory as read-only (a single mount
+                # for the whole folder, e.g. a reference genome directory).
+                # Risk: if any output file lives inside that same directory,
+                # the container runtime will see a ro directory mount AND a rw
+                # file mount for the same host path.  Docker resolves this with
+                # last-mount-wins semantics; Singularity may error or silently
+                # keep the ro constraint.  Either way the behaviour is undefined,
+                # so we emit a warning when the overlap is detected.
+                input_path = os.path.dirname(input_file)
+                command.add_input(input_path)
+                overlapping = [
+                    out
+                    for out in chunk.output
+                    if out == input_path or out.startswith(input_path + os.sep)
+                ]
+                if overlapping:
+                    self.log.log.warning(
+                        "(~) wildcard binds '%s' as read-only, but output(s) %s "
+                        "reside inside the same directory. Container runtimes handle "
+                        "overlapping ro/rw bind mounts inconsistently; the output "
+                        "write may silently fail. Consider using a separate output "
+                        "directory or removing the (~) annotation.",
+                        input_path,
+                        overlapping,
+                    )
+            elif input_file.endswith("(..)"):
+                input_file = input_file[:-4]
+                input_file = os.path.join(
+                    os.path.dirname(input_file),
+                    basename_no_extension(input_file),
+                )
+                command.add_input(input_file, match="recursive")
+            else:
+                command.add_input(input_file)
+        for output in chunk.output:
+            if output == "None":
+                continue
+            harvest = any(Path(r).is_relative_to(output) for r in result_paths)
+            command.add_output(output, harvest=harvest)
+
+    def resolve_io(self, chunk_id: str) -> None:
+        """Bind IO for a chunk and everything piped into it, upstream first.
+
+        Idempotent: each chunk is bound at most once.
+        """
+        for source_id in self.pipes.get(chunk_id, []):
+            self.resolve_io(source_id)
+        pending = self.pending_io.pop(chunk_id, None)
+        if pending is not None:
+            self.bind_io(*pending)
+
+    def wire_pipes(self, chunk_id: str) -> None:
+        """Connect the upstream stages of a pipe, deepest first.
+
+        Command.pipe_in starts the upstream process, so every stage of the
+        chain must already be bound (see resolve_io) before this is called.
+        """
+        for source_id in self.pipes.get(chunk_id, []):
+            self.wire_pipes(source_id)
+            self.commands[chunk_id].pipe_in(
+                self.commands[source_id], local_script=True
+            )
 
     def run_chunks(self) -> None:
         """Run the chunks."""
         for chunk_id in self.run_order:
+            self.resolve_io(chunk_id)
+            self.wire_pipes(chunk_id)
             self.commands[chunk_id].release_stdout()
             self.commands[chunk_id].run(local_script=True)
             self.commands[chunk_id].close()
