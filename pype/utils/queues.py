@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from inspect import signature
 from time import sleep
@@ -782,6 +783,79 @@ class ResourceManager:
         raise NotImplementedError(
             f"{self.__class__.__name__} must implement get_stats()"
         )
+
+
+class JobCountQuotaManager(ResourceManager):
+    """A ResourceManager whose only constraint is a cap on concurrent jobs.
+
+    Subclasses implement get_current_queue_count(); everything else follows
+    from it.  A scheduler-backed queue reads the count from the scheduler and
+    leaves allocate/release as no-ops, while a queue that owns its own jobs
+    keeps a counter (see counted_locally below).
+
+    The arithmetic lives here rather than in each queue module because
+    `pct_full` and `available_slots` are reported side by side in the progress
+    output: three parallel copies is three chances for one of them to drift.
+    """
+
+    #: Subclasses that track their own jobs set this and get a thread-safe
+    #: counter; scheduler-backed ones leave it False and answer from the
+    #: scheduler, so allocate/release do nothing.
+    counted_locally: bool = False
+
+    def __init__(self, max_jobs: int):
+        self.max_jobs = max_jobs
+        self._current = 0
+        self._lock = threading.Lock()
+
+    def get_current_queue_count(self) -> int:
+        if not self.counted_locally:
+            raise NotImplementedError(
+                f"{self.__class__.__name__} must implement "
+                f"get_current_queue_count()"
+            )
+        with self._lock:
+            return self._current
+
+    def can_allocate(self, job_count: int = 1) -> bool:
+        return (self.max_jobs - self.get_current_queue_count()) >= job_count
+
+    def allocate(self, *args, **kwargs) -> None:
+        if self.counted_locally:
+            with self._lock:
+                self._current += 1
+
+    def release(self, *args, **kwargs) -> None:
+        if self.counted_locally:
+            with self._lock:
+                self._current = max(0, self._current - 1)
+
+    def get_stats(self) -> dict[str, Any]:
+        current = self.get_current_queue_count()
+        return {
+            "current_jobs": current,
+            "max_jobs": self.max_jobs,
+            "available_slots": self.max_jobs - current,
+            "pct_full": (
+                100.0 * current / self.max_jobs if self.max_jobs > 0 else 0
+            ),
+        }
+
+
+def count_scheduler_jobs(argv: list[str], fallback: int) -> int:
+    """Number of non-empty lines a scheduler's job listing prints.
+
+    `fallback` is returned when the command times out or is missing, which is
+    fail-safe only if the caller passes its own quota: an unreachable
+    scheduler then reads as "at quota" and nothing new is submitted.
+    """
+    try:
+        result = subprocess.run(
+            argv, capture_output=True, text=True, timeout=5
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return fallback
+    return len([line for line in result.stdout.split("\n") if line.strip()])
 
 
 # ========== Common Queue Operations ==========

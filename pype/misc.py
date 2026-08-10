@@ -1,5 +1,6 @@
 import datetime
 import gzip
+import json
 import os
 import secrets
 import string
@@ -218,6 +219,37 @@ def xopen(filename: str, mode: str = "r") -> Any:
         return sys.stdin if "r" in mode else sys.stdout
     opener = gzip.open if filename.endswith(".gz") else open
     return opener(filename, mode)
+
+
+def read_json(
+    path: Any, log: Any = None, label: str = "", default: Any = None
+) -> Any:
+    """Read a JSON file, reporting an unreadable one rather than hiding it.
+
+    Returns *default* (a fresh dict when none is given) for a file that does
+    not exist, which is the ordinary "nothing written yet" case and is not
+    logged.  A file that exists but cannot be read or parsed is a warning:
+    these files carry state nothing else records, so reading one as empty is
+    safe to continue on but never harmless.
+
+    *log* is either a pype ExtLog provider (with .log) or a plain logger.
+    """
+    if default is None:
+        default = {}
+    path = str(path)
+    if not os.path.isfile(path):
+        return default
+    try:
+        with open(path) as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError) as error:
+        logger = getattr(log, "log", log)
+        if logger is not None:
+            logger.warning(
+                "Unreadable %s at %s: %s"
+                % (label or "JSON file", path, error)
+            )
+        return default
 
 
 def check_exit_code(process, sting, results_dict, log):

@@ -23,7 +23,11 @@ from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
-from pype.utils.queues import ResourceManager, yaml_dump
+from pype.utils.queues import (
+    JobCountQuotaManager,
+    count_scheduler_jobs,
+    yaml_dump,
+)
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
 from pype.utils.runtime import JobStatus
 
@@ -287,44 +291,18 @@ class SlurmResourceMatcher(ResourceMatcher):
         return max(limits.accounts, key=lambda a: self._fairshare.get(a, 0.0))
 
 
-class SlurmQuotaManager(ResourceManager):
+class SlurmQuotaManager(JobCountQuotaManager):
     """Enforce a maximum number of concurrent jobs in the SLURM queue."""
 
     def __init__(self, max_jobs: int, username: str):
-        self.max_jobs = max_jobs
+        super().__init__(max_jobs)
         self.username = username
 
     def get_current_queue_count(self) -> int:
-        try:
-            result = subprocess.run(
-                ["squeue", "-u", self.username, "--noheader"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            return len([l for l in result.stdout.split("\n") if l.strip()])
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            return self.max_jobs  # fail-safe: assume at quota
-
-    def can_allocate(self, job_count: int = 1) -> bool:
-        return (self.max_jobs - self.get_current_queue_count()) >= job_count
-
-    def allocate(self, *args, **kwargs) -> None:
-        pass
-
-    def release(self, *args, **kwargs) -> None:
-        pass
-
-    def get_stats(self) -> dict[str, Any]:
-        current = self.get_current_queue_count()
-        return {
-            "current_jobs": current,
-            "max_jobs": self.max_jobs,
-            "available_slots": self.max_jobs - current,
-            "pct_full": (
-                100.0 * current / self.max_jobs if self.max_jobs > 0 else 0
-            ),
-        }
+        # Fail-safe on an unreachable scheduler: read as at quota.
+        return count_scheduler_jobs(
+            ["squeue", "-u", self.username, "--noheader"], self.max_jobs
+        )
 
 
 def get_resource_matcher(

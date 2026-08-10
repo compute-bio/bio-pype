@@ -1309,8 +1309,8 @@ class TestRegistryDurability(unittest.TestCase):
         with p1, p2, p3, mock.patch(
             "pype.pype_modules.queues.scaleway._restore_and_mount",
             return_value=("vol-1", "/dev/sdx"),
-        ) as restore, mock.patch.object(
-            self.admin, "_discard_volume"
+        ) as restore, mock.patch(
+            "pype.pype_modules.queues.scaleway._discard_mounted_volume"
         ), mock.patch.object(
             Path, "is_file", return_value=True
         ), mock.patch.object(
@@ -1332,7 +1332,9 @@ class TestRegistryDurability(unittest.TestCase):
         with p1, p2, p3, mock.patch(
             "pype.pype_modules.queues.scaleway._restore_and_mount",
             return_value=("vol-1", "/dev/sdx"),
-        ), mock.patch.object(self.admin, "_discard_volume"), mock.patch(
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._discard_mounted_volume"
+        ), mock.patch(
             "pype.pype_modules.queues.scaleway.shutil.copy2",
             side_effect=lambda a, b: copies.append((str(a), str(b))),
         ), mock.patch.object(
