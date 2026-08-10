@@ -45,10 +45,8 @@ from pype.utils.queues import register  # noqa: F401 — queue module entry poin
 from pype.utils.queues import (
     JobCountQuotaManager,
     count_scheduler_jobs,
-    yaml_dump,
 )
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
-from pype.utils.runtime import JobStatus
 
 MAX_JOBS_IN_QUEUE = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE else 100
 

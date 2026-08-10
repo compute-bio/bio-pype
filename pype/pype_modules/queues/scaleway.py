@@ -35,8 +35,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from collections import defaultdict
+from collections.abc import Callable, Iterator
+
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Optional
 
 from pype.__config__ import (
     PYPE_CARBON_CACHE,
@@ -54,6 +57,7 @@ from pype.utils.queue_base import BaseQueue
 from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
 from pype.utils.queues import JobCountQuotaManager
+from pype.utils.resource_matcher import parse_mem_to_gb
 from pype.utils.runtime import JobStatus
 
 SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
@@ -966,7 +970,6 @@ def _select_instance_type(
     Sorts candidates by hourly_price ascending; falls back to (ncpus, ram).
     Returns fallback unchanged if no types are loaded or nothing fits.
     """
-    from pype.utils.resource_matcher import parse_mem_to_gb
 
     if not server_types:
         return fallback
@@ -1823,7 +1826,6 @@ class StorageBackend:
 
         Groups paths by snapshot_id so each snapshot is mounted at most once.
         """
-        from collections import defaultdict
 
         snap_to_paths: dict[str, list[str]] = defaultdict(list)
         result: dict[str, Optional[int]] = {}

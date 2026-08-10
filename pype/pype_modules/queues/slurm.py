@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from typing import Any, Optional
+import logging
 
 import yaml
 
@@ -26,10 +27,8 @@ from pype.utils.queues import register  # noqa: F401 — queue module entry poin
 from pype.utils.queues import (
     JobCountQuotaManager,
     count_scheduler_jobs,
-    yaml_dump,
 )
 from pype.utils.resource_matcher import PartitionConfig, ResourceMatcher
-from pype.utils.runtime import JobStatus
 
 MAX_JOBS_IN_QUEUE = PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE else 100
 
@@ -256,8 +255,6 @@ def get_user_fairshare(username: str) -> dict[str, float]:
                     pass
         return scores
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-        import logging
-
         logging.getLogger(__name__).warning(f"get_user_fairshare failed: {e}")
         return {}
 

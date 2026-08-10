@@ -16,6 +16,7 @@ import os
 import shlex
 import signal
 import subprocess
+import yaml as _yaml
 from concurrent.futures import CancelledError, ProcessPoolExecutor
 from typing import Any, Optional
 
@@ -37,7 +38,6 @@ from pype.utils.queues import register  # noqa: F401 — queue module entry poin
 from pype.utils.queues import (
     ResourceManager,
     cascade_cancel_dependents,
-    yaml_dump,
 )
 from pype.utils.runtime import JobStatus
 
@@ -161,8 +161,6 @@ class ParallelCommandHandler(QueueCommandHandler):
         if not self.runtime_file:
             return True
         try:
-            import yaml as _yaml
-
             with open(self.runtime_file, "r") as f:
                 runtime_data = _yaml.safe_load(f) or {}
             pid = None
