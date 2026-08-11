@@ -608,7 +608,11 @@ class CodeChunk:
                     else:
                         self.input.append(f"{value}{wildcard}")
                 elif io_switch == "_output_":
-                    self.output.append(args[item])
+                    value = args[item]
+                    if isinstance(value, list):
+                        self.output += value
+                    else:
+                        self.output.append(args[item])
 
 
 class ResultsChunk(CodeChunk):

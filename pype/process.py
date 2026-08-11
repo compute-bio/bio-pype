@@ -275,6 +275,11 @@ class Command:
 
     def add_output(self, out_file: str, harvest: bool = True) -> None:
         """Add output file to track."""
+        if not isinstance(out_file, str):
+            raise CommandError(
+                f"add_output expects a path string, got {type(out_file).__name__}: {out_file!r}",
+                command=self.name,
+            )
         if out_file not in self.outputs:
             self.outputs.append(out_file)
         self._output_harvest[out_file] = harvest
@@ -282,6 +287,11 @@ class Command:
 
     def add_input(self, in_file: str, match: str = "exact") -> None:
         """Add input file(s) to track."""
+        if not isinstance(in_file, str):
+            raise CommandError(
+                f"add_input expects a path string, got {type(in_file).__name__}: {in_file!r}",
+                command=self.name,
+            )
         if match == "recursive":
             for file_in in glob(f"{in_file}*"):
                 self.add_input(file_in, "exact")
