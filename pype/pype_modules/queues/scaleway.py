@@ -35,11 +35,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import yaml
+
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, ClassVar, Optional
 
 from pype.__config__ import (
     PYPE_CARBON_CACHE,
@@ -50,7 +52,7 @@ from pype.__config__ import (
     PYPE_SNAPSHOT_REGISTRY,
 )
 from pype.exceptions import PypeError
-from pype.misc import read_json
+from pype.misc import read_json, SubcommandHelpFormatter
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.overlay import OverlayVolume, get_build_context
 from pype.utils.queue_base import BaseQueue
@@ -58,6 +60,7 @@ from pype.utils.queue_commands import QueueCommandHandler
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
 from pype.utils.queues import JobCountQuotaManager
 from pype.utils.resource_matcher import parse_mem_to_gb
+from pype.utils.runlock import CoordinatorLock
 from pype.utils.runtime import JobStatus
 
 SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
@@ -105,7 +108,7 @@ _KEEP_FAILED_INSTANCES: bool = os.environ.get(
 
 # Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
 # so an image built from an older script would be reused forever.
-PYPE_SCW_WORKER_VERSION: str = "1.0.0"
+PYPE_SCW_WORKER_VERSION: str = "1.1.0"
 
 # Touched by the init script when provisioning is complete; the job script
 # polls for it before running any pype command.
@@ -229,7 +232,7 @@ apt-get update -qq
 apt-get install -y --no-install-recommends \
     python3 python3-venv python3-pip \
     wget curl ca-certificates \
-    util-linux e2fsprogs rsync git bzip2
+    util-linux e2fsprogs rsync git bzip2 rclone
 
 # SingularityCE
 SINGULARITY_VERSION="4.2.1"
@@ -1074,6 +1077,134 @@ def _discard_mounted_volume(
     _detach_and_delete(api, server_id, vol_id, log, context)
     if mount is not None:
         shutil.rmtree(str(mount), ignore_errors=True)
+
+
+def _require_rclone() -> None:
+    """Fail with the package name rather than a traceback from subprocess."""
+    if shutil.which("rclone") is None:
+        raise PypeError(
+            "rclone is not installed, and the results harvest uploads with "
+            "it. On the coordinator image: apt-get install -y rclone. An "
+            "instance built before PYPE_SCW_WORKER_VERSION 1.1.0 predates it; "
+            "rebuild the image with 'pype queues scaleway save-image'."
+        )
+
+
+def _rclone_remote_env() -> dict[str, str]:
+    """Configure the `scw` remote entirely from the environment.
+
+    rclone reads a remote's settings from RCLONE_CONFIG_<NAME>_* when no
+    config file names it, so nothing has to be written to disk or set up by
+    hand before the verb runs.
+    """
+    missing = [
+        v
+        for v in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_DEFAULT_ZONE")
+        if not os.environ.get(v)
+    ]
+    if missing:
+        raise PypeError(
+            "Scaleway Object Storage credentials incomplete: %s not set. The "
+            "access key pairs with the secret key already used for the API; "
+            "both are in the console under Identity and Access Management."
+            % ", ".join(missing)
+        )
+    # Object Storage is regional while the queue is zonal: fr-par-1 is a zone
+    # in the fr-par region, and the endpoint is named for the region.
+    zone = os.environ["SCW_DEFAULT_ZONE"]
+    region = zone.rsplit("-", 1)[0] if zone[-1].isdigit() else zone
+    env = dict(os.environ)
+    env.update(
+        {
+            "RCLONE_CONFIG_SCW_TYPE": "s3",
+            "RCLONE_CONFIG_SCW_PROVIDER": "Scaleway",
+            "RCLONE_CONFIG_SCW_ACCESS_KEY_ID": os.environ["SCW_ACCESS_KEY"],
+            "RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY": os.environ["SCW_SECRET_KEY"],
+            "RCLONE_CONFIG_SCW_REGION": region,
+            "RCLONE_CONFIG_SCW_ENDPOINT": f"s3.{region}.scw.cloud",
+        }
+    )
+    return env
+
+
+def _rclone_check_bucket(bucket: str, env: dict[str, str], log: Any) -> None:
+    """Fail early if the bucket is missing or the credentials do not reach it.
+
+    Scaleway supports HeadBucket, and the copies run with
+    --s3-no-check-bucket so the verb never silently creates one; this is the
+    one place that asks.
+    """
+    result = subprocess.run(
+        ["rclone", "lsd", f"scw:{bucket}", "--max-depth", "1"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise PypeError(
+            f"Cannot reach bucket {bucket!r}: {result.stderr.strip()}. Check "
+            f"the name, that it exists in region "
+            f"{env.get('RCLONE_CONFIG_SCW_REGION', '?')}, and that "
+            f"SCW_ACCESS_KEY has access to it."
+        )
+    log.log.debug(f"Bucket {bucket} is reachable")
+
+
+def _rclone_copy(
+    root: str,
+    rel_paths: list[str],
+    bucket: str,
+    prefix: str,
+    env: dict[str, str],
+    log: Any,
+) -> None:
+    """Copy *rel_paths*, resolved under *root*, to bucket/prefix/<rel_path>.
+
+    One invocation per source tree rather than one per file, and --files-from
+    is what makes the object key come out as the file's original path: rclone
+    preserves each entry's path relative to *root*, and both the in-snapshot
+    layout and an absolute path under `/` already are that path.
+    """
+    paths = [p for p in rel_paths if p]
+    if len(paths) != len(rel_paths):
+        # A registry entry naming a snapshot but no path inside it: the file
+        # is unreachable, and dropping it quietly would report a clean harvest
+        # that silently delivered fewer results than it claimed.
+        raise PypeError(
+            f"{len(rel_paths) - len(paths)} output(s) have a snapshot but no "
+            f"path recorded inside it, so they cannot be read. The working "
+            f"registry is malformed for those entries."
+        )
+    if not paths:
+        return
+    with tempfile.NamedTemporaryFile(
+        "wt", prefix="rclone-files-", suffix=".txt", delete=False
+    ) as f:
+        f.write("\n".join(paths) + "\n")
+        list_file = f.name
+    try:
+        result = subprocess.run(
+            [
+                "rclone",
+                "copy",
+                root,
+                f"scw:{bucket}/{prefix}",
+                "--files-from",
+                list_file,
+                "--s3-no-check-bucket",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        os.unlink(list_file)
+    if result.returncode != 0:
+        raise PypeError(
+            f"rclone exited {result.returncode} uploading to "
+            f"{bucket}/{prefix}: {result.stderr.strip()}"
+        )
+    log.log.info(f"Uploaded {len(paths)} file(s) from {root}")
 
 
 def _by_name_prefix(items: list[dict], prefix: Optional[str]) -> list[dict]:
@@ -2266,12 +2397,22 @@ class ScalewayQueue(BaseQueue):
         return merged
 
     def _save_working_registry(self) -> None:
+        """Rewrite the working registry, atomically.
+
+        This file is the only map from a result path to the snapshot holding
+        it, and it is rewritten after every completed step, so a crash partway
+        through a plain write would leave a truncated file and no way left to
+        name a finished step's outputs.  Same temp-then-os.replace as
+        Runtime.flush.
+        """
+        path = Path(self._working_registry_path)
+        tmp = path.with_suffix(f".tmp.{os.getpid()}")
         try:
-            Path(self._working_registry_path).write_text(
-                json.dumps(self._working_registry, indent=2)
-            )
+            tmp.write_text(json.dumps(self._working_registry, indent=2))
+            os.replace(tmp, path)
         except OSError as e:
             self.log.log.warning(f"Failed to save working registry: {e}")
+            tmp.unlink(missing_ok=True)
 
     def _initialize_queue(self) -> None:
         # Workflow slug: basename of PYPE_MODULES path (e.g. "somatic" from ~/pype_modules/somatic).
@@ -3142,12 +3283,42 @@ def execute(log: Any) -> None:
     ScalewayQueue(queuelog).execute()
 
 
-class QueueAdmin:
-    """Scaleway cli helpers.
+class ScalewayHelpFormatter(SubcommandHelpFormatter):
+    """Separates the scaleway verbs into what they are for.
 
-    Everything here is bootstrap work that has to happen *before* a run: the
-    queue creates and destroys its own workers, but nothing creates the
-    coordinator instance or the pre-built worker image the queue looks for.
+    The flat list had grown past a dozen entries with bootstrap, storage,
+    inspection and deletion all mixed together. The split mirrors the section
+    comments in QueueAdmin, and keeps looking apart from deleting: listing
+    says what exists and never decides what is safe to remove, which is easy
+    to forget when both appear in one alphabetical run.
+    """
+
+    CATEGORIES: ClassVar[dict[str, list[str]]] = {
+        "Setting up": ["spawn", "save-image"],
+        "Results and storage": ["harvest-results", "compact"],
+        "Profile registry": [
+            "save-registry",
+            "restore-registry",
+            "check-registry",
+        ],
+        "Inspecting (read-only)": ["instances", "volumes", "snapshots"],
+        "Reclaiming (destructive)": [
+            "terminate",
+            "delete-volume",
+            "delete-snapshot",
+        ],
+    }
+
+
+class QueueAdmin:
+    """Scaleway cli helpers, for everything the queue does not do itself.
+
+    It started as bootstrap work that has to happen *before* a run, since the
+    queue creates and destroys its own workers but nothing creates the
+    coordinator instance or the pre-built worker image it looks for. It has
+    since grown the other things nothing else owns: taking results out of a
+    run, keeping the profile registry, and saying what exists in the project
+    so an operator can reclaim it. See ScalewayHelpFormatter.CATEGORIES.
     """
 
     def __init__(self):
@@ -3157,7 +3328,11 @@ class QueueAdmin:
     def add_parser(self, subparsers: Any) -> Any:
         """Add argument parser for this queue admin."""
         return subparsers.add_parser(
-            self.name, help=self.description, add_help=False
+            self.name,
+            help=self.description,
+            description=self.description,
+            formatter_class=ScalewayHelpFormatter,
+            add_help=False,
         )
 
     def queue_admin(self, subparser, module_name, argv, log):
@@ -3170,6 +3345,8 @@ class QueueAdmin:
             api.create_worker_image(args.server_id, image_name, log.log)
         elif args.action == "compact":
             self._compact(args, log)
+        elif args.action == "harvest-results":
+            self._harvest_results(args, log)
         elif args.action == "save-registry":
             self._save_registry(args, log)
         elif args.action == "restore-registry":
@@ -3845,6 +4022,275 @@ class QueueAdmin:
                 totals.append((size, entries))
         return bins
 
+    # --- results harvest ---------------------------------------------------
+
+    def _harvest_results(self, args, log) -> None:
+        """Upload a run's declared final outputs to Scaleway Object Storage.
+
+        Deliberately manual, so it can be run against an unfinished run and
+        collect the finals of the steps that succeeded so far.  It is named for
+        where results *go*, not where they come from: a path is read out of a
+        snapshot when the registry names one and off the filesystem otherwise,
+        so an HPC run harvests through the same verb with nothing to mount.
+        """
+        runtime_yaml = os.path.abspath(args.runtime_yaml)
+        run_dir = os.path.dirname(runtime_yaml)
+        log_dir = PipelineLogDir(run_dir)
+
+        with open(runtime_yaml, "rt") as f:
+            runtime_data = yaml.safe_load(f) or {}
+        metadata = runtime_data.get("__pipeline_metadata__", {})
+
+        bucket = args.bucket or os.environ.get("SCW_OBJECT_BUCKET")
+        if not bucket:
+            raise PypeError(
+                "No bucket given: pass --bucket or set SCW_OBJECT_BUCKET."
+            )
+        # md5 of the run directory, the same fingerprint the queue names its
+        # instances and snapshots with, so a bucket entry traces back to them.
+        fingerprint = hashlib.md5(run_dir.encode()).hexdigest()[:6]
+        prefix = args.prefix or (
+            f"{_slug(metadata.get('run_name') or 'run', 40)}-{fingerprint}"
+        )
+
+        plan = self._plan_harvest(log_dir, runtime_data, log)
+        if not plan:
+            return
+
+        snapshots = sorted(
+            {p["snapshot_id"] for p in plan if p["snapshot_id"]}
+        )
+        local = [p for p in plan if p["state"] == "local"]
+        missing = [p for p in plan if p["state"] == "missing"]
+
+        log.log.info(
+            f"{len(plan) - len(missing)} final output(s) to upload to "
+            f"{bucket}/{prefix} ({len(snapshots)} snapshot(s), "
+            f"{len(local)} local file(s)); {len(missing)} not produced yet"
+        )
+        if args.dry_run:
+            for item in plan:
+                target = (
+                    "not produced yet"
+                    if item["state"] == "missing"
+                    else f"-> {prefix}/{item['path'].lstrip('/')}"
+                )
+                log.log.info(f"  {item['state']:8} {item['path']} {target}")
+            return
+
+        _require_rclone()
+        remote = _rclone_remote_env()
+        # Before the lock and before any attach: a mistyped bucket is the most
+        # likely mistake here, and finding it on the first PUT would mean
+        # unwinding a held lock and a restored volume to report it.
+        _rclone_check_bucket(bucket, remote, log)
+
+        # The lock exists only because mounting a snapshot races the
+        # coordinator's compaction. Nothing to mount, nothing to serialise, so
+        # an HPC run harvests while it is still going.
+        lock = None
+        if snapshots and not args.force:
+            lock = CoordinatorLock(
+                log_dir.coordinator_lock, log=log, override_flag="--force"
+            )
+            lock.acquire()
+        elif snapshots and args.force:
+            log.log.warning(
+                "--force: not taking the coordinator lock. If a compaction "
+                "deletes a snapshot before this reaches it the harvest fails "
+                "partway; re-running it resolves against the rewritten "
+                "registry."
+            )
+
+        # One failing source must not abandon the others: this verb exists to
+        # collect what is available, so every failure is logged, the rest are
+        # attempted, and the summary raises at the end so the exit code still
+        # says the harvest was incomplete.
+        uploaded = 0
+        failures: list[str] = []
+        try:
+            if local:
+                # Every local final shares one root, so they are one
+                # invocation, exactly like a snapshot's members.
+                try:
+                    _rclone_copy(
+                        "/",
+                        [item["path"].lstrip("/") for item in local],
+                        bucket,
+                        prefix,
+                        remote,
+                        log,
+                    )
+                    uploaded += len(local)
+                except Exception as e:
+                    log.log.error(f"Local files failed to upload: {e}")
+                    failures.append(f"{len(local)} local file(s)")
+            count, snapshot_failures = self._harvest_from_snapshots(
+                plan, snapshots, bucket, prefix, remote, log
+            )
+            uploaded += count
+            failures.extend(snapshot_failures)
+        finally:
+            if lock is not None:
+                lock.release()
+
+        self._report_harvest(plan, uploaded, bucket, prefix, log)
+        if failures:
+            sources = len(snapshots) + (1 if local else 0)
+            raise PypeError(
+                f"Harvest incomplete: {len(failures)} of {sources} source(s) "
+                f"failed ({', '.join(failures)}). Everything else was "
+                f"uploaded; re-run to retry, already-uploaded objects are "
+                f"skipped."
+            )
+
+    def _plan_harvest(self, log_dir, runtime_data: dict, log) -> list[dict]:
+        """Resolve each declared final output to where its bytes are.
+
+        Three states: `snapshot` (the working registry names one), `local` (a
+        plain file, which is every non-Scaleway queue), `missing` (the step has
+        not produced it).  A step still running is `missing` for free: the
+        registry only gains entries when _on_job_terminal merges a finished
+        job's record, and process.py harvests only on returncode 0.
+        """
+        manifest = log_dir.pipeline_outputs_tsv
+        if not os.path.isfile(manifest):
+            log.log.warning(
+                f"No {os.path.basename(manifest)} in {log_dir.path}: this run "
+                f"declared no outputs, so there is nothing to harvest."
+            )
+            return []
+
+        import csv as _csv
+
+        with open(manifest, newline="") as f:
+            rows = [
+                r
+                for r in _csv.DictReader(f, delimiter="\t")
+                if (r.get("final") or "").lower() == "true"
+            ]
+        if not rows:
+            log.log.warning(
+                "No step in this pipeline declares final_outputs, so there is "
+                "nothing to harvest. Declare them in the pipeline YAML."
+            )
+            return []
+
+        registry = read_json(
+            Path(log_dir.path) / "snapshot_registry.json", log, "working registry"
+        )
+        # Same name-to-status join check_final_outputs makes, so a deliverable
+        # written by a command that succeeded inside a step that later failed
+        # is reported rather than passed off as a clean result.
+        status_by_step = {
+            job["name"]: job.get("status", "")
+            for job in runtime_data.values()
+            if isinstance(job, dict) and job.get("name")
+        }
+
+        plan: list[dict] = []
+        seen: set = set()
+        for row in rows:
+            path = row.get("path", "")
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            entry = registry.get(path) or {}
+            if entry.get("snapshot_id"):
+                state, snapshot = "snapshot", entry["snapshot_id"]
+            elif os.path.isfile(path):
+                state, snapshot = "local", None
+            else:
+                state, snapshot = "missing", None
+            plan.append(
+                {
+                    "path": path,
+                    "step": row.get("step_name", ""),
+                    "state": state,
+                    "snapshot_id": snapshot,
+                    "in_snapshot_path": entry.get("in_snapshot_path"),
+                    "step_status": status_by_step.get(row.get("step_name", "")),
+                }
+            )
+        return plan
+
+    def _harvest_from_snapshots(
+        self, plan, snapshots, bucket, prefix, remote, log
+    ) -> tuple[int, list[str]]:
+        """Restore, mount and upload one snapshot at a time.
+
+        Sequential on purpose: an instance takes a limited number of attached
+        volumes, and holding a dozen mounts to save a few minutes on a verb
+        that runs once is not a trade worth making.
+
+        A snapshot that cannot be restored or read is reported and skipped
+        rather than ending the harvest: under --force a compaction may have
+        just replaced it, and the remaining results are still worth having.
+        Returns what was uploaded and what failed, so the caller can exit
+        non-zero without pretending the run was clean.
+        """
+        if not snapshots:
+            return 0, []
+        storage = self._storage_api()
+        server_id = _get_instance_id()
+        uploaded = 0
+        failures: list[str] = []
+        for snap_id in snapshots:
+            members = [p for p in plan if p["snapshot_id"] == snap_id]
+            mountpoint = Path(tempfile.mkdtemp(prefix="cow-harvest-"))
+            vol_id = None
+            try:
+                vol_id, _ = _restore_and_mount(
+                    storage,
+                    server_id,
+                    snap_id,
+                    f"pype-tmp-harvest-{_pype_ts()}",
+                    mountpoint,
+                )
+                _rclone_copy(
+                    str(mountpoint),
+                    [m["in_snapshot_path"] for m in members],
+                    bucket,
+                    prefix,
+                    remote,
+                    log,
+                )
+                uploaded += len(members)
+            except Exception as e:
+                log.log.error(
+                    f"Snapshot {snap_id} failed, holding "
+                    f"{len(members)} final output(s): {e}"
+                )
+                for member in members:
+                    log.log.error(f"  not uploaded: {member['path']}")
+                failures.append(f"snapshot {snap_id}")
+            finally:
+                if vol_id is not None:
+                    _discard_mounted_volume(
+                        storage, server_id, vol_id, mountpoint, log, "harvest"
+                    )
+                else:
+                    shutil.rmtree(str(mountpoint), ignore_errors=True)
+        return uploaded, failures
+
+    @staticmethod
+    def _report_harvest(plan, uploaded, bucket, prefix, log) -> None:
+        log.log.info(
+            f"Uploaded {uploaded} final output(s) to {bucket}/{prefix}"
+        )
+        for item in plan:
+            if item["state"] == "missing":
+                log.log.warning(
+                    f"Not produced yet, skipped: {item['path']} "
+                    f"(step {item['step']}, {item['step_status'] or 'unknown'})"
+                )
+            elif item["step_status"] == JobStatus.FAILED.value:
+                log.log.warning(
+                    f"Uploaded from a step that later failed: {item['path']} "
+                    f"(step {item['step']}). It is a complete file, but the "
+                    f"step did not finish, so treat it as partial."
+                )
+
     # --- listing -----------------------------------------------------------
     # Read-only, deliberately: these say what exists and never decide what is
     # safe to remove.  See CLAUDE.md, "Listing never decides what to delete".
@@ -4115,6 +4561,46 @@ class QueueAdmin:
             "--dry-run",
             action="store_true",
             help="Report what would be merged and stop",
+        )
+
+        harvest = actions.add_parser(
+            "harvest-results",
+            help=(
+                "Upload a run's declared final outputs to Object Storage. "
+                "Safe to run on an unfinished run: it collects the finals of "
+                "the steps that succeeded so far."
+            ),
+        )
+        harvest.add_argument(
+            "runtime_yaml",
+            help="pipeline_runtime.yaml of the run to harvest",
+        )
+        harvest.add_argument(
+            "--bucket",
+            default=None,
+            help="Destination bucket. Default: SCW_OBJECT_BUCKET",
+        )
+        harvest.add_argument(
+            "--prefix",
+            default=None,
+            help=(
+                "Key prefix inside the bucket. Default: the run name and the "
+                "run fingerprint, so several runs share one bucket"
+            ),
+        )
+        harvest.add_argument(
+            "--force",
+            action="store_true",
+            help=(
+                "Harvest a run whose coordinator is still up. A concurrent "
+                "compaction can then delete a snapshot before this reaches "
+                "it; the harvest fails partway and re-running it succeeds"
+            ),
+        )
+        harvest.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Report what would be uploaded, and to which keys, then stop",
         )
 
         instances = actions.add_parser(

@@ -423,7 +423,12 @@ class SubcommandHelpFormatter(argparse.RawDescriptionHelpFormatter):
         # Format output with wrapping
         lines = []
         indent = "  "
-        name_width = 14
+        # Widen for a long subcommand rather than letting it push its own
+        # description out of the column every other row lines up on. The floor
+        # keeps the layout identical wherever names are short.
+        name_width = max(
+            14, *(len(name) for name in action.choices)
+        ) if action.choices else 14
         # Calculate available width for description (account for indent + name + spacing)
         desc_indent = indent + " " * name_width + " "
         desc_width = (
