@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -108,7 +109,7 @@ _KEEP_FAILED_INSTANCES: bool = os.environ.get(
 
 # Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
 # so an image built from an older script would be reused forever.
-PYPE_SCW_WORKER_VERSION: str = "1.1.0"
+PYPE_SCW_WORKER_VERSION: str = "1.0.0"
 
 # Touched by the init script when provisioning is complete; the job script
 # polls for it before running any pype command.
@@ -1085,7 +1086,7 @@ def _require_rclone() -> None:
         raise PypeError(
             "rclone is not installed, and the results harvest uploads with "
             "it. On the coordinator image: apt-get install -y rclone. An "
-            "instance built before PYPE_SCW_WORKER_VERSION 1.1.0 predates it; "
+            "instance built before PYPE_SCW_WORKER_VERSION 1.0.0 predates it; "
             "rebuild the image with 'pype queues scaleway save-image'."
         )
 
