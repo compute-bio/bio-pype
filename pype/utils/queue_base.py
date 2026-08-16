@@ -645,6 +645,13 @@ class BaseQueue(ABC):
                             self._log_block_message(block_msg)
                             self.shutdown_pending = True
 
+                    # Nothing of this run is executing anywhere right now, and
+                    # nothing will be until _submit_ready_jobs below. A queue
+                    # that has to rearrange the storage its jobs read from can
+                    # only do it here, on this thread, for exactly that reason.
+                    if not self.shutdown_pending and not submitted_jobs:
+                        self._on_queue_drained()
+
                     if not self.shutdown_pending:
                         self._submit_ready_jobs()
 
@@ -727,6 +734,21 @@ class BaseQueue(ABC):
         - Close external connections
         """
         pass
+
+    def _on_queue_drained(self) -> None:
+        """Called on the loop thread when no job of this run is executing.
+
+        Default no-op. Override for work that must not overlap with a running
+        job: it is called before _submit_ready_jobs, so nothing is in flight
+        and nothing has been launched yet, and it runs *on the loop thread*, so
+        nothing can be launched while it works. That blocking is the point, not
+        a limitation. It costs wall time and nothing else, since a drained
+        queue has no workers billing.
+
+        Called on every cycle that finds the queue empty, which in a DAG is
+        often, so an override decides for itself whether there is anything
+        worth doing.
+        """
 
     def _get_ready_jobs_queue_specific(
         self,

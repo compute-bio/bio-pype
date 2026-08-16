@@ -21,6 +21,7 @@ import yaml
 
 from pype.utils import resource_monitor
 from pype.utils.queue_base import BaseQueue
+from pype.utils.scheduler import Scheduler
 
 
 class RecordingQueue(BaseQueue):
@@ -166,6 +167,53 @@ class TestTheBaseClassOwnsIt(ShutdownOrderTestCase):
         queue.api_client = None
         queue.execute()
         self.assertEqual(queue.events[-1], "send final progress")
+
+
+
+class TestTheDrainHook(ShutdownOrderTestCase):
+    """The loop offers the queue the one moment nothing is executing.
+
+    A queue that rearranges the storage its jobs read from can only do it when
+    no job is running and none has been submitted. The loop knows that moment;
+    the queue cannot see it on its own. What the hook *does* when it fires is
+    the queue's business and is tested in test_runtime_compaction.py.
+    """
+
+    def test_the_hook_is_a_no_op_by_default(self):
+        """A queue that does not override it must not pay anything."""
+        queue = RecordingQueue(self.log, self.runtime_file)
+        self.assertIsNone(BaseQueue._on_queue_drained(queue))
+
+    def test_it_is_offered_before_anything_is_submitted(self):
+        """Ordering is the safety property: submitting first would defeat it.
+
+        Driven directly rather than through execute(), because a run with no
+        work exits before a cycle and a run with work would need a live queue
+        to submit to.
+        """
+        queue = RecordingQueue(self.log, self.runtime_file)
+        queue.api_client = mock.Mock()
+        calls = []
+        with mock.patch.object(
+            BaseQueue, "_on_queue_drained",
+            lambda self: calls.append("drained"),
+        ), mock.patch.object(
+            BaseQueue, "_submit_ready_jobs",
+            lambda self: calls.append("submitted"),
+        ), mock.patch.object(
+            BaseQueue, "_get_ready_jobs_queue_specific", lambda self: []
+        ):
+            # One cycle: complete after the body has run once.  The
+            # scheduler does not exist until _execute_run builds it, so the
+            # class is what can be patched.
+            # Two Falses: the pre-loop check, then one pass of the body.
+            completions = iter([False, False])
+            with mock.patch.object(
+                Scheduler, "is_complete",
+                lambda self: next(completions, True),
+            ):
+                queue.execute()
+        self.assertEqual(calls[:2], ["drained", "submitted"])
 
 
 if __name__ == "__main__":

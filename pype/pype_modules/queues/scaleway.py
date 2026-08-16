@@ -107,6 +107,25 @@ _KEEP_FAILED_INSTANCES: bool = os.environ.get(
     "SCW_KEEP_FAILED_INSTANCES", ""
 ).lower() in ("1", "true", "yes")
 
+# Runtime compaction of this run's harvest snapshots.  Every completed snippet
+# snapshots its outputs, Scaleway bills a 1 GB floor per snapshot, and a wide
+# DAG makes hundreds of nearly-empty ones.  Set SCW_RUNTIME_COMPACT=0 to leave
+# them alone.
+_RUNTIME_COMPACT: bool = os.environ.get(
+    "SCW_RUNTIME_COMPACT", "1"
+).lower() not in ("0", "false", "no")
+# Merge only once this much is recoverable, so a run does not stop to reclaim
+# a gigabyte.  Recoverable, not billed: a snapshot holding 900 MB wastes
+# almost nothing and is left alone however many of them there are.
+_RUNTIME_COMPACT_MIN_WASTE_GB: float = float(
+    os.environ.get("SCW_COMPACT_MIN_WASTE_GB", "5")
+)
+_RUNTIME_COMPACT_BIN_GB: float = float(
+    os.environ.get("SCW_COMPACT_BIN_SIZE_GB", "2")
+)
+# Scaleway's minimum billable snapshot.
+_SNAPSHOT_FLOOR_BYTES: int = 1_000_000_000
+
 # Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
 # so an image built from an older script would be reused forever.
 PYPE_SCW_WORKER_VERSION: str = "1.0.0"
@@ -2581,6 +2600,109 @@ class ScalewayQueue(BaseQueue):
             return
         self._terminate_tracked_instances("interpreter exit")
 
+    def _on_queue_drained(self) -> None:
+        """Merge this run's wasteful harvest snapshots, if it is worth it.
+
+        Safe here and nowhere else: no job of this run is executing, and none
+        can start while this runs, because the loop calls it on its own thread
+        before submitting. That removes the whole problem the profile-build
+        compaction has to reason about, which is a snapshot being read while it
+        is replaced. It costs wall time and nothing else, since a drained queue
+        has no instances billing.
+
+        The DAG drains often, so this is called often and returns immediately
+        unless there is real waste to recover.
+        """
+        if not _RUNTIME_COMPACT:
+            return
+        by_snapshot, wasteful, billed = self._compaction_candidates()
+        if not wasteful:
+            return
+
+        recoverable = len(wasteful) * _SNAPSHOT_FLOOR_BYTES - sum(
+            billed[s] for s in wasteful
+        )
+        self.log.log.info(
+            f"Queue drained; compacting {len(wasteful)} snapshot(s) holding "
+            f"{sum(billed[s] for s in wasteful) / 1_000_000_000:.2f} GB but "
+            f"billed {len(wasteful)}.0 GB"
+        )
+        try:
+            merge_snapshots(
+                self._storage_api,
+                _get_instance_id(),
+                _DictRegistry(self._working_registry),
+                by_snapshot,
+                wasteful,
+                self.log,
+                cap_bytes=int(_RUNTIME_COMPACT_BIN_GB * 1_000_000_000),
+                name_prefix=f"pype-cmp-{self._run_fingerprint}",
+                billed_per_snapshot={s: _SNAPSHOT_FLOOR_BYTES for s in wasteful},
+            )
+        except Exception as e:
+            # Never fail a run to save storage.  The merge rewrites the
+            # registry before deleting anything, so a failure leaves the
+            # originals registered and readable.
+            self.log.log.warning(
+                f"Compaction failed, leaving the snapshots as they are: {e}"
+            )
+            return
+        self._save_working_registry()
+        self.log.log.info(
+            f"Compaction recovered about "
+            f"{recoverable / 1_000_000_000:.1f} GB of billed storage"
+        )
+
+    def _compaction_candidates(self) -> tuple[dict, list, dict]:
+        """Which of this run's snapshots waste enough to be worth merging.
+
+        Sizes come from the registry, recorded by `harvest` when the files were
+        in hand, so selecting costs no API calls at all. They cannot come from
+        `get_snapshot`: `_volume_size` floors every volume at 1 GB, so a
+        harvest snapshot reports exactly the floor whether it holds 4 KB or
+        900 MB, and the waste would always compute as zero.
+
+        Excluded: program entries, which belong to the profile registry and are
+        shared across runs; snapshots holding more than one bin's worth, which
+        cannot be merged with anything; and any snapshot with an entry whose
+        size was never recorded, since an underestimate here overfills a
+        volume.
+        """
+        cap = int(_RUNTIME_COMPACT_BIN_GB * 1_000_000_000)
+        by_snapshot: dict[str, list[str]] = {}
+        data: dict[str, int] = {}
+        unsized: set = set()
+        for key, entry in self._working_registry.items():
+            if "/programs/" in key:
+                continue
+            snap_id = entry.get("snapshot_id")
+            if not snap_id:
+                continue
+            by_snapshot.setdefault(snap_id, []).append(key)
+            size = entry.get("size_bytes")
+            if size is None:
+                unsized.add(snap_id)
+            else:
+                data[snap_id] = data.get(snap_id, 0) + size
+
+        wasteful = [
+            snap_id
+            for snap_id, total in data.items()
+            if snap_id not in unsized and total < _SNAPSHOT_FLOOR_BYTES
+            and total <= cap
+        ]
+        # One snapshot alone is already as small as it can be billed, and the
+        # merge would copy its data into a new snapshot of the same size.
+        if len(wasteful) < 2:
+            return {}, [], {}
+
+        recoverable = len(wasteful) * _SNAPSHOT_FLOOR_BYTES - sum(
+            data[s] for s in wasteful
+        )
+        if recoverable < _RUNTIME_COMPACT_MIN_WASTE_GB * 1_000_000_000:
+            return {}, [], {}
+        return by_snapshot, wasteful, data
+
     def _cleanup_queue(self) -> None:
         self._terminate_tracked_instances("queue cleanup")
         if self._ssh_key_path:
@@ -3366,6 +3488,283 @@ class ScalewayHelpFormatter(SubcommandHelpFormatter):
     }
 
 
+class _DictRegistry:
+    """get/put over a plain dict, so merge_snapshots serves both callers.
+
+    The profile build keeps a `SnapshotRegistry` backed by its own file; the
+    queue keeps this run's entries in memory and flushes them itself. The merge
+    needs only these two operations, so this is the whole adapter rather than a
+    second copy of the merge.
+
+    Unlike `SnapshotRegistry.put` it merges into the existing entry, so fields
+    the merge does not know about survive a rewrite.
+    """
+
+    def __init__(self, data: dict):
+        self._data = data
+
+    def get(self, key: str) -> Optional[dict]:
+        return self._data.get(key)
+
+    def put(
+        self,
+        key: str,
+        snapshot_id: str,
+        in_snapshot_path: str,
+        bind_path: Optional[str] = None,
+        size_bytes: Optional[int] = None,
+    ) -> None:
+        entry = dict(self._data.get(key) or {})
+        entry["snapshot_id"] = snapshot_id
+        entry["in_snapshot_path"] = in_snapshot_path
+        if bind_path:
+            entry["bind_path"] = bind_path
+        if size_bytes is not None:
+            entry["size_bytes"] = size_bytes
+        self._data[key] = entry
+
+
+def merge_snapshots(
+    storage,
+    server_id,
+    registry,
+    by_snapshot,
+    wasteful,
+    log,
+    cap_bytes: int,
+    name_prefix: str,
+    keep_originals: bool = False,
+    billed_per_snapshot: Optional[dict[str, int]] = None,
+) -> None:
+    """Restore, pack into capped volumes, snapshot each, rewrite, delete.
+
+    Bins are capped so a step needing one small file does not restore the
+    whole profile.
+
+    Deletion order is forced by the API: DeleteSnapshot requires the
+    snapshot "must not be in use", and a volume restored from one holds a
+    reference, so every restored volume must be gone first.
+    """
+    billed_per_snapshot = billed_per_snapshot or {}
+    measured: list[tuple] = []  # (snap_id, vol_id, mount, bytes, entries)
+    snapshot_map: dict[str, str] = {}  # old snapshot -> new snapshot
+    new_total = 0
+    try:
+        for snap_id in wasteful:
+            mountpoint = Path(tempfile.mkdtemp(prefix="cow-compact-src-"))
+            vol_id, _ = _restore_and_mount(
+                storage,
+                server_id,
+                snap_id,
+                f"pype-tmp-compact-{_pype_ts()}",
+                mountpoint,
+            )
+            size, entries = _tree_footprint(mountpoint)
+            measured.append((snap_id, vol_id, mountpoint, size, entries))
+            log.log.info(
+                f"Restored {snap_id} ({size / 1_000_000_000:.2f} GB)"
+            )
+
+        # A bin holding one source would copy that snapshot's data into a
+        # fresh snapshot of the same billed size: work, risk and no gain.
+        # Leave those alone, untouched and still registered.
+        packed = _pack_bins(measured, cap_bytes)
+        bins = [b for b in packed if len(b) > 1]
+        alone = [b[0] for b in packed if len(b) == 1]
+        for snap_id, _vol, _mount, size, _e in alone:
+            log.log.info(
+                f"Leaving {snap_id} alone: nothing else fits beside its "
+                f"{size / 1_000_000_000:.2f} GB within "
+                f"{cap_bytes / 1_000_000_000:.1f} GB"
+            )
+        if not bins:
+            log.log.info(
+                f"Nothing to merge at a {cap_bytes / 1_000_000_000:.1f} GB "
+                f"cap: no two snapshots fit in one volume. A larger cap merges "
+                f"more, at the cost of a step restoring a bigger volume "
+                f"for one small file."
+            )
+            raise _NothingToDo()
+        log.log.info(
+            f"Packing {sum(len(b) for b in bins)} snapshots into "
+            f"{len(bins)} volume(s) of at most {cap_bytes / 1_000_000_000:.1f} GB"
+        )
+
+        for index, members in enumerate(bins):
+            bin_bytes = sum(m[3] for m in members)
+            bin_entries = sum(m[4] for m in members)
+            dest_size = _volume_size(
+                bin_bytes, bin_entries, buffer=_COMPACT_BUFFER
+            )
+            with staging_volume(
+                storage,
+                server_id,
+                f"pype-tmp-compact-dest-{_pype_ts()}",
+                f"{name_prefix}-{index}-{_pype_ts()}",
+                bin_bytes,
+                bin_entries,
+                log=log,
+                buffer=_COMPACT_BUFFER,
+                prefix="cow-compact-dest-",
+            ) as staged:
+                for _snap, _vol, mountpoint, _s, _e in members:
+                    # Files are stored at their full path relative to
+                    # root, so merging is a plain overlay of one tree onto
+                    # another and in_snapshot_path stays valid unchanged.
+                    shutil.copytree(
+                        str(mountpoint),
+                        str(staged.mount),
+                        symlinks=True,
+                        dirs_exist_ok=True,
+                        # mkfs.ext4 puts a root-owned 0700 lost+found at
+                        # the root of every volume. Reading it as ubuntu
+                        # raises, and it is filesystem bookkeeping rather
+                        # than anything staged.
+                        ignore=shutil.ignore_patterns("lost+found"),
+                    )
+            new_total += dest_size
+            for snap_id, _vol, _mount, _s, _e in members:
+                snapshot_map[snap_id] = staged.snapshot_id
+            log.log.info(
+                f"Bin {index}: {len(members)} snapshot(s), "
+                f"{bin_bytes / 1_000_000_000:.2f} GB of data into a "
+                f"{dest_size / 1_000_000_000:.1f} GB volume -> "
+                f"{staged.snapshot_id}"
+            )
+    except _NothingToDo:
+        _release_sources(storage, server_id, measured, log)
+        return
+    except Exception:
+        log.log.error(
+            "Compaction failed before the registry was touched; the "
+            "original snapshots are untouched and still authoritative"
+        )
+        _release_sources(storage, server_id, measured, log)
+        raise
+
+    merged_before = sum(
+        billed_per_snapshot.get(m[0], 0)
+        for members in bins
+        for m in members
+    )
+    saved = merged_before - new_total
+    log.log.info(
+        f"{merged_before / 1_000_000_000:.1f} GB billed becomes "
+        f"{new_total / 1_000_000_000:.1f} GB, saving "
+        f"{saved / 1_000_000_000:.1f} GB"
+    )
+    if saved <= 0:
+        # Do not commit a no-op that destroys its own inputs: leave the
+        # originals registered and delete the volumes just written.
+        log.log.warning(
+            "The merged volumes are no smaller than the snapshots they "
+            "replace, so nothing was changed. The registry still points "
+            "at the originals. Try a larger --bin-size-gb."
+        )
+        _release_sources(storage, server_id, measured, log)
+        for new_snap_id in set(snapshot_map.values()):
+            try:
+                storage.delete_snapshot(new_snap_id)
+                log.log.info(f"Discarded unused snapshot {new_snap_id}")
+            except Exception as e:
+                log.log.warning(
+                    f"Could not discard {new_snap_id}: {e}. Remove it with "
+                    f"'pype queues scaleway delete-snapshot {new_snap_id}'."
+                )
+        return
+
+    # Sources are still attached; release them before deleting anything.
+    _release_sources(storage, server_id, measured, log)
+
+    rewritten = 0
+    for old_snap_id, new_snap_id in snapshot_map.items():
+        for key in by_snapshot[old_snap_id]:
+            entry = registry.get(key)
+            if entry is None:
+                continue
+            registry.put(
+                key,
+                new_snap_id,
+                entry["in_snapshot_path"],
+                entry.get("bind_path"),
+                size_bytes=entry.get("size_bytes"),
+            )
+            rewritten += 1
+    log.log.info(f"Rewrote {rewritten} registry entries")
+
+    if keep_originals:
+        log.log.info(
+            "Keeping the original snapshots (--keep-originals). Delete "
+            "them with 'pype queues scaleway delete-snapshot <id>...' once "
+            "you are satisfied."
+        )
+        for snap_id in snapshot_map:
+            log.log.info(f"  superseded: {snap_id}")
+        return
+
+    for snap_id in snapshot_map:
+        try:
+            snapshot = storage.get_snapshot(snap_id)
+            if snapshot.get("references"):
+                log.log.warning(
+                    f"Not deleting {snap_id}: still referenced by "
+                    f"{len(snapshot['references'])} resource(s)"
+                )
+                continue
+            storage.delete_snapshot(snap_id)
+            log.log.info(f"Deleted superseded snapshot {snap_id}")
+        except Exception as e:
+            log.log.warning(f"Could not delete {snap_id}: {e}")
+
+def _release_sources(storage, server_id, measured, log) -> None:
+    """Detach and delete every restored source volume.
+
+    Every exit from _merge_snapshots runs this, the success path
+    included: the API refuses to delete a snapshot while a volume
+    restored from it holds a reference, so the sources have to be gone
+    before anything else happens.  Clearing the list makes a second call
+    a no-op, so the exit paths do not have to reason about each other.
+    """
+    for _snap, vol_id, mountpoint, _s, _e in measured:
+        _discard_mounted_volume(
+            storage, server_id, vol_id, mountpoint, log, "compaction"
+        )
+    measured.clear()
+
+def _pack_bins(measured: list[tuple], cap_bytes: int) -> list[list[tuple]]:
+    """Group sources into bins no larger than one volume's worth.
+
+    First fit decreasing: largest first, each into the first open bin it
+    fits.  Next fit considered only the bin currently open, so a large
+    source between two small ones stopped them ever meeting.
+
+    Sorting is separate from placing on purpose: a future grouping strategy
+    replaces the sort and leaves the packer alone.
+
+    A source too big for an empty bin gets one of its own.
+    """
+    bins: list[list[tuple]] = []
+    totals: list[tuple[int, int]] = []  # (bytes, entries) per bin
+    for item in sorted(measured, key=lambda m: m[3], reverse=True):
+        size, entries = item[3], item[4]
+        for index, (bin_bytes, bin_entries) in enumerate(totals):
+            if (
+                _volume_size(
+                    bin_bytes + size,
+                    bin_entries + entries,
+                    buffer=_COMPACT_BUFFER,
+                )
+                <= cap_bytes
+            ):
+                bins[index].append(item)
+                totals[index] = (bin_bytes + size, bin_entries + entries)
+                break
+        else:
+            bins.append([item])
+            totals.append((size, entries))
+    return bins
+
+
 class QueueAdmin:
     """Scaleway cli helpers, for everything the queue does not do itself.
 
@@ -3803,15 +4202,16 @@ class QueueAdmin:
                 log.log.info(f"  would merge {snap_id}")
             return
 
-        self._merge_snapshots(
+        merge_snapshots(
             storage,
             server_id,
             registry,
             by_snapshot,
             wasteful,
-            args,
             log,
-            label=self._profiles_label(entries),
+            cap_bytes=int(args.bin_size_gb * 1_000_000_000),
+            name_prefix=f"pype-prof-compact-{self._profiles_label(entries)}",
+            keep_originals=args.keep_originals,
             billed_per_snapshot=billed_per_snapshot,
         )
 
@@ -3835,248 +4235,6 @@ class QueueAdmin:
         if len(profiles) == 1:
             return _slug(profiles[0], 24)
         return f"{_slug(profiles[0], 16)}-and-{len(profiles) - 1}-more"
-
-    def _merge_snapshots(
-        self,
-        storage,
-        server_id,
-        registry,
-        by_snapshot,
-        wasteful,
-        args,
-        log,
-        label: str = "default",
-        billed_per_snapshot: Optional[dict[str, int]] = None,
-    ) -> None:
-        """Restore, pack into capped volumes, snapshot each, rewrite, delete.
-
-        Bins are capped so a step needing one small file does not restore the
-        whole profile.
-
-        Deletion order is forced by the API: DeleteSnapshot requires the
-        snapshot "must not be in use", and a volume restored from one holds a
-        reference, so every restored volume must be gone first.
-        """
-        billed_per_snapshot = billed_per_snapshot or {}
-        cap_bytes = int(args.bin_size_gb * 1_000_000_000)
-        measured: list[tuple] = []  # (snap_id, vol_id, mount, bytes, entries)
-        snapshot_map: dict[str, str] = {}  # old snapshot -> new snapshot
-        new_total = 0
-        try:
-            for snap_id in wasteful:
-                mountpoint = Path(tempfile.mkdtemp(prefix="cow-compact-src-"))
-                vol_id, _ = _restore_and_mount(
-                    storage,
-                    server_id,
-                    snap_id,
-                    f"pype-tmp-compact-{_pype_ts()}",
-                    mountpoint,
-                )
-                size, entries = _tree_footprint(mountpoint)
-                measured.append((snap_id, vol_id, mountpoint, size, entries))
-                log.log.info(
-                    f"Restored {snap_id} ({size / 1_000_000_000:.2f} GB)"
-                )
-
-            # A bin holding one source would copy that snapshot's data into a
-            # fresh snapshot of the same billed size: work, risk and no gain.
-            # Leave those alone, untouched and still registered.
-            packed = self._pack_bins(measured, cap_bytes)
-            bins = [b for b in packed if len(b) > 1]
-            alone = [b[0] for b in packed if len(b) == 1]
-            for snap_id, _vol, _mount, size, _e in alone:
-                log.log.info(
-                    f"Leaving {snap_id} alone: nothing else fits beside its "
-                    f"{size / 1_000_000_000:.2f} GB within "
-                    f"{args.bin_size_gb} GB"
-                )
-            if not bins:
-                log.log.info(
-                    f"Nothing to merge at --bin-size-gb {args.bin_size_gb}: no "
-                    f"two snapshots fit in one volume. A larger cap merges "
-                    f"more, at the cost of a step restoring a bigger volume "
-                    f"for one small file."
-                )
-                raise _NothingToDo()
-            log.log.info(
-                f"Packing {sum(len(b) for b in bins)} snapshots into "
-                f"{len(bins)} volume(s) of at most {args.bin_size_gb} GB"
-            )
-
-            for index, members in enumerate(bins):
-                bin_bytes = sum(m[3] for m in members)
-                bin_entries = sum(m[4] for m in members)
-                dest_size = _volume_size(
-                    bin_bytes, bin_entries, buffer=_COMPACT_BUFFER
-                )
-                with staging_volume(
-                    storage,
-                    server_id,
-                    f"pype-tmp-compact-dest-{_pype_ts()}",
-                    f"pype-prof-compact-{label}-{index}-{_pype_ts()}",
-                    bin_bytes,
-                    bin_entries,
-                    log=log,
-                    buffer=_COMPACT_BUFFER,
-                    prefix="cow-compact-dest-",
-                ) as staged:
-                    for _snap, _vol, mountpoint, _s, _e in members:
-                        # Files are stored at their full path relative to
-                        # root, so merging is a plain overlay of one tree onto
-                        # another and in_snapshot_path stays valid unchanged.
-                        shutil.copytree(
-                            str(mountpoint),
-                            str(staged.mount),
-                            symlinks=True,
-                            dirs_exist_ok=True,
-                            # mkfs.ext4 puts a root-owned 0700 lost+found at
-                            # the root of every volume. Reading it as ubuntu
-                            # raises, and it is filesystem bookkeeping rather
-                            # than anything staged.
-                            ignore=shutil.ignore_patterns("lost+found"),
-                        )
-                new_total += dest_size
-                for snap_id, _vol, _mount, _s, _e in members:
-                    snapshot_map[snap_id] = staged.snapshot_id
-                log.log.info(
-                    f"Bin {index}: {len(members)} snapshot(s), "
-                    f"{bin_bytes / 1_000_000_000:.2f} GB of data into a "
-                    f"{dest_size / 1_000_000_000:.1f} GB volume -> "
-                    f"{staged.snapshot_id}"
-                )
-        except _NothingToDo:
-            self._release_sources(storage, server_id, measured, log)
-            return
-        except Exception:
-            log.log.error(
-                "Compaction failed before the registry was touched; the "
-                "original snapshots are untouched and still authoritative"
-            )
-            self._release_sources(storage, server_id, measured, log)
-            raise
-
-        merged_before = sum(
-            billed_per_snapshot.get(m[0], 0)
-            for members in bins
-            for m in members
-        )
-        saved = merged_before - new_total
-        log.log.info(
-            f"{merged_before / 1_000_000_000:.1f} GB billed becomes "
-            f"{new_total / 1_000_000_000:.1f} GB, saving "
-            f"{saved / 1_000_000_000:.1f} GB"
-        )
-        if saved <= 0:
-            # Do not commit a no-op that destroys its own inputs: leave the
-            # originals registered and delete the volumes just written.
-            log.log.warning(
-                "The merged volumes are no smaller than the snapshots they "
-                "replace, so nothing was changed. The registry still points "
-                "at the originals. Try a larger --bin-size-gb."
-            )
-            self._release_sources(storage, server_id, measured, log)
-            for new_snap_id in set(snapshot_map.values()):
-                try:
-                    storage.delete_snapshot(new_snap_id)
-                    log.log.info(f"Discarded unused snapshot {new_snap_id}")
-                except Exception as e:
-                    log.log.warning(
-                        f"Could not discard {new_snap_id}: {e}. Remove it with "
-                        f"'pype queues scaleway delete-snapshot {new_snap_id}'."
-                    )
-            return
-
-        # Sources are still attached; release them before deleting anything.
-        self._release_sources(storage, server_id, measured, log)
-
-        rewritten = 0
-        for old_snap_id, new_snap_id in snapshot_map.items():
-            for key in by_snapshot[old_snap_id]:
-                entry = registry.get(key)
-                if entry is None:
-                    continue
-                registry.put(
-                    key,
-                    new_snap_id,
-                    entry["in_snapshot_path"],
-                    entry.get("bind_path"),
-                )
-                rewritten += 1
-        log.log.info(f"Rewrote {rewritten} registry entries")
-
-        if args.keep_originals:
-            log.log.info(
-                "Keeping the original snapshots (--keep-originals). Delete "
-                "them with 'pype queues scaleway delete-snapshot <id>...' once "
-                "you are satisfied."
-            )
-            for snap_id in snapshot_map:
-                log.log.info(f"  superseded: {snap_id}")
-            return
-
-        for snap_id in snapshot_map:
-            try:
-                snapshot = storage.get_snapshot(snap_id)
-                if snapshot.get("references"):
-                    log.log.warning(
-                        f"Not deleting {snap_id}: still referenced by "
-                        f"{len(snapshot['references'])} resource(s)"
-                    )
-                    continue
-                storage.delete_snapshot(snap_id)
-                log.log.info(f"Deleted superseded snapshot {snap_id}")
-            except Exception as e:
-                log.log.warning(f"Could not delete {snap_id}: {e}")
-
-    @staticmethod
-    def _release_sources(storage, server_id, measured, log) -> None:
-        """Detach and delete every restored source volume.
-
-        Every exit from _merge_snapshots runs this, the success path
-        included: the API refuses to delete a snapshot while a volume
-        restored from it holds a reference, so the sources have to be gone
-        before anything else happens.  Clearing the list makes a second call
-        a no-op, so the exit paths do not have to reason about each other.
-        """
-        for _snap, vol_id, mountpoint, _s, _e in measured:
-            _discard_mounted_volume(
-                storage, server_id, vol_id, mountpoint, log, "compaction"
-            )
-        measured.clear()
-
-    @staticmethod
-    def _pack_bins(measured: list[tuple], cap_bytes: int) -> list[list[tuple]]:
-        """Group sources into bins no larger than one volume's worth.
-
-        First fit decreasing: largest first, each into the first open bin it
-        fits.  Next fit considered only the bin currently open, so a large
-        source between two small ones stopped them ever meeting.
-
-        Sorting is separate from placing on purpose: a future grouping strategy
-        replaces the sort and leaves the packer alone.
-
-        A source too big for an empty bin gets one of its own.
-        """
-        bins: list[list[tuple]] = []
-        totals: list[tuple[int, int]] = []  # (bytes, entries) per bin
-        for item in sorted(measured, key=lambda m: m[3], reverse=True):
-            size, entries = item[3], item[4]
-            for index, (bin_bytes, bin_entries) in enumerate(totals):
-                if (
-                    _volume_size(
-                        bin_bytes + size,
-                        bin_entries + entries,
-                        buffer=_COMPACT_BUFFER,
-                    )
-                    <= cap_bytes
-                ):
-                    bins[index].append(item)
-                    totals[index] = (bin_bytes + size, bin_entries + entries)
-                    break
-            else:
-                bins.append([item])
-                totals.append((size, entries))
-        return bins
 
     # --- results harvest ---------------------------------------------------
 

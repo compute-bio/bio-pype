@@ -22,6 +22,7 @@ import yaml
 from pype.exceptions import PypeError
 from pype.pype_modules.queues.scaleway import (
     _COMPACT_BUFFER,
+    _pack_bins,
     _volume_size,
     _JOB_START_GRACE_S,
     _MARKER_EXIT_CODE,
@@ -790,8 +791,8 @@ class TestProfileCompaction(unittest.TestCase):
         ), mock.patch(
             "pype.pype_modules.queues.scaleway._get_instance_id",
             return_value="srv-self",
-        ), mock.patch.object(
-            self.admin, "_merge_snapshots"
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.merge_snapshots"
         ) as merge:
             self.admin._compact(args or self._args(), self.log)
         return merge
@@ -881,7 +882,7 @@ class TestProfileCompaction(unittest.TestCase):
             (f"s{i}", f"v{i}", Path(f"/m{i}"), 400_000_000, 100)
             for i in range(6)
         ]
-        bins = QueueAdmin._pack_bins(measured, gb)
+        bins = _pack_bins(measured, gb)
         self.assertGreater(len(bins), 1)
         for members in bins:
             size = _volume_size(
@@ -904,7 +905,7 @@ class TestProfileCompaction(unittest.TestCase):
             ("mid", "v2", Path("/m2"), 580_000_000, 100),
             ("b", "v3", Path("/m3"), 100_000_000, 100),
         ]
-        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        bins = _pack_bins(measured, 1_000_000_000)
         self.assertLess(len(bins), len(measured))
         self.assertTrue(any(len(members) > 1 for members in bins))
 
@@ -917,7 +918,7 @@ class TestProfileCompaction(unittest.TestCase):
             ("b", "v3", Path("/m3"), 100_000_000, 100),
         ]
         self.assertEqual(
-            len(QueueAdmin._pack_bins(measured, 2_000_000_000)), 1
+            len(_pack_bins(measured, 2_000_000_000)), 1
         )
 
     def test_every_source_lands_in_exactly_one_bin(self):
@@ -925,7 +926,7 @@ class TestProfileCompaction(unittest.TestCase):
             (f"s{i}", f"v{i}", Path(f"/m{i}"), 300_000_000, 50)
             for i in range(7)
         ]
-        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        bins = _pack_bins(measured, 1_000_000_000)
         placed = [m[0] for members in bins for m in members]
         self.assertEqual(sorted(placed), sorted(m[0] for m in measured))
 
@@ -936,7 +937,7 @@ class TestProfileCompaction(unittest.TestCase):
             ("huge", "v2", Path("/m2"), 5_000_000_000, 10),
             ("small2", "v3", Path("/m3"), 10_000, 5),
         ]
-        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        bins = _pack_bins(measured, 1_000_000_000)
         huge_bin = [b for b in bins if any(m[0] == "huge" for m in b)]
         self.assertEqual(len(huge_bin), 1)
         self.assertEqual(len(huge_bin[0]), 1)
@@ -946,7 +947,7 @@ class TestProfileCompaction(unittest.TestCase):
             (f"s{i}", f"v{i}", Path(f"/m{i}"), 400_000_000, 100)
             for i in range(6)
         ]
-        bins = QueueAdmin._pack_bins(measured, 100_000_000_000)
+        bins = _pack_bins(measured, 100_000_000_000)
         self.assertEqual(len(bins), 1)
 
     def test_the_margin_is_tighter_than_the_general_one(self):
@@ -963,7 +964,7 @@ class TestProfileCompaction(unittest.TestCase):
             ("only", "v0", Path("/m0"), 900_000_000, 100),
             ("other", "v1", Path("/m1"), 900_000_000, 100),
         ]
-        bins = QueueAdmin._pack_bins(measured, 1_000_000_000)
+        bins = _pack_bins(measured, 1_000_000_000)
         self.assertTrue(all(len(members) == 1 for members in bins))
 
     def test_dry_run_changes_nothing(self):
@@ -1005,7 +1006,7 @@ class TestProfileCompaction(unittest.TestCase):
         ), mock.patch(
             "pype.pype_modules.queues.scaleway._get_instance_id",
             return_value="srv-self",
-        ), mock.patch.object(self.admin, "_merge_snapshots"):
+        ), mock.patch("pype.pype_modules.queues.scaleway.merge_snapshots"):
             self.admin._compact(self._args(), self.log)
         self.assertTrue(self.log.log.warning.called)
         self.assertIn("Merging 2 snapshots", self._messages())

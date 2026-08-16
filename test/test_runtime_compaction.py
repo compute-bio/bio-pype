@@ -1,0 +1,233 @@
+"""This run's harvest snapshots are merged while the DAG is drained.
+
+Every completed snippet snapshots its outputs and Scaleway bills a 1 GB floor
+per snapshot, so a wide DAG of small steps accumulates hundreds of nearly-empty
+gigabytes. Merging them is the profile-build compaction applied to a different
+set of snapshots, so it is literally the same function; only the selection and
+the moment differ.
+
+The moment is what makes it safe. `_on_queue_drained` runs on the loop thread
+when nothing of the run is executing and before anything is submitted, so no
+job can be reading a snapshot while it is replaced, and none can start while
+the merge runs. That removes the entire race the design would otherwise have to
+reason about.
+"""
+
+import types
+import unittest
+from unittest import mock
+
+from pype.pype_modules.queues.scaleway import (
+    _DictRegistry,
+    _SNAPSHOT_FLOOR_BYTES,
+    ScalewayQueue,
+)
+
+GB = 1_000_000_000
+
+
+def _log():
+    return types.SimpleNamespace(log=mock.Mock())
+
+
+def queue_with(registry, **over):
+    """A ScalewayQueue with only the fields compaction touches."""
+    queue = ScalewayQueue.__new__(ScalewayQueue)
+    queue.log = _log()
+    queue._working_registry = registry
+    queue._run_fingerprint = "abc123"
+    queue._storage_api = mock.Mock()
+    queue._save_working_registry = mock.Mock()
+    for key, value in over.items():
+        setattr(queue, key, value)
+    return queue
+
+
+def harvest_entries(count, size, snapshot_prefix="snap", per_snapshot=1):
+    """`count` snapshots of `per_snapshot` files, each `size` bytes."""
+    registry = {}
+    for s in range(count):
+        for f in range(per_snapshot):
+            registry[f"/data/out_{s}_{f}.bam"] = {
+                "snapshot_id": f"{snapshot_prefix}-{s}",
+                "in_snapshot_path": f"data/out_{s}_{f}.bam",
+                "size_bytes": size,
+            }
+    return registry
+
+
+class TestSelection(unittest.TestCase):
+    """Selection reads recorded sizes, and costs no API calls at all."""
+
+    def candidates(self, registry, **over):
+        return queue_with(registry, **over)._compaction_candidates()
+
+    def test_many_nearly_empty_snapshots_are_selected(self):
+        _, wasteful, _ = self.candidates(harvest_entries(10, 1_000_000))
+        self.assertEqual(len(wasteful), 10)
+
+    def test_a_nearly_full_snapshot_wastes_nothing_and_is_left_alone(self):
+        """The 1 GB floor is only waste if the data does not fill it."""
+        registry = harvest_entries(10, 999_000_000)
+        _, wasteful, _ = self.candidates(registry)
+        self.assertEqual(wasteful, [])
+
+    def test_snapshots_are_not_selected_below_the_threshold(self):
+        """A run must not stop to reclaim a gigabyte."""
+        _, wasteful, _ = self.candidates(harvest_entries(3, 1_000))
+        self.assertEqual(wasteful, [])
+
+    def test_one_snapshot_alone_is_never_worth_merging(self):
+        """Merging it copies its data into a snapshot of the same billed size."""
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway."
+            "_RUNTIME_COMPACT_MIN_WASTE_GB",
+            0,
+        ):
+            _, wasteful, _ = self.candidates(harvest_entries(1, 1_000))
+        self.assertEqual(wasteful, [])
+
+    def test_program_entries_are_never_touched(self):
+        """They belong to the profile registry and are shared across runs."""
+        registry = harvest_entries(8, 1_000_000)
+        registry["myprofile/programs/samtools"] = {
+            "snapshot_id": "snap-prog",
+            "in_snapshot_path": "opt/samtools",
+            "size_bytes": 1_000,
+        }
+        by_snapshot, wasteful, _ = self.candidates(registry)
+        self.assertNotIn("snap-prog", wasteful)
+        self.assertNotIn("snap-prog", by_snapshot)
+
+    def test_a_snapshot_with_an_unsized_entry_is_skipped(self):
+        """An underestimate here overfills the volume the merge writes."""
+        registry = harvest_entries(8, 1_000_000)
+        registry["/data/mystery.bam"] = {
+            "snapshot_id": "snap-0",
+            "in_snapshot_path": "data/mystery.bam",
+        }
+        _, wasteful, _ = self.candidates(registry)
+        self.assertNotIn("snap-0", wasteful)
+        self.assertEqual(len(wasteful), 7)
+
+    def test_a_snapshot_larger_than_one_bin_cannot_be_merged(self):
+        registry = harvest_entries(8, 1_000_000)
+        registry["/data/big.bam"] = {
+            "snapshot_id": "snap-big",
+            "in_snapshot_path": "data/big.bam",
+            "size_bytes": 9 * GB,
+        }
+        _, wasteful, _ = self.candidates(registry)
+        self.assertNotIn("snap-big", wasteful)
+
+    def test_selection_makes_no_api_calls(self):
+        """Sizes come from the registry; get_snapshot cannot answer this.
+
+        _volume_size floors every volume at 1 GB, so a harvest snapshot reports
+        exactly the floor whether it holds 4 KB or 900 MB.
+        """
+        queue = queue_with(harvest_entries(10, 1_000_000))
+        queue._compaction_candidates()
+        queue._storage_api.assert_not_called()
+        self.assertEqual(queue._storage_api.method_calls, [])
+
+
+class TestTheDrainHook(unittest.TestCase):
+    def run_drained(self, registry, **over):
+        queue = queue_with(registry, **over)
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.merge_snapshots"
+        ) as merge, mock.patch(
+            "pype.pype_modules.queues.scaleway._get_instance_id",
+            return_value="srv-1",
+        ):
+            queue._on_queue_drained()
+        return queue, merge
+
+    def test_a_drained_queue_with_real_waste_merges(self):
+        _, merge = self.run_drained(harvest_entries(10, 1_000_000))
+        merge.assert_called_once()
+
+    def test_nothing_happens_when_there_is_nothing_to_gain(self):
+        """The DAG drains often, so the common case must be free."""
+        _, merge = self.run_drained(harvest_entries(2, 1_000))
+        merge.assert_not_called()
+
+    def test_the_feature_can_be_turned_off(self):
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway._RUNTIME_COMPACT", False
+        ):
+            _, merge = self.run_drained(harvest_entries(10, 1_000_000))
+        merge.assert_not_called()
+
+    def test_the_merged_snapshot_is_not_named_after_a_profile(self):
+        """These are a run's outputs; no profile is involved."""
+        _, merge = self.run_drained(harvest_entries(10, 1_000_000))
+        prefix = merge.call_args.kwargs["name_prefix"]
+        self.assertNotIn("prof", prefix)
+        self.assertIn("abc123", prefix)
+
+    def test_the_registry_is_saved_after_a_merge(self):
+        queue, _ = self.run_drained(harvest_entries(10, 1_000_000))
+        queue._save_working_registry.assert_called_once()
+
+    def test_a_failed_merge_never_fails_the_run(self):
+        """Storage is not worth a pipeline. The originals stay registered."""
+        queue = queue_with(harvest_entries(10, 1_000_000))
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.merge_snapshots",
+            side_effect=RuntimeError("volume quota exceeded"),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._get_instance_id",
+            return_value="srv-1",
+        ):
+            queue._on_queue_drained()  # must not raise
+        queue._save_working_registry.assert_not_called()
+        self.assertTrue(queue.log.log.warning.called)
+
+
+class TestTheRegistryAdapter(unittest.TestCase):
+    """merge_snapshots serves a file-backed registry and a plain dict alike."""
+
+    def test_a_rewrite_keeps_the_recorded_size(self):
+        """Losing it would break input sizing and the next compaction.
+
+        The size cannot be recovered afterwards: the file lives inside a
+        snapshot by then.
+        """
+        data = {
+            "/data/a.bam": {
+                "snapshot_id": "old",
+                "in_snapshot_path": "data/a.bam",
+                "size_bytes": 4242,
+            }
+        }
+        _DictRegistry(data).put("/data/a.bam", "new", "data/a.bam")
+        self.assertEqual(data["/data/a.bam"]["snapshot_id"], "new")
+        self.assertEqual(data["/data/a.bam"]["size_bytes"], 4242)
+
+    def test_unknown_fields_survive_a_rewrite(self):
+        data = {"/k": {"snapshot_id": "old", "in_snapshot_path": "k",
+                       "something_later": True}}
+        _DictRegistry(data).put("/k", "new", "k")
+        self.assertTrue(data["/k"]["something_later"])
+
+    def test_a_new_key_is_written_through(self):
+        data = {}
+        _DictRegistry(data).put("/k", "snap", "k", size_bytes=7)
+        self.assertEqual(
+            data["/k"],
+            {"snapshot_id": "snap", "in_snapshot_path": "k", "size_bytes": 7},
+        )
+
+
+class TestTheFloorIsWhyThisExists(unittest.TestCase):
+    def test_the_floor_matches_the_volume_sizer(self):
+        """If these ever disagree the trigger silently stops firing."""
+        from pype.pype_modules.queues.scaleway import _volume_size
+
+        self.assertEqual(_volume_size(1, 1), _SNAPSHOT_FLOOR_BYTES)
+
+
+if __name__ == "__main__":
+    unittest.main()
