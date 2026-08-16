@@ -126,10 +126,13 @@ _RUNTIME_COMPACT_BIN_GB: float = float(
 # Scaleway's minimum billable snapshot.
 _SNAPSHOT_FLOOR_BYTES: int = 1_000_000_000
 
-# Bringing a job's logs back is also what brings back the registry entries
-# that make its outputs reachable, so it is worth retrying rather than losing.
-_LOG_RSYNC_ATTEMPTS: int = 3
-_LOG_RSYNC_RETRY_S: int = 5
+# Every rsync here runs against a freshly booted cloud instance whose sshd
+# resets connections while cloud-init is still settling, so a single attempt is
+# not a fair test of whether the instance is reachable.  Observed repeatedly as
+# `kex_exchange_identification: read: Connection reset by peer`, seconds after
+# _wait_ssh had already succeeded against the same address.
+_RSYNC_ATTEMPTS: int = 3
+_RSYNC_RETRY_S: int = 5
 
 # Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
 # so an image built from an older script would be reused forever.
@@ -360,6 +363,39 @@ def wait_ssh(
         interval=5,
         on_error=lambda e: log
         and log.warning(f"SSH readiness check failed for {ip}: {e}"),
+    )
+
+
+def wait_cloud_init(
+    ip: str, key_path: Optional[str], timeout: int, log: Any = None
+) -> bool:
+    """Poll until cloud-init has finished on *ip*. True if it finished in time.
+
+    `wait_ssh` returning True only means sshd answered once. cloud-init is
+    still running then, and it goes on to process write_files, runcmd and its
+    own ssh module, which regenerates host keys and restarts sshd. A
+    connection landing in that restart is accepted and then closed during the
+    banner exchange, which is what
+    `kex_exchange_identification: read: Connection reset by peer` is, and it
+    was resetting the seeding rsyncs seconds after ssh had demonstrably
+    worked.
+
+    `/var/lib/cloud/instance/boot-finished` is cloud-init's own completion
+    marker and exists on every cloud-init image, unlike WORKER_READY_MARKER
+    which is baked into a pre-built image and so is already there on boot.
+    """
+    return _poll_until(
+        lambda: _ssh_run(
+            ip,
+            "test -f /var/lib/cloud/instance/boot-finished",
+            key_path,
+            timeout=15,
+        ).returncode
+        == 0,
+        timeout,
+        interval=5,
+        on_error=lambda e: log
+        and log.warning(f"cloud-init check failed for {ip}: {e}"),
     )
 
 
@@ -1054,6 +1090,37 @@ def _paged(
         if len(batch) < 100:
             return out
         page += 1
+
+
+def _rsync_retrying(cmd: list, label: str, log: Any) -> bool:
+    """Run an rsync, retrying a reset connection. True if it eventually ran.
+
+    Every rsync in this module talks to an instance that has just booted, and
+    sshd there resets connections while cloud-init settles: a reset seconds
+    after `_wait_ssh` succeeded against the same address is routine, not a
+    verdict on the instance. Retrying is what makes the outcome depend on the
+    instance rather than on which call happened to land in the gap.
+
+    Returns rather than raises, because callers differ on what a failure
+    means: seeding an instance must abort provisioning, refreshing its carbon
+    cache must not.
+    """
+    for attempt in range(1, _RSYNC_ATTEMPTS + 1):
+        try:
+            subprocess.run(cmd, timeout=120, check=True, capture_output=True)
+            return True
+        except Exception as e:
+            last = e
+            if attempt < _RSYNC_ATTEMPTS:
+                log.log.warning(
+                    f"{label} rsync attempt {attempt}/{_RSYNC_ATTEMPTS} "
+                    f"failed, retrying: {e}"
+                )
+                time.sleep(_RSYNC_RETRY_S)
+    log.log.warning(
+        f"{label} rsync failed after {_RSYNC_ATTEMPTS} attempts: {last}"
+    )
+    return False
 
 
 def _umount(mount: Any, log: Any, context: str = "") -> None:
@@ -2856,6 +2923,19 @@ class ScalewayQueue(BaseQueue):
                 return
             if info["abandoned"]:
                 return
+            # Answering ssh once is not the same as being ready: cloud-init
+            # restarts sshd later in its run, and a seed landing in that
+            # restart is reset mid-handshake. Waiting here removes the race
+            # rather than retrying through it. On a base OS image this also
+            # covers the init script, since it runs from runcmd.
+            if not self._wait_cloud_init(ip):
+                info["provision_error"] = (
+                    f"cloud-init did not finish on {ip} within "
+                    f"{_PROVISION_TIMEOUT_S // 60} minutes"
+                )
+                return
+            if info["abandoned"]:
+                return
 
             # Sample the mtime *before* the rsync that ships it. Reading it
             # after records anything written in between as already pushed, and
@@ -3340,50 +3420,27 @@ class ScalewayQueue(BaseQueue):
             return
         try:
             os.makedirs(local_log_dir, exist_ok=True)
-            # Retried, because this is the only path that brings back both a
+            # Retried like every other rsync here: this one carries both a
             # job's evidence and the registry entries that make its outputs
-            # reachable at all, and it runs against a cloud instance whose
-            # sshd resets connections under load: one observed
-            # `kex_exchange_identification: Connection reset by peer` cost a
-            # completed step's entire output and failed the pipeline ten
-            # minutes later on an unrelated-looking missing file.
-            result = None
-            for attempt in range(1, _LOG_RSYNC_ATTEMPTS + 1):
-                result = subprocess.run(
-                    [
-                        "rsync",
-                        "-a",
-                        "-e",
-                        _ssh_rsh(self._ssh_key_path),
-                        f"ubuntu@{ip}:{log_path}/",
-                        f"{local_log_dir}/",
-                    ],
-                    timeout=120,
-                    capture_output=True,
-                    text=True,
-                )
-                if result.returncode == 0:
-                    break
-                if attempt < _LOG_RSYNC_ATTEMPTS:
-                    self.log.log.warning(
-                        f"Log rsync from {ip} exited {result.returncode}, "
-                        f"retrying ({attempt}/{_LOG_RSYNC_ATTEMPTS}): "
-                        f"{result.stderr.strip()}"
-                    )
-                    time.sleep(_LOG_RSYNC_RETRY_S)
+            # reachable, and _on_job_terminal fails the job if it never
+            # arrives, so a single reset connection would cost a completed
+            # step.
+            ok = _rsync_retrying(
+                [
+                    "rsync",
+                    "-a",
+                    "-e",
+                    _ssh_rsh(self._ssh_key_path),
+                    f"ubuntu@{ip}:{log_path}/",
+                    f"{local_log_dir}/",
+                ],
+                f"Log from {ip}:{log_path}",
+                self.log,
+            )
         except Exception as e:
             self.log.log.warning(f"Log rsync failed for {ip}: {e}")
             return
-        # A non-zero exit must not pass unremarked: rsync reports it in its
-        # status, not by raising.  _on_job_terminal turns a missing snippet log
-        # into a failed job, so this is the warning behind that failure.
-        if result.returncode != 0:
-            self.log.log.warning(
-                f"Log rsync from {ip}:{log_path} exited "
-                f"{result.returncode} after {_LOG_RSYNC_ATTEMPTS} attempt(s): "
-                f"{result.stderr.strip()}"
-            )
-        else:
+        if ok:
             self.log.log.debug(f"Logs collected from {ip}:{log_path}")
 
     def _finalize_instance(
@@ -3417,6 +3474,12 @@ class ScalewayQueue(BaseQueue):
         """Poll until SSH accepts connections. Returns True if reachable within timeout."""
         return wait_ssh(ip, self._ssh_key_path, timeout, self.log.log)
 
+    def _wait_cloud_init(self, ip: str) -> bool:
+        """Poll until cloud-init has finished. See wait_cloud_init."""
+        return wait_cloud_init(
+            ip, self._ssh_key_path, _PROVISION_TIMEOUT_S, self.log.log
+        )
+
     _WORKER_PYPE_HOME = "/home/ubuntu/.bio_pype"
 
     def _rsync_to_instance(
@@ -3439,13 +3502,10 @@ class ScalewayQueue(BaseQueue):
             cmd.append("--delete")
         cmd.extend(f"--exclude={pattern}" for pattern in excludes)
         cmd.extend([f"{src}/", f"ubuntu@{ip}:{dest}/"])
-        try:
-            subprocess.run(cmd, timeout=120, check=True, capture_output=True)
+        if _rsync_retrying(cmd, f"{label} to {ip}", self.log):
             self.log.log.info(f"{label} synced to {ip}:{dest}")
             return True
-        except Exception as e:
-            self.log.log.warning(f"{label} rsync to {ip} failed: {e}")
-            return False
+        return False
 
     def _seed_worker_home(self, ip: str) -> None:
         """Seed a fresh instance and signal that its job may start.
@@ -3459,14 +3519,22 @@ class ScalewayQueue(BaseQueue):
         pype_home = os.environ.get("PYPE_HOME") or os.path.join(
             os.path.expanduser("~"), ".bio_pype"
         )
-        if os.path.isdir(pype_home):
-            self._rsync_to_instance(
-                ip,
-                pype_home.rstrip("/"),
-                self._WORKER_PYPE_HOME,
-                delete=False,
-                label="PYPE_HOME",
-                excludes=("logs",),
+        if os.path.isdir(pype_home) and not self._rsync_to_instance(
+            ip,
+            pype_home.rstrip("/"),
+            self._WORKER_PYPE_HOME,
+            delete=False,
+            label="PYPE_HOME",
+            excludes=("logs",),
+        ):
+            # Raising is the point.  This used to warn and carry on, so the
+            # modules-ready marker was touched on an instance holding neither
+            # the workflow nor the snapshot registry, and its job sat in
+            # `running` for the lifetime of the pipeline. Failing provisioning
+            # instead lets the loop retry the job on a fresh instance.
+            raise PypeError(
+                f"Could not seed PYPE_HOME on {ip}; the worker would have no "
+                f"snapshot registry and no profile"
             )
         self._sync_pype_modules(ip)
 
@@ -3519,15 +3587,28 @@ class ScalewayQueue(BaseQueue):
             info["carbon_pushed_at"] = newest
 
     def _sync_pype_modules(self, ip: str) -> None:
-        """Rsync PYPE_MODULES to the worker; always touch the ready marker so the job starts."""
+        """Rsync PYPE_MODULES to the worker, then signal that its job may start.
+
+        The marker is touched only once the modules are actually there. It used
+        to be touched unconditionally, so a failed rsync started a job on an
+        instance with no workflow to run, which then failed deep inside the
+        snippet or hung, far from the rsync warning that explained it.
+        """
         pype_modules = os.environ.get("PYPE_MODULES", "").rstrip("/")
-        if pype_modules and os.path.isdir(pype_modules):
-            self._rsync_to_instance(
+        if (
+            pype_modules
+            and os.path.isdir(pype_modules)
+            and not self._rsync_to_instance(
                 ip,
                 pype_modules,
                 "/home/ubuntu/pype_modules",
                 delete=True,
                 label="PYPE_MODULES",
+            )
+        ):
+            raise PypeError(
+                f"Could not sync PYPE_MODULES to {ip}; the worker would have "
+                f"no workflow to run"
             )
         try:
             result = _ssh_run(

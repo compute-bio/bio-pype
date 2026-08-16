@@ -517,6 +517,9 @@ class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
             "public_ip": {"address": "1.2.3.4"}
         }
         with mock.patch.object(queue, "_wait_ssh", return_value=True), \
+             mock.patch.object(
+                 queue, "_wait_cloud_init", return_value=True
+             ), \
              mock.patch.object(queue, "_seed_worker_home"), \
              mock.patch.object(queue, "_carbon_cache_mtime", return_value=0.0):
             queue._provision_instance("r1", info)
@@ -598,6 +601,9 @@ class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
             "public_ip": {"address": "1.2.3.4"}
         }
         with mock.patch.object(queue, "_wait_ssh", return_value=True), \
+             mock.patch.object(
+                 queue, "_wait_cloud_init", return_value=True
+             ), \
              mock.patch.object(queue, "_seed_worker_home"), \
              mock.patch.object(queue, "_carbon_cache_mtime", return_value=0.0):
             queue._provision_instance("r1", info)
@@ -619,6 +625,9 @@ class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
         mtimes = iter([100.0, 200.0])  # before seeding, then after
 
         with mock.patch.object(queue, "_wait_ssh", return_value=True), \
+             mock.patch.object(
+                 queue, "_wait_cloud_init", return_value=True
+             ), \
              mock.patch.object(queue, "_seed_worker_home"), \
              mock.patch.object(
                  queue, "_carbon_cache_mtime", side_effect=lambda: next(mtimes)
