@@ -308,7 +308,6 @@ class ParallelQueue(BaseQueue):
         self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
-        self._cleanup_api_watchers()
         # All futures are done at this point; wait=True lets workers exit cleanly
         # before the executor is GC'd (avoids the management thread blocking exit).
         self._executor.shutdown(wait=True, cancel_futures=False)

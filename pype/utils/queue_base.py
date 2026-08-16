@@ -294,15 +294,16 @@ class BaseQueue(ABC):
             )
 
     def _cleanup_api_watchers(self) -> None:
-        """Send final progress and stop API watcher processes."""
-        if self.api_client:
-            try:
-                self.log.log.info("Sending final progress update...")
-                self.api_client.send_progress(self.runtime_file)
-                self.log.log.info("Final progress update sent")
-            except Exception as e:
-                self.log.log.error(f"Failed to send final progress update: {e}")
+        """Stop the API watcher threads.
 
+        The shutdown sequence in _execute_run calls this, so a queue module
+        does not have to and must not rely on doing it itself: forgetting left
+        both threads running and no final push sent, with nothing in the log.
+        Idempotent, so a queue that still calls it keeps working.
+
+        Sending the final progress is deliberately *not* done here. See
+        _send_final_progress.
+        """
         if self.progress_watcher or self.command_watcher:
             try:
                 stop_api_watchers(
@@ -310,6 +311,27 @@ class BaseQueue(ABC):
                 )
             except Exception as e:
                 self.log.log.warning(f"Error stopping API watchers: {e}")
+            self.progress_watcher = None
+            self.command_watcher = None
+
+    def _send_final_progress(self) -> None:
+        """Push the finished runtime to compute.bio. Must run last.
+
+        send_progress re-reads pipeline_runtime.yaml from disk, so this has to
+        follow both _finalize, which computes the carbon roll-up and the
+        coordinator summary, and the flush that writes them. Sending it any
+        earlier delivered a snapshot taken before those existed, which is why
+        the web app showed per-step CO2eq (written into job entries during the
+        run) but never the SCI or the coordinator's own consumption.
+        """
+        if not self.api_client:
+            return
+        try:
+            self.log.log.info("Sending final progress update...")
+            self.api_client.send_progress(self.runtime_file)
+            self.log.log.info("Final progress update sent")
+        except Exception as e:
+            self.log.log.error(f"Failed to send final progress update: {e}")
 
     # ===== Template Method - Main Execution Loop =====
     # This is the core orchestration logic shared by all queue types.
@@ -657,12 +679,19 @@ class BaseQueue(ABC):
             # this matters most.
             for label, step in (
                 ("queue cleanup", self._cleanup_queue),
+                # Owned here rather than by each queue module: the ordering
+                # below is the whole point, and a queue that wired it into its
+                # own _cleanup_queue put the final push three steps too early.
+                ("stop api watchers", self._cleanup_api_watchers),
                 ("discard pending commands", self._discard_pending_commands),
                 # Before _finalize, so the carbon roll-up sees the coordinator.
                 ("stop coordinator monitor", self._stop_coordinator_monitor),
                 ("finalize", lambda: self._finalize(total_jobs)),
                 # After _finalize so carbon metadata (update_metadata) is included
                 ("flush runtime", self.runtime.flush),
+                # Last: send_progress re-reads the file, so it must follow the
+                # flush or compute.bio never receives the carbon roll-up.
+                ("send final progress", self._send_final_progress),
             ):
                 try:
                     step()

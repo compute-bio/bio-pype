@@ -444,13 +444,24 @@ class SnapshotRegistry:
         snapshot_id: str,
         in_snapshot_path: str,
         bind_path: Optional[str] = None,
+        size_bytes: Optional[int] = None,
     ) -> None:
+        """Record where a path lives, and how big it was when written.
+
+        *size_bytes* is what the file measured at harvest time, kept because
+        it is free there and unobtainable later: once the overlay is torn down
+        the path exists only inside a snapshot, and reading its size back would
+        mean restoring and attaching a volume. Optional, so an entry written by
+        an older version simply has no size and callers fall back.
+        """
         entry: dict = {
             "snapshot_id": snapshot_id,
             "in_snapshot_path": in_snapshot_path,
         }
         if bind_path:
             entry["bind_path"] = bind_path
+        if size_bytes is not None:
+            entry["size_bytes"] = size_bytes
         self._refresh()
         self._data[key] = entry
         self.save()
@@ -1918,18 +1929,29 @@ class StorageBackend:
                 dest = staged.mount / in_snap
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(f), str(dest))
-                path_map[original_path] = in_snap
+                # Size recorded here because it is free (the file is in hand)
+                # and unobtainable afterwards: once cleanup() tears the overlay
+                # down, this path lives only inside the snapshot, and reading
+                # it back would mean restoring and attaching a volume.
+                path_map[original_path] = (in_snap, f.stat().st_size)
         snap_id = staged.snapshot_id
 
         entries: dict[str, dict] = {
-            original_path: {"snapshot_id": snap_id, "in_snapshot_path": in_snap}
-            for original_path, in_snap in path_map.items()
+            original_path: {
+                "snapshot_id": snap_id,
+                "in_snapshot_path": in_snap,
+                "size_bytes": size,
+            }
+            for original_path, (in_snap, size) in path_map.items()
         }
 
         # Write directly to the local registry (coordinator and worker both need this).
         for original_path, entry in entries.items():
             self._registry.put(
-                original_path, entry["snapshot_id"], entry["in_snapshot_path"]
+                original_path,
+                entry["snapshot_id"],
+                entry["in_snapshot_path"],
+                size_bytes=entry["size_bytes"],
             )
 
         # Write snapshot_registry.json to the log subdir so the coordinator can rsync it
@@ -1952,6 +1974,40 @@ class StorageBackend:
         self.log.log.info(
             f"Harvested {len(entries)} output file(s) → snapshot {snap_id}"
         )
+
+    def recorded_sizes(self, paths: list[str]) -> dict[str, int]:
+        """Sizes from the registry, with no snapshot restored and no I/O.
+
+        A snippet's inputs are measured *after* it has run, because the input
+        manifest only exists by then, and by that point cleanup() has torn the
+        overlay down and every input is back to living inside a snapshot. A
+        plain stat therefore finds nothing and silently contributes zero, which
+        is why a whole run's inputs came out as 0 GB while its outputs were
+        counted correctly through check_outputs.
+
+        A directory resolves to the sum of the entries beneath it, since the
+        registry keys individual files while a snippet may declare a directory.
+
+        Entries written before sizes were recorded simply have none, and are
+        absent from the result rather than reported as zero: the caller must be
+        able to tell "not known here" from "empty".
+        """
+        sizes: dict[str, int] = {}
+        for path in paths:
+            entry = self._registry.get(path)
+            if entry is not None:
+                if entry.get("size_bytes") is not None:
+                    sizes[path] = entry["size_bytes"]
+                continue
+            prefix = path.rstrip("/") + "/"
+            below = [
+                e.get("size_bytes")
+                for key, e in self._registry.data().items()
+                if key.startswith(prefix)
+            ]
+            if below and all(size is not None for size in below):
+                sizes[path] = sum(below)
+        return sizes
 
     def check_outputs(self, paths: list[str]) -> dict[str, Optional[int]]:
         """Return {path: size_in_bytes} for files found in snapshots, {path: None} for missing.
@@ -2531,7 +2587,6 @@ class ScalewayQueue(BaseQueue):
             shutil.rmtree(
                 os.path.dirname(self._ssh_key_path), ignore_errors=True
             )
-        self._cleanup_api_watchers()
 
     def _submit_job(
         self, run_id: str, job_data: dict[str, Any]

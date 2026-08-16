@@ -79,7 +79,7 @@ def _is_intermediate(path, outputs):
     return any(path == out or path.is_relative_to(out) for out in outputs)
 
 
-def compute_input_size(manifest, log):
+def compute_input_size(manifest, log, backend=None):
     """Calculate total size of a snippet's true external inputs.
 
     Args:
@@ -87,6 +87,11 @@ def compute_input_size(manifest, log):
             input_manifest.json by Command.add_input/add_output (pype/process.py).
         log: PypeLogger instance, used to warn (not silently skip) on paths
             that can't be accessed.
+        backend: Storage backend, asked first for sizes it recorded when the
+            data was written. Required for any backend that does not leave
+            files at their real paths: this runs after the snippet, so a
+            snapshot-backed input is no longer on the filesystem and a plain
+            stat would contribute zero without saying so.
 
     Returns:
         Total size in bytes of input paths never produced by this run.
@@ -99,11 +104,19 @@ def compute_input_size(manifest, log):
     if not manifest:
         return 0
     outputs = [Path(o) for o in manifest.get("outputs", [])]
+    external = [
+        path
+        for path in manifest.get("inputs", [])
+        if not _is_intermediate(Path(path), outputs)
+    ]
+    recorded = backend.recorded_sizes(external) if backend else {}
+
     total_size = 0
-    for path in manifest.get("inputs", []):
-        p = Path(path)
-        if _is_intermediate(p, outputs):
+    for path in external:
+        if path in recorded:
+            total_size += recorded[path]
             continue
+        p = Path(path)
         try:
             if p.is_file():
                 total_size += p.stat().st_size
@@ -112,6 +125,17 @@ def compute_input_size(manifest, log):
                     f.stat().st_size
                     for f in p.rglob("*")
                     if f.is_file() and not _is_intermediate(f, outputs)
+                )
+            else:
+                # Neither the backend nor the filesystem can account for this
+                # path.  Counting it as zero is what made a whole run report
+                # 0 GB of input and an SCI an order of magnitude too high,
+                # with nothing in the log to notice.
+                log.log.warning(
+                    f"Input '{path}' could not be sized: it is not on this "
+                    f"filesystem and the storage backend recorded no size for "
+                    f"it. It contributes nothing to the data total, so SCI is "
+                    f"understated."
                 )
         except OSError as e:
             log.log.warning(f"Could not determine size of input '{path}': {e}")
@@ -364,12 +388,19 @@ def snippets_args(parser, argv, profile):
                 # Validate expected result files if enabled (following pipeline.py pattern)
                 # Parse arguments using snippet's own argparse to get arg_dict
                 try:
+                    # One backend for both halves of the data accounting, so
+                    # inputs and outputs are measured against the same notion
+                    # of where this run's data lives.
+                    backend = _resolve_backend(log)
+
                     # Calculate input data size from the input_manifest.json written
                     # by Command.add_input/add_output during snippet execution
                     input_manifest = SnippetLogDir(
                         log.__path__
                     ).read_input_manifest()
-                    input_size = compute_input_size(input_manifest, log)
+                    input_size = compute_input_size(
+                        input_manifest, log, backend
+                    )
                     if input_size > 0:
                         log.log.info(
                             f"Input data size: {format_bytes(input_size)}"
@@ -409,9 +440,7 @@ def snippets_args(parser, argv, profile):
                                     "Checking result file(s): %s"
                                     % ", ".join(result_files)
                                 )
-                                file_info = _resolve_backend(log).check_outputs(
-                                    result_files
-                                )
+                                file_info = backend.check_outputs(result_files)
                                 missing_files = [
                                     f
                                     for f, size in file_info.items()

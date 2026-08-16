@@ -80,6 +80,17 @@ class DirectStorageBackend:
             p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
         }
 
+    def recorded_sizes(self, paths: list[str]) -> dict[str, int]:
+        """Sizes known without touching storage. Empty here, by definition.
+
+        These backends leave files at their real paths, so a plain stat is
+        both available and authoritative; there is nothing to record. A
+        backend that moves data elsewhere overrides this so a caller can size
+        a path that is no longer on the filesystem. See
+        StorageBackend.recorded_sizes in the scaleway queue.
+        """
+        return {}
+
     def prepare_build(
         self, paths: list[str], program_keys: Optional[list[str]] = None
     ) -> None:
@@ -205,6 +216,17 @@ class OverlayStorageBackend:
         return {
             p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
         }
+
+    def recorded_sizes(self, paths: list[str]) -> dict[str, int]:
+        """Sizes known without touching storage. Empty here, by definition.
+
+        These backends leave files at their real paths, so a plain stat is
+        both available and authoritative; there is nothing to record. A
+        backend that moves data elsewhere overrides this so a caller can size
+        a path that is no longer on the filesystem. See
+        StorageBackend.recorded_sizes in the scaleway queue.
+        """
+        return {}
 
     def prepare_build(
         self, paths: list[str], program_keys: Optional[list[str]] = None

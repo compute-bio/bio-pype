@@ -708,7 +708,11 @@ class SlurmQueue(BaseQueue):
         self._initialize_api_watchers()
 
     def _cleanup_queue(self) -> None:
-        self._cleanup_api_watchers()
+        """Nothing queue-specific to release.
+
+        Jobs live in the scheduler, not in this process, and the API
+        watchers are stopped by the base class shutdown sequence.
+        """
 
     def _submit_job(
         self, run_id: str, job_data: dict[str, Any]
