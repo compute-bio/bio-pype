@@ -38,6 +38,7 @@ def queue_with(registry, **over):
     queue._run_fingerprint = "abc123"
     queue._storage_api = mock.Mock()
     queue._save_working_registry = mock.Mock()
+    queue._warned_unsized = False
     for key, value in over.items():
         setattr(queue, key, value)
     return queue
@@ -98,6 +99,25 @@ class TestSelection(unittest.TestCase):
         by_snapshot, wasteful, _ = self.candidates(registry)
         self.assertNotIn("snap-prog", wasteful)
         self.assertNotIn("snap-prog", by_snapshot)
+
+    def test_unsized_snapshots_are_reported_once(self):
+        """Otherwise "no sizes recorded" looks identical to "nothing to do".
+
+        The usual cause is workers booting a pre-built image whose pype
+        predates size recording, which is exactly what happened on the first
+        run with compaction enabled: 0 of 32 entries had a size.
+        """
+        registry = harvest_entries(10, 1_000_000)
+        for entry in registry.values():
+            del entry["size_bytes"]
+        queue = queue_with(registry)
+        queue._compaction_candidates()
+        queue._compaction_candidates()
+        warnings = [
+            str(c) for c in queue.log.log.warning.call_args_list
+        ]
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("recorded size", warnings[0])
 
     def test_a_snapshot_with_an_unsized_entry_is_skipped(self):
         """An underestimate here overfills the volume the merge writes."""

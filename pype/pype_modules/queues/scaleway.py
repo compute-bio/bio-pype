@@ -126,6 +126,11 @@ _RUNTIME_COMPACT_BIN_GB: float = float(
 # Scaleway's minimum billable snapshot.
 _SNAPSHOT_FLOOR_BYTES: int = 1_000_000_000
 
+# Bringing a job's logs back is also what brings back the registry entries
+# that make its outputs reachable, so it is worth retrying rather than losing.
+_LOG_RSYNC_ATTEMPTS: int = 3
+_LOG_RSYNC_RETRY_S: int = 5
+
 # Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
 # so an image built from an older script would be reused forever.
 PYPE_SCW_WORKER_VERSION: str = "1.0.0"
@@ -2438,6 +2443,9 @@ class ScalewayQueue(BaseQueue):
         )
         self._working_registry: dict = self._load_working_registry()
         self._save_working_registry()
+        # The DAG drains often, so the compaction's "no recorded sizes"
+        # complaint is said once rather than every cycle.
+        self._warned_unsized: bool = False
         self._ssh_key_path: Optional[str] = None
         self._ssh_pub_key: Optional[str] = None
         self._image_id: Optional[str] = None
@@ -2684,6 +2692,18 @@ class ScalewayQueue(BaseQueue):
                 unsized.add(snap_id)
             else:
                 data[snap_id] = data.get(snap_id, 0) + size
+
+        if unsized and not self._warned_unsized:
+            # Otherwise "no recorded sizes" and "nothing worth merging" look
+            # identical forever.  The usual cause is workers booting a
+            # pre-built image whose pype predates size recording.
+            self._warned_unsized = True
+            self.log.log.warning(
+                f"{len(unsized)} snapshot(s) cannot be considered for "
+                f"compaction: their registry entries carry no recorded size. "
+                f"Workers older than the coordinator do not record one; "
+                f"rebuild the worker image to enable compaction."
+            )
 
         wasteful = [
             snap_id
@@ -3181,8 +3201,87 @@ class ScalewayQueue(BaseQueue):
         if snap_reg:
             self._working_registry.update(snap_reg)
             self._save_working_registry()
+
+        if status == JobStatus.COMPLETED:
+            problem = self._unusable_outputs(snippet_log, snap_reg)
+            if problem:
+                status = self._reject_completion(run_id, snap_reg, problem)
+
         self._cleanup_stranded_volumes(info)
         self._finalize_instance(run_id, info, status)
+
+    def _unusable_outputs(self, snippet_log, snap_reg) -> Optional[str]:
+        """Why a job reported complete cannot be trusted, or None.
+
+        On this backend a registry entry *is* the output's address: the file
+        lives in a snapshot and nothing can reach it by path. A job whose
+        entries never arrived has therefore produced nothing usable, however
+        cleanly it exited, and every step downstream fails later on a missing
+        file with no hint of the real cause.
+
+        Emptiness is deliberately not a symptom. A snippet may legitimately
+        produce a zero-byte output, and steps in real pipelines do.
+        """
+        if snippet_log is None:
+            # No snippet log directory at all: the rsync never brought the
+            # worker's evidence back, so its snapshot id was never learned.
+            # That snapshot is also leaked, since nothing can now name it.
+            return (
+                "its logs never came back from the worker, so any output it "
+                "produced is unregistered and unreachable"
+            )
+        if not snap_reg:
+            # Logs arrived and hold no registry: the snippet harvested
+            # nothing, which is a legitimate thing for a step to do.
+            return None
+
+        for snap_id in {
+            entry.get("snapshot_id")
+            for entry in snap_reg.values()
+            if entry.get("snapshot_id")
+        }:
+            try:
+                self._storage_api.get_snapshot(snap_id)
+            except Exception as e:
+                return (
+                    f"it registered snapshot {snap_id}, which cannot be read "
+                    f"back ({e})"
+                )
+        return None
+
+    def _reject_completion(self, run_id: str, snap_reg, reason: str) -> str:
+        """Demote a job that exited cleanly but left nothing usable behind.
+
+        Failing it is what lets the run recover: the existing cascade cancels
+        the steps that would have consumed the missing outputs, and a resume or
+        a resubmission re-runs this one. Leaving it complete instead strands
+        the DAG in a state where an arbitrary later step fails on a missing
+        file, and no number of resumes repairs it because nothing ever
+        re-produces the output.
+
+        Runs on the loop thread, from _monitor_job_completion, so writing the
+        runtime here keeps the single-writer rule.
+        """
+        # Drop the lines naming data nobody can reach, so a resume re-runs the
+        # job instead of trusting an address that does not resolve.
+        removed = [key for key in (snap_reg or {}) if key in self._working_registry]
+        for key in removed:
+            del self._working_registry[key]
+        if removed:
+            self._save_working_registry()
+
+        self.log.log.error(
+            f"[FAILED] {run_id}: reported complete, but {reason}. "
+            f"Marking it failed so a resume re-runs it"
+            + (f"; dropped {len(removed)} registry entr(y/ies)" if removed else "")
+        )
+        self.runtime.update(
+            run_id,
+            JobStatus.FAILED.value,
+            error_msg=f"Outputs unusable: {reason}",
+        )
+        self._cascade_cancel_on_failure(run_id)
+        return JobStatus.FAILED
 
     def _cleanup_stranded_volumes(self, info: dict) -> None:
         """Read the worker's volume manifest and delete any volumes left behind."""
@@ -3241,29 +3340,48 @@ class ScalewayQueue(BaseQueue):
             return
         try:
             os.makedirs(local_log_dir, exist_ok=True)
-            result = subprocess.run(
-                [
-                    "rsync",
-                    "-a",
-                    "-e",
-                    _ssh_rsh(self._ssh_key_path),
-                    f"ubuntu@{ip}:{log_path}/",
-                    f"{local_log_dir}/",
-                ],
-                timeout=120,
-                capture_output=True,
-                text=True,
-            )
+            # Retried, because this is the only path that brings back both a
+            # job's evidence and the registry entries that make its outputs
+            # reachable at all, and it runs against a cloud instance whose
+            # sshd resets connections under load: one observed
+            # `kex_exchange_identification: Connection reset by peer` cost a
+            # completed step's entire output and failed the pipeline ten
+            # minutes later on an unrelated-looking missing file.
+            result = None
+            for attempt in range(1, _LOG_RSYNC_ATTEMPTS + 1):
+                result = subprocess.run(
+                    [
+                        "rsync",
+                        "-a",
+                        "-e",
+                        _ssh_rsh(self._ssh_key_path),
+                        f"ubuntu@{ip}:{log_path}/",
+                        f"{local_log_dir}/",
+                    ],
+                    timeout=120,
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode == 0:
+                    break
+                if attempt < _LOG_RSYNC_ATTEMPTS:
+                    self.log.log.warning(
+                        f"Log rsync from {ip} exited {result.returncode}, "
+                        f"retrying ({attempt}/{_LOG_RSYNC_ATTEMPTS}): "
+                        f"{result.stderr.strip()}"
+                    )
+                    time.sleep(_LOG_RSYNC_RETRY_S)
         except Exception as e:
             self.log.log.warning(f"Log rsync failed for {ip}: {e}")
             return
-        # This is the only path that brings a job's evidence back before the
-        # instance is destroyed, so a non-zero exit must not pass unremarked:
-        # rsync reports it in its status, not by raising.
+        # A non-zero exit must not pass unremarked: rsync reports it in its
+        # status, not by raising.  _on_job_terminal turns a missing snippet log
+        # into a failed job, so this is the warning behind that failure.
         if result.returncode != 0:
             self.log.log.warning(
                 f"Log rsync from {ip}:{log_path} exited "
-                f"{result.returncode}: {result.stderr.strip()}"
+                f"{result.returncode} after {_LOG_RSYNC_ATTEMPTS} attempt(s): "
+                f"{result.stderr.strip()}"
             )
         else:
             self.log.log.debug(f"Logs collected from {ip}:{log_path}")
