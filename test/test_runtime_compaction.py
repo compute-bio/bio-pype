@@ -39,6 +39,7 @@ def queue_with(registry, **over):
     queue._storage_api = mock.Mock()
     queue._save_working_registry = mock.Mock()
     queue._warned_unsized = False
+    queue._build_snapshot_ids = set()
     for key, value in over.items():
         setattr(queue, key, value)
     return queue
@@ -301,6 +302,55 @@ class TestTheAttachCeiling(unittest.TestCase):
         restored, _, log = self.merge_call(3)
         said = " ".join(str(c) for c in log.log.info.call_args_list)
         self.assertNotIn("this pass", said)
+
+
+
+class TestTheProfileBoundary(unittest.TestCase):
+    """A run's compaction must never touch what the profile build owns.
+
+    Once merged into the working registry the two are indistinguishable by
+    key: a program is `<profile>/programs/x`, but reference data is keyed by
+    its path exactly like a run's output. On the first real pass that let a
+    103 MB model file be selected, and a merge deletes the original while
+    rewriting only the *run's* registry, so /var/lib/pype/snapshot_registry.json
+    would have been left pointing at a deleted snapshot for every future run.
+    """
+
+    def registry(self):
+        registry = harvest_entries(10, 1_000_000)
+        registry["/home/ubuntu/models/yolov8m.onnx"] = {
+            "snapshot_id": "snap-profile",
+            "in_snapshot_path": "home/ubuntu/models/yolov8m.onnx",
+            "size_bytes": 103_789_086,
+        }
+        return registry
+
+    def test_reference_data_is_excluded_even_though_it_is_keyed_by_path(self):
+        queue = queue_with(
+            self.registry(), _build_snapshot_ids={"snap-profile"}
+        )
+        by_snapshot, wasteful, _ = queue._compaction_candidates()
+        self.assertNotIn("snap-profile", wasteful)
+        self.assertNotIn("snap-profile", by_snapshot)
+        self.assertEqual(len(wasteful), 10)
+
+    def test_without_the_boundary_it_would_be_selected(self):
+        """Pins the bug: the /programs/ filter alone does not catch it."""
+        queue = queue_with(self.registry(), _build_snapshot_ids=set())
+        _, wasteful, _ = queue._compaction_candidates()
+        self.assertIn("snap-profile", wasteful)
+
+    def test_a_run_that_re_harvests_the_path_owns_its_own_snapshot(self):
+        """Exclusion is by snapshot, not by key, so this stays compactable."""
+        registry = self.registry()
+        registry["/home/ubuntu/models/yolov8m.onnx"] = {
+            "snapshot_id": "snap-rerun",
+            "in_snapshot_path": "home/ubuntu/models/yolov8m.onnx",
+            "size_bytes": 1_000_000,
+        }
+        queue = queue_with(registry, _build_snapshot_ids={"snap-profile"})
+        _, wasteful, _ = queue._compaction_candidates()
+        self.assertIn("snap-rerun", wasteful)
 
 
 if __name__ == "__main__":

@@ -2536,6 +2536,11 @@ class ScalewayQueue(BaseQueue):
         profiles build` produced); the run-local file accumulates this run's
         outputs and is per run so concurrent pipelines cannot collide.  Only
         this merged view is seeded into workers.  Run-local wins, being newer.
+
+        Records which snapshots came from the build, because once merged the
+        two are indistinguishable by key: a program is `<profile>/programs/x`,
+        but reference data is keyed by its path exactly like a run's output.
+        `_build_snapshot_ids` is what keeps a run's compaction off them.
         """
         build_registry = PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
         merged = read_json(
@@ -2546,6 +2551,14 @@ class ScalewayQueue(BaseQueue):
                 f"Seeded {len(merged)} registry entr(y/ies) from "
                 f"{build_registry}"
             )
+        # By snapshot id rather than by key: the snapshot is what a merge
+        # deletes, and a run that re-harvests one of these paths writes a
+        # snapshot of its own, which is its to compact.
+        self._build_snapshot_ids: set = {
+            entry.get("snapshot_id")
+            for entry in merged.values()
+            if isinstance(entry, dict) and entry.get("snapshot_id")
+        }
         merged.update(
             read_json(
                 self._working_registry_path, self.log, "working registry"
@@ -2743,11 +2756,19 @@ class ScalewayQueue(BaseQueue):
         harvest snapshot reports exactly the floor whether it holds 4 KB or
         900 MB, and the waste would always compute as zero.
 
-        Excluded: program entries, which belong to the profile registry and are
-        shared across runs; snapshots holding more than one bin's worth, which
-        cannot be merged with anything; and any snapshot with an entry whose
-        size was never recorded, since an underestimate here overfills a
-        volume.
+        Excluded, each for its own reason:
+
+        - anything the profile build registry names. A merge deletes the
+          original, and only the *run's* registry is rewritten, so compacting
+          one would leave `/var/lib/pype/snapshot_registry.json` pointing at a
+          deleted snapshot and break every future run on this coordinator.
+          Filtering on `/programs/` is not enough: reference data is keyed by
+          its path, exactly like a run's output, so a model file was selected
+          for merging on the first real pass.
+        - snapshots holding more than one bin's worth, which cannot be merged
+          with anything.
+        - any snapshot with an entry whose size was never recorded, since an
+          underestimate here overfills the volume being written.
         """
         cap = int(_RUNTIME_COMPACT_BIN_GB * 1_000_000_000)
         by_snapshot: dict[str, list[str]] = {}
@@ -2757,7 +2778,7 @@ class ScalewayQueue(BaseQueue):
             if "/programs/" in key:
                 continue
             snap_id = entry.get("snapshot_id")
-            if not snap_id:
+            if not snap_id or snap_id in self._build_snapshot_ids:
                 continue
             by_snapshot.setdefault(snap_id, []).append(key)
             size = entry.get("size_bytes")
