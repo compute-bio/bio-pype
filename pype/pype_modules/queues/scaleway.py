@@ -246,9 +246,15 @@ _SSH_OPTS: tuple[str, ...] = (
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
-    "-o",
-    "ConnectionAttempts=3",
 )
+# Deliberately *not* set: ConnectionAttempts. Every caller here already wraps a
+# call in a hard subprocess timeout, and retrying is the job of `_poll_until`
+# for the waiters and `_ssh_retrying` for one-shot calls. Letting ssh retry
+# underneath both makes each layer's timeout a lie: with ConnectTimeout=5 and
+# three attempts, `wait_ssh`'s 10 s probe was killed before ssh had finished
+# trying, so a booting instance cost the full 10 s instead of failing fast, and
+# a killed ssh can leave a control socket behind that disables multiplexing for
+# every later call.
 
 # Multiplexing is the one change that reduces how often sshd resets us rather
 # than recovering from it: without it every status poll of every instance is a
@@ -256,6 +262,19 @@ _SSH_OPTS: tuple[str, ...] = (
 # per poll interval against hosts that have just booted.  With it each instance
 # holds one connection that later polls and rsyncs ride through.
 _SSH_CONTROL_PERSIST_S: int = 120
+
+
+def _ssh_control_socket(key_path: Optional[str], ip: str) -> Optional[Path]:
+    """The concrete socket path for *ip*, or None when not multiplexing.
+
+    Named after the host rather than by ssh's `%C` hash so this module can
+    compute it: a socket left behind by a killed ssh has to be removable, and
+    `ssh -O exit` refuses a stale one instead of clearing it.  Every connection
+    here is `ubuntu` on port 22, so the host alone identifies it.
+    """
+    if not key_path:
+        return None
+    return Path(os.path.dirname(key_path)) / f"cm-{ip}"
 
 
 def _ssh_control_opts(key_path: Optional[str]) -> tuple[str, ...]:
@@ -269,8 +288,7 @@ def _ssh_control_opts(key_path: Optional[str]) -> tuple[str, ...]:
     """
     if not key_path:
         return ()
-    # %C hashes host, port and user, so one socket per instance.
-    control = os.path.join(os.path.dirname(key_path), "cm-%C")
+    control = os.path.join(os.path.dirname(key_path), "cm-%h")
     return (
         "-o",
         "ControlMaster=auto",
@@ -299,21 +317,31 @@ def _ssh_run(
     connect_timeout: int = 5,
     timeout: int = 15,
 ) -> subprocess.CompletedProcess:
-    """Run one command on an instance over SSH.  Raises on timeout, as Popen does."""
-    return subprocess.run(
-        _ssh_argv(
-            key_path,
-            (
-                "-o",
-                f"ConnectTimeout={connect_timeout}",
-                f"ubuntu@{ip}",
-                script,
+    """Run one command on an instance over SSH.  Raises on timeout, as Popen does.
+
+    A timeout kills ssh, which can leave a control socket it never finished
+    setting up.  Cleared here, at the one place ssh is invoked, because a stale
+    socket makes every later call to that host silently unmultiplexed: ssh
+    reports it as a warning, which `LogLevel=ERROR` hides.
+    """
+    try:
+        return subprocess.run(
+            _ssh_argv(
+                key_path,
+                (
+                    "-o",
+                    f"ConnectTimeout={connect_timeout}",
+                    f"ubuntu@{ip}",
+                    script,
+                ),
             ),
-        ),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        _ssh_drop_master(ip, key_path)
+        raise
 
 
 def _poll_until(
@@ -1263,13 +1291,18 @@ def _ssh_transport_failed(result: Optional[subprocess.CompletedProcess]) -> bool
 def _ssh_drop_master(ip: str, key_path: Optional[str]) -> None:
     """Tear down the multiplexed connection to *ip*, if there is one.
 
-    Called after a transport failure so the next attempt builds a fresh
-    connection.  Otherwise one wedged master would answer 255 for every later
-    poll and rsync, and an instance that is perfectly healthy would be failed
-    for being unresponsive.  Best effort by nature: usually there is nothing to
-    close, and `ssh -O exit` says so on stderr.
+    Called after a transport failure or a timeout so the next attempt builds a
+    fresh connection.  Otherwise one wedged master answers 255 for every later
+    poll and rsync, and an instance that is perfectly healthy is failed for being
+    unresponsive.  Best effort by nature: usually there is nothing to close, and
+    `ssh -O exit` says so on stderr.
+
+    The socket is then unlinked if it is still there, because `-O exit` asks a
+    *live* master to leave and refuses a stale one, and a stale socket is
+    exactly what a killed ssh leaves behind.
     """
-    if not key_path:
+    socket = _ssh_control_socket(key_path, ip)
+    if socket is None:
         return
     with contextlib.suppress(Exception):
         subprocess.run(
@@ -1277,6 +1310,8 @@ def _ssh_drop_master(ip: str, key_path: Optional[str]) -> None:
             capture_output=True,
             timeout=10,
         )
+    with contextlib.suppress(OSError):
+        socket.unlink(missing_ok=True)
 
 
 def _ssh_retrying(
@@ -1636,6 +1671,28 @@ def _wait_new_device(before: set[str], timeout: int = 60) -> str:
             return f"/dev/{new.pop()}"
         time.sleep(1)
     raise TimeoutError(f"No new block device appeared after {timeout}s")
+
+
+def _build_registry_snapshots(log: Any = None) -> set:
+    """Snapshot ids the machine level profile registry owns.
+
+    The boundary a run must not cross, defined once because two very different
+    callers need the same answer: the queue's compaction, and `harvest-results
+    --purge`.  Both would otherwise destroy a profile, since a run's saved
+    registry is the *merged* view and a program is indistinguishable from an
+    output by key (reference data is keyed by its path too).
+
+    By snapshot id rather than by key: the snapshot is what a delete destroys,
+    and a run that re-harvests one of those paths writes a snapshot of its own,
+    which is its to remove.
+    """
+    build_registry = PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
+    entries = read_json(build_registry, log, "profile build registry")
+    return {
+        entry.get("snapshot_id")
+        for entry in entries.values()
+        if isinstance(entry, dict) and entry.get("snapshot_id")
+    }
 
 
 def _attach_budget(
@@ -2934,14 +2991,9 @@ class ScalewayQueue(BaseQueue):
                 f"Seeded {len(merged)} registry entr(y/ies) from "
                 f"{build_registry}"
             )
-        # By snapshot id rather than by key: the snapshot is what a merge
-        # deletes, and a run that re-harvests one of these paths writes a
-        # snapshot of its own, which is its to compact.
-        self._build_snapshot_ids: set = {
-            entry.get("snapshot_id")
-            for entry in merged.values()
-            if isinstance(entry, dict) and entry.get("snapshot_id")
-        }
+        # Read from the same file, through the helper `harvest-results --purge`
+        # also uses, so the boundary is defined in one place.
+        self._build_snapshot_ids: set = _build_registry_snapshots(self.log)
         merged.update(
             read_json(
                 self._working_registry_path, self.log, "working registry"
@@ -5068,6 +5120,8 @@ class QueueAdmin:
                     else f"-> {prefix}/{item['path'].lstrip('/')}"
                 )
                 log.log.info(f"  {item['state']:8} {item['path']} {target}")
+            if args.purge:
+                self._report_purge_dry_run(plan, log_dir, runtime_data, log)
             return
 
         _require_rclone()
@@ -5122,6 +5176,19 @@ class QueueAdmin:
             )
             uploaded += count
             failures.extend(snapshot_failures)
+            # Inside the lock: deleting a snapshot races the coordinator's
+            # compaction the same way mounting one does.
+            if args.purge:
+                self._purge_snapshots(
+                    plan,
+                    log_dir,
+                    runtime_data,
+                    failures,
+                    bucket,
+                    prefix,
+                    remote,
+                    log,
+                )
         finally:
             if lock is not None:
                 lock.release()
@@ -5135,6 +5202,226 @@ class QueueAdmin:
                 f"uploaded; re-run to retry, already-uploaded objects are "
                 f"skipped."
             )
+
+    def _purge_snapshots(
+        self, plan, log_dir, runtime_data, failures, bucket, prefix, remote, log
+    ) -> None:
+        """Delete this run's snapshots, once the bucket demonstrably has the
+        results.
+
+        At this moment the snapshots are the only copy of everything this run
+        produced, so the order is not negotiable: upload, confirm by *reading
+        the bucket back*, and only then delete.  rclone verifies a checksum as
+        it copies, but that says the transfer it made was sound, not that an
+        object is there now; the one thing worth checking before an
+        irreversible delete is the state of the destination itself.
+
+        It refuses on anything less than a finished run, because a snapshot
+        holds more than the finals: after compaction one bin carries several
+        steps' outputs, intermediates included, and those are what a resume
+        needs.  Purging an unfinished run would leave it unable to continue and
+        with no way back.
+        """
+        refusals = self._purge_refusals(plan, runtime_data, failures)
+        if refusals:
+            log.log.warning(
+                "Not purging: " + "; ".join(refusals) + ". The snapshots are "
+                "left as they are; re-run with --purge once the run is "
+                "complete."
+            )
+            return
+
+        absent = self._unverified_uploads(plan, bucket, prefix, remote, log)
+        if absent:
+            log.log.error(
+                f"Not purging: {len(absent)} final output(s) are not in "
+                f"{bucket}/{prefix} after the upload reported success "
+                f"({', '.join(absent[:5])}"
+                f"{', ...' if len(absent) > 5 else ''}). This is the check "
+                f"that exists to stop a delete from being the last word."
+            )
+            return
+
+        storage = self._storage_api()
+        purgeable, kept = self._purgeable_snapshots(log_dir, storage, log)
+        for snapshot_id, reason in kept:
+            log.log.info(f"Keeping snapshot {snapshot_id}: {reason}")
+        if not purgeable:
+            log.log.info("Nothing to purge: this run owns no snapshots")
+            return
+
+        log.log.info(
+            f"Every final output is in {bucket}/{prefix}; deleting "
+            f"{len(purgeable)} snapshot(s) of this run"
+        )
+        self._delete_resources(
+            purgeable, storage.delete_snapshot, "snapshot", log
+        )
+
+    def _report_purge_dry_run(self, plan, log_dir, runtime_data, log) -> None:
+        """What --purge would do, minus the one thing a dry run cannot do.
+
+        The refusals are all knowable now; whether the bucket holds the results
+        is not, since nothing has been uploaded.
+        """
+        refusals = self._purge_refusals(plan, runtime_data, failures=[])
+        if refusals:
+            log.log.info("Would not purge: " + "; ".join(refusals))
+            return
+        purgeable, kept = self._purgeable_snapshots(
+            log_dir, self._storage_api(), log
+        )
+        for snapshot_id, reason in kept:
+            log.log.info(f"  keep   {snapshot_id} ({reason})")
+        for snapshot_id in purgeable:
+            log.log.info(f"  purge  {snapshot_id}")
+        log.log.info(
+            f"Would delete {len(purgeable)} snapshot(s), but only after "
+            f"confirming every final output is in the bucket, which a dry run "
+            f"cannot do because it uploads nothing"
+        )
+
+    @staticmethod
+    def _purge_refusals(plan, runtime_data, failures) -> list[str]:
+        """Every reason not to delete anything, so one message names them all."""
+        refusals = []
+        if failures:
+            refusals.append(f"{len(failures)} source(s) failed to upload")
+        missing = [p for p in plan if p["state"] == "missing"]
+        if missing:
+            refusals.append(
+                f"{len(missing)} declared final output(s) were never produced"
+            )
+        failed_steps = sorted(
+            {
+                p["step"]
+                for p in plan
+                if p["step_status"] == JobStatus.FAILED.value
+            }
+        )
+        if failed_steps:
+            refusals.append(
+                f"final outputs come from failed step(s) "
+                f"{', '.join(failed_steps)}"
+            )
+        unfinished = sorted(
+            {
+                job.get("name") or run_id
+                for run_id, job in runtime_data.items()
+                if isinstance(job, dict)
+                and not run_id.startswith("__")
+                and job.get("status")
+                and job["status"] != JobStatus.COMPLETED.value
+            }
+        )
+        if unfinished:
+            # A snapshot holds intermediates too, and those are what a resume
+            # reads.  Deleting them is what makes an unfinished run
+            # unfinishable.
+            refusals.append(
+                f"{len(unfinished)} job(s) have not completed "
+                f"({', '.join(unfinished[:5])}"
+                f"{', ...' if len(unfinished) > 5 else ''})"
+            )
+        return refusals
+
+    @staticmethod
+    def _unverified_uploads(plan, bucket, prefix, remote, log) -> list[str]:
+        """Which planned outputs cannot be found in the bucket.
+
+        One recursive listing rather than a call per file.  A directory output
+        counts as present when anything was written beneath it, and an empty
+        file counts as present: a 0-byte final is legitimate here (a scene list
+        with no scenes), so size is never the test.
+        """
+        result = subprocess.run(
+            [
+                "rclone",
+                "lsjson",
+                "--recursive",
+                "--files-only",
+                f"scw:{bucket}/{prefix}",
+            ],
+            env=remote,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            # Unverifiable is not verified: refuse rather than delete.
+            log.log.error(
+                f"Could not list {bucket}/{prefix} to confirm the upload: "
+                f"{result.stderr.strip()}"
+            )
+            return [p["path"] for p in plan if p["state"] != "missing"]
+        try:
+            listed = {item["Path"] for item in json.loads(result.stdout)}
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            log.log.error(f"Could not read the listing of {bucket}/{prefix}: {e}")
+            return [p["path"] for p in plan if p["state"] != "missing"]
+
+        absent = []
+        for item in plan:
+            if item["state"] == "missing":
+                continue
+            key = item["path"].lstrip("/")
+            if key in listed:
+                continue
+            # A directory output: anything under it is enough.
+            if any(entry.startswith(key.rstrip("/") + "/") for entry in listed):
+                continue
+            absent.append(item["path"])
+        return absent
+
+    @staticmethod
+    def _purgeable_snapshots(log_dir, storage, log) -> tuple[list, list]:
+        """This run's snapshots, and the ones deliberately left behind.
+
+        The run's saved registry is the *merged* view, so it names the profile
+        build's snapshots too, and a program is indistinguishable from an output
+        by key. Excluding them by id is what keeps this from deleting the
+        coordinator's profile, which no run rewrites and which would then point
+        at snapshots that no longer exist.
+        """
+        registry = read_json(
+            Path(log_dir.path) / "snapshot_registry.json",
+            log,
+            "working registry",
+        )
+        owned_by_build = _build_registry_snapshots(log)
+        named = {
+            entry["snapshot_id"]
+            for entry in registry.values()
+            if isinstance(entry, dict) and entry.get("snapshot_id")
+        }
+        candidates = sorted(named - owned_by_build)
+
+        purgeable = []
+        kept = [
+            (snapshot_id, "the profile build owns it")
+            for snapshot_id in sorted(named & owned_by_build)
+        ]
+        for snapshot_id in candidates:
+            try:
+                snapshot = storage.get_snapshot(snapshot_id)
+            except Exception as e:
+                kept.append((snapshot_id, f"could not be read ({e})"))
+                continue
+            if snapshot.get("references"):
+                kept.append(
+                    (
+                        snapshot_id,
+                        f"still referenced by "
+                        f"{len(snapshot['references'])} resource(s)",
+                    )
+                )
+                continue
+            if _REGISTRY_KIND_TAG in (snapshot.get("tags") or []):
+                # The one thing that can rebuild a coordinator's profile from
+                # nothing, and no registry names it.
+                kept.append((snapshot_id, "it is a saved profile registry"))
+                continue
+            purgeable.append(snapshot_id)
+        return purgeable, kept
 
     def _plan_harvest(self, log_dir, runtime_data: dict, log) -> list[dict]:
         """Resolve each declared final output to where its bytes are.
@@ -5587,6 +5874,15 @@ class QueueAdmin:
                 "Harvest a run whose coordinator is still up. A concurrent "
                 "compaction can then delete a snapshot before this reaches "
                 "it; the harvest fails partway and re-running it succeeds"
+            ),
+        )
+        harvest.add_argument(
+            "--purge",
+            action="store_true",
+            help=(
+                "Delete this run's snapshots once every final output is "
+                "confirmed present in the bucket. Refuses on an unfinished "
+                "run, since a snapshot holds the intermediates a resume needs"
             ),
         )
         harvest.add_argument(

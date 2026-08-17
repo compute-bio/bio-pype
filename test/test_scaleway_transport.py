@@ -18,6 +18,7 @@ import time
 import types
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest import mock
 
 from pype.pype_modules.queues.scaleway import (
@@ -29,6 +30,7 @@ from pype.pype_modules.queues.scaleway import (
     _ScalewayAPI,
     _ssh_argv,
     _ssh_control_opts,
+    _ssh_control_socket,
     _ssh_retrying,
     _ssh_transport_failed,
     ScalewayQueue,
@@ -216,8 +218,23 @@ class TestMultiplexing(unittest.TestCase):
         opts = _ssh_control_opts("/tmp/scw-ssh-abc/id_rsa")
         joined = " ".join(opts)
         self.assertIn("ControlMaster=auto", joined)
-        self.assertIn("ControlPath=/tmp/scw-ssh-abc/cm-%C", joined)
+        self.assertIn("ControlPath=/tmp/scw-ssh-abc/cm-%h", joined)
         self.assertIn("ControlPersist=", joined)
+
+    def test_the_socket_path_is_computable_by_this_module(self):
+        """A socket a killed ssh left behind has to be removable, and `%C` is a
+        hash only ssh can compute."""
+        self.assertEqual(
+            _ssh_control_socket("/tmp/scw-ssh-abc/id_rsa", "1.2.3.4"),
+            Path("/tmp/scw-ssh-abc/cm-1.2.3.4"),
+        )
+        self.assertIsNone(_ssh_control_socket(None, "1.2.3.4"))
+
+    def test_ssh_is_not_asked_to_retry_underneath_its_own_timeout(self):
+        """ConnectionAttempts=3 with ConnectTimeout=5 outlasts wait_ssh's 10 s
+        subprocess timeout, so the probe was killed rather than answering, and a
+        killed ssh leaves a socket that disables multiplexing silently."""
+        self.assertNotIn("ConnectionAttempts", " ".join(_ssh_argv("/tmp/k/id")))
 
     def test_a_keyless_call_is_not_multiplexed(self):
         """`spawn` hands an instance to a person; there is no run directory."""

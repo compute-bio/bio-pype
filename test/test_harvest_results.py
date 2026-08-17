@@ -91,6 +91,7 @@ class HarvestTestCase(unittest.TestCase):
             prefix=None,
             force=False,
             dry_run=False,
+            purge=False,
         )
         defaults.update(over)
         return types.SimpleNamespace(**defaults)
@@ -416,6 +417,317 @@ class TestNothingFailsQuietly(HarvestTestCase):
         ):
             self.admin._harvest_results(self.args(yml), self.log)
         self.assertEqual(order, ["bucket", "mount"])
+
+
+class PurgeTestCase(HarvestTestCase):
+    """--purge deletes a run's snapshots once the bucket demonstrably has the
+    results.
+
+    At that moment the snapshots are the only copy of everything the run
+    produced, so the order is not negotiable: upload, read the bucket back, and
+    only then delete. And a snapshot holds more than the finals: after
+    compaction one bin carries several steps' outputs, intermediates included,
+    which is what a resume needs.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.deleted = []
+        self.storage = mock.Mock()
+        self.storage.get_snapshot.return_value = {}
+        self.storage.delete_snapshot.side_effect = self.deleted.append
+        patcher = mock.patch.object(
+            QueueAdmin, "_storage_api", return_value=self.storage
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # No profile registry in these runs unless a test writes one.
+        registry = mock.patch(
+            "pype.pype_modules.queues.scaleway._build_registry_snapshots",
+            return_value=set(),
+        )
+        self.build_ids = registry.start()
+        self.addCleanup(registry.stop)
+
+    def run_with(self, listed, rows=None, registry=None, jobs=None, **over):
+        """Harvest with --purge, the bucket answering with *listed* keys."""
+        rows = rows or [("step_a", "/data/a.bam", "true")]
+        registry = (
+            registry
+            if registry is not None
+            else {
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                }
+            }
+        )
+        yml = self.write_run(
+            rows, registry=registry, jobs=jobs or {"step_a": "completed"}
+        )
+        lsjson = types.SimpleNamespace(
+            returncode=0 if listed is not None else 1,
+            stdout=json.dumps([{"Path": k} for k in (listed or [])]),
+            stderr="no such bucket",
+        )
+        with stub_rclone(), mock.patch.object(
+            QueueAdmin, "_harvest_from_snapshots", return_value=(1, [])
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.CoordinatorLock"
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.subprocess.run",
+            return_value=lsjson,
+        ) as ran:
+            self.admin._harvest_results(
+                self.args(yml, purge=True, **over), self.log
+            )
+        return ran
+
+
+class TestPurgeVerifiesBeforeDeleting(PurgeTestCase):
+    def test_a_confirmed_upload_is_purged(self):
+        self.run_with(["data/a.bam"])
+        self.assertEqual(self.deleted, ["snap-1"])
+
+    def test_the_bucket_is_read_back_rather_than_trusted(self):
+        """rclone verifies the transfer it made, not that an object is there
+        now, and this delete has no second chance."""
+        ran = self.run_with(["data/a.bam"])
+        self.assertIn("lsjson", ran.call_args.args[0])
+
+    def test_an_absent_object_stops_the_delete(self):
+        self.run_with(["data/something_else.bam"])
+        self.assertEqual(self.deleted, [])
+
+    def test_a_listing_that_fails_stops_the_delete(self):
+        """Unverifiable is not verified."""
+        self.run_with(None)
+        self.assertEqual(self.deleted, [])
+
+    def test_a_directory_output_counts_when_anything_is_under_it(self):
+        self.run_with(
+            ["data/out/chunk_0.bam", "data/out/chunk_1.bam"],
+            rows=[("step_a", "/data/out", "true")],
+            registry={
+                "/data/out": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/out",
+                }
+            },
+        )
+        self.assertEqual(self.deleted, ["snap-1"])
+
+    def test_an_empty_final_is_still_a_final(self):
+        """A scene list with no scenes is legitimate, so size is never the
+        test."""
+        ran = self.run_with(["data/a.bam"])
+        self.assertNotIn("--min-size", " ".join(ran.call_args.args[0]))
+        self.assertEqual(self.deleted, ["snap-1"])
+
+
+class TestPurgeRefusesAnythingLessThanAFinishedRun(PurgeTestCase):
+    def test_an_unproduced_final_output_stops_it(self):
+        self.run_with(
+            ["data/a.bam"],
+            rows=[
+                ("step_a", "/data/a.bam", "true"),
+                ("step_b", "/data/never.bam", "true"),
+            ],
+            jobs={"step_a": "completed", "step_b": "completed"},
+        )
+        self.assertEqual(self.deleted, [])
+
+    def test_an_unfinished_job_stops_it(self):
+        """Its intermediates live in these snapshots, and deleting them is what
+        makes an unfinished run unfinishable."""
+        self.run_with(
+            ["data/a.bam"],
+            jobs={"step_a": "completed", "step_b": "running"},
+        )
+        self.assertEqual(self.deleted, [])
+
+    def test_a_failed_job_stops_it(self):
+        self.run_with(
+            ["data/a.bam"], jobs={"step_a": "completed", "step_b": "failed"}
+        )
+        self.assertEqual(self.deleted, [])
+
+    def test_a_final_from_a_step_that_later_failed_stops_it(self):
+        self.run_with(["data/a.bam"], jobs={"step_a": "failed"})
+        self.assertEqual(self.deleted, [])
+
+    def test_an_upload_failure_stops_it(self):
+        yml = self.write_run(
+            [("step_a", "/data/a.bam", "true")],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                }
+            },
+            jobs={"step_a": "completed"},
+        )
+        with stub_rclone(), mock.patch.object(
+            QueueAdmin,
+            "_harvest_from_snapshots",
+            return_value=(0, ["snapshot snap-1"]),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.CoordinatorLock"
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.subprocess.run"
+        ) as ran:
+            with self.assertRaises(Exception):
+                self.admin._harvest_results(
+                    self.args(yml, purge=True), self.log
+                )
+        self.assertEqual(self.deleted, [])
+        # It never even asked the bucket.
+        self.assertFalse(
+            any("lsjson" in str(c) for c in ran.call_args_list)
+        )
+
+    def test_without_purge_nothing_is_ever_deleted(self):
+        yml = self.write_run(
+            [("step_a", "/data/a.bam", "true")],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                }
+            },
+            jobs={"step_a": "completed"},
+        )
+        with stub_rclone(), mock.patch.object(
+            QueueAdmin, "_harvest_from_snapshots", return_value=(1, [])
+        ), mock.patch("pype.pype_modules.queues.scaleway.CoordinatorLock"):
+            self.admin._harvest_results(self.args(yml), self.log)
+        self.assertEqual(self.deleted, [])
+
+
+class TestPurgeNeverTouchesTheProfile(PurgeTestCase):
+    """A run's saved registry is the *merged* view, so it names the profile
+    build's snapshots too, and a program is indistinguishable from an output by
+    key. Deleting one would leave the machine level registry, which no run
+    rewrites, pointing at a snapshot that no longer exists."""
+
+    def test_a_snapshot_the_build_owns_is_kept(self):
+        self.build_ids.return_value = {"snap-prog"}
+        self.run_with(
+            ["data/a.bam", "opt/ffmpeg"],
+            rows=[("step_a", "/data/a.bam", "true")],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                },
+                "myprofile/programs/ffmpeg": {
+                    "snapshot_id": "snap-prog",
+                    "in_snapshot_path": "opt/ffmpeg",
+                },
+            },
+        )
+        self.assertEqual(self.deleted, ["snap-1"])
+
+    def test_reference_data_is_kept_even_though_it_is_keyed_by_path(self):
+        self.build_ids.return_value = {"snap-model"}
+        self.run_with(
+            ["data/a.bam"],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                },
+                "/home/ubuntu/models/yolov8m.onnx": {
+                    "snapshot_id": "snap-model",
+                    "in_snapshot_path": "home/ubuntu/models/yolov8m.onnx",
+                },
+            },
+        )
+        self.assertEqual(self.deleted, ["snap-1"])
+
+    def test_a_saved_registry_bundle_is_kept(self):
+        """It is named by no registry, so the tag is the only thing that
+        identifies the one snapshot that can rebuild a profile from nothing."""
+        from pype.pype_modules.queues.scaleway import _REGISTRY_KIND_TAG
+
+        self.storage.get_snapshot.side_effect = lambda s: (
+            {"tags": [_REGISTRY_KIND_TAG]} if s == "snap-bundle" else {}
+        )
+        self.run_with(
+            ["data/a.bam"],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                },
+                "/whatever": {
+                    "snapshot_id": "snap-bundle",
+                    "in_snapshot_path": "x",
+                },
+            },
+        )
+        self.assertEqual(self.deleted, ["snap-1"])
+
+    def test_a_referenced_snapshot_is_kept(self):
+        """A volume restored from it still exists, so something is using it."""
+        self.storage.get_snapshot.side_effect = lambda s: (
+            {"references": [{"id": "vol-9"}]} if s == "snap-busy" else {}
+        )
+        self.run_with(
+            ["data/a.bam"],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                },
+                "/data/b.bam": {
+                    "snapshot_id": "snap-busy",
+                    "in_snapshot_path": "data/b.bam",
+                },
+            },
+        )
+        self.assertEqual(self.deleted, ["snap-1"])
+
+    def test_a_snapshot_that_cannot_be_read_is_kept(self):
+        self.storage.get_snapshot.side_effect = lambda s: (
+            {} if s == "snap-1" else (_ for _ in ()).throw(RuntimeError("412"))
+        )
+        self.run_with(
+            ["data/a.bam"],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                },
+                "/data/b.bam": {
+                    "snapshot_id": "snap-mystery",
+                    "in_snapshot_path": "data/b.bam",
+                },
+            },
+        )
+        self.assertEqual(self.deleted, ["snap-1"])
+
+
+class TestPurgeDryRun(PurgeTestCase):
+    def test_a_dry_run_deletes_nothing_and_says_what_it_cannot_know(self):
+        yml = self.write_run(
+            [("step_a", "/data/a.bam", "true")],
+            registry={
+                "/data/a.bam": {
+                    "snapshot_id": "snap-1",
+                    "in_snapshot_path": "data/a.bam",
+                }
+            },
+            jobs={"step_a": "completed"},
+        )
+        with mock.patch.object(self.log, "log") as logger:
+            self.admin._harvest_results(
+                self.args(yml, purge=True, dry_run=True), self.log
+            )
+        self.assertEqual(self.deleted, [])
+        said = " ".join(str(c) for c in logger.info.call_args_list)
+        self.assertIn("snap-1", said)
+        self.assertIn("uploads nothing", said)
 
 
 class TestRemoteConfiguration(unittest.TestCase):
