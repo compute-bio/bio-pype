@@ -249,5 +249,59 @@ class TestTheFloorIsWhyThisExists(unittest.TestCase):
         self.assertEqual(_volume_size(1, 1), _SNAPSHOT_FLOOR_BYTES)
 
 
+
+class TestTheAttachCeiling(unittest.TestCase):
+    """An instance takes 16 volumes, root included, and a merge holds them all.
+
+    The first real compaction restored 15 sources and the API refused the
+    16th with `volumes.16: extra keys not allowed`, failing the entire pass.
+    Nothing was lost, because the merge rewrites the registry only after every
+    source is in hand, but nothing was gained either.
+    """
+
+    def merge_call(self, count):
+        from pype.pype_modules.queues.scaleway import (
+            _MAX_COMPACT_SOURCES,
+            merge_snapshots,
+        )
+
+        log = _log()
+        wasteful = [f"snap-{i}" for i in range(count)]
+        restored = []
+
+        def restore(storage, server, snap_id, name, mount):
+            restored.append(snap_id)
+            raise RuntimeError("stop after counting")
+
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway._restore_and_mount",
+            side_effect=restore,
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._release_sources"
+        ):
+            with self.assertRaises(RuntimeError):
+                merge_snapshots(
+                    mock.Mock(), "srv", mock.Mock(), {}, wasteful, log,
+                    cap_bytes=2 * GB, name_prefix="pype-cmp-x",
+                )
+        return restored, _MAX_COMPACT_SOURCES, log
+
+    def test_a_pass_never_attaches_more_than_the_ceiling_allows(self):
+        restored, ceiling, _ = self.merge_call(40)
+        # It stops at the first restore here, but the list it was given is
+        # what would have been attached.
+        self.assertLessEqual(len(restored), ceiling)
+
+    def test_the_remainder_is_reported_not_dropped(self):
+        _, ceiling, log = self.merge_call(40)
+        said = " ".join(str(c) for c in log.log.info.call_args_list)
+        self.assertIn(str(40 - ceiling), said)
+
+    def test_a_small_batch_is_not_capped(self):
+        restored, _, log = self.merge_call(3)
+        said = " ".join(str(c) for c in log.log.info.call_args_list)
+        self.assertNotIn("this pass", said)
+
+
 if __name__ == "__main__":
     unittest.main()

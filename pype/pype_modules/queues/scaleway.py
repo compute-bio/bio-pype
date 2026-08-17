@@ -123,6 +123,12 @@ _RUNTIME_COMPACT_MIN_WASTE_GB: float = float(
 _RUNTIME_COMPACT_BIN_GB: float = float(
     os.environ.get("SCW_COMPACT_BIN_SIZE_GB", "2")
 )
+# A Scaleway instance takes at most 16 attached volumes, root included, and a
+# merge holds every source at once plus the destination it writes.  Exceeding
+# it fails the whole pass with `volumes.16: extra keys not allowed`, which is
+# how the first real compaction ended: 15 restored, the 16th refused.  Left
+# well below the ceiling because the coordinator may carry volumes of its own.
+_MAX_COMPACT_SOURCES: int = int(os.environ.get("SCW_COMPACT_MAX_SOURCES", "10"))
 # Scaleway's minimum billable snapshot.
 _SNAPSHOT_FLOOR_BYTES: int = 1_000_000_000
 
@@ -3743,8 +3749,24 @@ def merge_snapshots(
     Deletion order is forced by the API: DeleteSnapshot requires the
     snapshot "must not be in use", and a volume restored from one holds a
     reference, so every restored volume must be gone first.
+
+    At most _MAX_COMPACT_SOURCES are merged per call. Every source is attached
+    at once, and an instance takes 16 volumes including its root, so an
+    unbounded pass fails outright once past that: the first real run restored
+    15 and the API refused the 16th with `volumes.16: extra keys not allowed`,
+    losing the whole pass. The remainder is left registered and is merged by
+    the next call, which for the queue is the next drain point and for the CLI
+    is running `compact` again.
     """
     billed_per_snapshot = billed_per_snapshot or {}
+    if len(wasteful) > _MAX_COMPACT_SOURCES:
+        log.log.info(
+            f"Merging {_MAX_COMPACT_SOURCES} of {len(wasteful)} snapshots "
+            f"this pass; an instance takes only so many volumes at once. The "
+            f"remaining {len(wasteful) - _MAX_COMPACT_SOURCES} are untouched "
+            f"and merge on the next pass."
+        )
+        wasteful = wasteful[:_MAX_COMPACT_SOURCES]
     measured: list[tuple] = []  # (snap_id, vol_id, mount, bytes, entries)
     snapshot_map: dict[str, str] = {}  # old snapshot -> new snapshot
     new_total = 0
