@@ -353,5 +353,94 @@ class TestTheProfileBoundary(unittest.TestCase):
         self.assertIn("snap-rerun", wasteful)
 
 
+
+class TestTheSecondLock(unittest.TestCase):
+    """merge_snapshots itself refuses, whatever selection handed it.
+
+    Selection excluding build snapshots is the first lock. This is the second,
+    because the failure it prevents is not recoverable: a snapshot backing
+    `<profile>/programs/ffmpeg` was merged and deleted, and the machine level
+    registry, which no run rewrites, was left naming a snapshot that had
+    ceased to exist. Every future run on that coordinator lost ffmpeg.
+    """
+
+    def merge(self, wasteful, protected, snapshot=None):
+        from pype.pype_modules.queues.scaleway import merge_snapshots
+
+        log = _log()
+        storage = mock.Mock()
+        storage.get_snapshot.return_value = snapshot or {}
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway._restore_and_mount",
+            side_effect=RuntimeError("stop"),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._release_sources"
+        ):
+            try:
+                merge_snapshots(
+                    storage, "srv", mock.Mock(), {}, wasteful, log,
+                    cap_bytes=2 * GB, name_prefix="pype-cmp-x",
+                    protected=protected,
+                )
+            except RuntimeError:
+                pass
+        return log, storage
+
+    def test_a_protected_snapshot_is_refused_and_the_bug_is_reported(self):
+        log, _ = self.merge(
+            ["snap-a", "snap-profile", "snap-b"], {"snap-profile"}
+        )
+        said = " ".join(str(c) for c in log.log.error.call_args_list)
+        self.assertIn("snap-profile", said)
+        self.assertIn("profile build", said)
+
+    def test_it_stops_rather_than_merging_a_single_survivor(self):
+        log, storage = self.merge(["snap-profile", "snap-a"], {"snap-profile"})
+        storage.get_snapshot.assert_not_called()
+
+    def test_a_registry_bundle_is_never_deleted(self):
+        """Nothing else can reconstruct a coordinator's profile from nothing.
+
+        It is named by no registry, so it cannot be excluded by id; the tag is
+        the only thing that identifies it.
+        """
+        from pype.pype_modules.queues.scaleway import (
+            _REGISTRY_KIND_TAG,
+            merge_snapshots,
+        )
+
+        log = _log()
+        storage = mock.Mock()
+        storage.get_snapshot.return_value = {"tags": [_REGISTRY_KIND_TAG]}
+        registry = mock.Mock()
+        registry.get.return_value = None
+        # Drive a merge all the way through to its deletion loop.
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway._restore_and_mount",
+            return_value=("vol", "/dev/sdb"),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._tree_footprint",
+            return_value=(1_000, 1),
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway._release_sources"
+        ), mock.patch(
+            "pype.pype_modules.queues.scaleway.staging_volume"
+        ) as staging, mock.patch(
+            "pype.pype_modules.queues.scaleway.shutil.copytree"
+        ), mock.patch("tempfile.mkdtemp", return_value="/tmp/x"):
+            staged = mock.MagicMock()
+            staged.snapshot_id = "snap-new"
+            staging.return_value.__enter__.return_value = staged
+            merge_snapshots(
+                storage, "srv", registry, {"snap-1": [], "snap-2": []},
+                ["snap-1", "snap-2"], log,
+                cap_bytes=2 * GB, name_prefix="pype-cmp-x",
+                billed_per_snapshot={"snap-1": GB, "snap-2": GB},
+            )
+        storage.delete_snapshot.assert_not_called()
+        said = " ".join(str(c) for c in log.log.error.call_args_list)
+        self.assertIn("registry bundle", said)
+
+
 if __name__ == "__main__":
     unittest.main()

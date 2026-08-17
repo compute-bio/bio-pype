@@ -129,6 +129,11 @@ _RUNTIME_COMPACT_BIN_GB: float = float(
 # how the first real compaction ended: 15 restored, the 16th refused.  Left
 # well below the ceiling because the coordinator may carry volumes of its own.
 _MAX_COMPACT_SOURCES: int = int(os.environ.get("SCW_COMPACT_MAX_SOURCES", "10"))
+
+# Marks a snapshot holding a saved profile registry bundle. Module level
+# because two very different things need it: `save-registry` writes it, and a
+# run's compaction refuses to delete anything wearing it.
+_REGISTRY_KIND_TAG: str = "pype-kind=profile-registry"
 # Scaleway's minimum billable snapshot.
 _SNAPSHOT_FLOOR_BYTES: int = 1_000_000_000
 
@@ -2732,6 +2737,10 @@ class ScalewayQueue(BaseQueue):
                 cap_bytes=int(_RUNTIME_COMPACT_BIN_GB * 1_000_000_000),
                 name_prefix=f"pype-cmp-{self._run_fingerprint}",
                 billed_per_snapshot={s: _SNAPSHOT_FLOOR_BYTES for s in wasteful},
+                # Selection already excludes these; passing them again makes
+                # the merge itself refuse, so a future change to selection
+                # cannot quietly delete a profile's snapshots.
+                protected=self._build_snapshot_ids,
             )
         except Exception as e:
             # Never fail a run to save storage.  The merge rewrites the
@@ -3761,6 +3770,7 @@ def merge_snapshots(
     name_prefix: str,
     keep_originals: bool = False,
     billed_per_snapshot: Optional[dict[str, int]] = None,
+    protected: Optional[set] = None,
 ) -> None:
     """Restore, pack into capped volumes, snapshot each, rewrite, delete.
 
@@ -3780,6 +3790,24 @@ def merge_snapshots(
     is running `compact` again.
     """
     billed_per_snapshot = billed_per_snapshot or {}
+    protected = protected or set()
+    # A second lock on the door that cost a profile. Selection already excludes
+    # these, so anything caught here is a bug upstream and says so: one
+    # snapshot backing both `<profile>/programs/ffmpeg` and a path-keyed model
+    # file was merged and deleted, and the machine level registry, which no
+    # run rewrites, was left naming a snapshot that no longer existed.
+    if protected:
+        blocked = [s for s in wasteful if s in protected]
+        if blocked:
+            log.log.error(
+                f"Refusing to merge {len(blocked)} snapshot(s) owned by the "
+                f"profile build: {', '.join(blocked)}. Selection should have "
+                f"excluded them; this is a bug, but nothing was touched."
+            )
+            wasteful = [s for s in wasteful if s not in protected]
+        if len(wasteful) < 2:
+            log.log.info("Nothing left to merge once protected snapshots are excluded")
+            return
     if len(wasteful) > _MAX_COMPACT_SOURCES:
         log.log.info(
             f"Merging {_MAX_COMPACT_SOURCES} of {len(wasteful)} snapshots "
@@ -3945,12 +3973,26 @@ def merge_snapshots(
         return
 
     for snap_id in snapshot_map:
+        if snap_id in protected:
+            log.log.error(f"Not deleting {snap_id}: the profile build owns it")
+            continue
         try:
             snapshot = storage.get_snapshot(snap_id)
             if snapshot.get("references"):
                 log.log.warning(
                     f"Not deleting {snap_id}: still referenced by "
                     f"{len(snapshot['references'])} resource(s)"
+                )
+                continue
+            # Checked here rather than only at selection because this is the
+            # irreversible step, and a saved registry bundle is the one thing
+            # that can rebuild a coordinator's profile from nothing. It is not
+            # named by any registry, so it cannot be excluded by id: the tag
+            # is the only thing that identifies it.
+            if _REGISTRY_KIND_TAG in (snapshot.get("tags") or []):
+                log.log.error(
+                    f"Not deleting {snap_id}: it is a saved profile registry "
+                    f"bundle, which nothing else can reconstruct"
                 )
                 continue
             storage.delete_snapshot(snap_id)
@@ -4072,7 +4114,7 @@ class QueueAdmin:
     # coordinator can adopt an existing profile.  See CLAUDE.md, "The registry
     # is saved in a snapshot of its own".
 
-    _REGISTRY_KIND_TAG = "pype-kind=profile-registry"
+    _REGISTRY_KIND_TAG = _REGISTRY_KIND_TAG
     _REGISTRY_IN_SNAPSHOT_NAME = "snapshot_registry.json"
     # The workflow travels with the registry: the registry names snapshots,
     # but the built profile YAML and the snippets live in PYPE_MODULES, so a
