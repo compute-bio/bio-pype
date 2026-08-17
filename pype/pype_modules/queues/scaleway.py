@@ -3669,6 +3669,29 @@ class ScalewayQueue(BaseQueue):
     def _get_resource_manager(self):
         return self.handler.quota_mgr
 
+    def _admits_another_job(self) -> bool:
+        """Stop launching once the instance cap is full; retried next cycle.
+
+        slurm and lsf have always overridden this and scaleway never did, so
+        the quota manager counted instances without anything consulting it:
+        `allocate` and `release` kept a tally that nothing read, and the
+        progress display reported `available_slots: -6` while 14 instances ran
+        against a cap of 8.
+
+        Enforcing it here is also what keeps the run inside the *provider's*
+        quota, which is the harder limit. Submitting past the local cap meant
+        Scaleway refusing the surplus with `quotas_exceeded`, once per job per
+        poll cycle, which read like a provider problem and was ours.
+        """
+        if self.handler.quota_mgr.can_allocate(1):
+            return True
+        stats = self.handler.quota_mgr.get_stats()
+        self.log.log.debug(
+            f"Instance cap full ({stats['current_jobs']}/"
+            f"{stats['max_jobs']}), deferring remaining submissions."
+        )
+        return False
+
 
 # ===========================================================================
 # Module entry points  (register / get_handler / execute)

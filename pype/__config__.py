@@ -1,5 +1,6 @@
 import os
 
+from pype.exceptions import PypeError
 from pype.misc import try_import
 
 
@@ -79,10 +80,17 @@ env_vars = {
         "default": "https://codeberg.org/bio-pype/workflows-registry.git",
         "type": str,
     },
-    "PYPE_NCPU": {"default": None, "type": str},
-    "PYPE_GPU": {"default": None, "type": str},
-    "PYPE_NPU": {"default": None, "type": str},
-    "PYPE_MAX_JOBS_IN_QUEUE": {"default": None, "type": str},
+    # Counts, so int here rather than in every consumer. Declaring a numeric
+    # setting as str pushes the conversion onto each of them and holds only
+    # while every one remembers: parallel.py did, and the three queues reading
+    # PYPE_MAX_JOBS_IN_QUEUE did not. PYPE_MEM stays str, it carries a unit.
+    "PYPE_NCPU": {"default": None, "type": int},
+    "PYPE_GPU": {"default": None, "type": int},
+    "PYPE_NPU": {"default": None, "type": int},
+    # int, not str: every queue uses it as a number (a cap to subtract a
+    # running count from), and read as a string it reached
+    # `max_jobs - current` and raised TypeError there instead.
+    "PYPE_MAX_JOBS_IN_QUEUE": {"default": None, "type": int},
     "PYPE_MEM": {"default": None, "type": str},
     "PYPE_TMP": {"default": "/tmp", "type": str},
     "PYPE_LOGDIR": {"default": None, "type": str},
@@ -133,10 +141,34 @@ env_dict = {}
 ignore_single_module = False
 ignore_root_modules = False
 
+
+def coerce_setting(name, value, source):
+    """Apply a setting's declared type, naming the setting when it fails.
+
+    This runs at import, before any logger exists, so an uncaught conversion
+    error surfaced as a bare `ValueError: invalid literal for int()` with
+    nothing saying which variable was wrong or where it came from.
+
+    Failing is deliberate: falling back to the default would ignore a value
+    the user explicitly set, and they would find out from behaviour rather
+    than from a message.
+    """
+    want = env_vars[name]["type"]
+    try:
+        return want(value)
+    except (TypeError, ValueError) as e:
+        raise PypeError(
+            f"{name} is set to {value!r} in {source}, which is not a valid "
+            f"{want.__name__}: {e}"
+        ) from e
+
+
 for env_var in env_vars.keys():
     val = os.environ.get(env_var)
     if val is not None:
-        env_dict[env_var] = env_vars[env_var]["type"](val)
+        env_dict[env_var] = coerce_setting(
+            env_var, val, "the environment"
+        )
     else:
         env_dict[env_var] = env_vars[env_var]["default"]
 
@@ -158,7 +190,9 @@ for env_var, env_val in env_dict.items():
             "PYPE_QUEUES",
         ]:
             continue
-        env_dict[env_var] = env_vars[env_var]["type"](conf_dict[env_var])
+        env_dict[env_var] = coerce_setting(
+            env_var, conf_dict[env_var], "the pype config file"
+        )
 
 PYPE_SNIPPETS = None
 PYPE_PROFILES = None

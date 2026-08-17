@@ -804,7 +804,13 @@ class JobCountQuotaManager(ResourceManager):
     counted_locally: bool = False
 
     def __init__(self, max_jobs: int):
-        self.max_jobs = max_jobs
+        # Coerced because it arrives from two places that can both hand over a
+        # string: PYPE_MAX_JOBS_IN_QUEUE, and `queue_config.max_jobs` read back
+        # out of a resumed run's YAML. Every use of it here is arithmetic, and
+        # a string got as far as `self.max_jobs - current` raising TypeError
+        # inside the progress display, after the pipeline had already reported
+        # itself complete.
+        self.max_jobs = int(max_jobs)
         self._current = 0
         self._lock = threading.Lock()
 

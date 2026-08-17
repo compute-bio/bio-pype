@@ -277,7 +277,17 @@ class ProgressDisplay:
             time_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
             lines.append(f"Time:       {time_str}")
 
-        if failed == 0 and cancelled == 0:
+        unfinished = total_jobs - completed - failed - cancelled
+        if failed == 0 and cancelled == 0 and unfinished > 0:
+            # Nothing failed is not the same as everything finished. The loop
+            # can exit with jobs still pending, and this claimed "all jobs
+            # completed successfully" for a run that crashed with 0 of 20 done.
+            lines.append(
+                f"\n[yellow]Run ended with {unfinished} job(s) neither "
+                f"completed nor failed. The pipeline did not finish; see the "
+                f"log above for why.[/yellow]"
+            )
+        elif failed == 0 and cancelled == 0:
             lines.append("\n[green]All jobs completed successfully![/green]")
         else:
             error_count = failed + cancelled
