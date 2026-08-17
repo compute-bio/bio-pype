@@ -23,6 +23,7 @@ import contextlib
 import datetime as _dt
 import hashlib
 import json
+import logging
 import math
 import os
 import shlex
@@ -68,6 +69,14 @@ SCW_INSTANCE_BASE = "https://api.scaleway.com/instance/v1/zones"
 SCW_BLOCK_BASE = "https://api.scaleway.com/block/v1/zones"
 SCW_MARKETPLACE_BASE = "https://api.scaleway.com/marketplace/v2"
 SCW_METADATA_URL = "http://169.254.42.42/conf?format=json"
+
+# For the parts of this module that hold no ExtLog: the API client, which is
+# also constructed on a worker, and the module-level volume helpers.  A child of
+# "pype.queues", which pype.logger attaches the run's handlers to, so records
+# propagate into the run's log file and a retried request is traceable rather
+# than silent.
+_LOG = logging.getLogger("pype.queues.scaleway")
+
 
 def _env_minutes(name: str, default: int) -> int:
     return int(os.environ.get(name, str(default))) * 60
@@ -123,12 +132,31 @@ _RUNTIME_COMPACT_MIN_WASTE_GB: float = float(
 _RUNTIME_COMPACT_BIN_GB: float = float(
     os.environ.get("SCW_COMPACT_BIN_SIZE_GB", "2")
 )
-# A Scaleway instance takes at most 16 attached volumes, root included, and a
-# merge holds every source at once plus the destination it writes.  Exceeding
-# it fails the whole pass with `volumes.16: extra keys not allowed`, which is
-# how the first real compaction ended: 15 restored, the 16th refused.  Left
-# well below the ceiling because the coordinator may carry volumes of its own.
-_MAX_COMPACT_SOURCES: int = int(os.environ.get("SCW_COMPACT_MAX_SOURCES", "10"))
+# A Scaleway instance takes at most this many attached volumes, its root
+# included.  Everything that attaches has to fit under it: a merge holds every
+# source at once plus the destination it writes, and a worker holds one volume
+# per input snapshot, one per program and its scratch.  Exceeding it fails the
+# request outright with `volumes.16: extra keys not allowed`, which is how the
+# first real compaction ended: 15 restored, the 16th refused.
+_ATTACH_CEILING: int = int(os.environ.get("SCW_MAX_ATTACHED_VOLUMES", "16"))
+# Used when the instance cannot be asked how many volumes it already has.
+# Deliberately pessimistic: acting on a guessed-high budget is what the ceiling
+# failure was, while a guessed-low one only costs a slower path.
+_ATTACH_BUDGET_FALLBACK: int = 2
+# Upper bound on one compaction pass, now that the budget itself is measured.
+# Its remaining purpose is to bound how long the pass blocks the loop, which was
+# about 105 seconds for 15 sources.
+_MAX_COMPACT_SOURCES: int = int(os.environ.get("SCW_COMPACT_MAX_SOURCES", "14"))
+# One free slot for the volume a merge writes into.
+_COMPACT_RESERVED_SLOTS: int = 1
+# What a snippet still has to attach after its inputs: the program snapshot its
+# namespace needs, the scratch volume every write lands on, and the staging
+# volume `harvest` writes while the inputs are still attached.
+_SNIPPET_RESERVED_SLOTS: int = 3
+# Passes per drain.  Each pass merges what fits, so a large backlog needs
+# several; bounded so a drain cannot spin, and it stops early anyway as soon as
+# a pass finds nothing worth merging.
+_MAX_COMPACT_PASSES: int = 5
 
 # Marks a snapshot holding a saved profile registry bundle. Module level
 # because two very different things need it: `save-registry` writes it, and a
@@ -144,6 +172,29 @@ _SNAPSHOT_FLOOR_BYTES: int = 1_000_000_000
 # _wait_ssh had already succeeded against the same address.
 _RSYNC_ATTEMPTS: int = 3
 _RSYNC_RETRY_S: int = 5
+# ssh's own exit status when it could not carry the command at all: a refused or
+# reset connection, a dead multiplexed master, a failed handshake.  A remote
+# command that genuinely exits 255 is indistinguishable, and that is ssh's
+# limitation rather than a choice here; nothing this module runs remotely does.
+_SSH_TRANSPORT_RC: int = 255
+
+# Every HTTP request in this module goes through _ScalewayAPI._call, so an
+# unbounded one blocks whichever thread made it: on the loop thread that is the
+# whole coordinator, and _wait_state's deadline cannot help because the block is
+# inside its read().
+_API_TIMEOUT_S: int = int(os.environ.get("SCW_API_TIMEOUT_SECONDS", "30"))
+_API_ATTEMPTS: int = 4
+_API_RETRY_BASE_S: float = 2.0
+# Refusals that say nothing about this request in particular: a rate limiter, an
+# overloaded gateway, a transient 5xx.  Safe to repeat for a method that carries
+# no state change.
+_API_RETRY_STATUSES: frozenset = frozenset({429, 500, 502, 503, 504})
+# A POST creates something, and Scaleway returns no idempotency key, so a
+# repeat can leave a second volume nobody tracks and nothing but the invoice
+# says so.  Only these two are retried: 429 is the rate limiter refusing the
+# request before it reached a handler, 503 is the service declining to take it.
+# 500, 502 and 504 are all reachable *after* the resource was created.
+_API_POST_RETRY_STATUSES: frozenset = frozenset({429, 503})
 
 # Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
 # so an image built from an older script would be reused forever.
@@ -188,13 +239,52 @@ _SSH_OPTS: tuple[str, ...] = (
     "UserKnownHostsFile=/dev/null",
     "-o",
     "LogLevel=ERROR",
+    # A dropped connection is retried by the caller; these two make ssh itself
+    # notice a wedged one instead of sitting in a read for the kernel's own
+    # timeout, which outlasts every deadline in this module.
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=3",
+    "-o",
+    "ConnectionAttempts=3",
 )
+
+# Multiplexing is the one change that reduces how often sshd resets us rather
+# than recovering from it: without it every status poll of every instance is a
+# fresh TCP connection and key exchange, so ten instances mean ten handshakes
+# per poll interval against hosts that have just booted.  With it each instance
+# holds one connection that later polls and rsyncs ride through.
+_SSH_CONTROL_PERSIST_S: int = 120
+
+
+def _ssh_control_opts(key_path: Optional[str]) -> tuple[str, ...]:
+    """Multiplexing options, sharing the lifetime of the run's key directory.
+
+    The socket lives beside the per-run key, which the queue creates 0700 and
+    removes in `_cleanup_queue`, so nothing new owns its lifecycle and no other
+    user can pre-create the path.  Without a key there is no such directory and
+    no multiplexing: that is the `pype queues scaleway spawn` case, a handful of
+    calls made by hand.
+    """
+    if not key_path:
+        return ()
+    # %C hashes host, port and user, so one socket per instance.
+    control = os.path.join(os.path.dirname(key_path), "cm-%C")
+    return (
+        "-o",
+        "ControlMaster=auto",
+        "-o",
+        f"ControlPath={control}",
+        "-o",
+        f"ControlPersist={_SSH_CONTROL_PERSIST_S}",
+    )
 
 
 def _ssh_argv(key_path: Optional[str], extra: tuple[str, ...] = ()) -> list[str]:
     """`ssh` with the standard options, keyed when a key path is given."""
     key = ["-i", key_path] if key_path else []
-    return ["ssh", *key, *_SSH_OPTS, *extra]
+    return ["ssh", *key, *_SSH_OPTS, *_ssh_control_opts(key_path), *extra]
 
 
 def _ssh_rsh(key_path: str) -> str:
@@ -577,6 +667,13 @@ class _ScalewayAPI:
         it — `create_volume_from_snapshot` retries on precondition_failed and
         `_submit_job` bounces a job on a quota error — so it must reach the
         message rather than being reduced to a status code.
+
+        Bounded and timed, because this is the funnel for every request the
+        module makes, on the coordinator and on a worker alike.  A refusal that
+        says nothing about this request (a rate limiter, an overloaded gateway)
+        is repeated rather than turned into a failed job or a failed
+        provisioning; see `_retryable`, which is deliberately narrower for a
+        POST.
         """
         if body is not None and content_type == "application/json":
             body = json.dumps(body).encode()
@@ -589,17 +686,48 @@ class _ScalewayAPI:
             },
             method=method,
         )
-        try:
-            with urllib.request.urlopen(req) as resp:
-                if resp.status == 204:
-                    return {}
-                raw = resp.read()
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(
-                f"Scaleway {api} {method} {url}: HTTP {exc.code}: "
-                f"{exc.read().decode(errors='replace')}"
-            ) from exc
+        # At least one attempt, so `error` below is always bound and this can
+        # never fall out of the loop with nothing returned and nothing raised.
+        for attempt in range(1, max(1, _API_ATTEMPTS) + 1):
+            try:
+                with urllib.request.urlopen(
+                    req, timeout=_API_TIMEOUT_S
+                ) as resp:
+                    if resp.status == 204:
+                        return {}
+                    raw = resp.read()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as exc:
+                # Read once: the body is a stream and the message needs it.
+                detail = exc.read().decode(errors="replace")
+                error = RuntimeError(
+                    f"Scaleway {api} {method} {url}: HTTP {exc.code}: {detail}"
+                )
+                retry = self._retryable(method, exc.code)
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                error = RuntimeError(
+                    f"Scaleway {api} {method} {url}: {type(exc).__name__}: "
+                    f"{exc}"
+                )
+                # No response arrived, so a POST may or may not have created
+                # the resource.  Repeating one is how a second volume appears
+                # with nothing tracking it.
+                retry = method != "POST"
+            if not retry or attempt >= _API_ATTEMPTS:
+                raise error
+            delay = _API_RETRY_BASE_S * (2 ** (attempt - 1))
+            _LOG.warning(
+                f"{api} {method} {url} failed (attempt {attempt}/"
+                f"{_API_ATTEMPTS}), retrying in {delay:.0f}s: {error}"
+            )
+            time.sleep(delay)
+
+    @staticmethod
+    def _retryable(method: str, status: int) -> bool:
+        """Whether repeating this request cannot create a second anything."""
+        if method == "POST":
+            return status in _API_POST_RETRY_STATUSES
+        return status in _API_RETRY_STATUSES
 
     def _instance_request(
         self, method: str, path: str, body: Optional[dict] = None
@@ -708,6 +836,14 @@ class ScalewayStorageAPI(_ScalewayAPI):
     def _get_server_volumes(self, server_id: str) -> dict:
         server = self._instance_request("GET", f"servers/{server_id}")["server"]
         return server.get("volumes", {})
+
+    def count_attached_volumes(self, server_id: str) -> int:
+        """Volumes attached to *server_id* right now, its root included.
+
+        The one number every attach has to budget against; see
+        `_attach_budget`.
+        """
+        return len(self._get_server_volumes(server_id))
 
     def attach_volume(self, server_id: str, volume_id: str) -> None:
         current = self._get_server_volumes(server_id)
@@ -1103,6 +1239,84 @@ def _paged(
         page += 1
 
 
+def _warn(log: Any, message: str) -> None:
+    """Warn through an ExtLog provider when there is one, else `_LOG`.
+
+    The API command handler's log is optional, and a helper shared with the
+    queue must not be the place that discovers it.
+    """
+    (log.log if log is not None else _LOG).warning(message)
+
+
+def _ssh_transport_failed(result: Optional[subprocess.CompletedProcess]) -> bool:
+    """Whether ssh itself failed, as opposed to the command it carried.
+
+    ssh reports its own failures as exit status 255 rather than by raising, so a
+    reset connection and a remote command that exited nonzero are the same thing
+    to a caller that only reads `returncode`.  Conflating them is how the
+    unresponsiveness timeout came to exempt the instances it exists to catch: a
+    255 every cycle was recorded as a successful connection.
+    """
+    return result is not None and result.returncode == _SSH_TRANSPORT_RC
+
+
+def _ssh_drop_master(ip: str, key_path: Optional[str]) -> None:
+    """Tear down the multiplexed connection to *ip*, if there is one.
+
+    Called after a transport failure so the next attempt builds a fresh
+    connection.  Otherwise one wedged master would answer 255 for every later
+    poll and rsync, and an instance that is perfectly healthy would be failed
+    for being unresponsive.  Best effort by nature: usually there is nothing to
+    close, and `ssh -O exit` says so on stderr.
+    """
+    if not key_path:
+        return
+    with contextlib.suppress(Exception):
+        subprocess.run(
+            _ssh_argv(key_path, ("-O", "exit", f"ubuntu@{ip}")),
+            capture_output=True,
+            timeout=10,
+        )
+
+
+def _ssh_retrying(
+    ip: str,
+    script: str,
+    key_path: Optional[str],
+    label: str,
+    log: Any,
+    timeout: int = 30,
+) -> Optional[subprocess.CompletedProcess]:
+    """`_ssh_run`, repeating a transport failure but never a command failure.
+
+    Returns whatever the remote command produced, including a nonzero exit
+    status, which is an answer and not something to retry.  None means ssh never
+    got through, which callers report rather than acting on.
+    """
+    for attempt in range(1, _RSYNC_ATTEMPTS + 1):
+        try:
+            result = _ssh_run(ip, script, key_path, timeout=timeout)
+            reason: Any = result.stderr.strip() or "exit status 255"
+        except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
+            result, reason = None, e
+        if result is not None and not _ssh_transport_failed(result):
+            return result
+        _ssh_drop_master(ip, key_path)
+        if attempt < _RSYNC_ATTEMPTS:
+            _warn(
+                log,
+                f"{label}: SSH attempt {attempt}/{_RSYNC_ATTEMPTS} to {ip} "
+                f"failed, retrying: {reason}",
+            )
+            time.sleep(_RSYNC_RETRY_S)
+    _warn(
+        log,
+        f"{label}: SSH to {ip} failed after {_RSYNC_ATTEMPTS} attempts: "
+        f"{reason}",
+    )
+    return None
+
+
 def _rsync_retrying(cmd: list, label: str, log: Any) -> bool:
     """Run an rsync, retrying a reset connection. True if it eventually ran.
 
@@ -1422,6 +1636,35 @@ def _wait_new_device(before: set[str], timeout: int = 60) -> str:
             return f"/dev/{new.pop()}"
         time.sleep(1)
     raise TimeoutError(f"No new block device appeared after {timeout}s")
+
+
+def _attach_budget(
+    api: ScalewayStorageAPI,
+    server_id: str,
+    reserve: int,
+    log: Any = None,
+) -> int:
+    """How many more volumes may be attached, keeping *reserve* slots free.
+
+    Measured rather than assumed.  Both callers used to work from a constant
+    chosen to sit "well below" the ceiling, which is a guess in the one place a
+    guess is expensive: too high fails the request and loses the whole pass, too
+    low leaves storage unmerged or copies data that need not be copied.  What
+    the instance already holds is knowable, and it differs between a coordinator
+    carrying volumes of its own and a freshly booted worker.
+    """
+    try:
+        # int() inside the try: an answer that is not a number is the same
+        # problem as no answer, and must not raise out of a budget check.
+        attached = int(api.count_attached_volumes(server_id))
+    except Exception as e:
+        _warn(
+            log,
+            f"Could not count the volumes attached to {server_id}, assuming "
+            f"room for {_ATTACH_BUDGET_FALLBACK}: {e}",
+        )
+        return _ATTACH_BUDGET_FALLBACK
+    return max(0, _ATTACH_CEILING - attached - reserve)
 
 
 def _restore_and_mount(
@@ -1790,7 +2033,7 @@ class StorageBackend:
                 continue
             snap_to_inputs.setdefault(entry["snapshot_id"], []).append(inp)
 
-        for snap_id, paths in snap_to_inputs.items():
+        for snap_id in self._mountable_inputs(snap_to_inputs):
             lower = Path(tempfile.mkdtemp(prefix="cow-lower-"))
             vol_id, _ = _restore_and_mount(
                 self._storage_api,
@@ -1804,19 +2047,154 @@ class StorageBackend:
             self._mounts.append(str(lower))
             self._lower_dirs.append(str(lower))
 
-            for inp in paths:
-                p = Path(inp)
-                parent = str(p.parent)
-                odir = str(p) if parent in ("/", "") else parent
-                overlay_volumes.append(
-                    OverlayVolume(
-                        path=inp,
-                        original_dir=odir,
-                        scratch_dir="",  # backfilled by prepare_outputs
-                        bind_file="",  # backfilled by prepare_outputs once merged_dir is known
-                        harvest=False,
-                    )
+        for inp in (i for paths in snap_to_inputs.values() for i in paths):
+            p = Path(inp)
+            parent = str(p.parent)
+            odir = str(p) if parent in ("/", "") else parent
+            overlay_volumes.append(
+                OverlayVolume(
+                    path=inp,
+                    original_dir=odir,
+                    scratch_dir="",  # backfilled by prepare_outputs
+                    bind_file="",  # backfilled by prepare_outputs once merged_dir is known
+                    harvest=False,
                 )
+            )
+
+    def _mountable_inputs(self, snap_to_inputs: dict[str, list[str]]) -> list[str]:
+        """The input snapshots to restore individually, consolidating any excess.
+
+        One volume per input snapshot is the cheap path and the usual one, but an
+        instance takes only `_ATTACH_CEILING` volumes in total, root included,
+        and a snippet still needs its program, its scratch and the volume
+        `harvest` writes.  A step fanning in from more producers than that fits
+        used to reach the API's `volumes.16: extra keys not allowed` from inside
+        `prepare_inputs`, with nothing in the message about inputs.  Worse, it is
+        deterministic: a resume re-ran the step and failed the same way, so the
+        run could not be finished at all.
+
+        The excess is copied into one volume by `_consolidate_inputs` instead.
+        The largest snapshots keep their own volume, so what gets copied is the
+        cheapest data to copy.
+        """
+        if not snap_to_inputs:
+            return []
+        budget = _attach_budget(
+            self._storage_api,
+            self._server_id,
+            _SNIPPET_RESERVED_SLOTS,
+            self.log,
+        )
+        if len(snap_to_inputs) <= budget:
+            return list(snap_to_inputs)
+        if budget < 2:
+            raise PypeError(
+                f"This instance has room for {budget} more attached volume(s) "
+                f"of the {_ATTACH_CEILING} it allows, and this step needs at "
+                f"least two to read its {len(snap_to_inputs)} input "
+                f"snapshot(s). Nothing can be read here; check what else is "
+                f"attached to the instance."
+            )
+        # Two slots go to the consolidation: the volume being written and the
+        # one source mounted at a time.
+        keep = max(0, budget - 2)
+        sizes = self._snapshot_sizes(list(snap_to_inputs))
+        ordered = sorted(
+            snap_to_inputs, key=lambda s: sizes.get(s, 0), reverse=True
+        )
+        mounted, overflow = ordered[:keep], ordered[keep:]
+        self.log.log.info(
+            f"{len(snap_to_inputs)} input snapshots but room for {budget} "
+            f"volume(s): mounting {len(mounted)} directly and copying "
+            f"{len(overflow)} into one volume"
+        )
+        self._consolidate_inputs(overflow, sizes)
+        return mounted
+
+    def _snapshot_sizes(self, snap_ids: list[str]) -> dict[str, int]:
+        """Each snapshot's billed size, which bounds what it can hold.
+
+        Not the registry's `size_bytes`, which covers only the entries this
+        run's snippets declared: the copy below takes the whole tree, so the
+        volume has to be sized for the whole tree.  An unreadable snapshot is
+        not sized rather than sized as zero, and the caller then treats it as
+        the largest thing there is, since undersizing the destination is the one
+        error that cannot be recovered from.
+        """
+        sizes: dict[str, int] = {}
+        for snap_id in snap_ids:
+            try:
+                sizes[snap_id] = int(
+                    self._storage_api.get_snapshot(snap_id).get("size") or 0
+                )
+            except Exception as e:
+                self.log.log.warning(
+                    f"Could not read the size of snapshot {snap_id}: {e}"
+                )
+        return sizes
+
+    def _consolidate_inputs(
+        self, snap_ids: list[str], sizes: dict[str, int]
+    ) -> None:
+        """Copy several input snapshots into one volume, one source at a time.
+
+        Holds two slots at any moment, whatever the number of snapshots, at the
+        cost of copying their contents once.  Whole trees are copied, exactly as
+        `merge_snapshots` does, so `in_snapshot_path` stays valid and the
+        companion files a snippet reaches through its bound directory (a `.fai`
+        beside its `.fa`) come along without anything having to name them.
+        """
+        # An unsized snapshot is charged the largest size seen, so a failed
+        # lookup cannot silently undersize the destination.
+        largest = max(sizes.values(), default=_SNAPSHOT_FLOOR_BYTES)
+        data = sum(sizes.get(s, largest) for s in snap_ids)
+        mount = Path(tempfile.mkdtemp(prefix="cow-input-merged-"))
+        vol_id, _ = _provision_and_mount(
+            self._storage_api,
+            self._server_id,
+            f"pype-tmp-inputs-{_pype_ts()}",
+            _volume_size(data),
+            mount,
+        )
+        self._vol_ids.append(vol_id)
+        self._manifest_add(vol_id, "input-consolidated")
+        self._mounts.append(str(mount))
+        self._lower_dirs.append(str(mount))
+
+        for snap_id in snap_ids:
+            source = Path(tempfile.mkdtemp(prefix="cow-input-src-"))
+            src_vol_id, _ = _restore_and_mount(
+                self._storage_api,
+                self._server_id,
+                snap_id,
+                f"pype-tmp-input-src-{_pype_ts()}",
+                source,
+            )
+            self._manifest_add(src_vol_id, "input-source")
+            try:
+                shutil.copytree(
+                    str(source),
+                    str(mount),
+                    symlinks=True,
+                    dirs_exist_ok=True,
+                    # Root-owned 0700 filesystem bookkeeping that mkfs.ext4
+                    # leaves at the root of every volume; reading it as ubuntu
+                    # raises.
+                    ignore=shutil.ignore_patterns("lost+found"),
+                )
+            finally:
+                # Released before the next source is restored, which is what
+                # keeps this within two slots however many there are.
+                _discard_mounted_volume(
+                    self._storage_api,
+                    self._server_id,
+                    src_vol_id,
+                    source,
+                    self.log,
+                    "input consolidation",
+                )
+                self._manifest_remove(src_vol_id)
+            self.log.log.info(f"Copied input snapshot {snap_id} into {vol_id}")
 
     # Namespace types whose artifact is staged into a snapshot by
     # pull_profile_images, and so must be restorable here.  A path@ or
@@ -2404,18 +2782,18 @@ class ScalewayCommandHandler(QueueCommandHandler):
         if not info or not info.get("ip") or not key_path:
             return None
         tail = f"tail -n {int(log_lines)}" if log_lines else "cat"
-        try:
-            result = _ssh_run(
-                info["ip"],
-                f"{tail} {shlex.quote(log_path)} 2>/dev/null",
-                key_path,
-                timeout=30,
-            )
-        except Exception as e:
-            if self.log:
-                self.log.log.warning(
-                    f"Could not fetch {log_path} from {info.get('ip')}: {e}"
-                )
+        # Retried: this answers a person waiting in the web app, and a reset
+        # connection would otherwise show them an empty log for a job that is
+        # writing one.  Runs on the command thread, so the wait costs the main
+        # loop nothing.
+        result = _ssh_retrying(
+            info["ip"],
+            f"{tail} {shlex.quote(log_path)} 2>/dev/null",
+            key_path,
+            f"Fetch {log_path}",
+            self.log,
+        )
+        if result is None:
             return None
         if result.returncode != 0:
             if self.log:
@@ -2711,32 +3089,47 @@ class ScalewayQueue(BaseQueue):
 
         The DAG drains often, so this is called often and returns immediately
         unless there is real waste to recover.
+
+        Several passes, because one is bounded by what this instance can attach
+        at once: a backlog larger than that used to wait for the next drain
+        point, which for the run that prompted this meant three bins where one
+        would have done. Each pass reselects from the registry the previous one
+        rewrote, so a fresh bin with room left is picked up as a target rather
+        than sitting beside new small snapshots that never join it.
         """
         if not _RUNTIME_COMPACT:
             return
-        by_snapshot, wasteful, billed = self._compaction_candidates()
-        if not wasteful:
-            return
+        for _pass in range(_MAX_COMPACT_PASSES):
+            if not self._compaction_pass():
+                return
 
-        recoverable = len(wasteful) * _SNAPSHOT_FLOOR_BYTES - sum(
-            billed[s] for s in wasteful
-        )
+    def _compaction_pass(self) -> bool:
+        """One merge. True if it merged something, so another pass is worth it."""
+        by_snapshot, candidates, data = self._compaction_candidates()
+        if not candidates:
+            return False
+
+        held = sum(data[s] for s in candidates)
+        billed = {s: max(data[s], _SNAPSHOT_FLOOR_BYTES) for s in candidates}
         self.log.log.info(
-            f"Queue drained; compacting {len(wasteful)} snapshot(s) holding "
-            f"{sum(billed[s] for s in wasteful) / 1_000_000_000:.2f} GB but "
-            f"billed {len(wasteful)}.0 GB"
+            f"Compacting {len(candidates)} snapshot(s) holding "
+            f"{held / 1_000_000_000:.2f} GB but billed "
+            f"{sum(billed.values()) / 1_000_000_000:.2f} GB"
         )
         try:
-            merge_snapshots(
+            merged = merge_snapshots(
                 self._storage_api,
                 _get_instance_id(),
                 _DictRegistry(self._working_registry),
                 by_snapshot,
-                wasteful,
+                candidates,
                 self.log,
                 cap_bytes=int(_RUNTIME_COMPACT_BIN_GB * 1_000_000_000),
                 name_prefix=f"pype-cmp-{self._run_fingerprint}",
-                billed_per_snapshot={s: _SNAPSHOT_FLOOR_BYTES for s in wasteful},
+                # Not the floor for every candidate: an absorber is billed for
+                # what it holds, and claiming otherwise would let the merge's
+                # own "saved <= 0" guard believe in a saving that is not there.
+                billed_per_snapshot=billed,
                 # Selection already excludes these; passing them again makes
                 # the merge itself refuse, so a future change to selection
                 # cannot quietly delete a profile's snapshots.
@@ -2749,12 +3142,15 @@ class ScalewayQueue(BaseQueue):
             self.log.log.warning(
                 f"Compaction failed, leaving the snapshots as they are: {e}"
             )
-            return
+            return False
+        if not merged:
+            return False
+        # Before the next pass reselects: the registry in memory is what a
+        # crash would lose, and it is the only map from a result to its
+        # snapshot.
         self._save_working_registry()
-        self.log.log.info(
-            f"Compaction recovered about "
-            f"{recoverable / 1_000_000_000:.1f} GB of billed storage"
-        )
+        self.log.log.info(f"Compaction merged {merged} snapshot(s)")
+        return True
 
     def _compaction_candidates(self) -> tuple[dict, list, dict]:
         """Which of this run's snapshots waste enough to be worth merging.
@@ -2778,6 +3174,19 @@ class ScalewayQueue(BaseQueue):
           with anything.
         - any snapshot with an entry whose size was never recorded, since an
           underestimate here overfills the volume being written.
+
+        Two kinds of candidate come back, in that order, so that a pass bounded
+        by the attach budget drops absorbers first:
+
+        - *wasteful*: below the billed floor, so merging recovers real bytes.
+          These are what the trigger is measured on, and without one there is
+          nothing to gain from the other kind.
+        - *absorbers*: a snapshot already above the floor with room under the
+          cap for the smallest wasteful one, which in practice is a bin an
+          earlier pass wrote. Including it is what stops a run accumulating bins
+          side by side, each with space the next never uses. One per pass, since
+          absorbing means copying the absorber's own contents again for no
+          direct recovery.
         """
         cap = int(_RUNTIME_COMPACT_BIN_GB * 1_000_000_000)
         by_snapshot: dict[str, list[str]] = {}
@@ -2808,23 +3217,38 @@ class ScalewayQueue(BaseQueue):
                 f"rebuild the worker image to enable compaction."
             )
 
-        wasteful = [
-            snap_id
+        sized = {
+            snap_id: total
             for snap_id, total in data.items()
-            if snap_id not in unsized and total < _SNAPSHOT_FLOOR_BYTES
-            and total <= cap
-        ]
-        # One snapshot alone is already as small as it can be billed, and the
-        # merge would copy its data into a new snapshot of the same size.
-        if len(wasteful) < 2:
+            if snap_id not in unsized and total <= cap
+        }
+        wasteful = [s for s, t in sized.items() if t < _SNAPSHOT_FLOOR_BYTES]
+        if not wasteful:
             return {}, [], {}
 
-        recoverable = len(wasteful) * _SNAPSHOT_FLOOR_BYTES - sum(
-            data[s] for s in wasteful
-        )
+        recoverable = sum(_SNAPSHOT_FLOOR_BYTES - sized[s] for s in wasteful)
         if recoverable < _RUNTIME_COMPACT_MIN_WASTE_GB * 1_000_000_000:
             return {}, [], {}
-        return by_snapshot, wasteful, data
+
+        # Largest first among the wasteful, so a pass truncated by the attach
+        # budget merges the ones that fill a bin soonest.
+        wasteful.sort(key=lambda s: sized[s], reverse=True)
+        smallest = min(sized[s] for s in wasteful)
+        absorbers = sorted(
+            (
+                s
+                for s, t in sized.items()
+                if t >= _SNAPSHOT_FLOOR_BYTES
+                and _volume_size(t + smallest, buffer=_COMPACT_BUFFER) <= cap
+            ),
+            key=lambda s: sized[s],
+        )
+        candidates = wasteful + absorbers[:1]
+        # One snapshot alone is already as small as it can be billed, and the
+        # merge would copy its data into a new snapshot of the same size.
+        if len(candidates) < 2:
+            return {}, [], {}
+        return by_snapshot, candidates, sized
 
     def _cleanup_queue(self) -> None:
         self._terminate_tracked_instances("queue cleanup")
@@ -3226,7 +3650,24 @@ class ScalewayQueue(BaseQueue):
                 result = _ssh_run(
                     ip, self._poll_script(info), self._ssh_key_path
                 )
-                # SSH connection succeeded — record last-seen time regardless of exit code.
+            except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
+                self.log.log.warning(
+                    f"SSH status check failed for {server_id}: {e}"
+                )
+                result = None
+            if _ssh_transport_failed(result):
+                # ssh could not carry the command, so this says nothing about
+                # the job: not that it is silent, and above all not that the
+                # instance answered.  Recording it as an answer is what used to
+                # exempt an unreachable instance from the timeout below.  Drop
+                # the multiplexed connection so the next cycle rebuilds it.
+                self.log.log.warning(
+                    f"SSH transport failure for {server_id} ({ip}): "
+                    f"{result.stderr.strip() or 'exit status 255'}"
+                )
+                _ssh_drop_master(ip, self._ssh_key_path)
+                result = None
+            if result is not None:
                 info["last_ssh_ok_at"] = time.time()
                 result = self._split_poll_output(result, info)
                 # Cheap: a local walk every poll, an rsync only when the
@@ -3257,32 +3698,44 @@ class ScalewayQueue(BaseQueue):
                             f"{_WORKER_STATE_DIR}/job.log",
                         )
                 return (JobStatus.RUNNING, None)
-            except (subprocess.TimeoutExpired, subprocess.SubprocessError) as e:
-                self.log.log.warning(
-                    f"SSH status check failed for {server_id}: {e}"
-                )
 
-        # Unresponsiveness timeout: only triggers after at least one successful SSH connection.
-        last_ok = info.get("last_ssh_ok_at")
-        if last_ok and (time.time() - last_ok) > _UNRESPONSIVE_TIMEOUT_S:
-            mins = _UNRESPONSIVE_TIMEOUT_S // 60
-            return (JobStatus.FAILED, f"Instance unresponsive for >{mins}min")
-
-        # Scaleway API fallback for early boot period or transient SSH failures.
+        # SSH did not answer this cycle.  Ask Scaleway what the instance is
+        # doing before deciding anything: its own verdict is definite where
+        # silence is not, and it names the cause in the message a person reads.
+        state = None
         try:
-            server = self._compute_api.get_server(server_id)
-            state = server.get("state", "")
-            if state == "error":
-                return (JobStatus.FAILED, "Instance error state")
-            if state == "stopped":
-                return (JobStatus.FAILED, "Instance stopped unexpectedly")
-            if state == "running":
-                return (JobStatus.RUNNING, None)
+            state = self._compute_api.get_server(server_id).get("state", "")
         except Exception as e:
             self.log.log.warning(
                 f"Scaleway state fallback failed for {server_id}: {e}"
             )
+        if state == "error":
+            return (JobStatus.FAILED, "Instance error state")
+        if state == "stopped":
+            return (JobStatus.FAILED, "Instance stopped unexpectedly")
 
+        # Only after at least one successful connection: an instance that was
+        # never reachable is handled by the provisioning timeout, which names
+        # that cause instead.  The job is failed even when the instance is still
+        # running, because its exit code is only readable over SSH, so a lasting
+        # silence means the outcome is unobtainable and a resume has to re-run
+        # it.  Which of the two it is decides only the message.
+        last_ok = info.get("last_ssh_ok_at")
+        if last_ok and (time.time() - last_ok) > _UNRESPONSIVE_TIMEOUT_S:
+            mins = _UNRESPONSIVE_TIMEOUT_S // 60
+            detail = (
+                "instance still reports running, so this is an sshd or "
+                "network fault"
+                if state == "running"
+                else f"instance state {state or 'unknown'}"
+            )
+            return (
+                JobStatus.FAILED,
+                f"Instance unresponsive for >{mins}min ({detail})",
+            )
+
+        if state == "running":
+            return (JobStatus.RUNNING, None)
         return (JobStatus.PENDING, None)
 
     def _collect_job_artifacts(
@@ -3794,8 +4247,12 @@ def merge_snapshots(
     keep_originals: bool = False,
     billed_per_snapshot: Optional[dict[str, int]] = None,
     protected: Optional[set] = None,
-) -> None:
+) -> int:
     """Restore, pack into capped volumes, snapshot each, rewrite, delete.
+
+    Returns how many source snapshots were merged, so a caller running passes
+    until the backlog is gone can tell "merged some" from "found nothing worth
+    merging" without inspecting the registry itself.
 
     Bins are capped so a step needing one small file does not restore the
     whole profile.
@@ -3804,13 +4261,12 @@ def merge_snapshots(
     snapshot "must not be in use", and a volume restored from one holds a
     reference, so every restored volume must be gone first.
 
-    At most _MAX_COMPACT_SOURCES are merged per call. Every source is attached
-    at once, and an instance takes 16 volumes including its root, so an
-    unbounded pass fails outright once past that: the first real run restored
-    15 and the API refused the 16th with `volumes.16: extra keys not allowed`,
-    losing the whole pass. The remainder is left registered and is merged by
-    the next call, which for the queue is the next drain point and for the CLI
-    is running `compact` again.
+    Every source is attached at once, plus the destination, so a pass is bounded
+    by what this instance can still attach (`_attach_budget`) and by
+    _MAX_COMPACT_SOURCES.  Sources arrive in priority order and the tail is
+    dropped, never the head.  The remainder is left registered and is merged by
+    the next call, which for the queue is another pass or the next drain point,
+    and for the CLI is running `compact` again.
     """
     billed_per_snapshot = billed_per_snapshot or {}
     protected = protected or set()
@@ -3830,15 +4286,28 @@ def merge_snapshots(
             wasteful = [s for s in wasteful if s not in protected]
         if len(wasteful) < 2:
             log.log.info("Nothing left to merge once protected snapshots are excluded")
-            return
-    if len(wasteful) > _MAX_COMPACT_SOURCES:
+            return 0
+    limit = min(
+        _MAX_COMPACT_SOURCES,
+        _attach_budget(
+            storage, server_id, _COMPACT_RESERVED_SLOTS, log
+        ),
+    )
+    if limit < 2:
         log.log.info(
-            f"Merging {_MAX_COMPACT_SOURCES} of {len(wasteful)} snapshots "
-            f"this pass; an instance takes only so many volumes at once. The "
-            f"remaining {len(wasteful) - _MAX_COMPACT_SOURCES} are untouched "
-            f"and merge on the next pass."
+            f"Not merging now: this instance has room for {limit} more "
+            f"attached volume(s) of the {_ATTACH_CEILING} it allows, and a "
+            f"merge needs two sources plus a destination. The snapshots stay "
+            f"registered and merge once something detaches."
         )
-        wasteful = wasteful[:_MAX_COMPACT_SOURCES]
+        return 0
+    if len(wasteful) > limit:
+        log.log.info(
+            f"Merging {limit} of {len(wasteful)} snapshots this pass; an "
+            f"instance takes only so many volumes at once. The remaining "
+            f"{len(wasteful) - limit} are untouched and merge on the next pass."
+        )
+        wasteful = wasteful[:limit]
     measured: list[tuple] = []  # (snap_id, vol_id, mount, bytes, entries)
     snapshot_map: dict[str, str] = {}  # old snapshot -> new snapshot
     new_total = 0
@@ -3926,7 +4395,7 @@ def merge_snapshots(
             )
     except _NothingToDo:
         _release_sources(storage, server_id, measured, log)
-        return
+        return 0
     except Exception:
         log.log.error(
             "Compaction failed before the registry was touched; the "
@@ -3964,7 +4433,7 @@ def merge_snapshots(
                     f"Could not discard {new_snap_id}: {e}. Remove it with "
                     f"'pype queues scaleway delete-snapshot {new_snap_id}'."
                 )
-        return
+        return 0
 
     # Sources are still attached; release them before deleting anything.
     _release_sources(storage, server_id, measured, log)
@@ -3993,7 +4462,7 @@ def merge_snapshots(
         )
         for snap_id in snapshot_map:
             log.log.info(f"  superseded: {snap_id}")
-        return
+        return len(snapshot_map)
 
     for snap_id in snapshot_map:
         if snap_id in protected:
@@ -4022,6 +4491,8 @@ def merge_snapshots(
             log.log.info(f"Deleted superseded snapshot {snap_id}")
         except Exception as e:
             log.log.warning(f"Could not delete {snap_id}: {e}")
+    return len(snapshot_map)
+
 
 def _release_sources(storage, server_id, measured, log) -> None:
     """Detach and delete every restored source volume.

@@ -24,12 +24,21 @@ class ExtLog:
         self.log.addHandler(streamHandler)
 
 
-# Loggers belonging to library code that has no PypeLogger to write to: the
-# carbon cache and the carbon_intensity package. Without this their warnings
-# reach logging's last-resort stderr handler at WARNING and their info
-# messages are dropped entirely, which is how a month of runs reported the
-# flat carbon default with nothing in any log to say so.
-_LIBRARY_LOGGERS = ("pype.carbon", "carbon_intensity", "pype.runtime")
+# Loggers belonging to code that has no PypeLogger to write to: the carbon
+# cache, the carbon_intensity package, and the parts of a queue module that
+# run where no ExtLog is in hand (an API client, a worker-side helper).
+# Without this their warnings reach logging's last-resort stderr handler at
+# WARNING and their info messages are dropped entirely, which is how a month
+# of runs reported the flat carbon default with nothing in any log to say so.
+# "pype.queues" is the parent of every queue module's logger
+# ("pype.queues.<queue>"), so a queue diagnostic reaches the run's log file by
+# propagation and no queue name appears here.
+_LIBRARY_LOGGERS = (
+    "pype.carbon",
+    "carbon_intensity",
+    "pype.runtime",
+    "pype.queues",
+)
 
 
 def attach_library_loggers(ext_log, level=logging.INFO):

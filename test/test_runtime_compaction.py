@@ -30,13 +30,20 @@ def _log():
     return types.SimpleNamespace(log=mock.Mock())
 
 
+def fake_storage(attached=1):
+    """A storage api that can answer the one question a budget needs."""
+    storage = mock.Mock()
+    storage.count_attached_volumes.return_value = attached
+    return storage
+
+
 def queue_with(registry, **over):
     """A ScalewayQueue with only the fields compaction touches."""
     queue = ScalewayQueue.__new__(ScalewayQueue)
     queue.log = _log()
     queue._working_registry = registry
     queue._run_fingerprint = "abc123"
-    queue._storage_api = mock.Mock()
+    queue._storage_api = fake_storage()
     queue._save_working_registry = mock.Mock()
     queue._warned_unsized = False
     queue._build_snapshot_ids = set()
@@ -153,11 +160,97 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(queue._storage_api.method_calls, [])
 
 
+class TestAbsorbers(unittest.TestCase):
+    """A bin an earlier pass wrote is offered as a target for later crumbs.
+
+    Observed on a real run: 26 snapshots became one `pype-cmp` bin plus two more
+    wasteful ones, and the bin's remaining room was never used because selection
+    only ever looked below the billed floor. The result is bins side by side,
+    each with space the next one never touches.
+    """
+
+    def candidates(self, registry):
+        _, candidates, _ = queue_with(registry)._compaction_candidates()
+        return candidates
+
+    def with_bin(self, bin_size, wasteful=8):
+        registry = harvest_entries(wasteful, 1_000_000)
+        registry["/data/bin_0.bam"] = {
+            "snapshot_id": "cmp-0",
+            "in_snapshot_path": "data/bin_0.bam",
+            "size_bytes": bin_size,
+        }
+        return registry
+
+    def test_a_partly_filled_bin_is_offered_as_a_target(self):
+        self.assertIn("cmp-0", self.candidates(self.with_bin(1_200_000_000)))
+
+    def test_it_comes_last_so_a_truncated_pass_drops_it_first(self):
+        """It recovers nothing by itself; the wasteful ones do."""
+        self.assertEqual(
+            self.candidates(self.with_bin(1_200_000_000))[-1], "cmp-0"
+        )
+
+    def test_a_bin_with_no_room_left_is_not_a_target(self):
+        """Merging into it would not fit, so restoring it is pure cost."""
+        self.assertNotIn("cmp-0", self.candidates(self.with_bin(1_950_000_000)))
+
+    def test_only_one_absorber_per_pass(self):
+        """Absorbing copies the absorber's own contents again for no direct
+        recovery, so the cost is bounded and the next pass takes the next one."""
+        registry = self.with_bin(1_100_000_000)
+        registry["/data/bin_1.bam"] = {
+            "snapshot_id": "cmp-1",
+            "in_snapshot_path": "data/bin_1.bam",
+            "size_bytes": 1_200_000_000,
+        }
+        candidates = self.candidates(registry)
+        self.assertEqual(
+            len([c for c in candidates if c.startswith("cmp-")]), 1
+        )
+
+    def test_the_smallest_absorber_is_chosen(self):
+        """Most room, least copying."""
+        registry = self.with_bin(1_600_000_000)
+        registry["/data/bin_1.bam"] = {
+            "snapshot_id": "cmp-1",
+            "in_snapshot_path": "data/bin_1.bam",
+            "size_bytes": 1_050_000_000,
+        }
+        self.assertIn("cmp-1", self.candidates(registry))
+        self.assertNotIn("cmp-0", self.candidates(registry))
+
+    def test_an_absorber_alone_is_not_a_reason_to_merge(self):
+        """Without something wasteful to place in it there is nothing to gain,
+        and a bin above the floor is billed for what it holds."""
+        registry = {
+            "/data/bin_0.bam": {
+                "snapshot_id": "cmp-0",
+                "in_snapshot_path": "data/bin_0.bam",
+                "size_bytes": 1_200_000_000,
+            }
+        }
+        self.assertEqual(self.candidates(registry), [])
+
+
 class TestTheDrainHook(unittest.TestCase):
-    def run_drained(self, registry, **over):
+    def run_drained(self, registry, merged=3, drains_backlog=True, **over):
+        """Drain with a stand-in merge that behaves like a completed one.
+
+        A real merge leaves the registry with nothing more worth selecting, and
+        the drain hook now runs passes until that is true, so a stand-in that
+        changes nothing would be asked again.
+        """
         queue = queue_with(registry, **over)
+
+        def fake_merge(*args, **kwargs):
+            if drains_backlog:
+                registry.clear()
+            return merged
+
         with mock.patch(
-            "pype.pype_modules.queues.scaleway.merge_snapshots"
+            "pype.pype_modules.queues.scaleway.merge_snapshots",
+            side_effect=fake_merge,
         ) as merge, mock.patch(
             "pype.pype_modules.queues.scaleway._get_instance_id",
             return_value="srv-1",
@@ -191,6 +284,63 @@ class TestTheDrainHook(unittest.TestCase):
     def test_the_registry_is_saved_after_a_merge(self):
         queue, _ = self.run_drained(harvest_entries(10, 1_000_000))
         queue._save_working_registry.assert_called_once()
+
+    def test_a_backlog_too_big_for_one_pass_is_finished_in_several(self):
+        """One pass is bounded by what the instance can attach at once.
+
+        Waiting for the next drain point is what left the run that prompted
+        this with three bins where one would have done.
+        """
+        registry = harvest_entries(30, 1_000_000)
+
+        def merge_ten(*args, **kwargs):
+            """Ten snapshots' worth of entries leave the selection each pass."""
+            done = sorted({e["snapshot_id"] for e in registry.values()})[:10]
+            for key in [
+                k for k, e in registry.items() if e["snapshot_id"] in done
+            ]:
+                del registry[key]
+            return len(done)
+
+        queue = queue_with(registry)
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.merge_snapshots",
+            side_effect=merge_ten,
+        ) as merge, mock.patch(
+            "pype.pype_modules.queues.scaleway._get_instance_id",
+            return_value="srv-1",
+        ):
+            queue._on_queue_drained()
+        self.assertGreater(merge.call_count, 1)
+
+    def test_a_pass_that_merges_nothing_ends_the_drain(self):
+        """Otherwise a candidate the merge declines would be retried forever."""
+        _, merge = self.run_drained(
+            harvest_entries(10, 1_000_000), merged=0, drains_backlog=False
+        )
+        merge.assert_called_once()
+
+    def test_passes_are_bounded_even_if_every_one_claims_progress(self):
+        from pype.pype_modules.queues.scaleway import _MAX_COMPACT_PASSES
+
+        _, merge = self.run_drained(
+            harvest_entries(10, 1_000_000), merged=2, drains_backlog=False
+        )
+        self.assertEqual(merge.call_count, _MAX_COMPACT_PASSES)
+
+    def test_an_absorber_is_billed_for_what_it_holds(self):
+        """Claiming the floor for it would fake a saving the merge would not
+        make, and the merge's own "saved <= 0" guard reads these numbers."""
+        registry = harvest_entries(8, 1_000_000)
+        registry["/data/bin_0.bam"] = {
+            "snapshot_id": "cmp-0",
+            "in_snapshot_path": "data/bin_0.bam",
+            "size_bytes": 1_400_000_000,
+        }
+        _, merge = self.run_drained(registry)
+        billed = merge.call_args.kwargs["billed_per_snapshot"]
+        self.assertEqual(billed["cmp-0"], 1_400_000_000)
+        self.assertEqual(billed["snap-0"], _SNAPSHOT_FLOOR_BYTES)
 
     def test_a_failed_merge_never_fails_the_run(self):
         """Storage is not worth a pipeline. The originals stay registered."""
@@ -258,13 +408,14 @@ class TestTheAttachCeiling(unittest.TestCase):
     16th with `volumes.16: extra keys not allowed`, failing the entire pass.
     Nothing was lost, because the merge rewrites the registry only after every
     source is in hand, but nothing was gained either.
+
+    How many fit is now measured on the instance rather than assumed from a
+    constant, because the answer differs between a coordinator carrying volumes
+    of its own and a freshly booted worker.
     """
 
-    def merge_call(self, count):
-        from pype.pype_modules.queues.scaleway import (
-            _MAX_COMPACT_SOURCES,
-            merge_snapshots,
-        )
+    def merge_call(self, count, attached=1, storage=None):
+        from pype.pype_modules.queues.scaleway import merge_snapshots
 
         log = _log()
         wasteful = [f"snap-{i}" for i in range(count)]
@@ -280,26 +431,56 @@ class TestTheAttachCeiling(unittest.TestCase):
         ), mock.patch(
             "pype.pype_modules.queues.scaleway._release_sources"
         ):
-            with self.assertRaises(RuntimeError):
-                merge_snapshots(
-                    mock.Mock(), "srv", mock.Mock(), {}, wasteful, log,
+            try:
+                merged = merge_snapshots(
+                    storage or fake_storage(attached),
+                    "srv", mock.Mock(), {}, wasteful, log,
                     cap_bytes=2 * GB, name_prefix="pype-cmp-x",
                 )
-        return restored, _MAX_COMPACT_SOURCES, log
+            except RuntimeError:
+                merged = None  # stopped at the first restore, as intended
+        return restored, log, merged
 
-    def test_a_pass_never_attaches_more_than_the_ceiling_allows(self):
-        restored, ceiling, _ = self.merge_call(40)
-        # It stops at the first restore here, but the list it was given is
-        # what would have been attached.
-        self.assertLessEqual(len(restored), ceiling)
+    def sources_offered(self, count, attached=1, storage=None):
+        """How many sources the pass would have attached."""
+        _, log, _ = self.merge_call(count, attached, storage)
+        said = " ".join(str(c) for c in log.log.info.call_args_list)
+        if "of %d snapshots this pass" % count in said:
+            return int(said.split("Merging ")[1].split(" of ")[0])
+        return count
+
+    def test_a_pass_is_bounded_by_the_constant_when_the_instance_is_empty(self):
+        from pype.pype_modules.queues.scaleway import _MAX_COMPACT_SOURCES
+
+        self.assertEqual(self.sources_offered(40), _MAX_COMPACT_SOURCES)
+
+    def test_a_loaded_instance_gets_a_smaller_pass(self):
+        """Ten volumes already attached leave room for five, one of which is
+        the destination the merge writes."""
+        self.assertEqual(self.sources_offered(40, attached=10), 5)
+
+    def test_a_full_instance_merges_nothing_and_says_so(self):
+        restored, log, merged = self.merge_call(40, attached=15)
+        self.assertEqual(restored, [])
+        self.assertEqual(merged, 0)
+        said = " ".join(str(c) for c in log.log.info.call_args_list)
+        self.assertIn("room for", said)
+
+    def test_an_unreadable_count_is_pessimistic_rather_than_hopeful(self):
+        """Acting on a guessed-high budget is the failure this exists to stop."""
+        storage = mock.Mock()
+        storage.count_attached_volumes.side_effect = RuntimeError("HTTP 500")
+        self.assertEqual(self.sources_offered(40, storage=storage), 2)
 
     def test_the_remainder_is_reported_not_dropped(self):
-        _, ceiling, log = self.merge_call(40)
+        from pype.pype_modules.queues.scaleway import _MAX_COMPACT_SOURCES
+
+        _, log, _ = self.merge_call(40)
         said = " ".join(str(c) for c in log.log.info.call_args_list)
-        self.assertIn(str(40 - ceiling), said)
+        self.assertIn(str(40 - _MAX_COMPACT_SOURCES), said)
 
     def test_a_small_batch_is_not_capped(self):
-        restored, _, log = self.merge_call(3)
+        _, log, _ = self.merge_call(3)
         said = " ".join(str(c) for c in log.log.info.call_args_list)
         self.assertNotIn("this pass", said)
 
