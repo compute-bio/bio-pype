@@ -126,6 +126,17 @@ These are called once per snippet run, in order, by ``Command.run()`` and
         stat the corresponding file inside the mounted volume, then detach and delete.
         """
 
+    def recorded_sizes(self, paths: List[str]) -> Dict[str, int]:
+        """Return sizes already known, with no I/O.  A lookup, never a stat.
+
+        For Direct/Overlay: {}, since the files are at their real paths, so a
+        stat is both available and authoritative.
+        For cloud backends: read back the size recorded in the registry when the
+        file was harvested.  A path with no recorded size is *absent* from the
+        result rather than zero, so the caller can tell "not known here" from
+        "empty".
+        """
+
 Build-time methods
 ^^^^^^^^^^^^^^^^^^
 
@@ -227,6 +238,17 @@ each worker instance via cloud-init before the snippet runs.  After execution,
 ``harvest()`` appends the new result snapshot to the registry, which the
 coordinator rsyncs back and merges into the working registry for subsequent
 steps.
+
+An entry also carries the file's ``size_bytes``, recorded at harvest time
+because the file is in hand there and the size is free.  This is what makes a
+snapshot-backed *input* measurable: by the time a snippet computes its input
+sizes, ``cleanup()`` has run and the file is back to living inside a snapshot,
+where ``Path.is_file()`` answers False.  Re-resolving those inputs through
+``check_outputs`` would work, but it restores and attaches a volume per snippet
+purely to measure something, which on a cloud queue costs real money and
+minutes; hence ``recorded_sizes``.  The same field is what the Scaleway queue's
+compaction selects on, since a snapshot's billed size is floored and would
+report every small snapshot as wasting nothing.
 
 
 Implementing a new backend

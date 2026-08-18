@@ -11,8 +11,8 @@ Running on Scaleway
 `Scaleway <https://www.scaleway.com>`_ is a European cloud provider.
 ``--queue scaleway`` runs each job on its own ephemeral Scaleway instance and
 moves data between jobs as block volume snapshots. This page is the practical
-walkthrough: what to set up once, how to warm a workflow up, and what to expect
-while a run is in flight.
+walkthrough: what to set up once, how to warm a workflow up, what to expect
+while a run is in flight, and how to get the results out afterwards.
 
 Three pieces do the work, and they reuse the same code in different roles:
 
@@ -40,9 +40,13 @@ covers the operational side.
 
 Everything you have to do by hand lives under one command::
 
-    pype queues scaleway {spawn,save-image,terminate}
+    pype queues scaleway {spawn,save-image,save-registry,restore-registry,
+                          check-registry,compact,harvest-results,
+                          instances,volumes,snapshots,
+                          terminate,delete-volume,delete-snapshot}
 
-``pype queues`` on its own lists the queues that ship such helpers.
+``pype queues`` on its own lists the queues that ship such helpers, and
+``pype queues scaleway <verb> --help`` documents each one.
 
 
 Before you start
@@ -53,12 +57,22 @@ create in the Scaleway console under Identity and Access Management. Export
 them in the shell you work from::
 
     export SCW_SECRET_KEY=...
+    export SCW_ACCESS_KEY=...
     export SCW_DEFAULT_PROJECT_ID=...
     export SCW_DEFAULT_ZONE=fr-par-1
 
 ``SCW_SECRET_KEY`` and ``SCW_DEFAULT_ZONE`` are mandatory and every command
 fails immediately, naming the missing variable, without them.
 ``SCW_DEFAULT_PROJECT_ID`` is needed on accounts with more than one project.
+``SCW_ACCESS_KEY`` is used only by ``harvest-results``, which uploads to Object
+Storage; everything else needs the secret key alone.
+
+.. note::
+
+   Object Storage is *regional* where the compute queue is *zonal*. A queue in
+   ``fr-par-1`` uploads to the ``fr-par`` region, and the queue reduces the zone
+   to its region for you. ``SCW_DEFAULT_ORGANIZATION_ID`` is read by the
+   Scaleway CLI but not by pype, so exporting it is harmless and not required.
 
 **An SSH public key** at ``~/.ssh/id_ed25519.pub`` or ``~/.ssh/id_rsa.pub``.
 It is injected into instances you create yourself, so that you can log into
@@ -70,8 +84,10 @@ volume per mounted snapshot. The default scratch volume is 100 GB per running
 job, against a typical 500 GB block storage quota, so five concurrent jobs is
 the practical ceiling before you raise the quota or lower
 ``SCW_SCRATCH_SIZE_GB``. ``PYPE_MAX_JOBS_IN_QUEUE`` (default 10) caps the
-instance count. A quota rejection from the API is not fatal: the job stays
-pending and is retried on the next poll.
+instance count, and the queue enforces that cap before it submits, so a
+surplus of ready jobs waits locally rather than being refused by the API. A
+quota rejection from the API is still not fatal: the job stays pending and is
+retried on the next poll.
 
 
 Step 1: the coordinator instance
@@ -89,24 +105,53 @@ With the credentials exported::
 The command boots the instance, waits for SSH, and reports the address to
 connect to. If a pre-built worker image exists it boots from that, which is
 also what the queue does for workers, so what you get is what a worker gets.
-Otherwise it provisions from the base OS and waits for provisioning to finish,
-which takes about ten minutes.
+That takes under a minute. Otherwise it provisions from the base OS and waits
+for provisioning to finish, which takes about nine minutes.
 
-Then, on the instance::
+Then, on the instance, **only your own credentials are left to set**::
 
-    export PATH=/opt/pype-venv/bin:$PATH
-    export PYPE_OVERLAY_MODE=scaleway
-    export PYPE_DOCKER=singularity
-    export PYPE_SINGULARITY_CACHE=/opt/sif
-    export PYPE_SNAPSHOT_REGISTRY=/var/lib/pype/snapshot_registry.json
-    export PYPE_MODULES=/home/ubuntu/pype_modules/<workflow>
+    export SCW_SECRET_KEY=...
+    export SCW_ACCESS_KEY=...
+    export SCW_DEFAULT_PROJECT_ID=...
+    export SCW_DEFAULT_ZONE=fr-par-1
 
-plus the same ``SCW_*`` credentials as above.
+Everything else is a property of the image, which sets it in
+``/etc/profile.d/pype.sh``:
 
-``PYPE_MODULES`` matters for more than module discovery. Its basename becomes
-the workflow slug in every snapshot name, and the whole directory is rsynced to
-each worker, so the workers run the workflow you have on the coordinator rather
-than a published copy of it.
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Set by the image
+     - Why it is not left to you
+   * - ``PYPE_OVERLAY_MODE=scaleway``
+     - Selects the snapshot-backed :ref:`storage backend <storage_backends>`.
+   * - ``PYPE_SINGULARITY_CACHE=/opt/sif``
+     - A directory the init script creates. Unset, it defaults to the current
+       working directory, and a profile build would record whichever directory
+       it happened to run from as the registry's bind path.
+   * - ``PYPE_CONDA=micromamba``
+     - micromamba is what the image installs.
+   * - ``PYPE_DOCKER=singularity``
+     - SingularityCE is what the image installs.
+
+``pype`` itself is symlinked into ``/usr/local/bin``, so it is on ``PATH`` for
+a login shell and for a non-login ``ssh host pype ...`` alike, with no
+``PATH`` export and no virtualenv activation. ``PYPE_SNAPSHOT_REGISTRY``
+defaults to ``/var/lib/pype/snapshot_registry.json`` and only needs setting if
+you want it somewhere else.
+
+.. warning::
+
+   ``PYPE_OVERLAY_MODE`` matters for more than execution.
+   ``pype profiles check`` asks the storage backend where the files are, so
+   with it set the check resolves through the snapshot registry and a pass
+   means the profile and the registry are the pair that was built. With it
+   unset the same command stats the local filesystem, finds none of the files
+   because they live inside snapshots, and reports a perfectly healthy profile
+   as broken. If you need to
+   run something unrelated on that box, override it for the one command:
+   ``PYPE_OVERLAY_MODE=direct pype ...``.
 
 Pick the coordinator size for the poll loop, not for the payload. It runs
 rsync, SSH polls and API calls, so a small type is enough. It is also the
@@ -117,41 +162,71 @@ container pulls and reference indexing.
 Step 2: the worker image
 ------------------------
 
-A fresh instance needs about ten minutes of provisioning: SingularityCE, a
-Python environment and Bio_pype. Paying that on every job is unusable, so
-provision once and snapshot the result::
+A fresh instance needs about nine minutes of provisioning: SingularityCE,
+micromamba, rclone, a Python environment and Bio_pype. Paying that on every job
+is unusable, so provision once and snapshot the result::
 
     pype queues scaleway save-image <server-id>
 
 The image is named ``pype-worker-<version>-<image-label>``, for example
 ``pype-worker-1.0.0-ubuntu_noble``. From then on both ``spawn`` and the queue
-find it by name and boot from it in about 30 seconds, skipping provisioning
+find it by name and boot from it in well under a minute, skipping provisioning
 entirely.
 
 If no matching image exists the queue does not fail. It logs a warning naming
 the image it looked for, and falls back to provisioning each worker from the
 base OS.
 
-The version in that name comes from ``PYPE_SCW_WORKER_VERSION`` in the queue
-module. **Bump it whenever the provisioning script changes**, because the
-lookup is by name only, so an image built from an older script would otherwise
-keep being used indefinitely.
-
 Saving an image stops the instance when its root volume is on block storage,
 and creates the image live when it is on local storage. Either way the
 instance is left running afterwards, so remember to terminate it if you only
 created it to build the image.
 
+Rebuilding an image
+^^^^^^^^^^^^^^^^^^^
+
+Three things to know, because each has caused a confusing run:
+
+- The version in the image name comes from ``PYPE_SCW_WORKER_VERSION``, a
+  constant in the queue module. It is a *name*, not a cache key: bump it by
+  hand when there is a release worth naming, not on every edit of the
+  provisioning script. Rebuilding after a script change is a manual step like
+  every other step of preparing an image.
+- The lookup takes the **first private image with that exact name**, so if you
+  rebuild without bumping the version you must delete the old image or it keeps
+  winning.
+- The Bio_pype virtualenv is installed at build time and never updated
+  afterwards. An image left unrebuilt runs an older pype than its coordinator.
+  The symptom is subtle rather than loud: a workflow that runs fine but records
+  no output sizes, after which runtime compaction correctly declines to do
+  anything and says so once per run.
+
 
 Step 3: warm up the workflow
 ----------------------------
 
-The warm-up is ``pype profiles build``, run on the coordinator with
-``PYPE_OVERLAY_MODE=scaleway``. It turns a profile spec into two things workers
-can consume, program snapshots and reference file snapshots, both recorded in
-the snapshot registry::
+The warm-up is ``pype profiles build``, run on the coordinator. It turns a
+profile spec into two things workers can consume, program snapshots and
+reference file snapshots, both recorded in the snapshot registry.
 
-    pype profiles build <profile_spec> --log /var/log/pype/build
+Get the workflow onto the coordinator first. From the registry::
+
+    pype registry sync <registry-url>
+    pype registry install "${WORKFLOW}==${VERSION}"
+    source pype-activate "${WORKFLOW}==${VERSION}"
+
+or by pointing ``PYPE_MODULES`` at a checkout, which is the normal thing to do
+while developing a workflow. Either way ``PYPE_MODULES`` matters for more than
+module discovery: its basename becomes the workflow slug in every snapshot
+name, and the whole directory is rsynced to each worker, so the workers run the
+workflow you have on the coordinator rather than a published copy of it.
+
+Then::
+
+    pype profiles build ${PROFILE} \
+        --models_dir /home/ubuntu/models \
+        --conda_envs /home/ubuntu/conda_envs \
+        --tmp /tmp
 
 What happens, in order:
 
@@ -163,7 +238,7 @@ What happens, in order:
 3. Reference build snippets run in process on the coordinator, in dependency
    order. Each one's outputs are harvested into a snapshot and registered by
    output path.
-4. The resulting ``.yaml`` profile is written next to the spec.
+4. The resulting ``.yaml`` profile is written next to the spec, and checked.
 
 The warm-up is resumable and idempotent. Both the skip check and the check
 after each step look inside the snapshots rather than at the local filesystem,
@@ -174,26 +249,102 @@ Watch the scratch size here. The build writes to a single volume for its whole
 duration, so a genome plus its indexes has to fit within
 ``SCW_SCRATCH_SIZE_GB``.
 
+Then compact and save
+^^^^^^^^^^^^^^^^^^^^^
 
-Step 4: run the pipeline
+A build leaves one snapshot per program and per reference output, and Scaleway
+bills a **1 GB floor per snapshot** whatever it holds. Merging them is worth
+doing once, at the end of the build::
+
+    pype queues scaleway compact
+
+It merges only the snapshots below the floor, since a larger one wastes
+nothing, packs them into bins of ``--bin-size-gb`` (2 GB by default), rewrites
+the registry to point at the merged snapshots, and only then deletes the
+originals. ``--dry-run`` reports what it would do; ``--keep-originals``
+rewrites the registry without deleting anything, so you can check first.
+
+Finally, save the registry itself, which is the subject of the next section::
+
+    pype queues scaleway save-registry \
+      --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}
+
+
+Step 4: moving a workflow between coordinators
+----------------------------------------------
+
+The snapshot registry is the only map from a path to the snapshot holding its
+bytes. It lives on the coordinator's disk, so losing that instance leaves the
+snapshots intact and unfindable: they still bill, nothing can name them, and
+the only recovery is a full profile rebuild.
+
+``save-registry`` puts the registry in a snapshot of its own, tagged so it can
+be found again, together with the workflow modules it describes. It cannot live
+inside a snapshot it describes, because a snapshot's id does not exist until
+the snapshot does; a separate one only *references* the program snapshots, so
+it stores the registry file verbatim. The workflow travels with it because a
+coordinator holding only the registry reports the workflow as not installed.
+
+On a fresh coordinator::
+
+    pype queues scaleway restore-registry \
+      --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}
+
+This writes the registry to ``PYPE_SNAPSHOT_REGISTRY``, restores the workflow
+modules, and **writes ``PYPE_MODULES`` into pype's config file**
+(``PYPE_HOME/config``) so that it holds for every shell, for a non-login
+``ssh host pype ...``, and for a resume submitted as a job, where an export
+would have to be repeated each time. ``--force`` replaces a non-empty modules
+directory. The one thing it reports rather than does is an *exported*
+``PYPE_MODULES`` that disagrees, since the environment beats the config file.
+
+``--print-modules-path`` puts the restored path alone on stdout, with every log
+line on stderr::
+
+    PYPE_MODULES=$(pype queues scaleway restore-registry ... \
+                     --print-modules-path)
+
+Use a plain assignment, not ``export X=$(cmd)``: the latter returns
+``export``'s exit status, so a failed restore would silently set an empty
+value.
+
+Checking a registry
+^^^^^^^^^^^^^^^^^^^
+
+::
+
+    pype queues scaleway check-registry
+
+reports registry entries whose snapshot is gone, and exits non-zero if a
+program is missing. It is a cheap existence check. The stronger check is
+``pype profiles check <profile> --programs``, which builds a real command and
+runs it inside the namespace, so it catches an edited profile against an older
+build rather than only a deleted snapshot. It depends entirely on
+``PYPE_OVERLAY_MODE`` being set, which is why the image sets it.
+
+
+Step 5: run the pipeline
 ------------------------
 
 ::
 
-    pype pipelines --queue scaleway <pipeline> --log /var/log/pype/run1 \
-        --sample-name ... --input ...
+    pype --profile ${PROFILE} run --queue scaleway \
+        --run-name "my run" --log /home/ubuntu/logs <pipeline> \
+        --input ...
 
-Resuming is unchanged, ``pype resume <run_dir>/pipeline_runtime.yaml``. The
-working registry is persisted next to ``pipeline_runtime.yaml`` as
-``snapshot_registry.json``, so a resumed run still sees the snapshots produced
-by the steps that already finished.
+or the equivalent ``pype pipelines --queue scaleway``. Resuming is unchanged,
+``pype resume <run_dir>/pipeline_runtime.yaml``.
 
-.. note::
+Two registries are in play and the queue merges them for you. The durable one
+at ``PYPE_SNAPSHOT_REGISTRY`` is what the warm-up produced; a run-local
+``snapshot_registry.json`` next to ``pipeline_runtime.yaml`` accumulates this
+run's own outputs and is per run, so concurrent pipelines cannot collide. The
+run reads the merged view and the run-local file wins, being newer. A resumed
+run therefore still sees both the profile's snapshots and those produced by the
+steps that already finished.
 
-   The registry built by the warm-up is not carried into a pipeline run
-   automatically: a run reads only the registry in its own run directory. Until
-   that is wired up, copy the warm-up registry into the run directory as
-   ``snapshot_registry.json`` before starting. See `Known limitations`_.
+A run never rewrites the durable registry, and its compaction is kept off the
+snapshots that registry owns. See `Storage while a run is in flight`_.
 
 
 What one job actually does
@@ -207,31 +358,198 @@ What one job actually does
 2. **Availability is checked before requesting.** A type in shortage leaves the
    job pending for the next cycle instead of failing it. Quota errors behave
    the same way.
-3. **Cloud-init carries the job.** The working registry and the environment are
+3. **Cloud-init carries the job.** The merged registry and the environment are
    written to the instance, and the job waits for two markers: provisioning
    finished, and the coordinator finished seeding.
 4. **The coordinator seeds the instance over SSH**, rsyncing ``PYPE_HOME``
-   (without its logs) and ``PYPE_MODULES``, then signalling that the job may
-   start. It signals even if the rsync failed, so a job never hangs forever on
-   a seeding problem; it fails on its own terms instead.
-5. **Standard output and error are tailed** over SSH into memory, which is what
+   (without its logs) and the workflow modules, then signalling that the job may
+   start. Both go to the **coordinator's own absolute paths**, not translated
+   ones: coordinator and worker are the same image and the same ``ubuntu`` user,
+   so a path is reproducible verbatim, and a translation is only a way for the
+   two halves to disagree. The coordinator signals even if the rsync failed, so
+   a job never hangs forever on a seeding problem; it fails on its own terms
+   instead.
+5. **Inputs are mounted, within a ceiling.** A Scaleway instance takes at most
+   16 attached volumes, root included, and a snippet needs one per distinct
+   input snapshot plus one for its program, one scratch and one more while it
+   stages its outputs. A step fanning in from many producers would exceed that,
+   so the queue keeps the largest input snapshots on volumes of their own and
+   copies the rest into a single consolidated volume, one at a time, holding two
+   slots at any moment however many there are. The largest keep their own volume
+   because what gets copied should be the cheapest data to copy.
+6. **Standard output and error are tailed** over SSH into memory, which is what
    the progress display and the compute.bio API read, with no SSH round trip
-   per query.
-6. **Status is polled over SSH.** Every successful connection also refreshes a
+   per query. The same poll carries back the job's resource samples, so a cloud
+   job has a live resource timeline like any other.
+7. **Status is polled over SSH.** Connections are multiplexed over one control
+   socket per instance, so a poll cycle is not one fresh handshake per instance
+   against hosts that have just booted. Every successful connection refreshes a
    last seen timestamp, and an instance silent for longer than
-   ``SCW_UNRESPONSIVE_TIMEOUT_MINUTES`` (default 30) is failed. The Scaleway
-   API state is consulted only as a fallback, during early boot and on
-   transient SSH failures.
-7. **On a terminal state**, in this order: the log directory is rsynced back,
+   ``SCW_UNRESPONSIVE_TIMEOUT_MINUTES`` (default 30) is failed. Scaleway is
+   asked first, so the failure message distinguishes an instance that is
+   ``error`` or ``stopped`` from one still reporting ``running``, which means an
+   sshd or network fault. Either way a job whose exit code can never be read is
+   not a running job.
+8. **On a terminal state**, in this order: the log directory is rsynced back,
    the worker's registry is merged into the working registry, any volumes the
    worker left behind are deleted, the instance is terminated and the slot is
    released.
 
-The volume cleanup in step 7 is the safety net that matters for the bill. A
+The volume cleanup in step 8 is the safety net that matters for the bill. A
 worker records every volume it creates and removes the record when it deletes
 it, so whatever remains recorded after the job is a volume the worker failed to
 clean up, and the coordinator deletes it. A worker that crashes hard still has
 its volumes reclaimed, as long as its logs made it back.
+
+Why a failed log rsync fails the job
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+On this backend a registry entry **is** an output's address: the file lives
+inside a snapshot and nothing can reach it by path. Those entries travel back to
+the coordinator inside the job's rsynced logs. So a job that exited 0 but whose
+logs did not come back has produced an output nothing can name, and a snapshot
+that bills forever with nothing able to delete it.
+
+The rsync is therefore retried, and if it still fails the job is **demoted to
+failed** and its dependents are cancelled, so a resume re-runs it. Recording it
+as a clean success would be unrecoverable, and would surface three steps later
+as a ``FileNotFoundError`` a long way from its cause.
+
+Emptiness is deliberately not treated as a symptom, because a step writing a
+0-byte file is legitimate. The discriminator is evidence: no log directory at
+all means the job is unknown and is failed; a log directory with no
+``snapshot_registry.json`` means the snippet genuinely harvested nothing; a
+registered snapshot that cannot be read means those entries are dropped and the
+job is failed.
+
+
+Storage while a run is in flight
+--------------------------------
+
+Every completed snippet snapshots its outputs, and Scaleway bills a 1 GB floor
+per snapshot, so a wide DAG of small steps accumulates hundreds of nearly empty
+gigabytes while it runs. The queue merges them for you, using the same machinery
+as ``compact``.
+
+**The moment is the whole safety argument.** Compaction runs when the queue has
+drained, meaning no job of the run is executing and none can start while the
+merge runs, so no snapshot can be read while it is being replaced. It blocks the
+poll loop on purpose, and that costs wall time and nothing else, because a
+drained queue has no instances billing.
+
+Selection costs no API calls. It uses the sizes recorded in the registry when
+the files were in hand, not the billed snapshot size, which is floored at 1 GB
+and would report every small snapshot as wasting nothing. Two kinds of candidate
+are chosen, in this order: *wasteful* snapshots below the floor, which is what
+the trigger is measured on, and at most one *absorber* per pass, a snapshot
+already at or above the floor with room to take the wasteful ones in. Without a
+wasteful snapshot there is nothing to gain and nothing is selected.
+
+One pass is bounded by how many volumes the instance can attach at once, which
+the queue measures rather than guesses, so a large backlog takes several passes
+and the drain runs up to five of them. Left over snapshots stay registered and
+readable and merge at the next drain point.
+
+The profile build's snapshots are excluded, by snapshot id rather than by key,
+because reference data is keyed by its path exactly like a run's output. A run
+never rewrites the durable registry, so merging one of its snapshots would leave
+that registry naming something that no longer exists and break every future run
+on the coordinator. The merge refuses those snapshots again on its own, both
+before restoring and before deleting.
+
+Turn it off with ``SCW_RUNTIME_COMPACT=0``. Thresholds are
+``SCW_COMPACT_MIN_WASTE_GB`` (default 5, so a run does not stop to reclaim a
+gigabyte) and ``SCW_COMPACT_BIN_SIZE_GB`` (default 2). A failed merge logs a
+warning and never fails the run, and because the registry is rewritten before
+anything is deleted, a failure leaves the originals registered and readable.
+
+
+Harvesting results
+------------------
+
+Snapshots are working storage. The bucket is the archive::
+
+    pype queues scaleway harvest-results \
+        <run_dir>/pipeline_runtime.yaml --bucket my-bucket
+
+This uploads the run's declared ``final_outputs`` to Object Storage. It is
+deliberately a verb you launch, not something the end of a run does, so it can
+be run against an unfinished run and collect the finals of the steps that
+succeeded so far. Those come from ``pipeline_outputs.tsv`` in the run directory,
+whose ``final`` column marks them.
+
+A path with a working-registry entry is read out of its snapshot; a path without
+one is read off the filesystem, which is every non-Scaleway queue, so an LSF or
+slurm run harvests into the same bucket through the same verb with nothing to
+mount. There is no queue check: you typed ``pype queues scaleway``, so you know.
+
+**Object keys are the file's own absolute path**, under a
+``<run-name>-<fingerprint>`` prefix, so one bucket holds many runs and mounts as
+a familiar tree::
+
+    rclone mount scw:my-bucket/my-run-df0fe1 /mnt/results
+
+``--prefix`` overrides that. ``--dry-run`` reports what would be uploaded and to
+which keys. ``--force`` harvests a run whose coordinator is still up, at the
+bounded and loud risk that a concurrent compaction replaces a snapshot before
+the harvest reaches it, in which case the harvest fails partway and re-running
+it succeeds. Note that a local-only harvest takes no lock at all, since the lock
+exists only because mounting a snapshot races compaction.
+
+Deleting the snapshots afterwards
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``--purge`` deletes this run's snapshots once the bucket demonstrably holds
+every final output::
+
+    pype queues scaleway harvest-results \
+        <run_dir>/pipeline_runtime.yaml --bucket my-bucket --purge
+
+The order is upload, **read the bucket back**, then delete. rclone verifies a
+checksum as it copies, but that attests to the transfer it made, not to an
+object being there now, and at that moment the snapshots are the only copy of
+everything the run produced. A listing that fails counts as nothing verified.
+Size is never the test, because a 0-byte final is legitimate; a directory output
+counts as present when anything was written beneath it.
+
+It refuses on anything less than a finished run, and this is the part that is
+easy to underestimate: a snapshot holds more than the finals, and after
+compaction one bin carries several steps' intermediates too, which is what a
+resume reads. So it declines if any upload failed, any declared final was never
+produced, any final comes from a step that later failed, or any job in the
+runtime has not completed. It also keeps a snapshot that is still referenced,
+one the profile build owns, one tagged as a saved registry bundle, and one it
+cannot read at all, reporting each by name.
+
+``--dry-run --purge`` reports the refusals and which snapshots would go, and
+says plainly that it cannot do the verification, since it uploads nothing.
+
+
+Day-to-day operations
+---------------------
+
+Three read-only verbs say what exists::
+
+    pype queues scaleway instances      # --all to include non pype-wkr-*
+    pype queues scaleway volumes
+    pype queues scaleway snapshots
+
+**Listing never decides what to delete.** Which instances a live coordinator is
+driving is knowable only on that coordinator, is invisible across hosts, and
+cannot be inferred from age, since a single step routinely runs for hours. The
+intended use is that you read the list, remove the ids you know are live, and
+delete the rest::
+
+    pype queues scaleway terminate <server-id> [<server-id> ...]
+    pype queues scaleway delete-volume <volume-id> ...
+    pype queues scaleway delete-snapshot <snapshot-id> ...
+
+``terminate --older-than-hours N`` also terminates every ``pype-wkr-*`` instance
+older than ``N`` hours. Choose a value larger than your longest step.
+
+Set ``SCW_KEEP_FAILED_INSTANCES=1`` to keep a failed job's instance for
+inspection. It is off by default because an instance kept is an instance billed,
+and nothing reclaims it.
 
 
 Carbon accounting on cloud workers
@@ -250,9 +568,16 @@ For this the coordinator needs ``PYPE_CARBON_COUNTRY`` set to the region it
 runs in, otherwise a follower cannot find its region in the cache. See
 :ref:`carbon_tracking`.
 
+``PYPE_CARBON_ROLE=follower`` is set by the queue in each worker's cloud-init
+and must never be set by hand. The coordinator leaves it at its default and is
+immune by construction.
+
 
 Knobs
 -----
+
+Credentials
+^^^^^^^^^^^
 
 .. list-table::
    :header-rows: 1
@@ -264,8 +589,20 @@ Knobs
      - Required. API secret key.
    * - ``SCW_DEFAULT_ZONE``
      - Required. For example ``fr-par-1``.
+   * - ``SCW_ACCESS_KEY``
+     - Object Storage access key. Required by ``harvest-results`` only.
    * - ``SCW_DEFAULT_PROJECT_ID``
      - Optional, but needed on accounts with more than one project.
+
+Sizing and selection
+^^^^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Variable
+     - Meaning
    * - ``SCW_SERVER_TYPE``
      - Fallback instance type when automatic selection cannot decide, and the
        default for ``spawn``. Default ``DEV1-S``.
@@ -274,18 +611,225 @@ Knobs
        ``ubuntu_noble``. The queue and the helpers read the same value, so a
        change applies to both.
    * - ``SCW_SCRATCH_SIZE_GB``
-     - Scratch volume per job. Default 100.
+     - Scratch volume per job. Default 100. Read *on the worker*, and carried
+       there by the queue, so setting it on the coordinator is what takes
+       effect.
+   * - ``SCW_MAX_ATTACHED_VOLUMES``
+     - The instance attach ceiling, root included. Default 16, which is
+       Scaleway's limit. Read on the worker.
+   * - ``SCW_OBJECT_BUCKET``
+     - Default bucket for ``harvest-results``, if ``--bucket`` is omitted.
+
+Timeouts and resilience
+^^^^^^^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Variable
+     - Meaning
    * - ``SCW_UNRESPONSIVE_TIMEOUT_MINUTES``
      - Fail a job whose instance has been unreachable this long. Default 30.
+   * - ``SCW_PROVISION_TIMEOUT_MINUTES``
+     - Give up on an instance that never finishes booting, SSH and seeding.
+       Default 20.
+   * - ``SCW_JOB_START_GRACE_MINUTES``
+     - Grace for a job to reach its first line, measured from seeding rather
+       than from submission. Default 10.
+   * - ``SCW_API_TIMEOUT_SECONDS``
+     - Per HTTP request timeout. Default 30. Requests are retried on 429 and
+       transient 5xx; a POST is retried only on 429 and 503, since a repeat
+       after a later failure could create a second resource nothing tracks.
+   * - ``SCW_KEEP_FAILED_INSTANCES``
+     - Keep a failed job's instance for inspection. Off by default.
+
+Compaction
+^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Variable
+     - Meaning
+   * - ``SCW_RUNTIME_COMPACT``
+     - Merge this run's sub-floor snapshots at drain points. Default on; set
+       ``0`` to disable.
+   * - ``SCW_COMPACT_MIN_WASTE_GB``
+     - Merge only once this much is recoverable. Default 5.
+   * - ``SCW_COMPACT_BIN_SIZE_GB``
+     - Cap on each merged volume. Default 2.
+   * - ``SCW_COMPACT_MAX_SOURCES``
+     - Upper bound on one pass, which bounds how long it blocks the poll loop.
+       Default 14.
+
+pype settings the coordinator needs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Variable
+     - Meaning
    * - ``PYPE_MAX_JOBS_IN_QUEUE``
      - Maximum concurrent instances. Default 10.
    * - ``PYPE_QUEUE_POLL_INTERVAL``
      - Seconds between poll cycles. Default 15.
    * - ``PYPE_OVERLAY_MODE``
-     - Must be ``scaleway`` on the coordinator. Workers get it automatically.
+     - Must be ``scaleway``. Set by the image; workers get it automatically.
    * - ``PYPE_SNAPSHOT_REGISTRY``
-     - Registry path, used by the warm-up on the coordinator and by every
-       worker.
+     - The durable registry. Default
+       ``/var/lib/pype/snapshot_registry.json``.
+   * - ``PYPE_MODULES``
+     - The workflow. Its basename is the workflow slug in every snapshot name,
+       and the directory is rsynced to every worker.
+   * - ``PYPE_CARBON_COUNTRY``
+     - The region the run is in, so followers can find it in the seeded cache.
+
+The ``PYPE_SCW_WORKFLOW_SLUG``, ``PYPE_SCW_PROFILE_SLUG``,
+``PYPE_SCW_STEP_LABEL`` and ``PYPE_SCW_RUN_FINGERPRINT`` variables are internal.
+The queue sets them per job so a worker names its snapshots consistently; do not
+set them by hand.
+
+
+A complete run, end to end
+--------------------------
+
+The commands below are a real test run of a small video processing workflow,
+with credentials and addresses removed. Twenty jobs, eight concurrent, on
+``fr-par-1``.
+
+**Prepare the image, once.** From your own machine::
+
+    export SCW_ACCESS_KEY=... SCW_SECRET_KEY=...
+    export SCW_DEFAULT_PROJECT_ID=... SCW_DEFAULT_ZONE=fr-par-1
+
+    pype queues scaleway spawn --type DEV1-S --name pype-coordinator
+    # ~9 min: no image yet, so it provisions from the base OS
+    pype queues scaleway save-image <server-id>
+    # ~11 s: pype-worker-1.0.0-ubuntu_noble
+    pype queues scaleway terminate <server-id>
+
+    pype queues scaleway spawn --type DEV1-S --name pype-coordinator
+    # ~45 s: boots from the image just saved
+
+**Warm up, on the coordinator.** Inside ``screen`` or ``tmux``, since the build
+takes minutes::
+
+    export SCW_ACCESS_KEY=... SCW_SECRET_KEY=...
+    export SCW_DEFAULT_PROJECT_ID=... SCW_DEFAULT_ZONE=fr-par-1
+
+    WORKFLOW=video_processing
+    PROFILE=yolov8m
+    VERSION=2026.08.08-1
+
+    pype registry sync https://codeberg.org/bio-pype/test-workflows-registry.git
+    pype registry install "${WORKFLOW}==${VERSION}"
+    source pype-activate "${WORKFLOW}==${VERSION}"
+
+    pype profiles build ${PROFILE} \
+        --models_dir /home/ubuntu/models \
+        --conda_envs /home/ubuntu/conda_envs \
+        --tmp /tmp
+
+    pype queues scaleway compact
+    pype queues scaleway save-registry \
+      --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}
+
+The build staged six programs and one reference model, then ``compact`` merged
+what was worth merging and left the rest::
+
+    Leaving 6424b804-... alone (2.2 GB, above the floor)
+    Merging 4 snapshots covering 4 registry entries, billing 4.0 GB today
+    Bin 0: 4 snapshot(s), 1.59 GB of data into a 1.9 GB volume -> fcbe075f-...
+    4.0 GB billed becomes 1.9 GB, saving 2.1 GB
+    Saved 7 registry entries and <modules path> to snapshot 6825259f-...
+      [pype-kind=profile-registry, pype-workflow=video_processing,
+       pype-profile=yolov8m, pype-version=2026.08.08-1]
+
+**Optionally, report progress to compute.bio.** In ``~/.bio_pype/config``::
+
+    COMPUTE_BIO_TOKEN=<token>
+    COMPUTE_BIO_API_URL=https://app.compute.bio/api/v1
+    PYPE_CO2EQ_SRC=compute_bio
+    PYPE_CARBON_COUNTRY=FR
+    PYPE_POWER_LOADED_W=99
+    PYPE_POWER_IDLE_W=10
+
+**Run.** ``restore-registry`` here is what points ``PYPE_MODULES`` at the
+modules the bundle carries; on a coordinator that has just built the profile it
+is a no-op you can skip, and on a fresh one it is the whole setup::
+
+    export PYPE_MAX_JOBS_IN_QUEUE=8
+    export SCW_SCRATCH_SIZE_GB=20
+
+    pype queues scaleway restore-registry --force \
+      --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}
+    source pype-activate "${WORKFLOW}==${VERSION}"
+
+    pype --profile ${PROFILE} run --queue scaleway \
+        --run-name "test video_processing v01" \
+        --log /home/ubuntu/logs video_processing \
+        --video_url ${video_url} \
+        --project_dir /home/ubuntu/tests \
+        --test_uuid v01 \
+        --video_name BigBuckBunny
+
+The progress display fills to the cap and stays there::
+
+    Progress: [2/20] 10.0% | 7 running | 1 submitted | 10 pending
+    RESOURCE USAGE:
+      current_jobs: 8
+      max_jobs: 8
+      available_slots: 0
+      pct_full: 100.00
+
+and when the DAG drains, compaction runs before the next wave::
+
+    Compacting 18 snapshot(s) holding 0.34 GB but billed 18.00 GB
+    Merging 14 of 18 snapshots this pass; an instance takes only so many
+    volumes at once. The remaining 4 are untouched and merge on the next pass.
+    Bin 0: 14 snapshot(s), 0.34 GB of data into a 1.0 GB volume -> 72bc3369-...
+    14.0 GB billed becomes 1.0 GB, saving 13.0 GB
+
+**Harvest and purge.** The run directory holds ``pipeline_runtime.yaml``, the
+run-local ``snapshot_registry.json``, and ``pipeline_outputs.tsv`` listing every
+step's results with the finals marked::
+
+    RUN=/home/ubuntu/logs/260818225209.217129_UKBP_video_processing
+    awk -F'\t' '$5 ~ /true/' $RUN/pipeline_outputs.tsv
+
+    download_video   step_dowload      video   ../BigBuckBunny_original.avi true
+    merge_chunks     step_merge_chunks merged  ../BigBuckBunny_filtered.avi true
+    generate_report  step_make_report  report  ../BigBuckBunny_report.html  true
+
+    pype queues scaleway harvest-results \
+        --bucket pype-test $RUN/pipeline_runtime.yaml --purge
+
+::
+
+    3 final output(s) to upload to pype-test/test-video-processing-v01-df0fe1
+      (2 snapshot(s), 0 local file(s)); 0 not produced yet
+    Uploaded 2 file(s) from /tmp/cow-harvest-...
+    Uploaded 1 file(s) from /tmp/cow-harvest-...
+    Keeping snapshot 1da617fa-...: the profile build owns it
+    Keeping snapshot 6424b804-...: the profile build owns it
+    Keeping snapshot d56dc3e1-...: the profile build owns it
+    Keeping snapshot fcbe075f-...: the profile build owns it
+    Every final output is in pype-test/test-video-processing-v01-df0fe1;
+      deleting 2 snapshot(s) of this run
+    Uploaded 3 final output(s) to pype-test/test-video-processing-v01-df0fe1
+
+The profile's four snapshots survive, so the next run on this coordinator needs
+no rebuild. The run's own two are gone, and the results are in the bucket.
+
+.. note::
+
+   ``pipeline_outputs.tsv`` is written by Python's ``csv`` module and so uses
+   CRLF line endings. Tools that read it with ``csv`` are unaffected; matching
+   the last column by hand needs ``$5 ~ /true/`` rather than ``$5 == "true"``.
 
 
 Troubleshooting
@@ -302,34 +846,59 @@ provisioning and ``/var/lib/pype/job.log`` for the job itself. If the
 coordinator could not reach the instance to seed it, the warning is in the
 coordinator's log.
 
+**A job starts but the workflow is not there.** The modules rsync resolves
+``PYPE_MODULES`` through pype's own settings, so a value in ``PYPE_HOME/config``
+counts as much as an exported one. If it is set in neither, the rsync has
+nothing to copy and says so.
+
 **An instance is unreachable.** Connect from the coordinator rather than from
 your own machine: only the coordinator holds the run's throwaway key, and that
-key is deleted when the run ends.
+key is deleted when the run ends. Note that Scaleway recycles public IPs, so the
+queue deliberately does not keep known hosts entries; a stale entry of your own
+will make ``ssh`` refuse outright.
+
+**"volumes.16: extra keys not allowed".** The attach ceiling. It should not
+reach you any more, since both the compaction pass and a worker's inputs are
+now bounded by a measured budget, but if it does, lower
+``SCW_COMPACT_MAX_SOURCES`` and check whether the coordinator is carrying
+volumes of its own.
+
+**"rclone is not installed".** The image predates rclone being added to the
+provisioning script. ``apt-get install -y rclone`` on the coordinator gets you
+through the harvest; rebuild the image for the next run.
+
+**A run records no output sizes, and compaction does nothing.** The workers are
+running an older pype than the coordinator, because the image's virtualenv is
+baked at build time. Rebuild the image.
+
+**``pype profiles check`` says a healthy profile is broken.**
+``PYPE_OVERLAY_MODE`` is not set, so the check is stating the local filesystem
+instead of resolving through the snapshot registry.
 
 **Orphans after a hard kill.** A clean shutdown terminates every instance the
 run created, and volumes are reclaimed as described above. A ``kill -9`` on the
-coordinator leaves both behind: look in the Scaleway console for instances
-named ``pype-wkr-*`` and volumes named ``pype-tmp-*``.
-
-Terminate an instance you created yourself with::
-
-    pype queues scaleway terminate <server-id>
-
-Snapshots outlive the instances that made them, and keep costing. Reference and
-program snapshots are meant to persist between runs; result snapshots are not,
-so prune the ones you no longer need.
+coordinator leaves both behind: list them with the ``instances`` and
+``volumes`` verbs and delete what you know is idle. Snapshots outlive the
+instances that made them and keep costing, so use ``harvest-results --purge``
+at the end of a run rather than leaving result snapshots around.
 
 
 Known limitations
 -----------------
 
-- **The warm-up registry is not carried into a pipeline run automatically.** A
-  run loads only the registry in its own run directory, so the reference and
-  program snapshots from ``pype profiles build`` have to be copied there by
-  hand for the workers to see them.
-- **Result snapshots are not pruned at the end of a run.** Deleting result
-  snapshots while keeping reference ones is intended but not implemented, so
-  that cleanup is manual.
 - **The scratch volume has a fixed size per job**, rather than one derived from
   the snippet's declared outputs. A step producing more than
   ``SCW_SCRATCH_SIZE_GB`` fills its volume instead of growing it.
+- **A job's inputs are not known at submit time.** They are built on the worker
+  as the snippet declares them, so the coordinator cannot merge a step's input
+  snapshots before the instance exists; the worker consolidates them itself
+  instead, which costs a copy. If job inputs ever become known at submission,
+  merging them on the coordinator would be cheaper.
+- **There is no array-job style submission.** Each iteration of a batch step is
+  its own instance. Per-iteration dependency alignment (``batch_align``) makes
+  the shape expressible, but nothing exploits it here yet.
+- **Attaching a volume on the coordinator is not thread safe.** The new device
+  is resolved by diffing the block device list around the attach, which is
+  correct only while one thing attaches at a time. Nothing else attaches on the
+  coordinator today, which is what makes ``harvest-results --force`` safe
+  alongside a running compaction.
