@@ -10,6 +10,7 @@ harvested, and "File ERROR" from a profile check that stat'ed the filesystem.
 
 import datetime as _dt
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -22,6 +23,7 @@ import yaml
 from pype.exceptions import PypeError
 from pype.pype_modules.queues.scaleway import (
     _COMPACT_BUFFER,
+    _DEFAULT_SNAPSHOT_REGISTRY,
     _pack_bins,
     _volume_size,
     _JOB_START_GRACE_S,
@@ -45,6 +47,7 @@ from pype.utils.overlay import (
     set_build_context,
 )
 from pype.utils.logs import QueueLogDir
+from pype.__config__ import load_config
 from pype.utils.profiles import check_profile_files, program_artifact_dirs
 
 
@@ -361,6 +364,21 @@ class TestRestoreProgramNamesWhatIsMissing(unittest.TestCase):
         backend.restore_program("yolov8m", "ffmpeg")
 
 
+def cloud_init_queue():
+    """A ScalewayQueue with only the fields _build_cloud_init reads."""
+    queue = ScalewayQueue.__new__(ScalewayQueue)
+    queue.log = mock.MagicMock()
+    queue._working_registry = {}
+    queue._secret_key = "secret"
+    queue._project_id = None
+    queue._zone = "fr-par-1"
+    queue._workflow_slug = "wf"
+    queue._run_fingerprint = "abc123"
+    queue._ssh_pub_key = "ssh-rsa AAAA"
+    queue._using_prebuilt_image = True
+    return queue
+
+
 class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
     """A cloud job's output has to land where QueueLogDir says it lives.
 
@@ -370,22 +388,9 @@ class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
     were never created, so live streaming was a no-op.
     """
 
-    def _queue(self):
-        queue = ScalewayQueue.__new__(ScalewayQueue)
-        queue.log = mock.MagicMock()
-        queue._working_registry = {}
-        queue._secret_key = "secret"
-        queue._project_id = None
-        queue._zone = "fr-par-1"
-        queue._workflow_slug = "wf"
-        queue._run_fingerprint = "abc123"
-        queue._ssh_pub_key = "ssh-rsa AAAA"
-        queue._using_prebuilt_image = True
-        return queue
-
     def test_the_command_redirects_into_the_queue_log_dir(self):
         log_dir = "/home/ubuntu/logs/run_1/step_1"
-        cloud_init = self._queue()._build_cloud_init("pype snippets foo", log_dir)
+        cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", log_dir)
         qlog = QueueLogDir(log_dir)
         self.assertIn(
             f"pype snippets foo > {qlog.stdout} 2> {qlog.stderr}", cloud_init
@@ -393,7 +398,7 @@ class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
 
     def test_the_log_dir_is_created_before_the_job_runs(self):
         log_dir = "/home/ubuntu/logs/run_1/step_1"
-        cloud_init = self._queue()._build_cloud_init("pype snippets foo", log_dir)
+        cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", log_dir)
         script = cloud_init.replace("      ", "")
         self.assertLess(
             script.index(f"mkdir -p {log_dir}"),
@@ -401,7 +406,7 @@ class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
         )
 
     def test_the_exit_code_still_reflects_the_command_not_the_redirect(self):
-        cloud_init = self._queue()._build_cloud_init(
+        cloud_init = cloud_init_queue()._build_cloud_init(
             "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
         )
         script = cloud_init.replace("      ", "")
@@ -412,7 +417,7 @@ class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
 
     def test_the_started_marker_is_touched_just_before_the_command(self):
         """A worker stuck in a wait loop otherwise looks identical to a busy one."""
-        cloud_init = self._queue()._build_cloud_init(
+        cloud_init = cloud_init_queue()._build_cloud_init(
             "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
         )
         script = cloud_init.replace("      ", "")
@@ -423,14 +428,14 @@ class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
 
     def test_worker_state_lives_outside_tmp(self):
         """write_files stages in the init phase; runcmd runs minutes later."""
-        cloud_init = self._queue()._build_cloud_init(
+        cloud_init = cloud_init_queue()._build_cloud_init(
             "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
         )
         self.assertNotIn("/tmp/pype", cloud_init)
 
     def test_the_state_dir_is_owned_before_anything_writes_to_it(self):
         """cloud-init creates it root:root; the job's log redirect runs as ubuntu."""
-        cloud_init = self._queue()._build_cloud_init(
+        cloud_init = cloud_init_queue()._build_cloud_init(
             "pype snippets foo", "/home/ubuntu/logs/run_1/step_1"
         )
         self.assertLess(
@@ -440,14 +445,97 @@ class TestWorkerWritesTheStreamsEveryReaderExpects(unittest.TestCase):
 
     def test_a_job_without_a_log_dir_still_runs(self):
         """extract_log_path returns None when the command carries no --log."""
-        cloud_init = self._queue()._build_cloud_init("pype snippets foo", None)
+        cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", None)
         self.assertIn("mkdir -p /var/log/pype-jobs", cloud_init)
         self.assertNotIn("2> ", cloud_init)
 
     def test_paths_are_quoted(self):
         log_dir = "/home/ubuntu/logs/a b/step"
-        cloud_init = self._queue()._build_cloud_init("pype snippets foo", log_dir)
+        cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", log_dir)
         self.assertIn("'/home/ubuntu/logs/a b/step'", cloud_init)
+
+
+class TestTheExportBlockCarriesOnlyWhatTheCommandCannot(unittest.TestCase):
+    """`SnippetRuntime.get_runtime` packs every non-default PYPE_* setting into
+    the command, and an inline assignment beats an exported one. So a name in
+    both is decided by the command, and repeating it here only makes the
+    effective value harder to predict.
+    """
+
+    def build(self, command="pype snippets foo", **environment):
+        with mock.patch.dict(os.environ, environment, clear=False):
+            return cloud_init_queue()._build_cloud_init(command, None)
+
+    def test_the_workflow_path_is_not_exported(self):
+        """The command names it, and _sync_pype_modules puts the tree there."""
+        self.assertNotIn("PYPE_MODULES", self.build())
+
+    def test_the_registry_path_is_not_exported(self):
+        self.assertNotIn("export PYPE_SNAPSHOT_REGISTRY", self.build())
+
+    def test_the_carbon_settings_are_not_exported(self):
+        """The command carries them when they are set."""
+        cloud_init = self.build()
+        self.assertNotIn("PYPE_CARBON_COUNTRY", cloud_init)
+        self.assertNotIn("PYPE_CO2EQ_SRC", cloud_init)
+
+    def test_the_credentials_stay_here(self):
+        """Not PYPE_*, so the command's filter excludes them, and deliberately:
+        a command string is stored in the runtime file and uploaded."""
+        self.assertIn("export SCW_SECRET_KEY='secret'", self.build())
+
+    def test_the_follower_role_stays_here(self):
+        """The coordinator leaves it at its default, so nothing would travel,
+        and an instance must never call the carbon API itself."""
+        self.assertIn("export PYPE_CARBON_ROLE='follower'", self.build())
+
+    def test_pype_home_stays_here(self):
+        """Not in __config__'s env_vars, so it is never in a command."""
+        self.assertIn("export PYPE_HOME=", self.build())
+
+    def test_the_naming_context_stays_here(self):
+        """Not settings at all: what the worker's StorageBackend names snapshots
+        after."""
+        self.assertIn("PYPE_SCW_RUN_FINGERPRINT='abc123'", self.build())
+
+
+class TestTheRegistryIsWrittenWhereTheCommandLooksForIt(unittest.TestCase):
+    def test_it_is_written_at_the_resolved_path(self):
+        """The command carries PYPE_SNAPSHOT_REGISTRY and wins over any export,
+        so cloud-init has to put the file where the command says it is, not at a
+        translated worker path."""
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.PYPE_SNAPSHOT_REGISTRY",
+            "/srv/pype/registry.json",
+        ):
+            cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", None)
+        self.assertIn("- path: /srv/pype/registry.json", cloud_init)
+
+    def test_the_default_is_the_usual_worker_path(self):
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.PYPE_SNAPSHOT_REGISTRY", None
+        ):
+            cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", None)
+        self.assertIn(f"- path: {_DEFAULT_SNAPSHOT_REGISTRY}", cloud_init)
+
+
+class TestScratchSizeReachesTheInstanceThatCreatesIt(unittest.TestCase):
+    """No SCW_* knob can travel in the command (the filter is PYPE_*), and the
+    volume is created worker-side by _provision_scratch, so the export block is
+    the only route from a coordinator's setting to the instance acting on it."""
+
+    def test_it_is_forwarded_when_set(self):
+        with mock.patch.dict(os.environ, {"SCW_SCRATCH_SIZE_GB": "250"}):
+            cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", None)
+        self.assertIn("export SCW_SCRATCH_SIZE_GB='250'", cloud_init)
+
+    def test_it_is_absent_when_unset(self):
+        environment = {
+            k: v for k, v in os.environ.items() if k != "SCW_SCRATCH_SIZE_GB"
+        }
+        with mock.patch.dict(os.environ, environment, clear=True):
+            cloud_init = cloud_init_queue()._build_cloud_init("pype snippets foo", None)
+        self.assertNotIn("SCW_SCRATCH_SIZE_GB", cloud_init)
 
 
 class TestProvisioningDoesNotBlockTheLoop(unittest.TestCase):
@@ -1045,6 +1133,9 @@ class TestRegistryDurability(unittest.TestCase):
             modules_dir=None,
             no_modules=True,
             force=False,
+            # argparse always sets this; a bare Mock attribute would be truthy
+            # and make the stdout tests meaningless.
+            print_modules_path=False,
         )
         for k, v in over.items():
             setattr(args, k, v)
@@ -1241,6 +1332,105 @@ class TestRegistryDurability(unittest.TestCase):
         self.admin._restore_modules(mount, self._args(force=True), self.log)
         self.assertTrue((existing / "new.yaml").is_file())
         self.assertFalse((existing / "old.yaml").exists())
+
+    def _set(self, modules="/opt/wf", config=None, env=None, **over):
+        """Point PYPE_MODULES at *modules*, with a given config file and env."""
+        self.config_path = Path(self.tmp.name) / "config"
+        if config is not None:
+            self.config_path.write_text(config)
+        environment = {"PYPE_MODULES": env} if env else {}
+        with mock.patch(
+            "pype.pype_modules.queues.scaleway.pype_config", str(self.config_path)
+        ), mock.patch.dict(os.environ, environment, clear=not env):
+            self.admin._set_modules_path(
+                Path(modules), self._args(**over), self.log
+            )
+        said = " ".join(
+            str(c[0][0])
+            for c in self.log.log.info.call_args_list
+            + self.log.log.warning.call_args_list
+        )
+        return said
+
+    def written(self):
+        return load_config(str(self.config_path))
+
+    def test_the_config_file_is_written(self):
+        """One line there holds for every shell and every job, where an export
+        has to be repeated in each new session."""
+        self._set()
+        self.assertEqual(self.written()["PYPE_MODULES"], "/opt/wf")
+
+    def test_a_config_file_that_did_not_exist_is_created(self):
+        self._set(config=None)
+        self.assertEqual(self.written()["PYPE_MODULES"], "/opt/wf")
+
+    def test_an_existing_path_is_replaced_and_the_old_one_named(self):
+        said = self._set(config="PYPE_MODULES=/somewhere/else\n")
+        self.assertEqual(self.written()["PYPE_MODULES"], "/opt/wf")
+        self.assertIn("/somewhere/else", said)
+
+    def test_everything_else_in_the_file_survives(self):
+        """It is hand-edited, and holds the API token and carbon settings."""
+        self._set(
+            config=(
+                "# my coordinator\n"
+                "COMPUTE_BIO_TOKEN=secret\n"
+                "PYPE_MODULES=/old\n"
+                "PYPE_CARBON_COUNTRY=FR\n"
+            )
+        )
+        config = self.written()
+        self.assertEqual(config["COMPUTE_BIO_TOKEN"], "secret")
+        self.assertEqual(config["PYPE_CARBON_COUNTRY"], "FR")
+        self.assertEqual(config["PYPE_MODULES"], "/opt/wf")
+        self.assertIn("# my coordinator", self.config_path.read_text())
+
+    def test_a_commented_out_setting_is_not_mistaken_for_one(self):
+        self._set(config="#PYPE_MODULES=/disabled\n")
+        text = self.config_path.read_text()
+        self.assertIn("#PYPE_MODULES=/disabled", text)
+        self.assertEqual(self.written()["PYPE_MODULES"], "/opt/wf")
+
+    def test_the_write_is_atomic(self):
+        """This file decides where every pype command looks for its modules,
+        and it carries the operator's token."""
+        self._set(config="PYPE_MODULES=/old\n")
+        leftovers = [
+            p.name for p in Path(self.tmp.name).iterdir() if ".tmp." in p.name
+        ]
+        self.assertEqual(leftovers, [])
+
+    def test_an_exported_variable_that_disagrees_is_a_warning(self):
+        """The one case where writing the file changes nothing: the environment
+        wins, so this shell would still use the old tree."""
+        said = self._set(env="/exported/elsewhere")
+        self.assertIn("/exported/elsewhere", said)
+        self.assertTrue(self.log.log.warning.called)
+
+    def test_an_agreeing_environment_is_not_complained_about(self):
+        self._set(modules="/opt/wf", env="/opt/wf")
+        self.log.log.warning.assert_not_called()
+
+    def test_nothing_reaches_stdout_unless_asked(self):
+        """Log lines go to stderr, so stdout can carry the path alone."""
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self._set()
+        self.assertEqual(out.getvalue(), "")
+
+    def test_the_flag_prints_the_path_and_only_the_path(self):
+        """For PYPE_MODULES=$(pype queues scaleway restore-registry ...)."""
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self._set(print_modules_path=True)
+        self.assertEqual(out.getvalue().strip(), "/opt/wf")
 
     def _check(self, entries, existing_ids):
         self.registry_path.write_text(json.dumps(entries))

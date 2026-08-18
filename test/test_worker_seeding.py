@@ -21,6 +21,7 @@ from unittest import mock
 
 from pype.exceptions import PypeError
 from pype.pype_modules.queues.scaleway import (
+    _MARKER_MODULES_READY,
     _RSYNC_ATTEMPTS,
     _rsync_retrying,
     ScalewayQueue,
@@ -75,7 +76,84 @@ class TestRetrying(unittest.TestCase):
         self.assertIn("PYPE_MODULES", said)
 
 
-class TestSeedingIsAllOrNothing(unittest.TestCase):
+class SyncTestCase(unittest.TestCase):
+    """`_sync_pype_modules` with the coordinator's settings and ssh stubbed."""
+
+    modules = "/home/ubuntu/workflows/video_processing"
+
+    def setUp(self):
+        patcher = mock.patch(
+            "pype.pype_modules.queues.scaleway._ssh_run",
+            return_value=types.SimpleNamespace(returncode=0, stderr=""),
+        )
+        self.ssh_run = patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+def sync(q, modules=SyncTestCase.modules, exists=True, **settings):
+    """Sync with *modules* as the resolved PYPE_MODULES, as pype resolves it."""
+    resolved = {"PYPE_MODULES": modules}
+    resolved.update(settings)
+    with mock.patch.dict(
+        "pype.pype_modules.queues.scaleway.PYPE_ENV_DICT", resolved
+    ), mock.patch("os.path.isdir", return_value=exists):
+        q._sync_pype_modules("1.2.3.4")
+
+
+def issued(ssh_run):
+    """Every remote command the stub was asked to run, as one string."""
+    return " ".join(str(c.args) + str(c.kwargs) for c in ssh_run.call_args_list)
+
+
+class TestTheWorkerHoldsTheWorkflowWhereTheCommandSaysItIs(SyncTestCase):
+    """The job's command carries PYPE_MODULES as an inline assignment, which
+    beats anything exported, so a copy at a translated path is a copy nothing
+    names. Coordinator and worker are the same image and user, so the path is
+    reproducible verbatim."""
+
+    def test_the_destination_is_the_same_absolute_path(self):
+        rsync = mock.Mock(return_value=True)
+        sync(queue(_rsync_to_instance=rsync))
+        _ip, source, destination = rsync.call_args.args[:3]
+        self.assertEqual(source, self.modules)
+        self.assertEqual(destination, self.modules)
+
+    def test_the_parent_directory_is_created_first(self):
+        """rsync creates the last component only."""
+        sync(queue(_rsync_to_instance=mock.Mock(return_value=True)))
+        self.assertIn("/home/ubuntu/workflows", issued(self.ssh_run))
+
+    def test_a_config_file_setting_is_synced_like_an_exported_one(self):
+        """The setting is resolved by __config__, so a config-file value counts.
+
+        Read from os.environ alone this was a silent no-op while the command
+        still named the path, so the job started with no workflow at all.
+        restore-registry writes PYPE_MODULES to the config file, which is how it
+        was reached. Hence the empty environment here: it is the whole point.
+        """
+        rsync = mock.Mock(return_value=True)
+        with mock.patch.dict("os.environ", {}, clear=True):
+            sync(queue(_rsync_to_instance=rsync))
+        rsync.assert_called_once()
+        self.assertEqual(rsync.call_args.args[2], self.modules)
+
+    def test_no_modules_setting_is_not_an_error(self):
+        """A pipeline can run entirely from pype's own modules."""
+        rsync = mock.Mock(return_value=True)
+        sync(queue(_rsync_to_instance=rsync), modules=None)
+        rsync.assert_not_called()
+        self.assertIn(_MARKER_MODULES_READY, issued(self.ssh_run))
+
+    def test_a_path_that_does_not_exist_is_reported(self):
+        """The command will still name it, so silence would mean the job fails
+        looking for a workflow with nothing saying why."""
+        q = queue(_rsync_to_instance=mock.Mock(return_value=True))
+        sync(q, exists=False)
+        said = " ".join(str(c) for c in q.log.log.warning.call_args_list)
+        self.assertIn(self.modules, said)
+
+
+class TestSeedingIsAllOrNothing(SyncTestCase):
     def test_a_failed_pype_home_seed_aborts_provisioning(self):
         """Without it the worker has no snapshot registry and no profile."""
         q = queue(_rsync_to_instance=mock.Mock(return_value=False))
@@ -87,28 +165,15 @@ class TestSeedingIsAllOrNothing(unittest.TestCase):
     def test_a_failed_modules_sync_aborts_before_the_ready_marker(self):
         """The marker is the signal that a job may start; it must not lie."""
         q = queue(_rsync_to_instance=mock.Mock(return_value=False))
-        with mock.patch("os.path.isdir", return_value=True), mock.patch.dict(
-            "os.environ", {"PYPE_MODULES": "/modules"}
-        ), mock.patch(
-            "pype.pype_modules.queues.scaleway._ssh_run"
-        ) as ssh_run:
-            with self.assertRaises(PypeError) as caught:
-                q._sync_pype_modules("1.2.3.4")
+        with self.assertRaises(PypeError) as caught:
+            sync(q)
         self.assertIn("PYPE_MODULES", str(caught.exception))
-        ssh_run.assert_not_called()
+        self.assertNotIn(_MARKER_MODULES_READY, issued(self.ssh_run))
 
     def test_a_successful_sync_reaches_the_ready_marker(self):
         q = queue(_rsync_to_instance=mock.Mock(return_value=True))
-        with mock.patch("os.path.isdir", return_value=True), mock.patch.dict(
-            "os.environ", {"PYPE_MODULES": "/modules"}
-        ), mock.patch(
-            "pype.pype_modules.queues.scaleway._ssh_run"
-        ) as ssh_run:
-            ssh_run.return_value = types.SimpleNamespace(
-                returncode=0, stderr=""
-            )
-            q._sync_pype_modules("1.2.3.4")
-        ssh_run.assert_called_once()
+        sync(q)
+        self.assertIn(_MARKER_MODULES_READY, issued(self.ssh_run))
 
     def test_provisioning_records_the_failure_for_the_loop(self):
         """The loop reads provision_error and fails the job, which retries it."""

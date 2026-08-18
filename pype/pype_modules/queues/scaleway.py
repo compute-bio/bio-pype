@@ -46,9 +46,9 @@ from pathlib import Path
 from typing import Any, ClassVar, Optional
 
 from pype.__config__ import (
+    env_dict as PYPE_ENV_DICT,
+    pype_config,
     PYPE_CARBON_CACHE,
-    PYPE_CARBON_COUNTRY,
-    PYPE_CO2EQ_SRC,
     PYPE_MAX_JOBS_IN_QUEUE,
     PYPE_QUEUE_POLL_INTERVAL,
     PYPE_SNAPSHOT_REGISTRY,
@@ -196,8 +196,17 @@ _API_RETRY_STATUSES: frozenset = frozenset({429, 500, 502, 503, 504})
 # 500, 502 and 504 are all reachable *after* the resource was created.
 _API_POST_RETRY_STATUSES: frozenset = frozenset({429, 503})
 
-# Bump whenever WORKER_INIT_SCRIPT changes: images are looked up by name only,
-# so an image built from an older script would be reused forever.
+# Part of the worker image's name, and nothing more: one number, bumped by hand
+# when there is a release worth naming.  It is *not* a cache key for the script
+# below: an image is found by name, and rebuilding after changing the script is
+# a manual step (`pype queues scaleway save-image`), like every other step of
+# preparing an image.
+#
+# Worth knowing when you do rebuild: `find_worker_image` takes the first private
+# image with this exact name, so delete the old one or the stale image keeps
+# winning.  The venv is installed at build time and nothing updates it after,
+# so an image not rebuilt runs an older pype than its coordinator: that is why
+# one run recorded no output sizes and compaction correctly did nothing.
 PYPE_SCW_WORKER_VERSION: str = "1.0.0"
 
 # Touched by the init script when provisioning is complete; the job script
@@ -388,7 +397,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y --no-install-recommends \
     python3 python3-venv python3-pip \
-    wget curl ca-certificates \
+    wget curl ca-certificates pciutils\
     util-linux e2fsprogs rsync git bzip2 rclone
 
 # SingularityCE
@@ -402,10 +411,55 @@ apt-get install -y /tmp/singularity.deb
 rm /tmp/singularity.deb
 echo "[pype-init] singularity: $(singularity --version)"
 
+# ---- NVIDIA driver (open modules, branch 580) ----
+distro=ubuntu2404
+arch=x86_64
+branch=580
+
+curl -fsSLO "https://developer.download.nvidia.com/compute/cuda/repos/${distro}/${arch}/cuda-keyring_1.1-1_all.deb"
+dpkg -i cuda-keyring_1.1-1_all.deb
+rm -f cuda-keyring_1.1-1_all.deb
+apt-get update
+
+apt-get install -y "nvidia-driver-pinning-${branch}"
+
+apt-get install -yV \
+    "libnvidia-compute-${branch}" \
+    "nvidia-dkms-${branch}-open" \
+    "nvidia-utils-${branch}" \
+    "nvidia-compute-utils-${branch}"
+
+dkms status | grep -q 'nvidia.*installed' || { echo "[pype-init] nvidia module failed to build"; exit 1; }
+
+mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
+cat > /etc/systemd/system/nvidia-persistenced.service.d/10-gpu-present.conf <<'EOF'
+[Unit]
+ConditionPathExistsGlob=/sys/bus/pci/drivers/nvidia/0000:*
+EOF
+systemctl enable nvidia-persistenced
+
+
 # Python venv with bio-pype
 python3 -m venv /opt/pype-venv
 /opt/pype-venv/bin/pip install --upgrade pip --quiet
 /opt/pype-venv/bin/pip install git+https://codeberg.org/bio-pype/bio-pype.git
+
+# pype on PATH for every shell, interactive or not.  A symlink rather than a
+# PATH entry because a non-login ssh command (`ssh host pype ...`) reads no
+# profile at all, and the coordinator is driven both ways.
+ln -sf /opt/pype-venv/bin/pype /usr/local/bin/pype
+ln -sf /opt/pype-venv/bin/pype-activate /usr/local/bin/pype-activate || true
+
+# Set PYPE_OVERLAY_MODE, PYPE_SINGULARITY_CACHE, PYPE_CONDA and PYPE_DOCKER
+# in the profile.d script so they are available to every shell.
+#
+cat > /etc/profile.d/pype.sh <<'EOF'
+export PYPE_OVERLAY_MODE=scaleway
+export PYPE_SINGULARITY_CACHE=/opt/sif
+export PYPE_CONDA=micromamba
+export PYPE_DOCKER=singularity
+EOF
+chmod 644 /etc/profile.d/pype.sh
 
 # Runtime dirs (writable by ubuntu)
 mkdir -p /opt/sif /var/lib/pype
@@ -1448,8 +1502,8 @@ def _require_rclone() -> None:
         raise PypeError(
             "rclone is not installed, and the results harvest uploads with "
             "it. On the coordinator image: apt-get install -y rclone. An "
-            "instance built before PYPE_SCW_WORKER_VERSION 1.0.0 predates it; "
-            "rebuild the image with 'pype queues scaleway save-image'."
+            "image built before it was added to WORKER_INIT_SCRIPT predates "
+            "it; rebuild with 'pype queues scaleway save-image'."
         )
 
 
@@ -1671,6 +1725,49 @@ def _wait_new_device(before: set[str], timeout: int = 60) -> str:
             return f"/dev/{new.pop()}"
         time.sleep(1)
     raise TimeoutError(f"No new block device appeared after {timeout}s")
+
+
+def _set_config_setting(key: str, value: str) -> Optional[str]:
+    """Set *key* in pype's config file, leaving every other line as it was.
+
+    Local rather than beside `load_config`, so nothing in core changes for one
+    verb's convenience.  An existing key is rewritten where it stands, so its
+    position and the comments around it survive: this file is hand-edited, and
+    it holds the API token and the carbon settings as well as this.
+
+    Returns the value that was there before, or None.
+    """
+    lines: list[str] = []
+    if os.path.isfile(pype_config):
+        with open(pype_config, "rt") as handle:
+            lines = handle.readlines()
+
+    previous, written, out = None, False, []
+    for line in lines:
+        stripped = line.strip()
+        name = stripped.partition("=")[0].strip()
+        if stripped.startswith("#") or "=" not in stripped or name != key:
+            out.append(line)
+            continue
+        # load_config strips quotes and inline comments; match it, so a caller
+        # comparing this against a path sees what pype would have read.
+        previous = (
+            stripped.partition("=")[2].split("#", 1)[0].strip().strip("\"'")
+        )
+        if not written:
+            out.append(f"{key}={value}\n")
+            written = True
+    if not written:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        out.append(f"{key}={value}\n")
+
+    os.makedirs(os.path.dirname(pype_config) or ".", exist_ok=True)
+    tmp = f"{pype_config}.tmp.{os.getpid()}"
+    with open(tmp, "wt") as handle:
+        handle.writelines(out)
+    os.replace(tmp, pype_config)
+    return previous
 
 
 def _build_registry_snapshots(log: Any = None) -> set:
@@ -3475,11 +3572,24 @@ class ScalewayQueue(BaseQueue):
                 f"Provisioning {info['server_id']} for {run_id} failed: {e}"
             )
 
+    # Where the `spawn` helper tells a person to point their own shell.  A job
+    # is not configured from here; see `_registry_path`.
     _WORKER_SNAPSHOT_REGISTRY = _DEFAULT_SNAPSHOT_REGISTRY
     # SIF cache path used during pype profiles build on the worker instance.
     # restore_program bind-mounts it from /mnt/merged back to this real path,
     # so singularity finds SIFs here without any path substitution.
     _WORKER_SIF_CACHE = "/opt/sif"
+
+    @staticmethod
+    def _registry_path() -> str:
+        """The snapshot registry path, resolved as pype resolves it.
+
+        `PYPE_SNAPSHOT_REGISTRY` from `__config__`, so a value set in the config
+        file counts exactly as an exported one, and the default when neither is
+        set.  Coordinator and worker are the same image and the same user, so
+        this one path serves both and nothing has to be translated between them.
+        """
+        return PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
 
     def _build_cloud_init(
         self,
@@ -3490,31 +3600,47 @@ class ScalewayQueue(BaseQueue):
     ) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
 
+        # Only what the command itself cannot carry.  `SnippetRuntime.get_runtime`
+        # packs every non-default PYPE_* setting into the command as `VAR=value`
+        # tokens, and an inline assignment beats an exported one, so anything
+        # named in both is decided by the command and this block is its
+        # fallback, not its override.  Adding a name here that pype resolves
+        # itself only makes the effective value harder to predict.
         env_vars: dict[str, str] = {
-            "PYPE_OVERLAY_MODE": "scaleway",
+            # Not PYPE_*, so the command's prefix filter excludes them.  That
+            # filter is what keeps COMPUTE_BIO_TOKEN and the carbon API keys off
+            # a command line stored in pipeline_runtime.yaml and uploaded to
+            # compute.bio, and the same reasoning keeps the secret key here.
             "SCW_SECRET_KEY": self._secret_key,
             "SCW_DEFAULT_ZONE": self._zone,
-            "PYPE_SNAPSHOT_REGISTRY": self._WORKER_SNAPSHOT_REGISTRY,
-            "PYPE_SINGULARITY_CACHE": self._WORKER_SIF_CACHE,
-            "PYPE_MODULES": "/home/ubuntu/pype_modules",
+            # Not __config__ settings: this job's naming context for the
+            # worker's StorageBackend.
             "PYPE_SCW_WORKFLOW_SLUG": self._workflow_slug,
             "PYPE_SCW_PROFILE_SLUG": profile_slug,
             "PYPE_SCW_STEP_LABEL": step_label,
             "PYPE_SCW_RUN_FINGERPRINT": self._run_fingerprint,
-            # The instance's cache is local to it, so the fetch-lock there is
-            # uncontended and would shed nothing: every instance would call
-            # the carbon API for itself. A follower never calls it and reads
-            # only what _seed_worker_home and _refresh_carbon_cache put there.
+            # The coordinator leaves this at its default, so nothing travels in
+            # the command.  The instance's cache is local to it, so the
+            # fetch-lock there is uncontended and would shed nothing: every
+            # instance would call the carbon API for itself.  A follower never
+            # calls it and reads only what _seed_worker_home and
+            # _refresh_carbon_cache put there.
             "PYPE_CARBON_ROLE": "follower",
+            # Not in __config__'s env_vars, so never in the command.
             "PYPE_HOME": self._WORKER_PYPE_HOME,
+            # Properties of the image rather than of the run, and cheap
+            # insurance if a coordinator is configured differently.
+            "PYPE_OVERLAY_MODE": "scaleway",
+            "PYPE_SINGULARITY_CACHE": self._WORKER_SIF_CACHE,
         }
-        if PYPE_CARBON_COUNTRY:
-            # Without the zone the follower cannot find its region directory.
-            env_vars["PYPE_CARBON_COUNTRY"] = PYPE_CARBON_COUNTRY
-        if PYPE_CO2EQ_SRC:
-            env_vars["PYPE_CO2EQ_SRC"] = PYPE_CO2EQ_SRC
         if self._project_id:
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
+        # SCW_* cannot travel in the command at all, and the scratch volume is
+        # created worker-side by _provision_scratch, so this is the only route
+        # for a coordinator's setting to reach the instance that acts on it.
+        scratch_size = os.environ.get("SCW_SCRATCH_SIZE_GB")
+        if scratch_size:
+            env_vars["SCW_SCRATCH_SIZE_GB"] = scratch_size
 
         env_block = "\n".join(f"export {k}='{v}'" for k, v in env_vars.items())
 
@@ -3559,7 +3685,10 @@ class ScalewayQueue(BaseQueue):
             f"  - {self._ssh_pub_key}",
             "",
             "write_files:",
-            f"  - path: {self._WORKER_SNAPSHOT_REGISTRY}",
+            # At the coordinator's own path, not a translated one: the command
+            # carries PYPE_SNAPSHOT_REGISTRY and wins over any export, so the
+            # worker must find the file where the command says it is.
+            f"  - path: {self._registry_path()}",
             "    content: |",
             _indent(registry_json),
             "    owner: ubuntu:ubuntu",
@@ -4127,29 +4256,71 @@ class ScalewayQueue(BaseQueue):
         if self._push_carbon_cache(ip):
             info["carbon_pushed_at"] = newest
 
+    def _mkdir_on_instance(self, ip: str, path: str) -> None:
+        """Create *path* on the instance as ubuntu, reporting a refusal.
+
+        Not fatal on its own: the rsync that follows says whether the
+        destination is usable, and this only removes the common reason it
+        would not be.
+        """
+        if not path or path == "/":
+            return
+        try:
+            result = _ssh_run(
+                ip, f"mkdir -p {shlex.quote(path)}", self._ssh_key_path
+            )
+        except Exception as e:
+            self.log.log.warning(f"Could not create {path} on {ip}: {e}")
+            return
+        if result.returncode != 0:
+            self.log.log.warning(
+                f"Could not create {path} on {ip}: "
+                f"{result.stderr.strip()}. A path outside /home/ubuntu needs "
+                f"root, and the job runs as ubuntu."
+            )
+
     def _sync_pype_modules(self, ip: str) -> None:
         """Rsync PYPE_MODULES to the worker, then signal that its job may start.
+
+        **To the same absolute path**, because the job's command carries
+        `PYPE_MODULES` as an inline assignment and that beats anything exported:
+        a copy left at some other address is a copy nothing names.  Coordinator
+        and worker are the same image and the same user, so the path is
+        reproducible verbatim and there is nothing to translate.
+
+        The value comes from `__config__`'s resolved settings rather than
+        `os.environ`, matching how the command's own prefix is built
+        (`pype/utils/queues.py:479`).  Read from the environment alone, a
+        `PYPE_MODULES` set only in the config file made this a no-op while the
+        command still named it, so the job started on an instance with no
+        workflow.
 
         The marker is touched only once the modules are actually there. It used
         to be touched unconditionally, so a failed rsync started a job on an
         instance with no workflow to run, which then failed deep inside the
         snippet or hung, far from the rsync warning that explained it.
         """
-        pype_modules = os.environ.get("PYPE_MODULES", "").rstrip("/")
-        if (
-            pype_modules
-            and os.path.isdir(pype_modules)
-            and not self._rsync_to_instance(
+        pype_modules = (PYPE_ENV_DICT.get("PYPE_MODULES") or "").rstrip("/")
+        if pype_modules and os.path.isdir(pype_modules):
+            # rsync creates the last component only, so the parent has to exist.
+            self._mkdir_on_instance(ip, os.path.dirname(pype_modules))
+            if not self._rsync_to_instance(
                 ip,
                 pype_modules,
-                "/home/ubuntu/pype_modules",
+                pype_modules,
                 delete=True,
                 label="PYPE_MODULES",
-            )
-        ):
-            raise PypeError(
-                f"Could not sync PYPE_MODULES to {ip}; the worker would have "
-                f"no workflow to run"
+            ):
+                raise PypeError(
+                    f"Could not sync PYPE_MODULES to {ip}; the worker would "
+                    f"have no workflow to run"
+                )
+        elif pype_modules:
+            # Named but absent: the command will carry it and nothing will be
+            # there, which is worth saying before the job fails looking for it.
+            self.log.log.warning(
+                f"PYPE_MODULES={pype_modules} is not a directory on the "
+                f"coordinator, so nothing was synced to {ip}"
             )
         try:
             result = _ssh_run(
@@ -4912,10 +5083,46 @@ class QueueAdmin:
             f"{snapshot['id']} to {registry_path}"
         )
         if restored_modules:
-            log.log.info(
-                f"Restored workflow modules to {restored_modules}. Point "
-                f"PYPE_MODULES at it (export PYPE_MODULES={restored_modules})."
+            self._set_modules_path(restored_modules, args, log)
+
+    def _set_modules_path(self, modules: Path, args, log) -> None:
+        """Point PYPE_MODULES at the restored tree, in pype's config file.
+
+        `__config__.py` reads that file for any setting absent from the
+        environment, so one line there holds for every shell, every non-login
+        `ssh host pype ...` and every resume submitted as a job, where an export
+        has to be repeated in each new session.  The registry's `pype-activate`
+        cannot serve here: it resolves a path through `installed.db`, which a
+        restored coordinator has no row in, and `PYPE_MODULES` is frequently not
+        a registry path at all.
+
+        Written unasked because a coordinator serves one workflow by
+        construction: the snapshot registry has a single location and names the
+        profile this bundle built, so there is no second workflow whose setting
+        this could be trampling.
+        """
+        previous = _set_config_setting("PYPE_MODULES", str(modules))
+        if previous and os.path.abspath(previous) != os.path.abspath(str(modules)):
+            log.log.warning(
+                f"Restored workflow modules to {modules}; replaced "
+                f"PYPE_MODULES={previous} in {pype_config}"
             )
+        else:
+            log.log.info(
+                f"Restored workflow modules to {modules} and set "
+                f"PYPE_MODULES there in {pype_config}"
+            )
+        exported = os.environ.get("PYPE_MODULES")
+        if exported and os.path.abspath(exported) != os.path.abspath(str(modules)):
+            # The one case where writing the file changes nothing: the
+            # environment wins, so this shell would still use the old tree.
+            log.log.warning(
+                f"PYPE_MODULES={exported} is exported in this shell and "
+                f"overrides the config file: export PYPE_MODULES={modules}"
+            )
+        if getattr(args, "print_modules_path", False):
+            # stdout carries the path alone; every log line goes to stderr.
+            print(modules)
 
     def _restore_modules(self, mount: Path, args, log) -> Optional[Path]:
         """Write the bundled workflow modules out, or explain why not.
@@ -5742,7 +5949,9 @@ class QueueAdmin:
             (
                 "restore-registry",
                 "Find a saved profile registry by tag and write it to "
-                "PYPE_SNAPSHOT_REGISTRY. Run on a fresh coordinator.",
+                "PYPE_SNAPSHOT_REGISTRY, with the workflow modules it "
+                "carries, and point PYPE_MODULES at them in pype's config "
+                "file. Run on a fresh coordinator.",
             ),
         ):
             registry_parser = actions.add_parser(verb, help=helptext)
@@ -5784,6 +5993,15 @@ class QueueAdmin:
                     "--force",
                     action="store_true",
                     help="Replace a non-empty modules directory",
+                )
+                registry_parser.add_argument(
+                    "--print-modules-path",
+                    action="store_true",
+                    help=(
+                        "Print the restored modules path on stdout, for "
+                        "PYPE_MODULES=$(pype queues scaleway restore-registry "
+                        "... --print-modules-path)"
+                    ),
                 )
 
         check_registry = actions.add_parser(
@@ -6019,15 +6237,16 @@ class QueueAdmin:
             return
 
         log.log.info(f"Ready. ssh ubuntu@{ip}")
+        # The image sets PYPE_OVERLAY_MODE, PYPE_SINGULARITY_CACHE, PYPE_CONDA
+        # and PYPE_DOCKER in /etc/profile.d/pype.sh, and links pype into
+        # /usr/local/bin, so only what is specific to *this* operator is left to
+        # set by hand.
         log.log.info(
-            "On the instance, export: "
-            "PATH=/opt/pype-venv/bin:$PATH PYPE_OVERLAY_MODE=scaleway "
-            "PYPE_DOCKER=singularity PYPE_SINGULARITY_CACHE=%s "
-            "PYPE_SNAPSHOT_REGISTRY=%s, plus the SCW_* credentials"
-            % (
-                ScalewayQueue._WORKER_SIF_CACHE,
-                ScalewayQueue._WORKER_SNAPSHOT_REGISTRY,
-            )
+            "On the instance, only the credentials are left to set: the "
+            "SCW_* variables, and COMPUTE_BIO_TOKEN if you use the API. "
+            "Everything else this image already sets (see "
+            "/etc/profile.d/pype.sh); the snapshot registry defaults to %s."
+            % ScalewayQueue._WORKER_SNAPSHOT_REGISTRY
         )
         log.log.info(
             f"Terminate with: pype queues scaleway terminate {server_id}"
