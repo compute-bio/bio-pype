@@ -97,6 +97,7 @@ class PipelineRegistry:
                     "final",
                 ],
                 delimiter="\t",
+                lineterminator="\n",
             )
             writer.writeheader()
             writer.writerows(self.manifest)

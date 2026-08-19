@@ -799,11 +799,12 @@ run-local ``snapshot_registry.json``, and ``pipeline_outputs.tsv`` listing every
 step's results with the finals marked::
 
     RUN=/home/ubuntu/logs/260818225209.217129_UKBP_video_processing
-    awk -F'\t' '$5 ~ /true/' $RUN/pipeline_outputs.tsv
-
-    download_video   step_dowload      video   ../BigBuckBunny_original.avi true
-    merge_chunks     step_merge_chunks merged  ../BigBuckBunny_filtered.avi true
-    generate_report  step_make_report  report  ../BigBuckBunny_report.html  true
+    cat $RUN/pipeline_outputs.tsv | \
+        awk -F '\t' 'NR==1 || $5 ~ /true/ {print $0}'
+    snippet_name    step_name         result_key  path                        final
+    download_video  step_dowload      video      ../BigBuckBunny_original.avi true
+    merge_chunks    step_merge_chunks merged     ../BigBuckBunny_filtered.avi true
+    generate_report step_make_report  report     ../BigBuckBunny_report.html  true
 
     pype queues scaleway harvest-results \
         --bucket pype-test $RUN/pipeline_runtime.yaml --purge
@@ -824,12 +825,6 @@ step's results with the finals marked::
 
 The profile's four snapshots survive, so the next run on this coordinator needs
 no rebuild. The run's own two are gone, and the results are in the bucket.
-
-.. note::
-
-   ``pipeline_outputs.tsv`` is written by Python's ``csv`` module and so uses
-   CRLF line endings. Tools that read it with ``csv`` are unaffected; matching
-   the last column by hand needs ``$5 ~ /true/`` rather than ``$5 == "true"``.
 
 
 Troubleshooting
