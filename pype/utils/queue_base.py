@@ -27,7 +27,12 @@ from typing import Any, Optional
 
 import yaml
 
-from pype.__config__ import PYPE_MONITOR_FLUSH_INTERVAL, PYPE_MONITOR_INTERVAL
+from pype.__config__ import (
+    PYPE_MONITOR_FLUSH_INTERVAL,
+    PYPE_MONITOR_INTERVAL,
+    PYPE_POWER_IDLE_W,
+    PYPE_POWER_LOADED_W,
+)
 from pype.utils.carbon import (
     estimate_job_co2_from_samples,
     pipeline_power_curve,
@@ -555,7 +560,14 @@ class BaseQueue(ABC):
             stats, samples = monitor.stop()
             with open(self._log_dir().coordinator_resources, "wt") as f:
                 json.dump(samples, f, indent=2)
-            summary = estimate_job_co2_from_samples(samples)
+            # No ncpu: nothing sizes the coordinator, so it is priced on the
+            # cores it actually used, which is what estimate_power_w does when
+            # the request is unknown.
+            summary = estimate_job_co2_from_samples(
+                samples,
+                power_idle_w=PYPE_POWER_IDLE_W,
+                power_loaded_w=PYPE_POWER_LOADED_W,
+            )
             # Merge rather than replace: _record_coordinator_identity wrote the
             # job id, host and pid into this same entry at lock time, and the
             # UI needs both halves.

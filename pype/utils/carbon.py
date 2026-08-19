@@ -55,6 +55,14 @@ from typing import Any, Optional
 import carbon_intensity
 from carbon_intensity import IntensityRecord, ProviderConfig, resolve_zone
 
+# Watts per logical CPU, used when a caller supplies neither value.  This is
+# the resolved setting, not the declared default, so recomputing a stored run
+# that predates these fields uses the values configured here rather than a
+# generic constant.  Imported rather than restated so it cannot drift from
+# __config__.
+from pype.__config__ import PYPE_POWER_IDLE_W as _DEFAULT_IDLE_W_PER_CORE
+from pype.__config__ import PYPE_POWER_LOADED_W as _DEFAULT_LOADED_W_PER_CORE
+
 log = logging.getLogger("pype.carbon")
 
 # ---------------------------------------------------------------------------
@@ -944,31 +952,75 @@ def _unlink_quietly(path: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _requested_ncpu(job: dict[str, Any]) -> Optional[float]:
+    """CPUs a job asked for, from its runtime entry, or None.
+
+    ``requirements`` is written per job by the pipeline machinery, so every
+    job in a well-formed runtime has an ``ncpu``.  A missing or malformed one
+    means something upstream did not declare what it needed, which affects far
+    more than this estimate, so it is reported rather than absorbed.  The
+    estimate still proceeds: None makes :func:`estimate_power_w` assume the job
+    holds what it uses.
+    """
+    requirements = job.get("requirements")
+    if not requirements:
+        log.warning(
+            "Job %r has no requirements: power will be estimated from measured "
+            "CPU alone, and anything else keyed on requirements is unreliable.",
+            job.get("name", "<unnamed>"),
+        )
+        return None
+    raw = requirements.get("ncpu")
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        log.warning(
+            "Job %r declares ncpu=%r, which is not a number: power will be "
+            "estimated from measured CPU alone.",
+            job.get("name", "<unnamed>"),
+            raw,
+        )
+        return None
+
+
 def estimate_power_w(
     resource_consumption: dict[str, Any],
-    cpu_tdp_w: float = 100.0,
-    partition_config: Optional[dict[str, Any]] = None,
+    power_idle_w: Optional[float] = None,
+    power_loaded_w: Optional[float] = None,
+    ncpu: Optional[float] = None,
 ) -> float:
     """Estimate mean power draw (W) from resource consumption stats.
 
-    Uses idle/loaded bounds from *partition_config* when available; otherwise
-    scales *cpu_tdp_w* by mean CPU utilisation.  GPU uses measured watts.
-    Memory estimated at ``_MEMORY_W_PER_GB`` W/GB.
-    """
-    cpu_util = max(
-        0.0, min(resource_consumption.get("cpu_percent_avg", 0.0) / 100.0, 1.0)
-    )
+    *power_idle_w* and *power_loaded_w* are **per logical CPU**, as measured by
+    ``benchmark_partition_power``; unset, they fall back to the data-centre
+    defaults in ``__config__``.  *ncpu* is the number of CPUs the job asked
+    for.  GPU uses measured watts; memory is estimated at ``_MEMORY_W_PER_GB``
+    W/GB.
 
-    if (
-        partition_config
-        and "power_idle_w" in partition_config
-        and "power_loaded_w" in partition_config
-    ):
-        idle = float(partition_config["power_idle_w"])
-        loaded = float(partition_config["power_loaded_w"])
-        cpu_power = idle + (loaded - idle) * cpu_util
-    else:
-        cpu_power = cpu_tdp_w * cpu_util
+    CPU power has two terms::
+
+        idle_per_core * cores_held
+        + (loaded_per_core - idle_per_core) * cores_busy
+
+    ``cores_busy`` is ``cpu_percent / 100``, following the Unix convention where
+    100% is one fully busy core, and is deliberately uncapped: a job that asks
+    for 4 CPUs and runs 20 threads burned 20 cores' worth of energy.
+    ``cores_held`` is ``max(ncpu, cores_busy)``, so a job blocked on I/O still
+    carries the static draw of what it occupies, and a job exceeding its request
+    carries the static draw of what it actually took.  With *ncpu* unknown the
+    two collapse and the estimate reduces to ``loaded_per_core * cores_busy``.
+    """
+    cpu_percent = resource_consumption.get("cpu_percent_avg", 0.0)
+    cores_busy = max(0.0, cpu_percent / 100.0)
+    cores_held = max(float(ncpu or 0.0), cores_busy)
+
+    idle = _DEFAULT_IDLE_W_PER_CORE if power_idle_w is None else float(power_idle_w)
+    loaded = (
+        _DEFAULT_LOADED_W_PER_CORE
+        if power_loaded_w is None
+        else float(power_loaded_w)
+    )
+    cpu_power = idle * cores_held + (loaded - idle) * cores_busy
 
     gpu_power = resource_consumption.get("gpu_power_w_avg", 0.0) or 0.0
     mem_gb = resource_consumption.get("memory_rss_mb_avg", 0.0) / 1024.0
@@ -983,13 +1035,17 @@ def estimate_power_w(
 def estimate_job_co2(
     resource_consumption: dict[str, Any],
     carbon_intensity_g_per_kwh: float,
-    cpu_tdp_w: float = 100.0,
-    partition_config: Optional[dict[str, Any]] = None,
+    power_idle_w: Optional[float] = None,
+    power_loaded_w: Optional[float] = None,
+    ncpu: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Estimate CO2eq for a single job from its resource summary."""
+    """Estimate CO2eq for a single job from its resource summary.
+
+    Power arguments are per logical CPU; see :func:`estimate_power_w`.
+    """
     duration_s = resource_consumption.get("duration_seconds", 0.0)
     power_w = estimate_power_w(
-        resource_consumption, cpu_tdp_w, partition_config
+        resource_consumption, power_idle_w, power_loaded_w, ncpu
     )
     energy_kwh = (power_w * duration_s) / 3_600_000.0
     co2_g = energy_kwh * carbon_intensity_g_per_kwh
@@ -1005,8 +1061,9 @@ def estimate_job_co2(
 def estimate_job_co2_from_samples(
     resource_samples: list[dict[str, Any]],
     fallback_intensity: Optional[float] = None,
-    cpu_tdp_w: float = 100.0,
-    partition_config: Optional[dict[str, Any]] = None,
+    power_idle_w: Optional[float] = None,
+    power_loaded_w: Optional[float] = None,
+    ncpu: Optional[float] = None,
 ) -> dict[str, Any]:
     """Timeline-matched CO2 estimate using per-sample carbon intensity.
 
@@ -1050,7 +1107,9 @@ def estimate_job_co2_from_samples(
                 d.get("power_w", 0.0) for d in s0.get("gpu_devices", [])
             ),
         }
-        power_w = estimate_power_w(sample_rc, cpu_tdp_w, partition_config)
+        power_w = estimate_power_w(
+            sample_rc, power_idle_w, power_loaded_w, ncpu
+        )
         energy_kwh = (power_w * dt_s) / 3_600_000.0
 
         intensity = s0.get("co2_g_per_kwh")
@@ -1116,10 +1175,15 @@ def measured_fraction(coverage_s: dict[str, float]) -> float:
 def estimate_workflow_co2(
     runtime: dict[str, Any],
     carbon_intensity_g_per_kwh: float,
-    cpu_tdp_w: float = 100.0,
-    partition_config: Optional[dict[str, Any]] = None,
+    power_idle_w: Optional[float] = None,
+    power_loaded_w: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Aggregate CO2eq across all jobs in a pipeline runtime dict."""
+    """Aggregate CO2eq across all jobs in a pipeline runtime dict.
+
+    Power arguments are per logical CPU.  Each job's ``ncpu`` is read from its
+    own ``requirements``, so a pipeline of differently sized steps is priced
+    step by step rather than on one figure.
+    """
     total_co2_g = 0.0
     total_energy_kwh = 0.0
     jobs: dict[str, Any] = {}
@@ -1128,7 +1192,11 @@ def estimate_workflow_co2(
         if not rc:
             continue
         result = estimate_job_co2(
-            rc, carbon_intensity_g_per_kwh, cpu_tdp_w, partition_config
+            rc,
+            carbon_intensity_g_per_kwh,
+            power_idle_w,
+            power_loaded_w,
+            _requested_ncpu(job),
         )
         total_co2_g += result["co2_g"]
         total_energy_kwh += result["energy_kwh"]
@@ -1144,22 +1212,25 @@ def estimate_workflow_co2(
 
 def pipeline_power_curve(
     pipeline_runtime: dict[str, Any],
-    bin_minutes: float = 30.0,
-    default_cpu_tdp_w: float = 100.0,
+    bin_minutes: float = 15.0,
 ) -> list[dict[str, Any]]:
     """Binned power (W) and energy (Wh) estimate across all pipeline jobs.
 
-    Uses cpu_tdp_w / power_idle_w / power_loaded_w stored in each job's
-    resource_consumption (written there by write_co2_estimate in snippets.py).
-    Falls back to default_cpu_tdp_w when those fields are absent (e.g. older
-    pipeline_runtime.yaml files).  Concurrent jobs are summed — the result
-    represents total instantaneous pipeline power, not per-job.
+    Uses the per-core power_idle_w / power_loaded_w stored in each job's
+    resource_consumption (written there by write_co2_estimate in snippets.py),
+    and the ncpu each job requested, from its own requirements.  Concurrent
+    jobs are summed — the result represents total instantaneous pipeline power,
+    not per-job.
 
     GPU power comes from the gpu_w field in resource_timeline points (set when
     nvml power readings are available).  If absent, GPU contributes 0 W.
 
-    bin_minutes: width of each time bin in minutes (default 30).  Pipelines
-    shorter than one bin produce a single bin covering the full duration.
+    bin_minutes: width of each time bin in minutes (default 15).  This is a
+    pipeline-wide overview; per-job detail stays in each job's
+    resource_timeline, which is not downsampled.  Binning finer than
+    PYPE_QUEUE_POLL_INTERVAL gains nothing, since that is how often a timeline
+    point is written.  Pipelines shorter than one bin produce a single bin
+    covering the full duration.
     """
     intervals = []
     for key, job in pipeline_runtime.items():
@@ -1167,13 +1238,9 @@ def pipeline_power_curve(
             continue
         timeline = job.get("resource_timeline", [])
         rc = job.get("resource_consumption") or {}
-        cpu_tdp_w = rc.get("cpu_tdp_w", default_cpu_tdp_w)
-        partition_config: Optional[dict[str, Any]] = None
-        if "power_idle_w" in rc and "power_loaded_w" in rc:
-            partition_config = {
-                "power_idle_w": rc["power_idle_w"],
-                "power_loaded_w": rc["power_loaded_w"],
-            }
+        power_idle_w = rc.get("power_idle_w")
+        power_loaded_w = rc.get("power_loaded_w")
+        ncpu = _requested_ncpu(job)
         if len(timeline) >= 2:
             for i in range(len(timeline) - 1):
                 pt0, pt1 = timeline[i], timeline[i + 1]
@@ -1188,7 +1255,7 @@ def pipeline_power_curve(
                         "gpu_power_w_avg": pt0.get("gpu_w", 0.0),
                     }
                     power_w = estimate_power_w(
-                        sample_rc, cpu_tdp_w, partition_config
+                        sample_rc, power_idle_w, power_loaded_w, ncpu
                     )
                     intervals.append((ts0, ts1, power_w))
                 except (KeyError, ValueError, TypeError):
@@ -1208,7 +1275,7 @@ def pipeline_power_curve(
                     "gpu_power_w_avg": rc.get("gpu_power_w_avg", 0.0),
                 }
                 power_w = estimate_power_w(
-                    sample_rc, cpu_tdp_w, partition_config
+                    sample_rc, power_idle_w, power_loaded_w, ncpu
                 )
                 intervals.append((ts0, ts1, power_w))
             except (KeyError, ValueError, TypeError):
@@ -1299,17 +1366,48 @@ def _cpu_tdp_from_proc() -> Optional[float]:
     return 65.0
 
 
+def _with_per_core(result: dict[str, Any], ncpu: int) -> dict[str, Any]:
+    """Add the per-core figures the PYPE_POWER_* settings expect.
+
+    The whole-package values are kept alongside them: they are the measurement,
+    and normalising them away would leave nothing to re-derive or check against.
+    """
+    result["power_idle_w_per_core"] = round(result["power_idle_w"] / ncpu, 3)
+    result["power_loaded_w_per_core"] = round(
+        result["power_loaded_w"] / ncpu, 3
+    )
+    return result
+
+
 def benchmark_partition_power(duration_s: float = 20.0) -> dict[str, Any]:
     """Measure idle and loaded CPU power using RAPL; falls back to TDP estimate.
+
+    The loaded phase saturates every logical CPU, so ``power_loaded_w`` is a
+    whole-package figure.  ``power_idle_w`` is whatever the machine draws while
+    doing nothing, so **anything else running during the benchmark raises it**
+    and narrows the idle-to-loaded range.  Run it on an idle machine; the
+    snippet wrapping this declares an exclusive allocation, which covers a
+    scheduler but not a workstation.
 
     Args:
         duration_s: Seconds for each measurement phase (default 20).
 
     Returns:
-        Dict with ``power_idle_w``, ``power_loaded_w``, ``method``
-        (``"rapl"`` or ``"tdp_estimate"``), and optional ``cpu_model``.
+        Dict with ``power_idle_w`` / ``power_loaded_w`` (whole package),
+        ``power_idle_w_per_core`` / ``power_loaded_w_per_core`` (what the
+        ``PYPE_POWER_*`` settings take), ``cpu_count``, ``method``
+        (``"rapl"`` or ``"tdp_estimate"``), optional ``cpu_model``, and
+        ``loadavg_1min`` when readable.
     """
     result: dict[str, Any] = {}
+    ncpu = os.cpu_count() or 1
+    result["cpu_count"] = ncpu
+
+    try:
+        result["loadavg_1min"] = round(os.getloadavg()[0], 2)
+    except (AttributeError, OSError) as e:
+        # Not POSIX, or /proc unavailable.  Only costs the busy-machine hint.
+        log.info("Load average unavailable, not recording it: %s", e)
 
     try:
         with open("/proc/cpuinfo") as f:
@@ -1317,8 +1415,10 @@ def benchmark_partition_power(duration_s: float = 20.0) -> dict[str, Any]:
                 if line.startswith("model name"):
                     result["cpu_model"] = line.split(":", 1)[1].strip()
                     break
-    except OSError:
-        pass
+    except OSError as e:
+        # The model string is what identifies the hardware these figures
+        # belong to, so losing it makes the result harder to attribute later.
+        log.warning("Could not read /proc/cpuinfo for the CPU model: %s", e)
 
     e0 = _read_rapl_energy_uj()
     if e0 is not None:
@@ -1336,12 +1436,11 @@ def benchmark_partition_power(duration_s: float = 20.0) -> dict[str, Any]:
             + repr(float(duration_s))
             + "\nwhile time.monotonic()<end: sum(i*i for i in range(10000))"
         )
-        n = os.cpu_count() or 1
         e2 = _read_rapl_energy_uj()
         t2 = time.monotonic()
         procs = [
             subprocess.Popen([sys.executable, "-c", busy_code])
-            for _ in range(n)
+            for _ in range(ncpu)
         ]
         for p in procs:
             p.wait()
@@ -1357,11 +1456,11 @@ def benchmark_partition_power(duration_s: float = 20.0) -> dict[str, Any]:
             result["power_loaded_w"] = round(loaded_w, 1)
             result["method"] = "rapl"
             result["duration_s"] = duration_s
-            return result
+            return _with_per_core(result, ncpu)
 
     tdp = _cpu_tdp_from_proc() or 65.0
     result["power_idle_w"] = round(tdp * _IDLE_TDP_FRACTION, 1)
     result["power_loaded_w"] = round(tdp, 1)
     result["method"] = "tdp_estimate"
     result["tdp_w"] = tdp
-    return result
+    return _with_per_core(result, ncpu)

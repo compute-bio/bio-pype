@@ -224,12 +224,10 @@ These variables enable and tune CO2eq/energy estimation.  See
      - API token for the ``electricitymaps`` provider
    * - PYPE_CARBON_FALLBACK_G_PER_KWH
      - Static carbon intensity used when no provider value is available (default: 300.0)
-   * - PYPE_CARBON_CPU_TDP_W
-     - CPU TDP for the power model when idle/loaded watts are unknown (default: 100.0)
    * - PYPE_POWER_IDLE_W
-     - Measured node idle power in watts (optional)
+     - Idle power of one logical CPU, in watts (default: 2.0)
    * - PYPE_POWER_LOADED_W
-     - Measured node full-load power in watts (optional)
+     - Full-load power of one logical CPU, in watts (default: 6.0)
 
 Compute.bio API Integration
 ----------------------------

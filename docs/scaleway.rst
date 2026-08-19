@@ -89,6 +89,32 @@ surplus of ready jobs waits locally rather than being refused by the API. A
 quota rejection from the API is still not fatal: the job stays pending and is
 retried on the next poll.
 
+**Size the scratch volume for the workflow, not for the site.** This is the
+setting that most repays a moment's thought, because it is the one resource
+multiplied by *both* concurrency and duration: at ``PYPE_MAX_JOBS_IN_QUEUE=20``
+the default reserves 2 TB of block storage for the life of the run. It is read
+from the environment on each submission, so it belongs beside the pipeline
+invocation rather than in a config file, and the right value is a property of
+the step rather than of the machine.
+
+Get it wrong in either direction and it costs you. Too large and you pay for
+storage nobody writes to, and you may hit the block storage quota before the
+job cap. Too small and the volume fills partway through, the writing tool dies
+with ``No space left on device``, and the partial output is discarded; on a
+step that has already run for hours that is far more expensive than the volume
+would have been. A small workflow may be happy with 1 GB where an alignment
+against a full reference needs 200 GB or more.
+
+.. note::
+
+   Scaleway bills each resource for `a minimum of 60 minutes
+   <https://www.scaleway.com/en/docs/billing/faq/>`_, counting each
+   uninterrupted start-to-stop period as one resource. Instances, volumes and
+   snapshots are all covered. It is worth knowing rather than worth designing
+   around: on small instance types a step that runs for two minutes still bills
+   an hour, which is negligible, and on GPU types it is not. Note also that
+   Scaleway's savings plans do not apply to H100, L40S, L4, RENDER or POP-WIN.
+
 
 Step 1: the coordinator instance
 --------------------------------
@@ -697,9 +723,19 @@ set them by hand.
 A complete run, end to end
 --------------------------
 
-The commands below are a real test run of a small video processing workflow,
-with credentials and addresses removed. Twenty jobs, eight concurrent, on
-``fr-par-1``.
+The `test-workflows-registry <https://codeberg.org/bio-pype/test-workflows-registry>`_
+contains toy workflows with some complexity that do not require protected data.
+The video_processing workflow downloads a public video and processes it with a series
+of video-processing tools. The commands below show a real test run using Blender's
+open-source BigBuckBunny video. Credentials and addresses have been removed.
+
+The run uses 20 jobs, with up to 8 concurrent jobs, on fr-par-1. The scheduler automatically
+selects the cheapest available instance matching each job's requirements. The workflow takes
+about 20 minutes and uses DEV1-S, DEV1-M, and DEV1-L instances.
+
+This workflow is not a useful benchmark for cost or speed: its small jobs are dominated by instance
+provisioning overhead, and each instance is billed for at least 60 minutes. Instead, it provides a
+cheap and easy way to test bio-pype workflows on Scaleway before running larger workloads.
 
 **Prepare the image, once.** From your own machine::
 
@@ -883,7 +919,13 @@ Known limitations
 
 - **The scratch volume has a fixed size per job**, rather than one derived from
   the snippet's declared outputs. A step producing more than
-  ``SCW_SCRATCH_SIZE_GB`` fills its volume instead of growing it.
+  ``SCW_SCRATCH_SIZE_GB`` fills its volume instead of growing it, and dies with
+  ``No space left on device`` partway through its work. Deriving the size from
+  what the step declares it will write would address both halves of the problem
+  described under `Before you start`_: the failure mode, which is the expensive
+  one when a long step is lost late, and the storage reserved but never
+  written. Until then the setting is per run and per workflow, so set it
+  deliberately for each pipeline.
 - **A job's inputs are not known at submit time.** They are built on the worker
   as the snippet declares them, so the coordinator cannot merge a step's input
   snapshots before the instance exists; the worker consolidates them itself

@@ -252,9 +252,8 @@ The power model
 Power for each telemetry interval is estimated as the sum of CPU, GPU and memory
 contributions:
 
-* **CPU**: if node idle/loaded power is known (see below), CPU power is
-  interpolated between them by mean CPU utilisation.  Otherwise it is
-  ``PYPE_CARBON_CPU_TDP_W`` (default 100 W) scaled by utilisation.
+* **CPU**: from the per-core idle and loaded watts, the cores the job asked
+  for and the cores it actually used.  See `Calibrating node power`_.
 * **GPU**: measured watts from NVML when available, else 0 W.
 * **Memory**: estimated at ~0.375 W per GB of resident memory.
 
@@ -281,8 +280,8 @@ number as if it had been observed.
 Calibrating node power
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-For more accurate CPU power you can supply measured idle and loaded wattage
-instead of relying on the TDP estimate:
+The defaults describe a generic data-centre CPU core and err on the high side.
+Measuring them on your own hardware is what makes the estimate specific:
 
 .. list-table::
    :header-rows: 1
@@ -291,21 +290,90 @@ instead of relying on the TDP estimate:
    * - Variable
      - Description
    * - ``PYPE_POWER_IDLE_W``
-     - Node power draw when idle (W).
+     - Power draw of **one logical CPU** on an idle machine (W).
+       Default 2.0.
    * - ``PYPE_POWER_LOADED_W``
-     - Node power draw at full CPU load (W).
-   * - ``PYPE_CARBON_CPU_TDP_W``
-     - CPU TDP used when idle/loaded values are not available (default 100 W).
+     - Power draw of **one logical CPU** at full load (W). Default 6.0.
 
-To measure these on a given partition/instance type, run the bundled benchmark
-snippet, which records idle then loaded power (via Intel RAPL when available,
-falling back to a TDP estimate)::
+Both are **per logical CPU**, not per node. A whole-node figure divided by the
+node's logical CPU count is the value to use, and the benchmark below does that
+division for you.
+
+Measuring them
+""""""""""""""
+
+Run the bundled benchmark snippet on the machine you want to characterise. It
+records idle then loaded power, using Intel RAPL where the kernel exposes it
+and falling back to a TDP estimate otherwise::
 
     pype snippets _benchmark_power --output power.json
 
-Feed the resulting idle/loaded watts into ``PYPE_POWER_IDLE_W`` /
-``PYPE_POWER_LOADED_W`` (or into a partition configuration) so subsequent runs
-price energy against the real hardware.
+.. important::
+
+   **Run it on an idle machine.** The idle phase measures whatever the machine
+   draws at that moment, so anything else running is folded into the idle
+   figure, which narrows the idle-to-loaded range that every later estimate
+   interpolates across. The snippet requests an exclusive allocation, which
+   covers a scheduler, and warns when the load average shows the machine is
+   busy, which covers a workstation.
+
+The snippet logs the two settings ready to copy::
+
+    Benchmark complete: method=rapl, 96 logical CPUs,
+      whole package idle=100.0W loaded=450.0W
+    Set: PYPE_POWER_IDLE_W=1.042 PYPE_POWER_LOADED_W=4.688
+
+``power.json`` keeps both forms: ``power_idle_w`` and ``power_loaded_w`` are the
+whole-package measurement, ``power_idle_w_per_core`` and
+``power_loaded_w_per_core`` are what the settings take, and ``cpu_count`` and
+``cpu_model`` record what they were measured on.
+
+If RAPL is not readable the ``method`` field reads ``tdp_estimate`` and the
+values are derived from the CPU's rated TDP rather than measured. That is still
+usable, but say so if you report the figures. ``energy_uj`` is root-readable
+only on current kernels, so a measured result generally needs either a
+workstation you administer or a cooperative cluster.
+
+.. note::
+
+   **On a cloud instance the benchmark can only estimate.** Hypervisors do not
+   expose the RAPL registers to a guest, so ``/sys/class/powercap`` is absent
+   and the result is always ``tdp_estimate``, from a CPU model string the
+   hypervisor may itself have masked. Where a vCPU is a hyperthread of a host
+   core, which is the usual arrangement for shared instance types, the per-core
+   figure is roughly half that of a dedicated core. If your provider publishes
+   a per-instance footprint, deriving the watts from that is better than
+   benchmarking inside the guest.
+
+How a job's power is derived
+""""""""""""""""""""""""""""
+
+CPU power for a job has two terms::
+
+    idle_per_core   * cores_held
+    + (loaded_per_core - idle_per_core) * cores_busy
+
+``cores_busy`` is the measured CPU time per wall-clock second, following the
+convention where one fully busy core is 100%. It is not capped: a step that
+requests 4 CPUs and runs 20 threads is charged for 20 cores of work, because
+that energy was spent.
+
+``cores_held`` is the larger of the step's requested ``ncpu`` and
+``cores_busy``. Holding a reservation costs something even when nothing runs on
+it, so a step waiting on I/O for hours is not free, and a step that exceeds its
+request carries the static draw of what it actually occupied.
+
+When a step declares no ``ncpu``, the two terms collapse and the estimate is
+simply ``loaded_per_core * cores_busy``.
+
+Measured GPU wattage and an estimate for memory are added on top, unchanged by
+any of the above.
+
+The values are global to a run and are applied to every node it touches. Per
+logical CPU, draw varies far less between machine generations than whole-node
+draw does, so a single representative pair is a reasonable approximation across
+a heterogeneous cluster. Where the difference matters, run the benchmark on the
+node type you care about and set the values per run.
 
 
 Green-window scheduling
@@ -364,15 +432,12 @@ All carbon-related variables, for quick reference:
        by cloud queues on the instances they create; there is no reason to set
        it by hand, and a pipeline coordinator ignores it because it declares
        its own role.
-   * - ``PYPE_CARBON_CPU_TDP_W``
-     - ``100.0``
-     - CPU TDP for the power model when idle/loaded watts are unknown.
    * - ``PYPE_POWER_IDLE_W``
-     - *(unset)*
-     - Measured node idle power (W).
+     - ``2.0``
+     - Idle power of one logical CPU (W).
    * - ``PYPE_POWER_LOADED_W``
-     - *(unset)*
-     - Measured node full-load power (W).
+     - ``6.0``
+     - Full-load power of one logical CPU (W).
 
 See :ref:`configuration` for the complete list of Bio_pype environment
 variables.

@@ -21,7 +21,6 @@ import sys
 from pathlib import Path
 
 from pype.__config__ import (
-    PYPE_CARBON_CPU_TDP_W,
     PYPE_CARBON_FALLBACK_G_PER_KWH,
     PYPE_LOGDIR,
     PYPE_MONITOR_FLUSH_INTERVAL,
@@ -41,7 +40,7 @@ from pype.utils.logs import (
 )
 from pype.utils.overlay import _resolve_backend
 from pype.utils.resource_monitor import ResourceMonitor
-from pype.utils.snippets import snippets_modules_list
+from pype.utils.snippets import get_requirements, snippets_modules_list
 
 PYPE_SNIPPETS_MODULES = snippets_modules_list({})
 
@@ -202,7 +201,9 @@ def write_resource_stats(log, resource_stats):
         log.log.warning(f"Failed to write resource consumption: {e}")
 
 
-def write_co2_estimate(log, resource_stats, resource_samples, monitor):
+def write_co2_estimate(
+    log, resource_stats, resource_samples, monitor, ncpu=None
+):
     """Merge CO2eq footprint into ``resource_consumption.json``.
 
     Computes the estimate and writes it under a ``"co2"`` key in
@@ -223,26 +224,19 @@ def write_co2_estimate(log, resource_stats, resource_samples, monitor):
     region = monitor.carbon_region
     provider = monitor.carbon_provider
 
-    partition_config = None
-    if PYPE_POWER_IDLE_W is not None and PYPE_POWER_LOADED_W is not None:
-        partition_config = {
-            "power_idle_w": PYPE_POWER_IDLE_W,
-            "power_loaded_w": PYPE_POWER_LOADED_W,
-        }
-
-    resource_stats["cpu_tdp_w"] = PYPE_CARBON_CPU_TDP_W
-    if PYPE_POWER_IDLE_W is not None:
-        resource_stats["power_idle_w"] = PYPE_POWER_IDLE_W
-    if PYPE_POWER_LOADED_W is not None:
-        resource_stats["power_loaded_w"] = PYPE_POWER_LOADED_W
+    # Stored per job so a runtime file can be re-read later without needing
+    # the settings that were in effect when it ran.  Both always have a value.
+    resource_stats["power_idle_w"] = PYPE_POWER_IDLE_W
+    resource_stats["power_loaded_w"] = PYPE_POWER_LOADED_W
 
     try:
         if resource_samples and len(resource_samples) >= 2:
             co2 = estimate_job_co2_from_samples(
                 resource_samples,
                 fallback_intensity=PYPE_CARBON_FALLBACK_G_PER_KWH,
-                cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
-                partition_config=partition_config,
+                power_idle_w=PYPE_POWER_IDLE_W,
+                power_loaded_w=PYPE_POWER_LOADED_W,
+                ncpu=ncpu,
             )
         else:
             co2 = {}
@@ -255,8 +249,9 @@ def write_co2_estimate(log, resource_stats, resource_samples, monitor):
             co2 = estimate_job_co2(
                 resource_stats,
                 PYPE_CARBON_FALLBACK_G_PER_KWH,
-                cpu_tdp_w=PYPE_CARBON_CPU_TDP_W,
-                partition_config=partition_config,
+                power_idle_w=PYPE_POWER_IDLE_W,
+                power_loaded_w=PYPE_POWER_LOADED_W,
+                ncpu=ncpu,
             )
             co2["method"] = "summary"
 
@@ -349,8 +344,12 @@ def snippets_args(parser, argv, profile):
 
             snippet_obj = PYPE_SNIPPETS_MODULES[used_snippet]
 
-            # Check if GPU monitoring should be enabled
-            requirements = (
+            # Check if GPU monitoring should be enabled.  Resolved through
+            # get_requirements so a step whose ncpu or mem was raised by the
+            # pipeline YAML, or edited through the API, is monitored and priced
+            # on the values that actually applied.  Idempotent: Snippet already
+            # applies it, and re-merging the same override dict is a no-op.
+            requirements = get_requirements(
                 snippet_obj.requirements()
                 if hasattr(snippet_obj, "requirements")
                 else {}
@@ -485,6 +484,7 @@ def snippets_args(parser, argv, profile):
                                     resource_stats,
                                     resource_samples,
                                     monitor,
+                                    requirements.get("ncpu"),
                                 )
                 except AttributeError:
                     # Snippet doesn't have results() method - skip validation
@@ -501,7 +501,11 @@ def snippets_args(parser, argv, profile):
                     write_resource_stats(log, resource_stats)
                     write_resource_samples(log, resource_samples)
                     write_co2_estimate(
-                        log, resource_stats, resource_samples, monitor
+                        log,
+                        resource_stats,
+                        resource_samples,
+                        monitor,
+                        requirements.get("ncpu"),
                     )
                 log.log.error(f"Snippet execution failed: {e}")
                 sys.exit(1)
