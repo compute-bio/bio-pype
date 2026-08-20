@@ -44,6 +44,38 @@ Everything you have to do by hand lives under one command::
                           check-registry,compact,harvest-results,
                           instances,volumes,snapshots,
                           terminate,delete-volume,delete-snapshot}
+                          Companion scripts for the Scaleway queue
+
+                          positional arguments:
+
+                          Setting up:
+                            save-image       Snapshot a prepared instance as the pre-built worker image
+                            spawn            Create an instance to use as coordinator or to prepare a worker image
+
+                          Results and storage:
+                            compact          Merge the registry's sub-floor snapshots, recovering the minimum-snapshot-size waste. Run on the
+                                             coordinator.
+                            harvest-results  Upload a run's declared final outputs to Object Storage. Safe to run on an unfinished run: it collects the
+                                             finals of the steps that succeeded so far.
+
+                          Profile registry:
+                            check-registry   Report registry entries whose snapshot is gone. Exits non-zero if a program is missing.
+                            restore-registry Find a saved profile registry by tag and write it to PYPE_SNAPSHOT_REGISTRY, with the workflow modules it
+                                             carries, and point PYPE_MODULES at them in pype's config file. Run on a fresh coordinator.
+                            save-registry    Snapshot the profile registry so a future coordinator can adopt this profile without rebuilding it. Run on
+                                             the coordinator, after compact.
+
+                          Inspecting (read-only):
+                            instances        List pype worker instances (read-only)
+                            snapshots        List pype snapshots (read-only)
+                            volumes          List pype block volumes (read-only)
+
+                          Reclaiming (destructive):
+                            delete-snapshot  Delete snapshots by id
+                            delete-volume    Delete volumes by id
+                            terminate        Terminate instances by id. These may include workers of a running pipeline: list them first and pass only
+                                             ids you know are idle.
+
 
 ``pype queues`` on its own lists the queues that ship such helpers, and
 ``pype queues scaleway <verb> --help`` documents each one.
