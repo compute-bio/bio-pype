@@ -67,7 +67,7 @@ print('dowload_'+ n)
 > _output_: output tmp
 
 ```bash
-@/bin/sh, dowload
+@/bin/sh, download
 
 set -e
 
