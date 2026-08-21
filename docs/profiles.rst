@@ -9,7 +9,9 @@ Profiles define execution environments for Bio_pype workflows. They
 specify reference data locations and software configurations in a
 portable, reproducible way. By separating environment configuration from
 workflow logic, profiles enable the same pipeline to run across
-different systems.
+different systems. A profile can be written by hand, or built
+automatically from a spec file, see :ref:`Building Profiles Automatically
+<building_profiles>`.
 
 --------------
 
@@ -32,7 +34,7 @@ Profiles must be organized as a Python module:
 Profile Format
 ~~~~~~~~~~~~~~
 
-Profiles are written in YAML format with three main sections:
+Profiles are written in YAML format with four main sections:
 
 .. code:: yaml
 
@@ -43,6 +45,10 @@ Profiles are written in YAML format with three main sections:
    files:
      # Reference data paths (all values must be strings)
      genome_fa: /path/to/genome.fa
+
+   variables:
+     # Non-path values, still exposed to snippets (all values must be strings)
+     min_mapq: '20'
 
    programs:
      # Software namespace configurations
@@ -118,11 +124,35 @@ available to snippets as variables prefixed with ``profile_``.
 - Interval/BED files for regions
 - Annotation databases
 
-3. Programs Section
+3. Variables Section
+~~~~~~~~~~~~~~~~~~~~
+
+Defines non-path values that snippets still need as ``profile_`` variables,
+such as thresholds or flags. It uses the same ``profile_`` prefix and the
+same template substitution as the ``files`` section, but its values are not
+checked as file paths by ``pype profiles check``.
+
+.. code:: yaml
+
+   variables:
+     min_mapq: '20'
+     assembly_name: GRCh38
+
+**Requirements:**
+
+- All values must be strings
+- A key cannot appear in both ``files`` and ``variables``
+
+**Usage in snippets:** Access as ``%(profile_key_name)s``, the same as a
+``files`` entry.
+
+4. Programs Section
 ~~~~~~~~~~~~~~~~~~~
 
 Configures software execution environments. Each program specifies how it should
 be executed and is referenced by name in snippet ``namespace=`` options.
+Bio_pype supports four namespace types: ``path``, ``env_module``, ``docker``
+and ``conda`` (see Namespace Types below).
 
 .. code:: yaml
 
@@ -149,13 +179,20 @@ be executed and is referenced by name in snippet ``namespace=`` options.
 **Required fields for each program:**
 
 - ``namespace``: Execution environment (see Namespace Types below)
-- ``version``: Software version string
+- ``version``: Software version string, required for ``path``, ``env_module``
+  and ``docker``. Not used for ``conda``.
 
 **Optional fields:**
 
 - ``modulepath``: Path to module files (for ``env_module`` namespace)
-- ``dependencies``: List of modules to load first (for ``env_module``)
+- ``dependencies``: List of programs to load first (for ``env_module``,
+  and for ``conda`` when conda itself is loaded via ``env_module``)
 - ``extra_args``: Additional runtime arguments (for ``docker`` namespace)
+- ``path``: Custom environment location (for ``conda`` namespace)
+- ``environment``: Embedded conda environment spec, channels and
+  dependencies (for ``conda`` namespace)
+
+The conda fields are covered in full under Namespace Types, section 4 below.
 
 --------------
 
@@ -376,20 +413,9 @@ locations).
 
 **Creating environments:**
 
-If your profile includes environment specifications, ``install_programs``
-pulls the profile's containers and creates any conda environments that are
-missing:
-
-.. code:: bash
-
-   # Pull containers and create missing conda environments
-   pype profiles install_programs my_profile
-
-   # Re-pull images and recreate environments that already exist
-   pype profiles install_programs my_profile --force
-
-Environments that already exist are reported as skipped and left untouched
-unless you pass ``--force``. To use a conda executable that is not on your
+If your profile includes environment specifications, ``pype profiles
+install_programs`` creates any conda environments that are missing, see the
+full command reference below. To use a conda executable that is not on your
 ``PATH``, set ``PYPE_CONDA``:
 
 .. code:: bash
@@ -897,7 +923,10 @@ Profile Structure Summary
      date: <string>         # required
 
    files:
-     <key>: <string>        # all values must be strings
+     <key>: <string>        # all values must be strings, checked as paths
+
+   variables:
+     <key>: <string>        # all values must be strings, not checked as paths
 
    programs:
      <program_name>:
@@ -1057,61 +1086,6 @@ uses.
 Entries reporting ``0 snippet(s)`` (or ``(unused)`` with ``--all``) are defined
 in the profile but referenced by nothing, which is useful for trimming a profile
 or for spotting a key that was renamed on one side only.
-
---------------
-
-Conda Quick Reference
-~~~~~~~~~~~~~~~~~~~~~
-
-**Namespace formats:**
-
-- Name-based: ``conda@environment_name``
-- Path-based: ``conda@environment_name`` with ``path: /custom/location``
-
-**Execution commands generated:**
-
-- Name-based: ``conda run -n environment_name -- <command>``
-- Path-based: ``conda run -p /custom/location/environment_name -- <command>``
-
-**Environment specification structure:**
-
-.. code:: yaml
-
-   environment:
-     channels:
-       - conda-forge
-       - bioconda
-       - defaults
-     dependencies:
-       - package1>=version
-       - package2
-       - package3=exact_version
-
-**Common use cases:**
-
-.. list-table::
-   :widths: 40 60
-   :header-rows: 1
-
-   * - Use Case
-     - Configuration
-   * - Standard conda environment
-     - ``namespace: conda@env_name`` (no path field)
-   * - Custom location environment
-     - ``namespace: conda@env_name`` + ``path: /custom/dir``
-   * - Conda via env_module
-     - Add ``dependencies: [conda]`` where conda is ``env_module@conda``
-   * - Embedded environment spec
-     - Add ``environment:`` section with channels and dependencies
-   * - Pre-existing environment
-     - Omit ``environment`` section
-
-**Environment management workflow:**
-
-1. Define environments in profile with ``environment`` specifications
-2. Create missing environments: ``pype profiles install_programs <profile>``
-3. Validate: ``pype profiles check <profile>``
-4. Use in snippets: ``namespace=program_name`` in chunk header
 
 --------------
 
