@@ -14,7 +14,8 @@ Overview
 
 Queue systems in Bio_pype:
 
-- Run jobs locally, on an HPC scheduler (SLURM), or in the cloud (Scaleway)
+- Run jobs locally, on an HPC scheduler (SLURM, LSF, PBS), or in the cloud
+  (Scaleway)
 - Handle job dependencies and execution order
 - Manage resource requirements (CPUs, memory, walltime)
 - Track job submission and completion in ``pipeline_runtime.yaml``
@@ -23,12 +24,12 @@ Queue systems in Bio_pype:
 Available Queue Systems
 -----------------------
 
-Bio_pype ships four queue modules. Select one per run with ``--queue``::
+Bio_pype ships seven queue modules. Select one per run with ``--queue``::
 
     pype pipelines --queue slurm my_pipeline --input data.txt
 
 If ``--queue`` is omitted, the default configured queue is used. To run on a
-system not listed here (PBS/Torque, SGE, LSF, …), you implement a small adapter.
+system not listed here (SGE, another cloud, …), you implement a small adapter.
 See :ref:`queue_adapters`.
 
 .. list-table::
@@ -44,6 +45,17 @@ See :ref:`queue_adapters`.
    * - ``slurm``
      - **SLURM workload manager.** Submits each job with ``sbatch`` and monitors
        it with ``squeue`` / ``sacct``. For HPC clusters.
+   * - ``lsf``
+     - **IBM Spectrum LSF.** Submits each job with ``bsub`` and monitors it with
+       ``bjobs`` / ``bhist``. For HPC clusters.
+   * - ``pbs``
+     - **Torque.** Submits each job with ``qsub`` and monitors it with ``qstat``
+       / ``tracejob``. For HPC clusters.
+   * - ``pbs_pro``
+     - **PBS Pro / OpenPBS.** Submits each job with ``qsub`` and monitors it
+       with ``qstat -x``. A separate module from ``pbs``: the two schedulers
+       differ in the resource request, in how node capacity is published, and
+       in how a finished job's record is retrieved.
    * - ``scaleway``
      - **Scaleway cloud.** Provisions cloud instances and block-volume snapshots
        to run jobs; pairs with the Scaleway storage backend (see
@@ -98,6 +110,52 @@ is submitted as::
 
 Account and partition defaults can be set with ``PYPE_QUEUE_ACCOUNT`` and
 ``PYPE_QUEUE_PARTITION`` (see :ref:`configuration`).
+
+PBS
+^^^
+
+``--queue pbs`` targets Torque and ``--queue pbs_pro`` targets PBS Pro or
+OpenPBS. Both submit with ``qsub``, both take the queue name from
+``PYPE_QUEUE_PARTITION`` (``-q``) and the accounting string from
+``PYPE_QUEUE_ACCOUNT`` (``-A``), and they differ only in how the resource
+request is spelled:
+
+.. list-table::
+   :widths: 20 40 40
+   :header-rows: 1
+
+   * - Bio_pype
+     - ``pbs`` (Torque)
+     - ``pbs_pro`` (PBS Pro)
+   * - ncpu
+     - ``-l nodes=1:ppn=8``
+     - ``-l select=1:ncpus=8``
+   * - mem
+     - ``-l nodes=...,mem=16384mb``
+     - ``-l select=...:mem=16384mb``
+   * - gpu
+     - ``-l nodes=1:ppn=8:gpus=2``
+     - ``-l select=1:ncpus=8:ngpus=2``
+   * - time
+     - ``-l walltime=02:00:00``
+     - ``-l walltime=02:00:00``
+
+Jobs are submitted as a script on ``qsub``'s standard input rather than as a
+command line. The script changes to ``$PBS_O_WORKDIR`` first, because PBS
+starts a job in the user's home directory, and it redirects its own file
+descriptors 1 and 2 to the run's log directory, because PBS keeps the job's
+spooled output on the execution host until the job ends. The ``-o`` and ``-e``
+paths are kept as ``.pbs`` sidecars holding whatever PBS itself writes there.
+
+Queue ceilings are read from the live cluster with ``qstat -Qf`` and
+``pbsnodes -a``. Write them out and review them with::
+
+    pype queues pbs partition-config -o .
+    export PYPE_QUEUE_PARTITIONS_CONFIG=$PWD/pbs_queues.yaml
+
+Trimming a queue's ``nodes:`` list to a single host pins that queue's jobs to
+it. A longer trimmed list is reported at startup and used only for the
+capacity ceilings, since PBS has no way to express "any of these hosts".
 
 Scaleway (cloud)
 ^^^^^^^^^^^^^^^^
@@ -262,8 +320,8 @@ Each job entry records its status, queue ID and timestamps::
 Custom Queue Adapters
 ---------------------
 
-To run on a queue system that Bio_pype does not ship (PBS/Torque, SGE, LSF,
-another cloud), you write a small adapter module and point ``PYPE_QUEUES`` at
+To run on a queue system that Bio_pype does not ship (SGE, another cloud),
+you write a small adapter module and point ``PYPE_QUEUES`` at
 it::
 
     export PYPE_QUEUES=/path/to/my_queues
