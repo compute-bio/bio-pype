@@ -32,7 +32,7 @@ from pype.__config__ import (
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PipelineRunLockError
 from pype.logger import PypeLogger
-from pype.misc import create_minimal_profile, responsive_sleep
+from pype.misc import _DummyProfile, responsive_sleep
 from pype.utils.compute_bio_api import create_api_client
 from pype.utils.logs import PipelineLogDir
 from pype.utils.queue_commands import command_needs_run_lock, execute_command
@@ -87,7 +87,7 @@ def compute_bio_args(parser, argv, profile):
     ):
         log_profile = profile
     else:
-        log_profile = create_minimal_profile("compute-bio")
+        log_profile = _DummyProfile("compute-bio")
     log = PypeLogger("compute_bio", args.log, log_profile)
     # Note: PypeLogger already creates the main logger, use it directly
     cblog = log

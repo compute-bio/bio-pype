@@ -26,7 +26,7 @@ from pype.__config__ import PYPE_QUEUE_POLL_INTERVAL
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PipelineRunLockError, PypeError
 from pype.logger import PypeLogger
-from pype.misc import create_minimal_profile, get_module_method
+from pype.misc import _DummyProfile, get_module_method
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.queue_base import resample_timeline
 from pype.utils.queues import (
@@ -689,7 +689,7 @@ def resume_args(
     # Create logger now — env is restored, log dir is known from the YAML path
     log_name = os.path.basename(os.path.dirname(args.runtime_yaml))
     log_dir = os.path.dirname(os.path.dirname(args.runtime_yaml))
-    log = PypeLogger(log_name, log_dir, create_minimal_profile("resume"))
+    log = PypeLogger(log_name, log_dir, _DummyProfile("resume"))
 
     # Handle status-only mode
     if args.status:

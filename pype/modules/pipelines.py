@@ -24,7 +24,7 @@ from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
 from pype.__config__ import env_dict as PYPE_ENV_DICT
 from pype.__config__ import env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.exceptions import PypeError
+from pype.exceptions import ProfileError, PypeError
 from pype.logger import PypeLogger
 from pype.misc import generate_uid, get_module_method, get_modules_names
 from pype.modules.profiles import get_profiles
@@ -110,7 +110,14 @@ def _get_profile_object(profile: str) -> Any:
     try:
         return profile_dict[profile]
     except KeyError:
-        return profile_dict[list(profile_dict.keys())[0]]
+        available = ", ".join(sorted(profile_dict)) or "none configured"
+        raise ProfileError(
+            "--profile is required (available: %s)" % available
+            if profile is None
+            else "profile '%s' not found (available: %s)"
+            % (profile, available),
+            profile_name=profile,
+        )
 
 
 def _execute_post_pipeline(

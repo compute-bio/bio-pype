@@ -492,14 +492,16 @@ class _DummyLog:
 
 
 class _DummyProfile:
-    """Dummy profile for snippet argument extraction."""
+    """Dummy profile for snippet argument extraction, or as a stand-in
+    where a real profile isn't available (e.g. listener daemon, resume
+    mode, no profile selected/configured)."""
 
-    def __init__(self):
+    def __init__(self, name: str = "dummy"):
         self.files = {}
         self.genome_build = "unknown"
         self.programs = {}
         self.__path__ = os.devnull
-        self.__name__ = "dummy"
+        self.__name__ = name
 
 
 class DefaultHelpParser(argparse.ArgumentParser):
@@ -534,21 +536,3 @@ def responsive_sleep(stop_event, duration: int) -> None:
         if stop_event.is_set():
             break
         time.sleep(1)
-
-
-def create_minimal_profile(name: str = "minimal") -> types.ModuleType:
-    """Create a minimal profile object for use with PypeLogger.
-
-    Used when a real profile object isn't available (e.g., in listener
-    daemon or resume mode). Provides __name__ and __path__ attributes
-    that PypeLogger expects.
-
-    Args:
-        name: Name for the profile (default: "minimal")
-
-    Returns:
-        Module-like object with __name__ and __path__ attributes
-    """
-    profile = types.ModuleType(name)
-    profile.__path__ = "/dev/null"
-    return profile

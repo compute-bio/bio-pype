@@ -29,8 +29,9 @@ from pype.__config__ import (
     PYPE_POWER_LOADED_W,
 )
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.exceptions import CommandError, SnippetExecutionError
+from pype.exceptions import CommandError, ProfileError, SnippetExecutionError
 from pype.logger import PypeLogger
+from pype.misc import _DummyProfile
 from pype.modules.profiles import get_profiles
 from pype.utils.carbon import estimate_job_co2, estimate_job_co2_from_samples
 from pype.utils.logs import (
@@ -337,8 +338,25 @@ def snippets_args(parser, argv, profile):
     try:
         used_snippet = args.snippet
         if used_snippet in PYPE_SNIPPETS_MODULES.keys():
-            profile = get_profiles({})[profile]
+            profiles = get_profiles({})
+            if profile is None:
+                profile = _DummyProfile("no-profile")
+            elif profile in profiles:
+                profile = profiles[profile]
+            else:
+                available = ", ".join(sorted(profiles)) or "none configured"
+                raise ProfileError(
+                    "profile '%s' not found (available: %s)"
+                    % (profile, available),
+                    profile_name=profile,
+                )
             log = PypeLogger(used_snippet, args.log, profile)
+            if isinstance(profile, _DummyProfile):
+                log.log.warning(
+                    "No profile selected; running %s without one. If it "
+                    "needs namespace programs or profile files it will "
+                    "fail." % used_snippet
+                )
             log.log.info("Prepare snippet %s" % used_snippet)
             log.log.info("Attempt to execute snippet %s" % used_snippet)
 

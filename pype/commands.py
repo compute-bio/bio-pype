@@ -4,11 +4,10 @@
 import sys
 
 import pype.modules
-from pype.__config__ import PYPE_PROFILES, PYPE_TRACEBACK
+from pype.__config__ import PYPE_TRACEBACK
 from pype.__version__ import AUTHOR, DATE, VERSION
-from pype.exceptions import ProfileError, PypeError
+from pype.exceptions import PypeError
 from pype.misc import DefaultHelpParser, SubcommandHelpFormatter, get_modules
-from pype.utils.profiles import get_profiles
 
 
 def main():
@@ -40,22 +39,11 @@ def _run():
     """
     Execute the function with args
     """
-    try:
-        default_p = PYPE_PROFILES.default
-    except AttributeError:
-        profiles = get_profiles({})
-        if "default" in profiles.keys():
-            default_p = "default"
-        else:
-            if len(profiles) > 2:
-                raise ProfileError(
-                    'no "default" profile set in profiles/__init__.py '
-                    "nor a profile named default.yaml was found"
-                )
-            try:
-                default_p = list(profiles.keys())[0]
-            except IndexError:
-                default_p = None
+    # No implicit default: --profile is required for pipelines/run (each
+    # resolves it via _get_profile_object, which errors loudly if it's
+    # missing or doesn't match a configured profile) and optional for
+    # snippets (which fall back to a warned-about dummy profile).
+    default_p = None
     parser = DefaultHelpParser(
         prog="pype",
         formatter_class=lambda prog: SubcommandHelpFormatter(
@@ -72,12 +60,10 @@ def _run():
         type=str,
         default=default_p,
         help=(
-            "Choose the pype profile from "
-            "the available options ("
-            "see pype profiles). "
-            "Default: %s"
-        )
-        % default_p,
+            "Choose the pype profile from the available options "
+            "(see pype profiles). Required for pipelines/run; optional "
+            "for snippets (runs without one if omitted)."
+        ),
     )
     subparsers = parser.add_subparsers(dest="module")
 
