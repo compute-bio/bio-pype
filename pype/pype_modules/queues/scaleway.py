@@ -3477,6 +3477,7 @@ class ScalewayQueue(BaseQueue):
         # thread does the waiting instead.
         info = {
             "server_id": server_id,
+            "server_type": server_type,
             "ip": None,
             "log_path": local_log_dir,
             "local_log_dir": local_log_dir,
@@ -3500,6 +3501,9 @@ class ScalewayQueue(BaseQueue):
             f"Launched instance {server_id} for {run_id}; provisioning"
         )
         return server_id
+
+    def _get_allocation_unit(self, run_id: str) -> Optional[str]:
+        return self._instance_info.get(run_id, {}).get("server_type")
 
     def _provision_instance(self, run_id: str, info: dict) -> None:
         """Wait for boot and SSH, seed the instance, start its log streams.

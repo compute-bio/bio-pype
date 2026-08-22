@@ -592,6 +592,28 @@ class ResourceMonitor:
         self._start_time = None
         self._elapsed_offset = 0.0
         self._last_flush_time = 0.0
+        self.cpu_model = self._get_cpu_model()
+
+    def _get_cpu_model(self) -> Optional[str]:
+        """Get the CPU model name from /proc/cpuinfo.
+
+        Read once at init rather than per sample, mirroring
+        GPUMonitor._get_nvidia_device_names: the model name never changes
+        during a run. Noisy across chip families with similar performance
+        but different name strings — accepted, same tradeoff already made
+        for GPU naming.
+        """
+        try:
+            with open("/proc/cpuinfo") as f:
+                for line in f:
+                    if line.startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+        except OSError as e:
+            if self.log:
+                self.log.debug(
+                    f"ResourceMonitor: could not read /proc/cpuinfo for CPU model: {e}"
+                )
+        return None
 
     def start(
         self,
@@ -904,6 +926,9 @@ class ResourceMonitor:
                 [s["io_write_mb_s"] for s in self._samples], "io_write_mb_s"
             ),
         }
+
+        if self.cpu_model:
+            stats["cpu_model"] = self.cpu_model
 
         gpu_samples = [
             s["gpu_devices"] for s in self._samples if "gpu_devices" in s

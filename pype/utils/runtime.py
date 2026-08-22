@@ -48,6 +48,7 @@ EXECUTION_FIELDS = [
     "pid",
     "resource_timeline",
     "snapshot_registry",
+    "allocation_unit",
 ]
 
 

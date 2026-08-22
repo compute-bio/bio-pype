@@ -933,6 +933,17 @@ class BaseQueue(ABC):
         """
         return True
 
+    def _get_allocation_unit(self, run_id: str) -> Optional[str]:
+        """Return the partition/queue name or instance type the job was just
+        submitted against, or None if the backend has no such concept.
+
+        Called once, right after a successful submission. Default: unknown
+        — override where the value is already known at submission time
+        (e.g. the resource matcher's selected partition, or a cloud queue's
+        chosen instance type).
+        """
+        return None
+
     def _submit_ready_jobs(self) -> None:
         """Get ready jobs and submit them.
 
@@ -944,8 +955,14 @@ class BaseQueue(ABC):
                 break
             queue_id = self._submit_job(run_id, job_data)
             if queue_id:
+                allocation_unit = self._get_allocation_unit(run_id)
+                kwargs = (
+                    {"allocation_unit": allocation_unit}
+                    if allocation_unit
+                    else {}
+                )
                 self.runtime.update(
-                    run_id, JobStatus.SUBMITTED.value, queue_id=queue_id
+                    run_id, JobStatus.SUBMITTED.value, queue_id=queue_id, **kwargs
                 )
                 submitted_count += 1
 

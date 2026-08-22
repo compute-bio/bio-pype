@@ -339,6 +339,8 @@ class SlurmCommandHandler(QueueCommandHandler):
         self.partition = partition
         self.quota_mgr = SlurmQuotaManager(max_jobs, username)
         self.log = log
+        self._last_selected_partition: Optional[str] = None
+        self._submitted_partition: dict[str, str] = {}
 
     def submit_job(
         self,
@@ -353,6 +355,8 @@ class SlurmCommandHandler(QueueCommandHandler):
         sbatch_cmd = self._build_sbatch_command(
             command, requirements, queue_deps
         )
+        if run_id and self._last_selected_partition:
+            self._submitted_partition[run_id] = self._last_selected_partition
         return self._submit_to_slurm(sbatch_cmd)
 
     def check_job_status(self, queue_id: str) -> tuple[str, Optional[str]]:
@@ -504,6 +508,7 @@ class SlurmCommandHandler(QueueCommandHandler):
                 adjusted = resource_matcher.validate_for_partition(
                     selected_partition, adjusted
                 )
+        self._last_selected_partition = selected_partition
 
         gpu_requested = int(adjusted.get("gpu", 0))
         if gpu_requested > 0 and selected_partition:
@@ -732,8 +737,11 @@ class SlurmQueue(BaseQueue):
                 queue_deps.append(dep["queue_id"])
 
         return self.handler.submit_job(
-            command, requirements, queue_deps=queue_deps
+            command, requirements, run_id=run_id, queue_deps=queue_deps
         )
+
+    def _get_allocation_unit(self, run_id: str) -> Optional[str]:
+        return self.handler._submitted_partition.get(run_id)
 
     def _get_ready_jobs_queue_specific(
         self,
