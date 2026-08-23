@@ -1006,7 +1006,7 @@ class PbsProQueue(BaseQueue):
                 "username": USER,
                 "account": PYPE_QUEUE_ACCOUNT,
                 "partition": PYPE_QUEUE_PARTITION,
-                "max_jobs": PYPE_MAX_JOBS_IN_QUEUE,
+                "max_jobs": MAX_JOBS_IN_QUEUE,
             }
         )
         global _RESOURCE_MATCHER, _LIVE_NODES
@@ -1198,7 +1198,7 @@ def get_handler(
         username = config.get("username", USER)
         account = config.get("account", PYPE_QUEUE_ACCOUNT)
         partition = config.get("partition", PYPE_QUEUE_PARTITION)
-        max_jobs = config.get("max_jobs", PYPE_MAX_JOBS_IN_QUEUE)
+        max_jobs = config.get("max_jobs") or MAX_JOBS_IN_QUEUE
     else:
         username, account, partition, max_jobs = (
             USER,

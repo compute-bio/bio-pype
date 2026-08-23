@@ -77,7 +77,14 @@ Configuration Variables
    * - PYPE_NPU
      - Number of NPUs available for local execution
    * - PYPE_MAX_JOBS_IN_QUEUE
-     - Maximum number of jobs to keep in the queue at once
+     - Maximum number of jobs to keep in the queue at once. Unset means "use
+       the queue module's own default", which differs by queue: 100 for
+       ``slurm``/``pbs``/``pbs_pro``/``lsf``, 10 for ``scaleway`` (billed
+       cloud instances warrant a lower default). Each queue module persists
+       its own *effective* value (never a bare ``None``) into
+       ``__pipeline_metadata__.queue_config.max_jobs`` in
+       ``pipeline_runtime.yaml``, so ``pype resume`` reconstructs the same
+       cap the original run used
    * - PYPE_MEM
      - Maximum memory for local execution
    * - PYPE_TMP
