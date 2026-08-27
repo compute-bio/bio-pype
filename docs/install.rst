@@ -10,7 +10,7 @@ Requirements
 
 Bio-pype requires:
 
-- Python 3.4 or later
+- Python 3.12 or later
 - PyYAML, psutil, rich, semantic-version (installed automatically with pip)
 
 Installation
@@ -27,15 +27,13 @@ From PyPI
 ^^^^^^^^^
 For most users, installing from PyPI is recommended::
 
-    pip install bio-pype
+    pip install --pre bio-pype
 
 From Source
 ^^^^^^^^^^^
 For latest features or development::
 
-    git clone https://codeberg.org/bio-pype/bio-pype
-    cd bio-pype
-    pip install .
+    pip install git+https://codeberg.org/bio-pype/bio-pype.git
 
 Quick Start: Using Workflows from the Registry
 ----------------------------------------------
