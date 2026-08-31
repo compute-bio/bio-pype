@@ -167,6 +167,13 @@ def _pool_remove(vol_id: str, log: Any) -> None:
     _pool_write(lambda data: data.pop(vol_id, None), log)
 
 
+def _pool_merge_from(path: Path, log: Any) -> None:
+    """Union-merge a worker's returned pool snapshot into ours."""
+    incoming = read_json(path, log, "volume pool registry (worker copy)")
+    if incoming:
+        _pool_write(lambda data: data.update(incoming), log)
+
+
 def _pool_claim(
     purpose: str, log: Any, snapshot_id: Optional[str] = None
 ) -> Optional[tuple[str, dict]]:
@@ -3771,6 +3778,7 @@ class ScalewayQueue(BaseQueue):
         profile_slug: str = "unknown",
     ) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
+        pool_json = json.dumps(_pool_read(self.log), indent=2)
 
         # Only what the command itself cannot carry.  `SnippetRuntime.get_runtime`
         # packs every non-default PYPE_* setting into the command as `VAR=value`
@@ -3847,8 +3855,14 @@ class ScalewayQueue(BaseQueue):
             f"touch {_MARKER_JOB_STARTED}",
             run_line,
             f"echo $? > {_MARKER_EXIT_CODE}",
-            "while true; do sleep 60; done",
         ]
+        if log_dir:
+            job_script_lines.append(
+                f"cp {_DEFAULT_VOLUME_POOL_REGISTRY} "
+                f"{shlex.quote(log_dir)}/volume_pool_registry.json "
+                f"2>/dev/null || true"
+            )
+        job_script_lines.append("while true; do sleep 60; done")
         job_script = "\n".join(job_script_lines)
 
         parts = [
@@ -3863,6 +3877,11 @@ class ScalewayQueue(BaseQueue):
             f"  - path: {self._registry_path()}",
             "    content: |",
             _indent(registry_json),
+            "    owner: ubuntu:ubuntu",
+            "    permissions: '0644'",
+            f"  - path: {_DEFAULT_VOLUME_POOL_REGISTRY}",
+            "    content: |",
+            _indent(pool_json),
             "    owner: ubuntu:ubuntu",
             "    permissions: '0644'",
         ]
@@ -4123,6 +4142,9 @@ class ScalewayQueue(BaseQueue):
         if snap_reg:
             self._working_registry.update(snap_reg)
             self._save_working_registry()
+        pool_copy = Path(info["local_log_dir"]) / "volume_pool_registry.json"
+        if pool_copy.is_file():
+            _pool_merge_from(pool_copy, self.log)
 
         if status == JobStatus.COMPLETED:
             problem = self._unusable_outputs(snippet_log, snap_reg)
