@@ -115,6 +115,14 @@ _JOB_START_GRACE_S: int = _env_minutes("SCW_JOB_START_GRACE_MINUTES", 10)
 _KEEP_FAILED_INSTANCES: bool = os.environ.get(
     "SCW_KEEP_FAILED_INSTANCES", ""
 ).lower() in ("1", "true", "yes")
+# Marks a FAILED status as the job's own doing (a bad exit code), as opposed
+# to the instance itself being unresponsive or reporting an error/stopped
+# state. Produced by _check_job_status, consumed by _pool_eligible: a job
+# that failed on its own logic says nothing about the hardware underneath
+# it and is still safe to pool; an instance whose own health is in question
+# is not. Both ends live in this file, so the shared prefix is a private
+# contract, not a fragile string match against something external.
+_JOB_LEVEL_FAILURE_PREFIX = "Exit code:"
 
 # Runtime compaction of this run's harvest snapshots.  Every completed snippet
 # snapshots its outputs, Scaleway bills a 1 GB floor per snapshot, and a wide
@@ -1849,11 +1857,22 @@ def _provision_and_mount(
     size_bytes: int,
     mountpoint: Path,
     inodes: Optional[int] = None,
+    existing_vol_id: Optional[str] = None,
 ) -> tuple[str, str]:
-    """Create empty volume → attach → format ext4 → mount rw. Returns (volume_id, device)."""
-    vol = api.create_empty_volume(vol_name, size_bytes)
-    vol_id = vol["id"]
-    api.wait_volume(vol_id)
+    """Create (or reuse) a volume → attach → format ext4 → mount rw. Returns (volume_id, device).
+
+    existing_vol_id reuses an already-existing, currently-detached volume
+    instead of creating a new one. Formatting still runs unconditionally, so
+    a reused volume's prior contents are never trusted regardless of how its
+    previous job ended -- reuse only ever skips the create+wait API calls.
+    """
+    if existing_vol_id is not None:
+        vol_id = existing_vol_id
+        api.wait_volume(vol_id)
+    else:
+        vol = api.create_empty_volume(vol_name, size_bytes)
+        vol_id = vol["id"]
+        api.wait_volume(vol_id)
     before = _get_disk_devices()
     api.attach_volume(server_id, vol_id)
     device = _wait_new_device(before)
@@ -2036,6 +2055,9 @@ class StorageBackend:
             []
         )  # dirs to umount in cleanup (reverse order)
         self._vol_ids: list[str] = []  # CoW volumes to detach+delete in cleanup
+        # Per-call subdirs on a *shared* scratch volume (see _provision_scratch):
+        # removed by cleanup(), unlike self._vol_ids, the volume itself is not.
+        self._scratch_subdirs: list[Path] = []
         self._upper_dir: Optional[str] = None
         self._work_dir: Optional[str] = None
         # Original paths of snapshotted programs.  The merged-side path is computed
@@ -2081,12 +2103,9 @@ class StorageBackend:
         except OSError as e:
             self.log.log.warning(f"Failed to write volume manifest: {e}")
 
-    def _manifest_add(self, vol_id: str, purpose: str) -> None:
-        self._manifest_write(
-            lambda data: data.__setitem__(
-                vol_id, {"purpose": purpose, "ts": time.time()}
-            )
-        )
+    def _manifest_add(self, vol_id: str, purpose: str, **extra: Any) -> None:
+        entry = {"purpose": purpose, "ts": time.time(), **extra}
+        self._manifest_write(lambda data: data.__setitem__(vol_id, entry))
 
     def _manifest_remove(self, vol_id: str) -> None:
         self._manifest_write(lambda data: data.pop(vol_id, None))
@@ -2121,29 +2140,94 @@ class StorageBackend:
             on_released=self._manifest_remove,
         )
 
-    def _provision_scratch(self, prefix: str, purpose: str) -> Path:
-        """Mount a scratch block volume and track it for cleanup.
+    def _existing_scratch_root(self, purpose: str) -> Optional[Path]:
+        """The already-mounted scratch root for *purpose*, from an earlier
+        chunk of this same job on this same instance, or None.
 
-        Snippet writes and profile builds both need one, and neither may touch
-        the instance's 20 GB root disk.  Use SI units (10^9) to match
-        Scaleway's quota accounting.
+        All chunks of one snippet share one log directory and run
+        sequentially on one instance, so the manifest already written by an
+        earlier chunk is visible here without any new channel.
         """
-        mount = Path(tempfile.mkdtemp(prefix=prefix))
-        vol_id, _ = _provision_and_mount(
-            self._storage_api,
-            self._server_id,
-            f"pype-tmp-{purpose}-{_pype_ts()}",
-            _DEFAULT_SCRATCH_SIZE_GB * 1_000_000_000,
-            mount,
-        )
-        self._mounts.append(str(mount))
-        self._vol_ids.append(vol_id)
-        self._manifest_add(vol_id, purpose)
-        self.log.log.info(
-            f"Scratch volume {vol_id} mounted at {mount} "
-            f"({_DEFAULT_SCRATCH_SIZE_GB} GB, {purpose})"
-        )
-        return mount
+        for meta in self._manifest_read().values():
+            if not isinstance(meta, dict) or meta.get("purpose") != purpose:
+                continue
+            mount = meta.get("mount")
+            if not mount:
+                continue
+            if os.path.ismount(mount):
+                return Path(mount)
+            self.log.log.warning(
+                f"Manifest names a scratch mount at {mount} for {purpose!r} "
+                f"that is no longer mounted; provisioning a new one"
+            )
+        return None
+
+    def _provision_scratch(self, prefix: str, purpose: str) -> Path:
+        """Return a fresh, private subdir on the *purpose* scratch volume.
+
+        Every chunk of one snippet runs on the same instance, sequentially:
+        the first call for a given purpose creates and mounts the volume,
+        every later call in the same job reuses it, skipping the
+        create+attach+mkfs a fresh volume costs. cleanup() never deletes
+        this volume, only the subdir handed back by this call — the volume
+        itself is reclaimed once, at true end-of-job, by the coordinator's
+        existing stranded-volume sweep (_cleanup_stranded_volumes), driven
+        by the same manifest entry written here.  Use SI units (10^9) to
+        match Scaleway's quota accounting.
+        """
+        root = self._existing_scratch_root(purpose)
+        if root is None:
+            # Only "scratch" (snippet execution) gets a coordinator-assigned
+            # candidate -- "profile-scratch" (build) is a different, rarer
+            # path the pool does not track. Consumed at most once per job:
+            # after this first call, _existing_scratch_root finds it via the
+            # manifest for every later chunk, so the env var is never reread.
+            assigned = (
+                os.environ.get("PYPE_SCW_SCRATCH_VOLUME_ID")
+                if purpose == "scratch"
+                else None
+            )
+            root = Path(tempfile.mkdtemp(prefix=prefix))
+            vol_name = f"pype-tmp-{purpose}-{_pype_ts()}"
+            size_bytes = _DEFAULT_SCRATCH_SIZE_GB * 1_000_000_000
+            try:
+                vol_id, _ = _provision_and_mount(
+                    self._storage_api,
+                    self._server_id,
+                    vol_name,
+                    size_bytes,
+                    root,
+                    existing_vol_id=assigned,
+                )
+                reused = bool(assigned)
+            except Exception as e:
+                if not assigned:
+                    raise
+                self.log.log.warning(
+                    f"Failed to attach pool-assigned scratch volume "
+                    f"{assigned}: {e}; provisioning a new one instead"
+                )
+                vol_id, _ = _provision_and_mount(
+                    self._storage_api,
+                    self._server_id,
+                    vol_name,
+                    size_bytes,
+                    root,
+                )
+                reused = False
+            self._manifest_add(vol_id, purpose, mount=str(root))
+            self.log.log.info(
+                f"{'Reattached pooled' if reused else 'Created'} scratch "
+                f"volume {vol_id} mounted at {root} "
+                f"({_DEFAULT_SCRATCH_SIZE_GB} GB, {purpose})"
+            )
+        else:
+            self.log.log.info(
+                f"Reusing scratch volume already mounted at {root} ({purpose})"
+            )
+        subdir = Path(tempfile.mkdtemp(dir=str(root), prefix="call-"))
+        self._scratch_subdirs.append(subdir)
+        return subdir
 
     def _mount_overlay(
         self, lowers: list[str], upper: Path, work: Path, target: Path
@@ -2695,9 +2779,12 @@ class StorageBackend:
         return result
 
     def cleanup(self) -> None:
-        """Umount all mounts in reverse order; detach and delete all block volumes.
+        """Umount all mounts in reverse order; detach and delete per-chunk CoW volumes.
 
-        Resets per-execution state so the instance can be reused across snippets.
+        A shared scratch volume (see _provision_scratch) is deliberately not
+        among them: it outlives this chunk for the rest of the job, and only
+        this chunk's own subdir on it is removed here. Resets per-execution
+        state so the instance can be reused across snippets.
         """
         self._cleaned_up = True
         for mnt in reversed(self._mounts):
@@ -2707,8 +2794,11 @@ class StorageBackend:
                 self._storage_api, self._server_id, vol_id, self.log, "cleanup"
             )
             self._manifest_remove(vol_id)
+        for subdir in self._scratch_subdirs:
+            shutil.rmtree(subdir, ignore_errors=True)
         self._mounts.clear()
         self._vol_ids.clear()
+        self._scratch_subdirs.clear()
         self._lower_dirs.clear()
         self._bind_paths.clear()
         self._upper_dir = None
@@ -3039,6 +3129,16 @@ class ScalewayQueue(BaseQueue):
 
         # run_id → {server_id, ip, log_path, local_log_dir, last_ssh_ok_at}
         self._instance_info: dict[str, dict] = {}
+        # Detached, reformattable-on-claim scratch volumes freed by a
+        # finished job, offered to the next job's dispatch instead of always
+        # provisioning a fresh one. See _submit_job / _cleanup_stranded_volumes.
+        self._scratch_pool: list[str] = []
+        # run_id → volume id offered to that job at dispatch, until that
+        # job's own terminal handling resolves whether it was actually
+        # claimed (see _on_job_terminal). Prevents a volume that a job never
+        # touched (no outputs, or the worker fell back to a fresh one) from
+        # being forgotten -- it goes straight back to _scratch_pool instead.
+        self._offered_scratch: dict[str, str] = {}
         # The handler serves log requests on the command thread and needs to
         # reach a running job's instance.  The key path is passed as a getter
         # because it is generated later, in _initialize_queue.
@@ -3401,10 +3501,31 @@ class ScalewayQueue(BaseQueue):
 
     def _cleanup_queue(self) -> None:
         self._terminate_tracked_instances("queue cleanup")
+        self._drain_scratch_pool()
         if self._ssh_key_path:
             shutil.rmtree(
                 os.path.dirname(self._ssh_key_path), ignore_errors=True
             )
+
+    def _drain_scratch_pool(self) -> None:
+        """Delete every scratch volume still sitting free in the pool.
+
+        Called once, at run shutdown: nothing will submit another job to
+        claim them after this point, so keeping them detached would only
+        bill for storage with no chance of being reused.
+        """
+        for vol_id in self._scratch_pool:
+            try:
+                self._storage_api.wait_volume(
+                    vol_id, target="available", timeout=30
+                )
+                self._storage_api.delete_volume(vol_id)
+                self.log.log.info(f"Deleted pooled scratch volume {vol_id}")
+            except Exception as e:
+                self.log.log.warning(
+                    f"Could not delete pooled scratch volume {vol_id}: {e}"
+                )
+        self._scratch_pool.clear()
 
     def _submit_job(
         self, run_id: str, job_data: dict[str, Any]
@@ -3450,8 +3571,19 @@ class ScalewayQueue(BaseQueue):
                 f"anyway: {e}"
             )
 
+        # Offer a freed scratch volume to this job's worker instead of always
+        # provisioning a fresh one -- popped now, restored to the pool if
+        # submission fails below, and resolved at this job's own terminal
+        # handling in case the worker never actually claims it (see
+        # _on_job_terminal / _offered_scratch).
+        assigned_scratch = self._scratch_pool.pop() if self._scratch_pool else None
+
         user_data = self._build_cloud_init(
-            command, local_log_dir, step_label, profile_slug
+            command,
+            local_log_dir,
+            step_label,
+            profile_slug,
+            scratch_volume_id=assigned_scratch,
         )
         server_name = f"pype-wkr-{self._run_fingerprint}-{_pype_ts()}"
 
@@ -3462,6 +3594,8 @@ class ScalewayQueue(BaseQueue):
             server_id = server["id"]
             self._compute_api.server_action(server_id, "poweron")
         except Exception as e:
+            if assigned_scratch:
+                self._scratch_pool.append(assigned_scratch)
             msg = str(e)
             if any(tok in msg for tok in ("quota", "429", "403", "limit")):
                 self.log.log.warning(
@@ -3488,6 +3622,8 @@ class ScalewayQueue(BaseQueue):
             "abandoned": False,
         }
         self._instance_info[run_id] = info
+        if assigned_scratch:
+            self._offered_scratch[run_id] = assigned_scratch
         thread = threading.Thread(
             target=self._provision_instance,
             args=(run_id, info),
@@ -3601,6 +3737,7 @@ class ScalewayQueue(BaseQueue):
         log_dir: Optional[str],
         step_label: str = "step",
         profile_slug: str = "unknown",
+        scratch_volume_id: Optional[str] = None,
     ) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
 
@@ -3639,6 +3776,12 @@ class ScalewayQueue(BaseQueue):
         }
         if self._project_id:
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
+        if scratch_volume_id:
+            # A candidate freed by a previous job, offered instead of always
+            # provisioning a new one. _provision_scratch reformats it
+            # unconditionally on claim and falls back to creating a fresh
+            # volume if attaching this one fails for any reason.
+            env_vars["PYPE_SCW_SCRATCH_VOLUME_ID"] = scratch_volume_id
         # SCW_* cannot travel in the command at all, and the scratch volume is
         # created worker-side by _provision_scratch, so this is the only route
         # for a coordinator's setting to reach the instance that acts on it.
@@ -3866,7 +4009,9 @@ class ScalewayQueue(BaseQueue):
                             if code == "0"
                             else JobStatus.FAILED
                         ),
-                        None if code == "0" else f"Exit code: {code}",
+                        None
+                        if code == "0"
+                        else f"{_JOB_LEVEL_FAILURE_PREFIX} {code}",
                     )
                 # Connected, no exit code yet: either working, or stuck in a
                 # wait loop before the command.  The started marker tells them
@@ -3938,7 +4083,7 @@ class ScalewayQueue(BaseQueue):
             info["logs_collected"] = True
 
     def _on_job_terminal(self, run_id: str, status: JobStatus) -> None:
-        """Merge registry, clean up stranded volumes, terminate instance.
+        """Merge registry, clean up (or pool) stranded volumes, terminate instance.
 
         Logs have already been collected by _collect_job_artifacts; this only
         rsyncs again if that did not happen (a path that reaches a terminal
@@ -3961,7 +4106,18 @@ class ScalewayQueue(BaseQueue):
             if problem:
                 status = self._reject_completion(run_id, snap_reg, problem)
 
-        self._cleanup_stranded_volumes(info)
+        offered = self._offered_scratch.pop(run_id, None)
+        keep_for_inspection = status == JobStatus.FAILED and _KEEP_FAILED_INSTANCES
+        if keep_for_inspection:
+            # Left untouched on purpose: logs sync as usual, but the instance
+            # and every volume on it -- including a scratch volume offered
+            # from the pool -- are for a human to inspect and tear down by
+            # hand (see _finalize_instance). Reclaiming the offer here would
+            # mean pooling a volume that is, from this point, no longer ours
+            # to hand to anyone else.
+            pass
+        else:
+            self._cleanup_stranded_volumes(run_id, status, info, offered)
         self._finalize_instance(run_id, info, status)
 
     def _unusable_outputs(self, snippet_log, snap_reg) -> Optional[str]:
@@ -4037,8 +4193,37 @@ class ScalewayQueue(BaseQueue):
         self._cascade_cancel_on_failure(run_id)
         return JobStatus.FAILED
 
-    def _cleanup_stranded_volumes(self, info: dict) -> None:
-        """Read the worker's volume manifest and delete any volumes left behind."""
+    def _pool_eligible(self, run_id: str, status: JobStatus) -> bool:
+        """Is this job's scratch volume safe to hand to the next job?
+
+        Content is never at risk: _provision_and_mount reformats
+        unconditionally on every claim, so a reused volume's prior contents
+        are never trusted regardless of how its previous job ended. What is
+        at risk is the *instance's* own health -- a job that failed on its
+        own exit code says nothing about the hardware, but an instance that
+        went unresponsive or reported an error/stopped state might not be
+        safe to attach a volume to for reformatting either, so those are
+        swept instead of pooled.
+        """
+        if status == JobStatus.COMPLETED:
+            return True
+        if status != JobStatus.FAILED:
+            return False  # cancelled: no reliable signal either way, stay safe
+        reason = self.runtime.read().get(run_id, {}).get("error_msg", "")
+        return _JOB_LEVEL_FAILURE_PREFIX in reason
+
+    def _cleanup_stranded_volumes(
+        self,
+        run_id: str,
+        status: JobStatus,
+        info: dict,
+        offered: Optional[str] = None,
+    ) -> None:
+        """Read the worker's volume manifest: pool a reusable scratch volume, delete the rest.
+
+        Not reached when the job is left for manual inspection -- see
+        _on_job_terminal.
+        """
         local_log_dir = info.get("local_log_dir")
         if not local_log_dir:
             return
@@ -4049,26 +4234,46 @@ class ScalewayQueue(BaseQueue):
             self.log,
             "volume manifest",
         )
+        if offered and (not manifest or offered not in manifest):
+            # This job never claimed the volume it was offered (no outputs
+            # to harvest, or the worker fell back to a fresh one after a
+            # failed attach). It was never reattached, so it is exactly as
+            # pool-ready as it was before being offered -- hand it straight
+            # back rather than losing track of it.
+            self._scratch_pool.append(offered)
         if not manifest:
             return
+        poolable = self._pool_eligible(run_id, status)
         for vol_id, meta in list(manifest.items()):
             purpose = (
                 meta.get("purpose", "?")
                 if isinstance(meta, dict)
                 else str(meta)
             )
-            try:
-                self._storage_api.wait_volume(
-                    vol_id, target="available", timeout=30
-                )
-                self._storage_api.delete_volume(vol_id)
-                self.log.log.warning(
-                    f"Cleaned up stranded volume {vol_id} (purpose: {purpose})"
-                )
-            except Exception as e:
-                self.log.log.warning(
-                    f"Could not clean up stranded volume {vol_id}: {e}"
-                )
+            if purpose == "scratch" and poolable:
+                try:
+                    self._storage_api.detach_volume(info["server_id"], vol_id)
+                    self._storage_api.wait_volume(
+                        vol_id, target="available", timeout=60
+                    )
+                    self._scratch_pool.append(vol_id)
+                    self.log.log.info(
+                        f"Pooled scratch volume {vol_id} for reuse by a "
+                        f"future job"
+                    )
+                    continue
+                except Exception as e:
+                    self.log.log.warning(
+                        f"Could not detach scratch volume {vol_id} for "
+                        f"pooling, deleting instead: {e}"
+                    )
+            self.log.log.warning(
+                f"Cleaning up stranded volume {vol_id} (purpose: {purpose})"
+            )
+            _detach_and_delete(
+                self._storage_api, info["server_id"], vol_id, self.log,
+                "cleanup",
+            )
 
     def _rsync_logs(self, info: dict) -> None:
         ip = info.get("ip")
@@ -4127,9 +4332,10 @@ class ScalewayQueue(BaseQueue):
         if status == JobStatus.FAILED and _KEEP_FAILED_INSTANCES:
             self.log.log.warning(
                 f"Keeping failed instance {info['server_id']} "
-                f"({info.get('ip')}) for inspection "
-                f"(SCW_KEEP_FAILED_INSTANCES). Terminate it yourself when "
-                f"done: ssh -i {self._ssh_key_path} ubuntu@{info.get('ip')}"
+                f"({info.get('ip')}) for inspection, scratch volume "
+                f"included (SCW_KEEP_FAILED_INSTANCES). Terminate the "
+                f"instance and delete its volumes yourself when done: "
+                f"ssh -i {self._ssh_key_path} ubuntu@{info.get('ip')}"
             )
             self.handler.quota_mgr.release()
             self._instance_info.pop(run_id, None)
