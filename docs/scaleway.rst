@@ -823,19 +823,26 @@ what was worth merging and left the rest::
     COMPUTE_BIO_API_URL=https://app.compute.bio/api/v1
     PYPE_CO2EQ_SRC=compute_bio
     PYPE_CARBON_COUNTRY=FR
-    PYPE_POWER_LOADED_W=99
-    PYPE_POWER_IDLE_W=10
 
 **Run.** ``restore-registry`` here is what points ``PYPE_MODULES`` at the
 modules the bundle carries; on a coordinator that has just built the profile it
 is a no-op you can skip, and on a fresh one it is the whole setup::
 
+    export SCW_ACCESS_KEY=... SCW_SECRET_KEY=...
+    export SCW_DEFAULT_PROJECT_ID=... SCW_DEFAULT_ZONE=fr-par-1
+
     export PYPE_MAX_JOBS_IN_QUEUE=8
     export SCW_SCRATCH_SIZE_GB=20
+
+    WORKFLOW=video_processing
+    PROFILE=yolov8m
+    VERSION=2026.08.08-1
 
     pype queues scaleway restore-registry --force \
       --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}
     source pype-activate "${WORKFLOW}==${VERSION}"
+
+    video_url="https://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_480p_stereo.avi.zip"
 
     pype --profile ${PROFILE} run --queue scaleway \
         --run-name "test video_processing v01" \
