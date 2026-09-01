@@ -94,7 +94,7 @@ _DEFAULT_SCRATCH_SIZE_GB: int = int(
 DEFAULT_IMAGE_LABEL: str = os.environ.get("SCW_IMAGE_LABEL", "ubuntu_noble")
 
 MAX_JOBS_IN_QUEUE: int = (
-    PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 10
+    PYPE_MAX_JOBS_IN_QUEUE if PYPE_MAX_JOBS_IN_QUEUE is not None else 8
 )
 POLL_INTERVAL: int = (
     PYPE_QUEUE_POLL_INTERVAL if PYPE_QUEUE_POLL_INTERVAL is not None else 15
