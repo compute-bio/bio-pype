@@ -123,6 +123,14 @@ _DEFAULT_VOLUME_POOL_REGISTRY: str = "/var/lib/pype/volume_pool_registry.json"
 _VOLUME_POOL_TTL_S: int = int(
     os.environ.get("SCW_VOLUME_POOL_TTL_S", "3600")
 )
+# A claimed candidate should already be available almost immediately -- if
+# it isn't, another job actually has it attached (a losing race, not a slow
+# provision), and 300s (the default, sized for a volume freshly created from
+# nothing) would block the whole job waiting for someone else's volume to
+# free up instead of trying the next candidate. Short on purpose.
+_POOL_CLAIM_WAIT_TIMEOUT_S: int = int(
+    os.environ.get("SCW_POOL_CLAIM_WAIT_TIMEOUT_S", "10")
+)
 # Skip a profile build's own end-of-build pool drain, leaving its volumes for
 # a run that starts right after to pick up.
 _KEEP_BUILD_VOLUMES: bool = os.environ.get(
@@ -1912,7 +1920,7 @@ def _restore_and_mount(
     reformatted."""
     if existing_vol_id is not None:
         vol_id = existing_vol_id
-        api.wait_volume(vol_id)
+        api.wait_volume(vol_id, timeout=_POOL_CLAIM_WAIT_TIMEOUT_S)
     else:
         vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
         vol_id = vol["id"]
@@ -1962,7 +1970,7 @@ def _provision_and_mount(
     Returns (volume_id, device). existing_vol_id is always reformatted."""
     if existing_vol_id is not None:
         vol_id = existing_vol_id
-        api.wait_volume(vol_id)
+        api.wait_volume(vol_id, timeout=_POOL_CLAIM_WAIT_TIMEOUT_S)
     else:
         vol = api.create_empty_volume(vol_name, size_bytes)
         vol_id = vol["id"]
