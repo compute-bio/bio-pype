@@ -26,6 +26,7 @@ from io import StringIO
 from typing import Any, Optional
 
 from pype.argparse import ArgumentParser
+from pype.misc import _DummyLog, _DummyProfile
 from pype.utils.pipeline import pipeline_argparse_ui
 
 # ---------------------------------------------------------------------------
@@ -110,33 +111,6 @@ class ProfileInterface:
 # ---------------------------------------------------------------------------
 # Shared dummy objects
 # ---------------------------------------------------------------------------
-
-
-class _DummyLogger:
-    def info(self, msg):
-        pass
-
-    def error(self, msg):
-        pass
-
-    def warning(self, msg):
-        pass
-
-    def debug(self, msg):
-        pass
-
-
-class _DummyLog:
-    def __init__(self):
-        self.log = _DummyLogger()
-        self.__path__ = "/tmp"
-
-
-class _DummyProfile:
-    def __init__(self):
-        self.files = {}
-        self.genome_build = "unknown"
-        self.programs = {}
 
 
 DUMMY_LOG = _DummyLog()

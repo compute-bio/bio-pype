@@ -10,7 +10,7 @@ import time
 import types
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any, ClassVar, Optional, TextIO, Union
+from typing import Any, ClassVar, Optional, Union
 
 from pype import argparse
 from pype.exceptions import CommandError
@@ -330,32 +330,6 @@ def bases_format(string_unit: str, base: int = 1000) -> int:
 def basename_no_extension(file_name: str) -> str:
     """Get basename without extension."""
     return Path(file_name).stem
-
-
-class Tee:
-    """File-like object that writes to two output streams simultaneously."""
-
-    def __init__(self, f1: TextIO, f2: TextIO) -> None:
-        """Initialize Tee with two output streams.
-
-        Args:
-            f1: First output stream
-            f2: Second output stream
-        """
-        self.f1 = f1
-        self.f2 = f2
-
-    def write(self, msg: str) -> int:
-        """Write message to both streams.
-
-        Args:
-            msg: Message string to write
-
-        Returns:
-            Number of characters written (from first stream)
-        """
-        self.f1.write(msg)
-        return self.f2.write(msg)
 
 
 # Path templating moved to pype.utils.templates. Re-exported here so external
