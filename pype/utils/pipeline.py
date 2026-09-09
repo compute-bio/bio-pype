@@ -1238,7 +1238,7 @@ def pipeline_argparse_ui(
                 default_val = pipeline.info["defaults"][arg]
                 description = "%s. Default: %s" % (description, default_val)
             except KeyError:
-                default_val = False
+                default_val = None
             try:
                 batch_description = pipeline.info["batches"][arg]
                 description = compose_batch_description(
@@ -1278,7 +1278,7 @@ def pipeline_argparse_ui(
                     help=description,
                     action=arg_obj.action,
                 )
-            elif not default_val:
+            elif default_val is None:
                 if not batch_description:
                     parser_req.add_argument(
                         "--%s" % arg,
