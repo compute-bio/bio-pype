@@ -1,6 +1,7 @@
 sphinx>=4.0
 sphinxcontrib-programoutput
 sphinxcontrib-redoc
+setuptools<81  # sphinxcontrib-redoc imports pkg_resources; recent setuptools dropped it
 sphinx_tabs
 myst-parser>=1.0.0
 PyYAML
