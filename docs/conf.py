@@ -55,7 +55,23 @@ extensions = [
     "sphinx_tabs.tabs",
     "sphinx.ext.napoleon",
     "myst_parser",  # Add Markdown support
+    "sphinxcontrib.redoc",
 ]
+
+# -- compute.bio worker protocol spec ----------------------------------------
+# The spec file is exported from compute_bio_backend
+# (computebio_api/worker_protocol_serializers.py + worker_protocol_urls.py) via
+# `manage.py spectacular --urlconf computebio_api.worker_protocol_urls`, then
+# copied here. Re-run and re-copy whenever that contract changes.
+redoc = [
+    {
+        "name": "compute.bio Worker Protocol",
+        "page": "compute_bio_worker_protocol",
+        "spec": "_static/compute_bio_worker_protocol.json",
+        "embed": True,
+    },
+]
+redoc_uri = "https://cdn.jsdelivr.net/npm/redoc@next/bundles/redoc.standalone.js"
 
 
 # Add any paths that contain templates here, relative to this directory.

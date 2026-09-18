@@ -211,7 +211,9 @@ Enable API integration by setting environment variables or adding to
     COMPUTE_BIO_API_URL=https://api.compute.bio
     COMPUTE_BIO_TOKEN=your_api_token_here
 
-See :ref:`configuration` for details on compute.bio API configuration.
+See :ref:`configuration` for details on compute.bio API configuration, and
+:ref:`compute_bio_api` for the wire protocol itself — useful if you want to
+run your own compatible server instead of compute.bio.
 
 Features
 ^^^^^^^^

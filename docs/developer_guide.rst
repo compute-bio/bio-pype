@@ -47,3 +47,4 @@ are installed and run before authoring your own.
    :caption: API reference
 
    api
+   compute_bio_api

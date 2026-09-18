@@ -1,5 +1,6 @@
 sphinx>=4.0
 sphinxcontrib-programoutput
+sphinxcontrib-redoc
 sphinx_tabs
 myst-parser>=1.0.0
 PyYAML

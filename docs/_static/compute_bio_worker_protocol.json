@@ -1,0 +1,589 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "compute.bio API",
+        "version": "2.0.0",
+        "description": "REST API for computational biology pipelines and analysis"
+    },
+    "paths": {
+        "/health/": {
+            "get": {
+                "operationId": "health_retrieve",
+                "description": "Health check endpoint for API connectivity testing.\n\nGET /api/v1/health/\nNo authentication required\n\nReturns:\n{\n    \"status\": \"healthy\",\n    \"message\": \"compute.bio API is running\"\n}\n\nThis endpoint is used by workers to verify API connectivity without\nneeding valid authentication credentials.",
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HealthCheckResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/inactive-workers/commands/": {
+            "get": {
+                "operationId": "inactive_workers_commands_retrieve",
+                "description": "Get workers with pending commands.\n\nGET /api/v1/inactive-workers/commands/\nAuthorization: Token <token>\n\nReturns list of workers (active or inactive) that have pending commands.\nThis allows a fallback daemon to monitor for commands that may have been\nsent while the worker was not actively polling.\n\nResponse:\n{\n    \"inactive_workers\": [\n        {\n            \"worker_id\": \"hostname-abc123\",\n            \"pipeline_id\": 42,\n            \"is_active\": false,\n            \"last_heartbeat\": \"2025-11-24T10:30:00Z\",\n            \"commands\": [\n                {\n                    \"id\": 1,\n                    \"command_type\": \"get_snippet_logs\",\n                    \"message\": \"...\",\n                    \"status\": \"pending\"\n                }\n            ]\n        }\n    ]\n}",
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InactiveWorkerCommandsResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/pipeline-runs/{pipeline_run_id}/progress/": {
+            "post": {
+                "operationId": "pipeline_runs_progress_create",
+                "description": "Report progress by sending pipeline_runtime.yaml content.\n\nPOST /api/v1/pipelines/<pipeline_id>/progress\nAuthorization: Token <token>\nContent-Type: application/json\n\n{\n    \"runtime_data\": {...yaml as dict...},\n    \"worker_id\": \"hostname\"\n}",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "pipeline_run_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PipelineRunProgressRequestRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PipelineRunProgressRequestRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PipelineRunProgressRequestRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PipelineRunProgressResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/workers/{worker_id}/commands/": {
+            "get": {
+                "operationId": "workers_commands_retrieve",
+                "description": "Poll for pending commands issued to this worker.\n\nGET /api/v1/workers/<worker_id>/commands\nAuthorization: Token <token>\n\nReturns list of pending/acknowledged commands.",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "worker_id",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/WorkerCommandPollResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/workers/{worker_id}/commands/{command_id}/ack/": {
+            "post": {
+                "operationId": "workers_commands_ack_create",
+                "description": "Acknowledge receipt of a command.\n\nPOST /api/v1/workers/<worker_id>/commands/<command_id>/ack\nAuthorization: Token <token>",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "command_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "worker_id",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/WorkerCommandAckResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/workers/{worker_id}/commands/{command_id}/complete/": {
+            "post": {
+                "operationId": "workers_commands_complete_create",
+                "description": "Mark a command as completed.\n\nPOST /api/v1/workers/<worker_id>/commands/<command_id>/complete\nAuthorization: Token <token>\n\n{\n    \"success\": true,\n    \"message\": \"optional completion message\"\n}",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "command_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "worker_id",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/WorkerCommandCompleteRequestRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/WorkerCommandCompleteRequestRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/WorkerCommandCompleteRequestRequest"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/WorkerCommandCompleteResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/workers/register/": {
+            "post": {
+                "operationId": "workers_register_create",
+                "description": "Register a bio_pype worker instance.\n\nPOST /api/v1/workers/register\n{\n    \"worker_id\": \"hostname-or-random-id\",\n    \"hpc_system\": \"slurm\",  # optional: slurm, pbs, lsf, local\n    \"pipeline_name\": \"MyAnalysis\",  # optional\n    \"pipeline_hash\": \"auto\"  # or provide a specific hash\n}",
+                "tags": [
+                    "Worker Protocol"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/WorkerRegisterRequestRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/WorkerRegisterRequestRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/WorkerRegisterRequestRequest"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/WorkerRegisterResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "HealthCheckResponse": {
+                "type": "object",
+                "description": "200 response body of ``GET health/``. No authentication required.",
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "message",
+                    "status",
+                    "version"
+                ]
+            },
+            "InactiveWorkerCommandsResponse": {
+                "type": "object",
+                "description": "200 response body of ``GET inactive-workers/commands/``.",
+                "properties": {
+                    "inactive_workers": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InactiveWorkerItem"
+                        }
+                    },
+                    "count": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "count",
+                    "inactive_workers"
+                ]
+            },
+            "InactiveWorkerItem": {
+                "type": "object",
+                "description": "One worker with commands still pending, as returned to the daemon.",
+                "properties": {
+                    "worker_id": {
+                        "type": "string"
+                    },
+                    "pipeline_id": {
+                        "type": "integer"
+                    },
+                    "is_active": {
+                        "type": "boolean"
+                    },
+                    "last_heartbeat": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "yaml_path": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "commands": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/WorkerCommandItem"
+                        }
+                    }
+                },
+                "required": [
+                    "commands",
+                    "is_active",
+                    "last_heartbeat",
+                    "pipeline_id",
+                    "worker_id",
+                    "yaml_path"
+                ]
+            },
+            "PipelineRunProgressRequestRequest": {
+                "type": "object",
+                "description": "Body of ``POST pipeline-runs/<id>/progress/``.",
+                "properties": {
+                    "runtime_data": {
+                        "description": "pipeline_runtime.yaml, parsed to a dict."
+                    },
+                    "worker_id": {
+                        "type": "string",
+                        "nullable": true,
+                        "minLength": 1
+                    },
+                    "log_updates": {}
+                },
+                "required": [
+                    "runtime_data"
+                ]
+            },
+            "PipelineRunProgressResponse": {
+                "type": "object",
+                "description": "201 response body of ``POST pipeline-runs/<id>/progress/``.",
+                "properties": {
+                    "progress_id": {
+                        "type": "integer"
+                    },
+                    "tasks_total": {
+                        "type": "integer"
+                    },
+                    "tasks_completed": {
+                        "type": "integer"
+                    },
+                    "progress_percent": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                },
+                "required": [
+                    "progress_id",
+                    "progress_percent",
+                    "tasks_completed",
+                    "tasks_total"
+                ]
+            },
+            "WorkerCommandAckResponse": {
+                "type": "object",
+                "description": "200 response body of ``POST workers/<worker_id>/commands/<id>/ack/``.",
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "status"
+                ]
+            },
+            "WorkerCommandCompleteRequestRequest": {
+                "type": "object",
+                "description": "Body of ``POST workers/<worker_id>/commands/<id>/complete/``.",
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "default": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "default": ""
+                    },
+                    "result": {}
+                }
+            },
+            "WorkerCommandCompleteResponse": {
+                "type": "object",
+                "description": "200 response body of ``POST workers/<worker_id>/commands/<id>/complete/``.",
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "status"
+                ]
+            },
+            "WorkerCommandItem": {
+                "type": "object",
+                "description": "One pending command, as returned to a worker.",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "command_type": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "JSON string; shape depends on command_type (see pype.utils.queue_commands for the per-command schema)."
+                    },
+                    "issued_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "status": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "command_type",
+                    "id",
+                    "issued_at",
+                    "message",
+                    "status"
+                ]
+            },
+            "WorkerCommandPollResponse": {
+                "type": "object",
+                "description": "200 response body of ``GET workers/<worker_id>/commands/``.",
+                "properties": {
+                    "worker_id": {
+                        "type": "string"
+                    },
+                    "commands": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/WorkerCommandItem"
+                        }
+                    }
+                },
+                "required": [
+                    "commands",
+                    "worker_id"
+                ]
+            },
+            "WorkerRegisterRequestRequest": {
+                "type": "object",
+                "description": "Body of ``POST workers/register/``.",
+                "properties": {
+                    "worker_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Caller-chosen identifier for this worker, unique per token."
+                    },
+                    "hpc_system": {
+                        "type": "string",
+                        "default": ""
+                    },
+                    "pipeline_name": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Display name for the pipeline run (bio_pype's run_name)."
+                    },
+                    "pipeline_hash": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "yaml_path": {
+                        "type": "string",
+                        "nullable": true,
+                        "minLength": 1
+                    },
+                    "worker_hostname": {
+                        "type": "string",
+                        "nullable": true,
+                        "minLength": 1
+                    },
+                    "worker_username": {
+                        "type": "string",
+                        "nullable": true,
+                        "minLength": 1
+                    },
+                    "work_directory": {
+                        "type": "string",
+                        "nullable": true,
+                        "minLength": 1
+                    },
+                    "pipeline_metadata": {},
+                    "pipeline_environment": {}
+                }
+            },
+            "WorkerRegisterResponse": {
+                "type": "object",
+                "description": "201 response body of ``POST workers/register/``.",
+                "properties": {
+                    "worker_id": {
+                        "type": "string"
+                    },
+                    "pipeline_id": {
+                        "type": "integer"
+                    },
+                    "pipeline_hash": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "pipeline_hash",
+                    "pipeline_id",
+                    "status",
+                    "worker_id"
+                ]
+            }
+        },
+        "securitySchemes": {
+            "jwtAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "JWT"
+            }
+        }
+    }
+}
