@@ -261,10 +261,10 @@ Steps/Items
 
 
       Pipeline Items
-      ------------
+      --------------
 
       Item Types
-      ^^^^^^^^^
+      ^^^^^^^^^^
 
       1. snippet: Single task execution
       2. pipeline: Nested pipeline execution
@@ -272,7 +272,7 @@ Steps/Items
       4. batch_pipeline: Parallel pipeline execution
 
       Arguments
-      ^^^^^^^^
+      ^^^^^^^^^
 
       Arguments connect inputs/outputs between steps:
 
@@ -292,7 +292,7 @@ Steps/Items
       - constant_arg: Fixed value
 
       Dependencies
-      ^^^^^^^^^^
+      ^^^^^^^^^^^^
 
       Control execution order and data flow:
 
@@ -317,7 +317,7 @@ Steps/Items
                         pipeline_arg: "%(intermediate)s"
 
       Resource Management
-      ----------------
+      -------------------
 
       Override snippet requirements:
 
