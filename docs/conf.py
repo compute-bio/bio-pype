@@ -71,7 +71,7 @@ redoc = [
         "embed": True,
     },
 ]
-redoc_uri = "https://cdn.jsdelivr.net/npm/redoc@next/bundles/redoc.standalone.js"
+redoc_uri = "https://cdn.jsdelivr.net/npm/redoc@2/bundles/redoc.standalone.js"
 
 
 # Add any paths that contain templates here, relative to this directory.
