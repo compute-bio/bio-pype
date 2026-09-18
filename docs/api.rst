@@ -10,6 +10,13 @@ API Documentation
 
    pype
    pype.utils
+   pype.utils.pieline
+   pype.utils.snippets
+   pype.utils.queues
+   pype.utils.queue_base
+   pype.utils.queue_commands
+   pype.utils.profiles
+   pype.utils.runtime
    pype.process
    pype.misc
    pype.logger
@@ -55,7 +62,7 @@ Queue Management
    load_queue_handler
 
 Queue Abstraction
-^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.utils.queue_base
 .. autosummary::
@@ -64,7 +71,7 @@ Queue Abstraction
    BaseQueue
 
 Queue commands
-^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^
 
 .. currentmodule:: pype.utils.queue_commands
 .. autosummary::
