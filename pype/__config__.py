@@ -390,6 +390,35 @@ def reload_pype_queues():
     return PYPE_QUEUES
 
 
+def reload_pype_pipelines():
+    """Reload PYPE_PIPELINES module after environment variable changes.
+
+    This is useful when environment variables (like PYPE_MODULES) are changed
+    after initial import, such as during pipeline resume operations.
+
+    Returns:
+        Reloaded PYPE_PIPELINES module
+    """
+    global PYPE_PIPELINES
+
+    pype_modules = os.environ.get("PYPE_MODULES")
+
+    if pype_modules:
+        PYPE_PIPELINES = import_and_default(
+            os.path.join(pype_modules, "pipelines"),
+            "pipelines",
+            DEFAULT_PYPE_MODULES_PATH,
+        )
+    else:
+        PYPE_PIPELINES = import_and_default(
+            os.environ.get("PYPE_PIPELINES"),
+            "pipelines",
+            DEFAULT_PYPE_MODULES_PATH,
+        )
+
+    return PYPE_PIPELINES
+
+
 def reload_pype_snippets():
     """Reload PYPE_SNIPPETS module after environment variable changes.
 

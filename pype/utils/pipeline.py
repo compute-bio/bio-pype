@@ -110,8 +110,12 @@ def _results_hash(snippet_name: str, results_dict: dict) -> str:
     return hashlib.md5(payload.encode()).hexdigest()
 
 
-def get_visible_pipelines() -> list[str]:
+def get_visible_pipelines(pype_pipelines: Any = PYPE_PIPELINES) -> list[str]:
     """Get list of available pipeline names.
+
+    Args:
+        pype_pipelines: Pipelines package to list, defaulting to the
+            configured one.
 
     Returns:
         list of pipeline names, excluding those starting with __
@@ -121,7 +125,7 @@ def get_visible_pipelines() -> list[str]:
     """
     try:
         visible_pipelines = []
-        pipelines = package_files(PYPE_PIPELINES, ".yaml")
+        pipelines = package_files(pype_pipelines, ".yaml")
         for pipeline in sorted(pipelines):
             pipe_name = Path(pipeline).stem
             if not pipe_name.startswith("__"):
@@ -133,9 +137,23 @@ def get_visible_pipelines() -> list[str]:
         raise PipelineError(f"Failed to list pipelines: {str(e)}") from e
 
 
-def get_pipelines(subparsers, pipes: dict[str, Any]) -> dict[str, Any]:
-    """Get all available pipelines and add them to parser."""
-    pipelines = package_files(PYPE_PIPELINES, ".yaml")
+def get_pipelines(
+    subparsers,
+    pipes: dict[str, Any],
+    pype_pipelines: Any = PYPE_PIPELINES,
+) -> dict[str, Any]:
+    """Get all available pipelines and add them to parser.
+
+    Args:
+        subparsers: Subparsers to register each pipeline on, or None.
+        pipes: Dictionary to store the loaded Pipeline objects in.
+        pype_pipelines: Pipelines package to load from, defaulting to the
+            configured one.
+
+    Returns:
+        Updated dictionary of pipeline name to Pipeline.
+    """
+    pipelines = package_files(pype_pipelines, ".yaml")
     for pipeline in sorted(pipelines):
         try:
             with open(pipeline, "rb") as pipe:
@@ -149,7 +167,9 @@ def get_pipelines(subparsers, pipes: dict[str, Any]) -> dict[str, Any]:
                         subparsers.add_parser(
                             pipe_name, help=help_parser, add_help=False
                         )
-                pipes[pipe_name] = Pipeline(pipeline, pipe_name)
+                pipes[pipe_name] = Pipeline(
+                    pipeline, pipe_name, pype_pipelines=pype_pipelines
+                )
         except AttributeError:
             pass
         except Exception as e:
@@ -477,22 +497,24 @@ def _merge_node(dst: Any, src: Any) -> Any:
     return dst
 
 
-_SUBPIPELINE_STEPS_CACHE: dict[str, set] = {}
-
-
-def _subpipeline_step_ids(pipeline_name: str) -> set:
+def _subpipeline_step_ids(
+    pipeline_name: str, pype_pipelines: Any = PYPE_PIPELINES
+) -> set:
     """Return the set of top-level step ids of a pipeline referenced by name.
 
-    Used to validate dotted dependencies. Resolves the pipeline through the same
-    PYPE_PIPELINES discovery the runtime uses, and caches the result.
+    Args:
+        pipeline_name: Name of the pipeline, without the .yaml extension.
+        pype_pipelines: Pipelines package to search, defaulting to the
+            configured one.
+
+    Returns:
+        Set of the pipeline's top-level step ids.
 
     Raises:
         PipelineError: If the pipeline cannot be found or read.
     """
-    if pipeline_name in _SUBPIPELINE_STEPS_CACHE:
-        return _SUBPIPELINE_STEPS_CACHE[pipeline_name]
     path = None
-    for candidate in package_files(PYPE_PIPELINES, ".yaml"):
+    for candidate in package_files(pype_pipelines, ".yaml"):
         if Path(candidate).stem == pipeline_name:
             path = candidate
             break
@@ -503,9 +525,7 @@ def _subpipeline_step_ids(pipeline_name: str) -> set:
         )
     with open(path, "rb") as handle:
         definition = yaml.safe_load(handle)
-    step_ids = set((definition.get("steps") or {}).keys())
-    _SUBPIPELINE_STEPS_CACHE[pipeline_name] = step_ids
-    return step_ids
+    return set((definition.get("steps") or {}).keys())
 
 
 def resolve_item_arguments(item: "PipelineItem", argv: list[str]) -> Any:
@@ -745,9 +765,11 @@ class Pipeline:
         path: str,
         name: str,
         pype_snippets_module: dict = PYPE_SNIPPETS_MODULES,
+        pype_pipelines: Any = PYPE_PIPELINES,
     ):
         self.__path__ = path
         self.__name__ = name
+        self.__pipelines__ = pype_pipelines
         self.__results__ = []
         with open(self.__path__, "rb") as file:
             pipeline = yaml.safe_load(file)
@@ -872,7 +894,9 @@ class Pipeline:
                     )
                 sub_name = self.steps[head]["name"]
                 try:
-                    sub_steps = _subpipeline_step_ids(sub_name)
+                    sub_steps = _subpipeline_step_ids(
+                        sub_name, self.__pipelines__
+                    )
                 except PipelineError:
                     raise PipelineDependencyError(
                         step_id,
