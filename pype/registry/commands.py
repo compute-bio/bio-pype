@@ -629,7 +629,12 @@ def cmd_publish(args, cache_dir: Path = None):
 
     try:
         builder = RegistryBuilder(str(registry_root))
-        builder.publish(module_path, package_dir, local_snippets=local_snippets)
+        builder.publish(
+            module_path,
+            package_dir,
+            local_snippets=local_snippets,
+            local_pipelines=pype_config.PYPE_PIPELINES,
+        )
         return 0
     except Exception as e:
         logger.error("%s", e)

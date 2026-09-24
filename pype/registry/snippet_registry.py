@@ -15,10 +15,11 @@ Classes:
 
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
+from pype.__config__ import PYPE_PIPELINES
 from pype.registry.extractors import SnippetMetadataExtractor
 from pype.registry.git_utils import get_git_info, run_git
 from pype.registry.metadata import (
@@ -39,7 +40,12 @@ class SnippetRegistry:
     and generates complete manifests suitable for publishing and indexing.
     """
 
-    def __init__(self, workflow_root: str, local_snippets: dict = None):
+    def __init__(
+        self,
+        workflow_root: str,
+        local_snippets: dict = None,
+        local_pipelines: Any = None,
+    ):
         """Initialize registry for a workflow directory.
 
         Args:
@@ -47,12 +53,22 @@ class SnippetRegistry:
             local_snippets: Snippet dict to pass to Pipeline for resolving snippet
                             references. Build by setting PYPE_MODULES and reloading
                             __config__, then calling snippets_modules_list.
+            local_pipelines: Pipelines package to pass to Pipeline for resolving
+                            dotted dependencies (step.sub_step). Build the same
+                            way, from the reloaded __config__.PYPE_PIPELINES.
+                            Without it a pipeline with a dotted dependency is
+                            resolved against whichever package was bound when
+                            pype.utils.pipeline was first imported, which on the
+                            publish path is the built-in one.
         """
         self.root = Path(workflow_root)
         self.git_info = get_git_info(self.root)
         self.extractor = SnippetMetadataExtractor(git_info=self.git_info)
         self._profiles: dict[str, ProfileMetadata] = {}
         self._local_snippets = local_snippets or {}
+        self._local_pipelines = (
+            local_pipelines if local_pipelines is not None else PYPE_PIPELINES
+        )
         self._tracked_files: Optional[set[Path]] = None  # cached on first call
 
     def generate_manifest(
@@ -165,9 +181,7 @@ class SnippetRegistry:
 
         for pattern in [
             "**/snippets/**/*.md",
-            "**/snippet/**/*.md",
             "**/snippets/**/*.py",
-            "**/snippet/**/*.py",
         ]:
             for path in self.root.glob(pattern):
                 _process(path)
@@ -202,13 +216,12 @@ class SnippetRegistry:
         # Keyed by the profile path, so a spec lands on the same key as the
         # .yaml it builds (t2t.yaml.spec -> t2t.yaml).
         pairs: dict[Path, dict[str, Path]] = {}
-        for pattern in ["**/profiles/**/*.yaml", "**/profile/**/*.yaml"]:
+        for pattern in ["**/profiles/**/*.yaml"]:
             for path in self.root.glob(pattern):
                 if keep(path, "profile"):
                     pairs.setdefault(path, {})["profile"] = path
         for pattern in [
             "**/profiles/**/*.yaml.spec",
-            "**/profile/**/*.yaml.spec",
         ]:
             for path in self.root.glob(pattern):
                 if keep(path, "profile spec"):
@@ -255,9 +268,7 @@ class SnippetRegistry:
         build_arguments: list[str] = []
         if spec_path is not None:
             spec = (
-                profile
-                if path is None
-                else ProfileSpec(str(spec_path), name)
+                profile if path is None else ProfileSpec(str(spec_path), name)
             )
             build_arguments = spec.user_arguments()
             # ProfileSpec empties .files during build, so get_profile_interface
@@ -328,10 +339,7 @@ class SnippetRegistry:
             if ns_type:
                 # Normalize common variants
                 ns_type_lower = ns_type.lower()
-                if ns_type_lower in ("env_module", "env_modules"):
-                    tags.add("env_module")
-                else:
-                    tags.add(ns_type_lower)
+                tags.add(ns_type_lower)
 
         # Add programs_load types (may have multiple: "env_module, singularity")
         if programs_load:
@@ -339,27 +347,6 @@ class SnippetRegistry:
                 pl = pl.strip().lower()
                 if pl:
                     tags.add(pl)
-
-        # Extract mode/variant tags from profile name
-        name_lower = name.lower()
-        mode_keywords = [
-            "tumoronly",
-            "tumornormal",
-            "germline",
-            "somatic",
-            "hpc",
-            "gpu",
-            "cpu",
-        ]
-        for kw in mode_keywords:
-            if kw in name_lower:
-                tags.add(kw)
-
-        # Also check for docker/singularity in name
-        if "docker" in name_lower:
-            tags.add("docker")
-        if "singularity" in name_lower:
-            tags.add("singularity")
 
         return sorted(tags)
 
@@ -406,7 +393,7 @@ class SnippetRegistry:
         """
         pipelines = []
         tracked = self._git_tracked_files()
-        for pattern in ["**/pipelines/**/*.yaml", "**/pipeline/**/*.yaml"]:
+        for pattern in ["**/pipelines/**/*.yaml"]:
             for path in self.root.glob(pattern):
                 if path.name.startswith("_") or "__pycache__" in str(path):
                     continue
@@ -435,7 +422,12 @@ class SnippetRegistry:
             PipelineMetadata object
         """
         # Use existing Pipeline class for parsing, using local snippets dict
-        pipeline = Pipeline(str(path), path.stem, self._local_snippets)
+        pipeline = Pipeline(
+            str(path),
+            path.stem,
+            self._local_snippets,
+            pype_pipelines=self._local_pipelines,
+        )
 
         # Delegate interface extraction to introspect
         pi = get_pipeline_interface(pipeline)

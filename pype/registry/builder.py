@@ -26,7 +26,7 @@ Classes:
 
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import yaml
 
@@ -83,7 +83,11 @@ class RegistryBuilder:
         return repo_file
 
     def publish(
-        self, module_path: Path, package_dir: Path, local_snippets: dict = None
+        self,
+        module_path: Path,
+        package_dir: Path,
+        local_snippets: dict = None,
+        local_pipelines: Any = None,
     ) -> Path:
         """Publish a new version of a workflow module to the registry.
 
@@ -94,6 +98,9 @@ class RegistryBuilder:
             module_path: Path to the source workflow module
             package_dir: Destination directory in the registry
                          (e.g. ~/workflows-registry/sci-genomics/somatic/)
+            local_snippets: Snippet dict for resolving snippet references.
+            local_pipelines: Pipelines package for resolving dotted
+                             dependencies, defaulting to the configured one.
 
         Returns:
             Path to the package directory
@@ -112,7 +119,9 @@ class RegistryBuilder:
 
         # Extract workflow info (snippets, pipelines, profiles)
         snippet_registry = SnippetRegistry(
-            str(module_path), local_snippets=local_snippets
+            str(module_path),
+            local_snippets=local_snippets,
+            local_pipelines=local_pipelines,
         )
         manifest = snippet_registry.generate_manifest(name=package_name)
 
