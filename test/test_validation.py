@@ -5,6 +5,9 @@ Tests cover:
 - Parsers (MarkdownSectionParser, VariableTracker, CodeChunkHeaderParser, IODeclarationParser)
 """
 
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -568,3 +571,51 @@ class TestUnescapedPercentDetection(unittest.TestCase):
         located = find_unescaped_percent("name=${file%.txt}")
         self.assertIsNotNone(located)
         self.assertEqual(1, located[0])
+
+
+class TestDottedDependencyResolvesWithoutEnv(unittest.TestCase):
+    """A dotted dep must resolve from the file's own module root.
+
+    `pype validate` and the LSP infer PYPE_MODULES from the file being
+    validated, but __config__ binds PYPE_PIPELINES at import, before that
+    inference happens, so the sub-pipeline of a dotted dependency was reported
+    unresolvable whenever no PYPE_* variable was set.
+
+    This runs in a subprocess because test/__init__.py exports PYPE_PIPELINES
+    for the whole suite, which is exactly the condition that hides the bug.
+    """
+
+    repo_root = Path(__file__).parents[1]
+    fixture = "test/data/pipelines/batch_align_dotted_test.yaml"
+
+    def _validate(self, **env):
+        clean = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("PYPE_")
+        }
+        clean.update(env)
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pype.commands",
+                "validate",
+                "pipeline",
+                self.fixture,
+            ],
+            cwd=self.repo_root,
+            env=clean,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def test_sub_pipeline_is_resolved(self):
+        self.assertNotIn("Invalid dependency", self._validate())
+
+    def test_a_configured_root_still_wins(self):
+        # An explicit root that holds neither the snippets nor the
+        # sub-pipeline must be used as given, not replaced by the file's
+        # location.
+        output = self._validate(PYPE_MODULES=str(self.repo_root / "test"))
+        self.assertIn("ERROR", output)

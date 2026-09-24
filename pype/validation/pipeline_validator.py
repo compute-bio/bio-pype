@@ -13,7 +13,7 @@ from copy import copy
 from pathlib import Path
 from typing import Any, Optional
 
-from pype.__config__ import reload_pype_snippets
+from pype.__config__ import reload_pype_pipelines, reload_pype_snippets
 from pype.argparse import ArgumentParser
 from pype.exceptions import (
     InvalidTemplateVariableMixError,
@@ -42,6 +42,19 @@ from pype.validation.core import (
 )
 
 logger = logging.getLogger("bio_pype_lsp.validation")
+
+# A configured module root, or any granular override, is resolved by
+# __config__ at import with its own precedence, and must not be replaced by
+# the location of the file being validated. Read once, before the first
+# validation can set PYPE_MODULES itself.
+_MODULE_ENV_VARS = (
+    "PYPE_MODULES",
+    "PYPE_SNIPPETS",
+    "PYPE_PROFILES",
+    "PYPE_PIPELINES",
+    "PYPE_QUEUES",
+)
+_MODULES_CONFIGURED = any(os.environ.get(var) for var in _MODULE_ENV_VARS)
 
 
 def _argument_flags(arg: Any) -> list[str]:
@@ -92,6 +105,7 @@ class PipelineValidator(DiagnosticCollector):
         self.pipeline: Optional[Pipeline] = None
         self.workspace_index = WorkspaceIndex(self.context)
         self.pype_snippets_modules: Optional[dict] = None
+        self.pype_pipelines: Any = None
 
         # Server-level caches (shared across all validators)
         if server_caches:
@@ -104,6 +118,9 @@ class PipelineValidator(DiagnosticCollector):
         else:
             self._server_snippet_modules_cache = {}
             self._server_snippet_args_cache = {}
+
+        # Pipelines package per module root, resolved beside the snippets.
+        self._pipelines_cache: dict[str, Any] = {}
 
         # Instance-level caches (for backwards compatibility)
         self._snippet_args_cache: dict[str, dict[str, Any]] = {}
@@ -219,11 +236,20 @@ class PipelineValidator(DiagnosticCollector):
         Args:
             file_path: Path to pipeline file
         """
-        # Set PYPE_MODULES environment variable for snippet loading
+        # Set PYPE_MODULES environment variable for module loading
         pype_modules_path = str(file_path.parents[1])
-        os.environ["PYPE_MODULES"] = pype_modules_path
+        if not _MODULES_CONFIGURED:
+            os.environ["PYPE_MODULES"] = pype_modules_path
 
         # Check server cache first to avoid expensive reload_pype_snippets()
+        # __config__ resolved PYPE_PIPELINES at import, before the root above
+        # was known, so a dotted dependency (step.sub_step) could not find its
+        # sub-pipeline. Resolved per root and handed to Pipeline explicitly,
+        # rather than read off the module global.
+        if pype_modules_path not in self._pipelines_cache:
+            self._pipelines_cache[pype_modules_path] = reload_pype_pipelines()
+        self.pype_pipelines = self._pipelines_cache[pype_modules_path]
+
         if pype_modules_path in self._server_snippet_modules_cache:
             self.pype_snippets_modules = self._server_snippet_modules_cache[
                 pype_modules_path
@@ -246,7 +272,10 @@ class PipelineValidator(DiagnosticCollector):
 
         try:
             self.pipeline = Pipeline(
-                str(file_path), file_path.stem, self.pype_snippets_modules
+                str(file_path),
+                file_path.stem,
+                self.pype_snippets_modules,
+                pype_pipelines=self.pype_pipelines,
             )
 
         except PipelineVersionError as e:
@@ -671,7 +700,10 @@ class PipelineValidator(DiagnosticCollector):
             return
         try:
             sub = Pipeline(
-                str(path), item_name, self.pype_snippets_modules or {}
+                str(path),
+                item_name,
+                self.pype_snippets_modules or {},
+                pype_pipelines=self.pype_pipelines,
             )
             interface = get_pipeline_interface(sub)
         except Exception:
