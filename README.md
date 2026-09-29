@@ -42,7 +42,7 @@ For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedoc
 
 ## Community and Discussions
 
-[Bio-Pype Matrix Room](https://matrix.to/#/%23bio-pype:matrix.org)
+![Matrix](https://img.shields.io/matrix/bio-pype%3Amatrix.org?logo=matrix&label=Bio-Pype%20matrix%20room&link=https%3A%2F%2Fmatrix.to%2F%23%2F%2523bio-pype%3Amatrix.org)
 
 or
 
