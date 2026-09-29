@@ -42,5 +42,9 @@ For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedoc
 
 ## Community and Discussions
 
+[Bio-Pype Matrix Room](https://matrix.to/#/%23bio-pype:matrix.org)
+
+or
+
 [![](https://dcbadge.limes.pink/api/server/dakaAyQhVP)](https://discord.gg/dakaAyQhVP)
 
