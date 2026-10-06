@@ -42,7 +42,7 @@ For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedoc
 
 ## Community and Discussions
 
-[![Chat on Matrix](https://matrix.to/img/matrix-badge.svg)](https://matrix.to/#/#pio-pype:mozilla.org)
+[![Chat on Matrix](https://matrix.to/img/matrix-badge.svg)](https://matrix.to/#/#bio-pype:mozilla.org)
 
 or
 
