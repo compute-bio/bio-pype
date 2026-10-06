@@ -42,9 +42,8 @@ For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedoc
 
 ## Community and Discussions
 
-![Matrix](https://img.shields.io/matrix/bio-pype%3Amatrix.org?logo=matrix&label=Bio-Pype%20matrix%20room&link=https%3A%2F%2Fmatrix.to%2F%23%2F%2523BioPype%3Amatrix.org)
+[![Chat on Matrix](https://matrix.to/img/matrix-badge.svg)](https://matrix.to/#/#pio-pype:mozilla.org)
 
 or
 
 [![](https://dcbadge.limes.pink/api/server/dakaAyQhVP)](https://discord.gg/dakaAyQhVP)
-
