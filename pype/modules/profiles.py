@@ -367,7 +367,11 @@ def build_profiles(parser, profiles_specs_list, argv):
     """
     # lazy imports: pipeline.py → modules/snippets → modules/profiles (circular at module level)
     from pype.modules.snippets import PYPE_SNIPPETS_MODULES
-    from pype.utils.pipeline import PipelineItem, arg_dict_to_str
+    from pype.utils.pipeline import (
+        PipelineItem,
+        arg_dict_to_str,
+        normalize_arguments,
+    )
 
     subparser = parser.add_parser("build", add_help=False)
     subparser.add_argument(
@@ -497,10 +501,7 @@ def build_profiles(parser, profiles_specs_list, argv):
             item_dict = {
                 "name": snippet_name,
                 "type": "snippet",
-                "arguments": [
-                    {"prefix": flag, "pipeline_arg": val}
-                    for flag, val in args_spec.items()
-                ],
+                "arguments": normalize_arguments(args_spec),
                 "depends_on": entry.get("depends_on", []),
             }
             item = PipelineItem(item_dict, PYPE_SNIPPETS_MODULES)

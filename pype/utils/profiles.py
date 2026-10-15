@@ -14,9 +14,8 @@ Key functions:
 import os
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass
 from dataclasses import fields as dc_fields
-from dataclasses import is_dataclass
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -313,6 +312,29 @@ def print_checks(check: dict[str, Any], profile_dict: dict[str, Any]) -> None:
             )
 
 
+def _arg_template_variables(value: Any) -> set:
+    """Collect %(key)s refs from a build arg, walking into composite_arg values.
+
+    Handles plain strings, lists of values and the extended dict form
+    ({type: composite_arg, value: {snippet_name, result_key, result_arguments}}),
+    recursing into result_arguments so nested composites are covered too.
+    """
+    refs: set = set()
+    if isinstance(value, str):
+        refs.update(template_variables(value))
+    elif isinstance(value, list):
+        for v in value:
+            refs |= _arg_template_variables(v)
+    elif isinstance(value, dict):
+        inner = value.get("value", value)
+        if isinstance(inner, dict) and "result_arguments" in inner:
+            for v in inner["result_arguments"].values():
+                refs |= _arg_template_variables(v)
+        elif not isinstance(inner, dict):
+            refs |= _arg_template_variables(inner)
+    return refs
+
+
 def get_profiles_specs(
     profs_specs: dict[str, "ProfileSpec"],
 ) -> dict[str, "ProfileSpec"]:
@@ -508,16 +530,12 @@ class ProfileSpec(Profile):
         """
         all_refs: set = set()
         auto_keys: set = {"source_urls"}
-
-        for entry in self.spec_files.values():
+        for file_key, entry in self.spec_files.items():
             if not isinstance(entry, dict):
                 continue
-            results_key = entry.get("target", {}).get("results_key")
-            if results_key:
-                auto_keys.add(results_key)
+            auto_keys.add(file_key)
             for val in entry.get("build", {}).get("args", {}).values():
-                if isinstance(val, str):
-                    all_refs.update(template_variables(val))
+                all_refs.update(_arg_template_variables(val))
 
         # Variable values may also reference user args (e.g. %(ref_dir)s/annotation)
         for val in getattr(self, "variables", {}).values():
