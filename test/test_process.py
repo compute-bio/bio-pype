@@ -253,6 +253,52 @@ class TestCommand(unittest.TestCase):
         # Both share the same parent dir → 1 unique bind mount
         self.assertLessEqual(len(unique_volumes), 2)
 
+    def test_overlay_outputs_same_directory_are_bound(self):
+        """Every output path handed to the container must sit in a bound dir."""
+        from pype.utils.overlay import OverlayStorageBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out", "tables")
+            outs = [os.path.join(out_dir, n) for n in ("recal.txt", "dup.txt")]
+            os.makedirs(out_dir)
+            cmd = Command(
+                "tool --recal %s --dup %s" % tuple(outs),
+                self.mock_log,
+                self.mock_profile,
+                name="overlay_siblings",
+            )
+            cmd.backend = OverlayStorageBackend(self.mock_log)
+            cmd.docker = DockerConfig(
+                exec_path=Path("/usr/bin/singularity"), runtime="singularity"
+            )
+            cmd.tmp = Path(tmp) / "tmp"
+            cmd.tmp.mkdir()
+            cmd.profile = MagicMock()
+            cmd.profile.__name__ = "test_profile"
+            cmd.namespace = MagicMock(type="docker", docker_extra_args="")
+            cmd.namespace.name = "img"
+            cmd.namespace.last.return_value = "img.sif"
+            for out in outs:
+                cmd.add_output(out)
+
+            with patch("pype.utils.overlay.PYPE_OVERLAY_SCRATCH", tmp), patch.object(
+                Command, "_spawn"
+            ):
+                cmd.run()
+
+            argv = cmd.cmd
+            binds = [
+                a.split(":")[1] for i, a in enumerate(argv[:-1])
+                if argv[i - 1] == "--bind" and ":" in a
+            ]
+            args = {argv[i]: argv[i + 1] for i in range(len(argv) - 1)}
+            for flag in ("--recal", "--dup"):
+                self.assertIn(
+                    os.path.dirname(args[flag]),
+                    binds,
+                    f"{flag} -> {args[flag]} is not inside a bound directory",
+                )
+
     def test_multiple_outputs_same_directory(self):
         """Test multiple output files in same directory are handled correctly."""
         cmd = Command("test", self.mock_log, self.mock_profile)

@@ -337,32 +337,6 @@ class Command:
                     existing.mode = "rw"
                 return
 
-        # If an overlay volume covers this output's parent dir, redirect the
-        # docker host-side path to scratch so container writes land there.
-        if output and self.overlay_volumes:
-            ov = next(
-                (
-                    ov
-                    for ov in self.overlay_volumes
-                    if ov.original_dir == volume.to_bind
-                ),
-                None,
-            )
-            if ov is not None:
-                random_str = generate_uid(12, False)
-                bind_base = (
-                    Path(volume.bind_prefix)
-                    / random_str
-                    / Path(ov.scratch_dir).name
-                )
-                volume.to_bind = ov.scratch_dir
-                volume.bind_volume = str(bind_base)
-                volume.bind_file = (
-                    str(bind_base / Path(path).name)
-                    if ov.original_dir != str(Path(path))
-                    else str(bind_base)
-                )
-
         new_to_bind = (
             volume.to_bind
         )  # effective mount root (parent dir for outputs)
@@ -377,6 +351,23 @@ class Command:
             elif has_same_basedir(path, path_i) and has_same_mode:
                 volume.replace_bind_dirname(self.volumes[i].bind_volume)
         self.volumes.append(volume)
+
+    def _redirect_overlay_volumes(self) -> None:
+        """Point output mounts at their overlay scratch dir (host side only).
+
+        Runs after ``add_volume`` has merged volumes on the real host paths, so
+        container-side paths are identical to a non-overlay run; only the host
+        directory that is bound changes. Outputs sharing a parent share one
+        scratch dir, and ``normalize_volumes`` then keeps a single bind.
+        """
+        scratch = {
+            ov.original_dir: ov.scratch_dir
+            for ov in self.overlay_volumes
+            if ov.harvest
+        }
+        for volume in self.volumes:
+            if volume.output and volume.to_bind in scratch:
+                volume.to_bind = scratch[volume.to_bind]
 
     def _reconcile_overlapping_volumes(self) -> None:
         """Resolve read-only volumes that sit inside a writable mount.
@@ -559,6 +550,7 @@ class Command:
         # Every volume is declared at this point: resolve read-only paths that
         # sit inside a writable mount before any path is substituted.
         self._reconcile_overlapping_volumes()
+        self._redirect_overlay_volumes()
 
         if exec_file is not None:
             self.replace_values_in_code(exec_file)
