@@ -594,6 +594,21 @@ class Command:
                 if self.cmd[i] == volume.path or self.cmd[i] == volume.to_bind:
                     cmd[i] = volume.bind_file
 
+        # An argument that points inside a bound directory (e.g. an index
+        # prefix such as <dir>/idx next to <dir>/idx.pac) follows its mount.
+        # Longest matching directory wins; exact matches above are kept.
+        for i, token in enumerate(self.cmd):
+            if cmd[i] != token:
+                continue
+            parents = [
+                v
+                for v in self.volumes
+                if token.startswith(v.path.rstrip(os.sep) + os.sep)
+            ]
+            if parents:
+                v = max(parents, key=lambda v: len(v.path))
+                cmd[i] = v.bind_file + token[len(v.path.rstrip(os.sep)) :]
+
         # Then get deduplicated volumes for bind mounts
         unique_volumes = self.normalize_volumes()
 

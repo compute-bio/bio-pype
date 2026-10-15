@@ -299,6 +299,38 @@ class TestCommand(unittest.TestCase):
                     f"{flag} -> {args[flag]} is not inside a bound directory",
                 )
 
+    def test_argument_inside_bound_directory_is_translated(self):
+        """An index prefix under a bound input dir maps into the container."""
+        with tempfile.TemporaryDirectory() as tmp:
+            idx_dir = os.path.join(tmp, "genome")
+            os.makedirs(idx_dir)
+            prefix = os.path.join(idx_dir, "idx")
+            cmd = Command(
+                f"tool {prefix}",
+                self.mock_log,
+                self.mock_profile,
+                name="prefix_arg",
+            )
+            cmd.docker = DockerConfig(
+                exec_path=Path("/usr/bin/singularity"), runtime="singularity"
+            )
+            cmd.tmp = Path(tmp) / "tmp"
+            cmd.tmp.mkdir()
+            cmd.profile = MagicMock()
+            cmd.profile.__name__ = "test_profile"
+            cmd.namespace = MagicMock(type="docker", docker_extra_args="")
+            cmd.namespace.name = "img"
+            cmd.namespace.last.return_value = "img.sif"
+            cmd.add_input(idx_dir)
+
+            with patch.object(Command, "_spawn"):
+                cmd.run()
+
+            token = cmd.cmd[-1]
+            self.assertNotEqual(token, prefix)
+            self.assertTrue(token.startswith("/var/lib/pype/"), token)
+            self.assertEqual(os.path.basename(token), "idx")
+
     def test_multiple_outputs_same_directory(self):
         """Test multiple output files in same directory are handled correctly."""
         cmd = Command("test", self.mock_log, self.mock_profile)
