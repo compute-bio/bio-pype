@@ -594,20 +594,25 @@ class Command:
                 if self.cmd[i] == volume.path or self.cmd[i] == volume.to_bind:
                     cmd[i] = volume.bind_file
 
-        # An argument that points inside a bound directory (e.g. an index
-        # prefix such as <dir>/idx next to <dir>/idx.pac) follows its mount.
-        # Longest matching directory wins; exact matches above are kept.
-        for i, token in enumerate(self.cmd):
-            if cmd[i] != token:
-                continue
-            parents = [
-                v
-                for v in self.volumes
-                if token.startswith(v.path.rstrip(os.sep) + os.sep)
-            ]
-            if parents:
-                v = max(parents, key=lambda v: len(v.path))
-                cmd[i] = v.bind_file + token[len(v.path.rstrip(os.sep)) :]
+        # Arguments that only contain a volume path (<dir>/idx next to a bound
+        # <dir>, --arg=/path, or a quoted "-Dx=/path" option string) follow
+        # the mount too. A path matches only as a whole: not glued to name
+        # characters on either side, longest volume path first. Exact matches
+        # above are kept.
+        sub_map: dict[str, str] = {}
+        for volume in self.volumes:
+            if len(volume.path) > 1 and volume.path not in sub_map:
+                sub_map[volume.path] = volume.bind_file
+        if sub_map:
+            pattern = re.compile(
+                r"(?<![\w.\-/])(?:%s)(?![\w.\-])"
+                % "|".join(
+                    re.escape(p) for p in sorted(sub_map, key=len, reverse=True)
+                )
+            )
+            for i, token in enumerate(self.cmd):
+                if cmd[i] == token:
+                    cmd[i] = pattern.sub(lambda m: sub_map[m.group(0)], token)
 
         # Then get deduplicated volumes for bind mounts
         unique_volumes = self.normalize_volumes()

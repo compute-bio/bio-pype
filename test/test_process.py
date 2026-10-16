@@ -331,6 +331,45 @@ class TestCommand(unittest.TestCase):
             self.assertTrue(token.startswith("/var/lib/pype/"), token)
             self.assertEqual(os.path.basename(token), "idx")
 
+    def test_path_embedded_in_argument_is_translated(self):
+        """Host paths inside X=path or quoted option strings map to the container."""
+        with tempfile.TemporaryDirectory() as tmp:
+            in_file = os.path.join(tmp, "in.bam")
+            Path(in_file).touch()
+            tmp_dir = Path(tmp) / "tmp"
+            tmp_dir.mkdir()
+            cmd = Command(
+                f'tool --in={in_file} --opts "-Xm1 -Dtmp={tmp_dir}" '
+                f"--keep={in_file}.bak --other={tmp}/nothing/{tmp_dir.name}",
+                self.mock_log,
+                self.mock_profile,
+                name="embedded_path",
+            )
+            cmd.docker = DockerConfig(
+                exec_path=Path("/usr/bin/singularity"), runtime="singularity"
+            )
+            cmd.tmp = tmp_dir
+            cmd.profile = MagicMock()
+            cmd.profile.__name__ = "test_profile"
+            cmd.namespace = MagicMock(type="docker", docker_extra_args="")
+            cmd.namespace.name = "img"
+            cmd.namespace.last.return_value = "img.sif"
+            cmd.add_input(in_file)
+
+            with patch.object(Command, "_spawn"):
+                cmd.run()
+
+            args = cmd.cmd[cmd.cmd.index("tool") :]
+            self.assertTrue(args[1].startswith("--in=/var/lib/pype/"), args[1])
+            self.assertEqual(os.path.basename(args[1]), "in.bam")
+            opts = args[3]
+            self.assertTrue(opts.startswith("-Xm1 -Dtmp=/var/lib/pype/"), opts)
+            self.assertNotIn(str(tmp_dir), opts)
+            # a longer name sharing the prefix, and a path merely ending in the
+            # volume's name, must not be rewritten
+            self.assertEqual(args[4], f"--keep={in_file}.bak")
+            self.assertEqual(args[5], f"--other={tmp}/nothing/{tmp_dir.name}")
+
     def test_multiple_outputs_same_directory(self):
         """Test multiple output files in same directory are handled correctly."""
         cmd = Command("test", self.mock_log, self.mock_profile)
