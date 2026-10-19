@@ -1490,6 +1490,18 @@ def exec_snippet_unit(
                 "Dedup: snippet %s outputs already scheduled, reusing job %s"
                 % (item.name, existing_run_id)
             )
+            if existing_run_id and item.jobs:
+                # The shared job is still pending in the runtime file: widen
+                # its dependencies so it runs once, after every consumer's
+                # upstream is done.
+                rt = Runtime(PipelineLogDir(log.__path__).runtime_yaml)
+                deps = rt.read()[existing_run_id].get("dependencies") or []
+                merged = list(dict.fromkeys(deps + list(item.jobs)))
+                rt.update(
+                    existing_run_id,
+                    dependencies=[j for j in merged if j != existing_run_id],
+                )
+                rt.flush()
             return [existing_run_id] if existing_run_id else []
         # Conflict check: different snippet claiming same path
         for key, path in flat_results:
