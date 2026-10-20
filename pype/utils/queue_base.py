@@ -39,6 +39,7 @@ from pype.utils.carbon import (
 )
 from pype.utils.compute_bio_api import initialize_api_watcher, stop_api_watchers
 from pype.utils.logs import PipelineLogDir, QueueLogDir
+from pype.utils.overlay import _resolve_backend
 from pype.utils.progress import ProgressDisplay
 from pype.utils.queues import (
     ResourceManager,
@@ -1005,6 +1006,32 @@ class BaseQueue(ABC):
         """
         pass
 
+    def _clean_after_completion(self, run_id: str) -> None:
+        """Remove the paths a completed job's step declared in clean_after.
+
+        Runs on the loop thread, so the runtime keeps a single writer. A
+        failure is logged and never fails the run.
+        """
+        paths = self.runtime.read().get(run_id, {}).get("clean_after")
+        if not paths:
+            return
+        try:
+            self._clean_outputs(paths)
+        except Exception as e:
+            self.log.log.warning(
+                "clean_after for %s failed: %s" % (run_id, e)
+            )
+
+    def _clean_outputs(self, paths: list[str]) -> None:
+        """Remove finished intermediates through the storage backend.
+
+        Override where outputs live somewhere the backend cannot reach from
+        here (e.g. a cloud queue's snapshot registry).
+        """
+        for path, ok in _resolve_backend(self.log).remove(paths).items():
+            if ok:
+                self.log.log.info("clean_after: removed %s" % path)
+
     def _read_job_resource_samples(
         self, run_id: str, job_data: dict[str, Any]
     ) -> Optional[list[dict[str, Any]]]:
@@ -1122,6 +1149,7 @@ class BaseQueue(ABC):
                         self._terminal_jobs_handled.add(terminal_key)
                         self.log.log.debug(f"[COMPLETED] {run_id}")
                         self._on_job_terminal(run_id, "completed")
+                        self._clean_after_completion(run_id)
 
                 elif status == "cancelled":
                     if self.runtime.update(

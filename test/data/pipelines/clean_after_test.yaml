@@ -1,0 +1,25 @@
+info:
+  description: a consumer step that cleans the intermediate it consumed
+  date: '2026-10-20'
+  api: 2.1.0
+  arguments:
+    in_fa: Input
+    mid_fa: Intermediate
+    out_fa: Output
+steps:
+  step_make:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(in_fa)s'
+      '-o': '%(mid_fa)s'
+  step_use:
+    name: complement_fa
+    type: snippet
+    depends_on:
+    - step_make
+    clean_after:
+    - '%(mid_fa)s'
+    arguments:
+      '-i': '%(mid_fa)s'
+      '-o': '%(out_fa)s'

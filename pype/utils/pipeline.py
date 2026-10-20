@@ -365,6 +365,8 @@ def build_dag_structure(steps: dict[str, Any]) -> list[dict[str, Any]]:
             item["final_outputs"] = step["final_outputs"]
         if "batch_align" in step:
             item["batch_align"] = step["batch_align"]
+        if "clean_after" in step:
+            item["clean_after"] = step["clean_after"]
 
         items.append(item)
 
@@ -614,6 +616,17 @@ class PipelineItem:
         self.requirements = {}
         self.depends_on = item.get("depends_on", [])
         self.final_outputs: list[str] = item.get("final_outputs", [])
+        # Paths removed once this step's job completes. Same value syntax as
+        # arguments (templates, composite_arg); the key is an internal label.
+        self.clean_after: Optional[PipelineItemArguments] = None
+        if item.get("clean_after"):
+            self.clean_after = PipelineItemArguments()
+            for argument in normalize_arguments(
+                {"clean_after": item["clean_after"]}
+            ):
+                self.clean_after.add_argument(
+                    argument, argument.get("type", "argv_arg")
+                )
         self.snippet: Optional[Snippet] = (
             None  # Flat list of dependency step IDs
         )
@@ -834,6 +847,16 @@ class Pipeline:
         """
         types = {sid: self.steps[sid].get("type") for sid in self.steps}
         for step_id in self.steps:
+            if self.steps[step_id].get("clean_after") and types[step_id] != (
+                "snippet"
+            ):
+                raise PipelineDependencyError(
+                    step_id,
+                    "clean_after",
+                    "clean_after is only valid on a snippet, not a %s"
+                    % types[step_id],
+                    self.__name__,
+                )
             align = _normalize_batch_align(
                 self.steps[step_id].get("batch_align")
             )
@@ -1745,6 +1768,16 @@ def exec_snippet(
     results = exec_snippet_unit(
         item, arg_dict, queue, profile, log, progress, registry=registry
     )
+    if item.clean_after and results:
+        # The queue removes these once the job completes (BaseQueue).
+        cleaned = item.clean_after.to_dict(argv).get("clean_after", [])
+        if not isinstance(cleaned, list):
+            cleaned = [cleaned]
+        paths = [str(p) for p in flat_list(cleaned)]
+        rt = Runtime(PipelineLogDir(log.__path__).runtime_yaml)
+        for run_id in results:
+            rt.update(run_id, clean_after=paths)
+        rt.flush()
     return results
 
 

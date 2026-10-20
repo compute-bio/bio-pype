@@ -451,6 +451,7 @@ class ParallelQueue(BaseQueue):
                 ):
                     self.log.log.debug(f"[COMPLETED] {run_id}")
                     self._on_job_terminal(run_id, "completed")
+                    self._clean_after_completion(run_id)
             elif exit_code in (-signal.SIGTERM, -signal.SIGKILL):
                 if self.runtime.update(
                     run_id,

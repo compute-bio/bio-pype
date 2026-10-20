@@ -606,6 +606,45 @@ run on the restart.
    per-iteration pruning is planned; until then, prefer adding new samples
    before cleaning up intermediates if the feeding steps are expensive.
 
+Cleaning Up Intermediates
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``snippet`` step can remove files it has finished with using the optional
+``clean_after`` key. It is a list of values written exactly like argument
+values, so templates and composite arguments both work. No flag is given,
+because nothing is passed to the snippet:
+
+.. code-block:: yaml
+
+    steps:
+      step_gather:
+        name: gatk_gather_bqsr_reports
+        type: snippet
+        depends_on: [step_bqsr]
+        clean_after:
+          - '%(partials_dir)s'
+          - type: composite_arg
+            value:
+              snippet_name: gatk_base_recalibrator
+              result_key: report
+              result_arguments:
+                --out: '%(bsqr_table)s'
+        arguments:
+          --input: '%(bsqr_table)s'
+
+When the job of that step completes, the queue removes the resolved paths
+through the storage backend, so the same declaration works on a local
+filesystem and on a cloud queue. On the Scaleway queue the registry entries are
+dropped and a snapshot is deleted once nothing in the registry names it any
+more.
+
+Nothing is removed when the job fails or is cancelled, so a resume still finds
+its inputs. The step that declares ``clean_after`` should be the last consumer
+of the files: Bio_pype does not check whether another step still needs them.
+Give the producer ``final_outputs`` so that a later run treats it as complete
+instead of rebuilding what was cleaned. ``clean_after`` is accepted on
+``snippet`` steps only.
+
 Output Path Conflicts
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -620,7 +659,9 @@ anything:
 
 This usually means two steps were given the same output argument by mistake.
 Note that the *same* snippet producing the *same* outputs twice is not a
-conflict: that case is deduplicated and both steps share one job.
+conflict: that case is deduplicated and both steps share one job. The shared
+job waits for the upstream jobs of every step it stands for, so it runs once,
+after all of them.
 
 Running Pipelines
 -----------------

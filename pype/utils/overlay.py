@@ -42,6 +42,26 @@ class OverlayVolume:
     harvest: bool = True
 
 
+def _remove_local_paths(paths: list[str], logger) -> dict[str, bool]:
+    """Delete files or directories on the local filesystem.
+
+    A path that is already gone counts as removed. A failure is logged and
+    reported as False; it never raises, so cleanup cannot fail a run.
+    """
+    removed = {}
+    for path in paths:
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.remove(path)
+            removed[path] = True
+        except OSError as e:
+            logger.warning("Could not remove %s: %s" % (path, e))
+            removed[path] = False
+    return removed
+
+
 class DirectStorageBackend:
     """No-op backend: files are read and written directly on the local filesystem."""
 
@@ -79,6 +99,10 @@ class DirectStorageBackend:
         return {
             p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
         }
+
+    def remove(self, paths: list[str]) -> dict[str, bool]:
+        """Delete finished intermediates; {path: removed}."""
+        return _remove_local_paths(paths, self._log)
 
     def recorded_sizes(self, paths: list[str]) -> dict[str, int]:
         """Sizes known without touching storage. Empty here, by definition.
@@ -216,6 +240,10 @@ class OverlayStorageBackend:
         return {
             p: os.path.getsize(p) if os.path.exists(p) else None for p in paths
         }
+
+    def remove(self, paths: list[str]) -> dict[str, bool]:
+        """Delete finished intermediates; {path: removed}."""
+        return _remove_local_paths(paths, self._log)
 
     def recorded_sizes(self, paths: list[str]) -> dict[str, int]:
         """Sizes known without touching storage. Empty here, by definition.

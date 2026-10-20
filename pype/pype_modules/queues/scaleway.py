@@ -3297,6 +3297,55 @@ class ScalewayQueue(BaseQueue):
             self.log.log.warning(f"Failed to save working registry: {e}")
             tmp.unlink(missing_ok=True)
 
+    def _clean_outputs(self, paths: list[str]) -> None:
+        """Forget finished intermediates and free the snapshots left empty.
+
+        Files inside a snapshot are never edited in place: the registry
+        entries are dropped, which is what makes them unreachable, and a
+        snapshot is deleted only once nothing in the registry names it.  One
+        still holding other outputs (after compaction) is left for a later
+        compaction or purge.  Acts on the queue's own registry, not through
+        StorageBackend, so there is a single writer.
+        """
+        doomed = {
+            key
+            for key in self._working_registry
+            for path in paths
+            if key == path or key.startswith(path.rstrip("/") + "/")
+        }
+        if not doomed:
+            return
+        freed = {
+            self._working_registry.pop(key).get("snapshot_id")
+            for key in doomed
+        } - {None}
+        self._save_working_registry()
+        still_named = {
+            entry.get("snapshot_id")
+            for entry in self._working_registry.values()
+        }
+        for snapshot_id in sorted(
+            freed - still_named - self._build_snapshot_ids
+        ):
+            try:
+                if self._storage_api.get_snapshot(snapshot_id).get(
+                    "references"
+                ):
+                    self.log.log.warning(
+                        "clean_after: snapshot %s is still referenced, "
+                        "kept" % snapshot_id
+                    )
+                    continue
+                self._storage_api.delete_snapshot(snapshot_id)
+                self.log.log.info(
+                    "clean_after: deleted snapshot %s" % snapshot_id
+                )
+            except Exception as e:
+                self.log.log.warning(
+                    "clean_after: could not delete snapshot %s: %s"
+                    % (snapshot_id, e)
+                )
+
     def _initialize_queue(self) -> None:
         # Workflow slug: basename of PYPE_MODULES path (e.g. "somatic" from ~/pype_modules/somatic).
         pype_modules = os.environ.get("PYPE_MODULES", "").rstrip("/")
