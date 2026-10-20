@@ -314,5 +314,34 @@ class TestBatchAlignRuntime(unittest.TestCase):
             )
 
 
+class TestDedupMergesDependencies(TestBatchAlignRuntime):
+    """A deduplicated step keeps the dependencies of every caller."""
+
+    def test_shared_job_waits_for_every_caller_upstream(self):
+        dag = _run(
+            self.subparsers,
+            "dedup_deps_test",
+            [
+                "--in_a", "a.fa",
+                "--in_b", "b.fa",
+                "--out_a", "a.low",
+                "--out_b", "b.low",
+                "--shared_in", "s.fa",
+                "--shared_out", "s.rev",
+                "--use_out_a", "a.cpl",
+                "--use_out_b", "b.cpl",
+            ],
+        )  # fmt: skip
+        shared = [k for k in dag if k.startswith("reverse_fa_s.fa:")]
+        self.assertEqual(shared, ["reverse_fa_s.fa:s.rev"])
+        self.assertEqual(
+            dag["reverse_fa_s.fa:s.rev"], ["lower_fa:a.low", "lower_fa:b.low"]
+        )
+        for out in ("a.cpl", "b.cpl"):
+            self.assertIn("reverse_fa_s.fa:s.rev", dag["complement_fa:" + out])
+        self.assertEqual(dag["lower_fa:a.low"], [])
+        self.assertEqual(dag["lower_fa:b.low"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
