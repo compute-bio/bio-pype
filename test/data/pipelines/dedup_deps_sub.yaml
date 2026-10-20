@@ -1,0 +1,24 @@
+info:
+  description: sub-pipeline whose dependency-less step is shared between callers
+  date: '2026-10-20'
+  api: 2.1.0
+  arguments:
+    shared_in: Input of the shared step
+    shared_out: Output of the shared step
+    use_in: Input of the consumer
+    use_out: Output of the consumer
+steps:
+  step_shared:
+    name: reverse_fa
+    type: snippet
+    arguments:
+      '-i': '%(shared_in)s'
+      '-o': '%(shared_out)s'
+  step_use:
+    name: complement_fa
+    type: snippet
+    depends_on:
+    - step_shared
+    arguments:
+      '-i': '%(use_in)s'
+      '-o': '%(use_out)s'

@@ -1,0 +1,46 @@
+info:
+  description: two callers of a sub-pipeline whose first step is deduplicated
+  date: '2026-10-20'
+  api: 2.1.0
+  arguments:
+    in_a: Input of producer A
+    in_b: Input of producer B
+    out_a: Output of producer A
+    out_b: Output of producer B
+    shared_in: Input of the shared step
+    shared_out: Output of the shared step
+    use_out_a: Consumer output for A
+    use_out_b: Consumer output for B
+steps:
+  step_a:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(in_a)s'
+      '-o': '%(out_a)s'
+  step_b:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(in_b)s'
+      '-o': '%(out_b)s'
+  step_sub_a:
+    name: dedup_deps_sub
+    type: pipeline
+    depends_on:
+    - step_a
+    arguments:
+      --shared_in: '%(shared_in)s'
+      --shared_out: '%(shared_out)s'
+      --use_in: '%(out_a)s'
+      --use_out: '%(use_out_a)s'
+  step_sub_b:
+    name: dedup_deps_sub
+    type: pipeline
+    depends_on:
+    - step_b
+    arguments:
+      --shared_in: '%(shared_in)s'
+      --shared_out: '%(shared_out)s'
+      --use_in: '%(out_b)s'
+      --use_out: '%(use_out_b)s'
