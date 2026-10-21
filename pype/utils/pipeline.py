@@ -635,6 +635,8 @@ class PipelineItem:
         # dotted dependencies (step.sub_step). None until the item has run.
         self.sub_step_results: Optional[dict[str, Any]] = None
         self.sub_step_children: Optional[dict[str, Any]] = None
+        # True when every leaf step of a sub-pipeline has its finals present
+        self.sub_finalized: bool = False
         # Opt-in per-iteration dependency alignment: {dep -> batch key or None
         # for positional}. Empty (the default) keeps the legacy fan-in where
         # every iteration waits for every iteration of the producer.
@@ -1231,7 +1233,9 @@ class Pipeline:
                     if item.batch_groups is not None
                     else 1
                 )
-                if done and done == total:
+                if (done and done == total) or item.sub_finalized:
+                    # a sub-pipeline counts as finalized when all its leaf
+                    # steps are: nothing downstream has to wait for it
                     registry.finalized_steps.add(qualified)
                 elif done:
                     log.log.info(
@@ -1800,6 +1804,21 @@ def exec_pipeline_unit(
             item.jobs,
             registry=registry,
         )
+        if registry is not None:
+            depended = {
+                dep.split(".", 1)[0]
+                for sub in this_pipeline.pipelineitems
+                for dep in getattr(sub, "depends_on", [])
+            }
+            leaves = [
+                sub.step_id
+                for sub in this_pipeline.pipelineitems
+                if sub.step_id and sub.step_id not in depended
+            ]
+            item.sub_finalized = bool(leaves) and all(
+                registry.qualified(leaf) in registry.finalized_steps
+                for leaf in leaves
+            )
     finally:
         if registry is not None and item.step_id:
             registry.step_path.pop()

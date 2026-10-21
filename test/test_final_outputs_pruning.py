@@ -435,6 +435,34 @@ class TestFeederOutsideFinalizedSubPipeline(PruningCase):
         )
         self.assertEqual([], self.dangling_dependencies())
 
+    def test_step_after_finalized_sub_pipeline_does_not_keep_the_feeder(self):
+        """qc after a finalized sub-pipeline must not inherit its feeder.
+
+        The sub-pipeline is skipped (finals present), so the step after it
+        used to be handed the feeder's job as a dependency, which kept the
+        feeder alive for a deliverable that already exists.
+        """
+        _touch(self.c_fa)
+        jobs = self.run_pipeline(
+            "prune_parent_consumer_test", ["--d_fa", self.d_fa]
+        )
+        self.assertNotIn("a.fa", jobs, "the feeder has no consumer left")
+        self.assertNotIn("b.fa", jobs)
+        self.assertEqual("pending", jobs.get("d.fa"))
+        self.assertEqual([], self.dangling_dependencies())
+        run = sorted(os.listdir(LOG_ROOT))[-1]
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
+            data = yaml.safe_load(fh)
+        self.assertEqual(
+            [[]],
+            [
+                job.get("dependencies") or []
+                for key, job in data.items()
+                if not key.startswith("__")
+            ],
+            "the step after the finalized sub-pipeline has nothing to wait for",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
