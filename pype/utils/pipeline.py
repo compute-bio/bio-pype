@@ -1040,6 +1040,74 @@ class Pipeline:
                 )
         rt.flush()
 
+    @staticmethod
+    def _prune_orphan_jobs(
+        registry: PipelineRegistry, runtime_file: str, log: Any
+    ) -> None:
+        """Remove the jobs that pruning made unnecessary from the runtime file.
+
+        Nothing runs before the pipeline is fully assembled, so a pruned job
+        is dropped, not left behind as cancelled. First the jobs
+        ``_prune_upstream_jobs`` marked cancelled are joined by every pending
+        job that owns no final output, has at least one dependent and whose
+        dependents are all pruned. This works on the job graph, not on the
+        step tree, so it reaches feeders declared outside the sub-pipeline
+        that holds the finals. Jobs without dependents (qc, reports) are never
+        touched. Then the pruned jobs are deleted and no remaining job keeps
+        them as a dependency.
+        """
+        final_run_ids = set()
+        for row in registry.manifest:
+            if row.get("final", "").lower() != "true":
+                continue
+            h = registry.jobs_by_path.get(row.get("path", ""))
+            if h and registry.jobs_by_hash.get(h):
+                final_run_ids.add(registry.jobs_by_hash[h])
+
+        rt = Runtime(runtime_file)
+        jobs = rt.job_entries()
+        dependents: dict[str, list[str]] = {}
+        for run_id, job in jobs.items():
+            for dep in job.get("dependencies") or []:
+                dependents.setdefault(dep, []).append(run_id)
+
+        cancelled = JobStatus.CANCELLED.value
+        status = {run_id: job.get("status") for run_id, job in jobs.items()}
+        changed = True
+        while changed:
+            changed = False
+            for run_id, consumers in dependents.items():
+                if (
+                    status.get(run_id) == JobStatus.PENDING.value
+                    and run_id not in final_run_ids
+                    and all(status.get(c) == cancelled for c in consumers)
+                ):
+                    status[run_id] = cancelled
+                    changed = True
+        pruned = {r for r, st in status.items() if st == cancelled}
+        if not pruned:
+            return
+
+        def drop(data):
+            for run_id in pruned:
+                data.pop(run_id, None)
+            for job in data.values():
+                if isinstance(job, dict) and job.get("dependencies"):
+                    job["dependencies"] = [
+                        d for d in job["dependencies"] if d not in pruned
+                    ]
+
+        rt.apply(drop)
+        rt.flush()
+        for h, run_id in registry.jobs_by_hash.items():
+            if run_id in pruned:
+                registry.jobs_by_hash[h] = None
+        for run_id in sorted(pruned):
+            log.log.info(
+                "Pruned job %s (%s) removed from the runtime file"
+                % (run_id[:8], jobs[run_id].get("name", ""))
+            )
+
     def submit(
         self,
         parser: ArgumentParser,
@@ -1201,6 +1269,7 @@ class Pipeline:
         self.__step_children__ = step_children
 
         if is_root:
+            self._prune_orphan_jobs(registry, runtime_file, log)
             manifest_path = PipelineLogDir(log.__path__).pipeline_outputs_tsv
             registry.write_tsv(manifest_path)
             log.log.info("Pipeline manifest written to %s" % manifest_path)

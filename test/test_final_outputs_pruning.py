@@ -14,7 +14,7 @@ Intended workflow (what these tests encode):
 
 Step 3 is the behaviour under test. A step whose final outputs are all present
 is treated as permanently complete, and the steps that existed only to feed it
-are cancelled instead of re-run.
+are removed from the runtime file instead of re-run.
 """
 
 import os
@@ -101,6 +101,20 @@ class PruningCase(unittest.TestCase):
         return jobs
 
 
+    def dangling_dependencies(self):
+        """Dependencies of the latest run that name a job not in the file."""
+        run = sorted(os.listdir(LOG_ROOT))[-1]
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
+            data = yaml.safe_load(fh)
+        return [
+            (key, dep)
+            for key, job in data.items()
+            if not key.startswith("__")
+            for dep in job.get("dependencies") or []
+            if dep not in data
+        ]
+
+
 class TestFinalOutputsPruning(PruningCase):
 
     def test_nothing_exists_every_step_runs(self):
@@ -121,16 +135,13 @@ class TestFinalOutputsPruning(PruningCase):
         self.assertNotIn(
             "c.fa", jobs, "step_c should be skipped, not scheduled"
         )
-        self.assertEqual(
-            "cancelled",
-            jobs.get("a.fa"),
-            "step_a only fed the finalized step; it should be pruned",
+        self.assertNotIn(
+            "a.fa", jobs, "step_a only fed the finalized step: pruned"
         )
-        self.assertEqual(
-            "cancelled",
-            jobs.get("b.fa"),
-            "step_b only fed the finalized step; it should be pruned",
+        self.assertNotIn(
+            "b.fa", jobs, "step_b only fed the finalized step: pruned"
         )
+        self.assertEqual([], self.dangling_dependencies())
 
     def test_finals_missing_does_not_prune(self):
         """An intermediate on disk must not be mistaken for a final output."""
@@ -208,11 +219,10 @@ class TestBatchFinalOutputs(PruningCase):
         jobs = self.run_batch([out1, out2])
         self.assertNotIn("o1.fa", jobs)
         self.assertNotIn("o2.fa", jobs)
-        self.assertEqual(
-            "cancelled",
-            jobs.get("a.fa"),
-            "whole batch is done, the upstream feeder can be pruned",
+        self.assertNotIn(
+            "a.fa", jobs, "whole batch is done, the feeder can be pruned"
         )
+        self.assertEqual([], self.dangling_dependencies())
 
     def test_half_finished_batch_is_harmless_if_intermediate_kept(self):
         """Boundary case: the same half-finished batch, but a.fa still exists.
@@ -389,6 +399,41 @@ class TestAlignedBatchInterrupted(PruningCase):
         )
         self.assertEqual("pending", jobs.get("f2.fa"))
         self.assertEqual("pending", jobs.get("f3.fa"))
+
+
+class TestFeederOutsideFinalizedSubPipeline(PruningCase):
+    """The finals sit in a sub-pipeline, the feeder in the calling pipeline.
+
+    Pruning must follow the job graph, not the step tree: a feeder whose every
+    consumer was pruned has nothing left to feed, wherever it is declared.
+    """
+
+    def test_parent_feeder_is_pruned(self):
+        _touch(self.c_fa)
+        jobs = self.run_pipeline("prune_parent_feeder_test")
+        self.assertNotIn("c.fa", jobs, "the final is present: skipped")
+        self.assertNotIn("b.fa", jobs)
+        self.assertNotIn(
+            "a.fa",
+            jobs,
+            "the only consumer of a.fa was pruned; the parent feeder must go too",
+        )
+        self.assertEqual([], self.dangling_dependencies())
+
+    def test_shared_feeder_still_runs(self):
+        """A second consumer that still has to run keeps the feeder alive."""
+        _touch(self.c_fa)
+        jobs = self.run_pipeline(
+            "prune_shared_feeder_test", ["--d_fa", self.d_fa]
+        )
+        self.assertNotIn("b.fa", jobs)
+        self.assertEqual("pending", jobs.get("d.fa"))
+        self.assertEqual(
+            "pending",
+            jobs.get("a.fa"),
+            "step_other still needs a.fa",
+        )
+        self.assertEqual([], self.dangling_dependencies())
 
 
 if __name__ == "__main__":
