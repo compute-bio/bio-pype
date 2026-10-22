@@ -1,0 +1,34 @@
+info:
+  description: feeder shared by a finalized sub-pipeline and a step still to run
+  date: '2026-10-21'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    a_fa: Feeder output
+    b_fa: Sub-pipeline intermediate
+    c_fa: Sub-pipeline deliverable
+    d_fa: Output of the step that still has to run
+steps:
+  step_a:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(input_fa)s'
+      '-o': '%(a_fa)s'
+  step_sub:
+    name: prune_sub_chain_test
+    type: pipeline
+    depends_on:
+    - step_a
+    arguments:
+      --a_fa: '%(a_fa)s'
+      --b_fa: '%(b_fa)s'
+      --c_fa: '%(c_fa)s'
+  step_other:
+    name: complement_fa
+    type: snippet
+    depends_on:
+    - step_a
+    arguments:
+      '-i': '%(a_fa)s'
+      '-o': '%(d_fa)s'

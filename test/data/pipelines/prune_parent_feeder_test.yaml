@@ -1,0 +1,25 @@
+info:
+  description: feeder snippet in the parent, finals in the sub-pipeline
+  date: '2026-10-21'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    a_fa: Feeder output, consumed by the sub-pipeline
+    b_fa: Sub-pipeline intermediate
+    c_fa: Sub-pipeline deliverable
+steps:
+  step_a:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(input_fa)s'
+      '-o': '%(a_fa)s'
+  step_sub:
+    name: prune_sub_chain_test
+    type: pipeline
+    depends_on:
+    - step_a
+    arguments:
+      --a_fa: '%(a_fa)s'
+      --b_fa: '%(b_fa)s'
+      --c_fa: '%(c_fa)s'

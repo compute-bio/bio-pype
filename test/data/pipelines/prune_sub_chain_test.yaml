@@ -1,0 +1,25 @@
+info:
+  description: sub-pipeline whose last step tags a final output
+  date: '2026-10-21'
+  api: 2.1.0
+  arguments:
+    a_fa: Sub-pipeline input, made by the caller
+    b_fa: Sub-pipeline intermediate
+    c_fa: Sub-pipeline deliverable
+steps:
+  step_b:
+    name: complement_fa
+    type: snippet
+    arguments:
+      '-i': '%(a_fa)s'
+      '-o': '%(b_fa)s'
+  step_c:
+    name: reverse_fa
+    type: snippet
+    depends_on:
+    - step_b
+    final_outputs:
+    - out
+    arguments:
+      '-i': '%(b_fa)s'
+      '-o': '%(c_fa)s'
