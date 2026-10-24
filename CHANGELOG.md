@@ -1,0 +1,239 @@
+# Changelog
+
+Anything before `2.0.99rc4` (March 2026) is not covered.
+Versions rc5, rc7, rc11 and rc12 were bumped but never tagged, so their changes
+are folded into the next tagged release.
+
+Entries marked **Breaking** need action when upgrading.
+
+## 2.0.99rc13 (2026-10-24)
+
+### Added
+- `clean_after` on `snippet` steps: a list of consumed intermediates that the
+  coordinator removes through the storage backend once the step completes
+  (initial version, not valid on batch steps).
+- Registry: pipeline reloading, so validation and the registry see edited
+  pipelines.
+- Profile specs accept composite arguments and the other shorthand conventions.
+
+### Changed
+- A deduplicated snippet now merges the dependencies of all its callers, so a
+  shared job waits for every branch that uses it. Safe, but it creates a join
+  point between parallel branches; lift the shared step above them if that
+  matters.
+- Container path replacement also covers quoted or tagged arguments and
+  patterns such as `--arg=/value/to/replace/in.out`.
+
+### Fixed
+- Cancelled jobs are now really removed from the runtime yaml when pruning
+  upstream of finished `final_outputs`.
+- Overlay volume mismatch when two registered outputs share a parent folder;
+  volume replacement also works when the added input is a prefix rather than an
+  existing file.
+- Dotted dependencies on nested pipelines in validation.
+
+## 2.0.99rc12 (2026-09-10, untagged)
+
+### Added
+- Scaleway: scratch volumes are reused through one shared pool, to avoid paying
+  the 60 minute minimum billing period repeatedly. The volume registry is
+  copied to workers.
+- First documentation of the external compute.bio API.
+- Matrix room link in the docs.
+
+### Changed
+- Scaleway default maximum concurrent instances lowered to 8.
+- Python minimum version updated; install instructions use `--pre` from PyPI.
+
+### Fixed
+- An empty string default was over quoted and evaluated as set.
+- Missing maximum job count in the queue config.
+
+## 2.0.99rc11 (2026-08-21, untagged)
+
+### Added
+- **PBS and PBS Pro queues**, as two separate modules (`pbs`, `pbs_pro`).
+- Scaleway queue (still tentative), with its own documentation:
+  - copy on write storage backend, profile building under it
+  - snapshot registry compaction, with the registry saved into a snapshot
+    together with `PYPE_MODULES`, so restoring a coordinator restores the
+    workflow too
+  - runtime compaction of small snapshots, bounded by the instance attach limit
+  - `harvest-results` to upload final outputs to object storage, with a
+    verified `--purge`
+  - retries, timeouts and ssh multiplexing for API and ssh calls
+  - jobs fail if their logs or snapshots cannot be retrieved
+  - the job cap is now enforced (it was counted but never checked)
+  - instances come with `pype`, CUDA and the needed environment preset
+- Coordinator identity (host, pid, scheduler or instance id) recorded in
+  `__pipeline_metadata__`.
+- CPU model, partition, queue and instance type recorded per job in the runtime
+  yaml.
+- Previous attempts keep their `stdout` and `stderr` (`stderr.<n>`);
+  `get_snippet_logs` accepts an `attempt`.
+- Registry CLI split into user and developer sub commands, `.yaml.spec` support.
+- Profile spec documentation.
+- Pipeline arguments are validated, the validator uses the introspect module,
+  and `%%` escaping in SnippetMd is checked.
+- Python tracebacks are hidden by default for readable errors.
+
+### Changed
+- **Breaking**: the default profile concept is removed. `pype pipelines` and
+  `pype run` need an explicit profile. Snippets may still run without one, with
+  a warning.
+- **Breaking**: the energy estimate no longer uses TDP. It uses loaded and idle
+  power per core (`PYPE_POWER_LOADED_W`, `PYPE_POWER_IDLE_W`). The defaults are
+  deliberately high, so uncalibrated numbers read inflated. SCI values are not
+  comparable with earlier runs.
+- **Breaking**: carbon intensity cache is now a directory of JSON files instead
+  of SQLite. Results carry a quality label (measured, estimated, forecast,
+  stale), and the coordinator fetches with workers stepping in only after a
+  grace period. Cloud instances run as followers of the coordinator's cache.
+- The pipeline coordinator is monitored too, and its consumption is added to
+  the carbon total.
+- `pype resume` takes the coordinator lock first; a repeated resume of a live
+  run is a no op. Cancelling in flight work needs `--cancel-running`, and
+  `--sync` is a deprecated no op.
+- The final progress push to compute.bio happens after finalisation again, so
+  the carbon block and coordinator summary reach the server.
+- Chunk commands resolve inputs and outputs when they run, so globs see files
+  produced by earlier steps.
+- Whole code base reformatted with black, and type imports made Python 3.12
+  compatible.
+- Numeric settings (`PYPE_MAX_JOBS_IN_QUEUE`, `PYPE_NCPU`, `PYPE_GPU`,
+  `PYPE_NPU`) are typed as integers in `__config__`.
+- Duplicated helpers consolidated across queue modules, with a shared job count
+  quota manager.
+- LSP updated to pygls 2.
+
+### Fixed
+- Resume no longer treats running jobs as lost when `max_jobs` was saved as
+  `null`, which previously led to duplicate submissions.
+- A run that died mid loop no longer reports "All jobs completed successfully".
+- A snippet declaring the same path as input and output; an input that is a
+  child of an output path.
+- Folder size estimates with many small files, and leftover mounted volumes
+  after a failed attempt.
+- `results.tsv` written with `\n` line endings.
+
+## 2.0.99rc10 (2026-07-27)
+
+### Added
+- **LSF queue** (initial implementation), with exclusive GPU allocation.
+- Node pruning on SLURM and LSF, to keep only the nodes with the wanted GPUs.
+- `batch_align` on batch steps: each iteration depends only on the matching
+  iteration of the batch step it follows, by position or by shared key.
+- `columns` on `batch_file_arg`: filter or rename batch file columns per step.
+- `depends_on` with dotted references to steps inside sub pipelines.
+- `pype run` template expansion, enabling batch pipelines, and a new
+  `pype.utils.templates` module.
+- `PYPE_TMP` and `TMPDIR` rework, with an argument syntax for it in SnippetMd.
+- GPU label in resource stats.
+- Carbon intensity now comes from the `carbon-intensity` package.
+
+### Changed
+- **Breaking**: `argparse` is no longer a dependency, and the minimum Python
+  version is 3.12.
+- Final outputs pruning uses qualified step paths (`step_sub.step_align`), also
+  reported in `pipeline_outputs.tsv`.
+- Partitions with better fitting resources score higher; total memory is
+  requested instead of memory per slot.
+- Input size calculation reworked.
+- Documentation rewritten and wrapped at 80 characters.
+
+### Fixed
+- Choices cast to their declared type in SnippetMd and pipelines.
+- `pype run` with non string arguments.
+- Various expansions (`TMPDIR`, chunk paths, input and output paths).
+- Errors on log files that do not exist yet.
+- Config generator and conda build timeout.
+
+## 2.0.99rc9 (2026-06-29)
+
+### Added
+- Storage backends for every mode (direct, overlay, cloud), with documentation.
+- Instance type selected from snippet requirements; PYPE variables and live
+  resources passed explicitly to the command.
+- `pype.utils.logs`: the formal definition of the log folder hierarchy.
+- Power profile curve estimated at the end of a pipeline, in 30 minute bins.
+- Folder paths allowed in result validation.
+
+### Changed
+- The runtime yaml is held in memory by `Runtime` and flushed once per poll
+  cycle, instead of read and written per operation.
+- Resume reads timestamps from logs, does not reset completed jobs, and shuts
+  down gracefully.
+- Previous attempts archive an average of samples, not the full timeline.
+- Resubmitting with edited resources rewrites the requirement variable in the
+  stored command.
+- Exceptions are no longer silenced where avoidable.
+
+### Fixed
+- Bind mount path substitution in a single regex pass; paths with variables
+  are expanded before the overlay is created.
+- Scratch volumes are always cleaned up, also on error or interrupt.
+
+## 2.0.99rc8 (2026-05-20)
+
+### Added
+- **Profile builder** (`pype profiles build`) and profile usage audit.
+- **`final_outputs`** on pipeline steps and a `pipeline_outputs.tsv` manifest;
+  DAG branches with present final results are pruned.
+- Deduplication of identical snippets by expected output hash.
+- Edit resources and resubmit step commands for the API.
+- Overlay scratch storage (`PYPE_OVERLAY_MODE`), with harvest of outputs to the
+  target folders and protection against data loss.
+- Generic download snippet; hidden boilerplate snippets.
+- Template based paths in the profile builder, as in `pype run`.
+
+### Changed
+- **Breaking** for custom queues: `submit` is now `register` and `post_run` is
+  now `execute`.
+- **Breaking**: `PYPE_SLURM_ACCOUNT` and `PYPE_SLURM_PARTITION` are renamed
+  `PYPE_QUEUE_ACCOUNT` and `PYPE_QUEUE_PARTITION`. When set, automatic
+  selection is skipped; otherwise fair share and resource fit decide, and the
+  partition config is written to the log.
+- Queue internals rebuilt around `Runtime` (single writer), `Scheduler` (DAG
+  readiness) and futures based `parallel` queue; the old `TaskScheduler` is
+  removed.
+- Cancelled jobs cascade to dependents; job status is fetched in bulk on SLURM.
+- A skipped step propagates its parent dependencies.
+- Scripts are run through their program, so non executable files work on
+  NFS4 Isilon.
+
+### Fixed
+- NFS4 lock files (opened `a+`) and slow NFS locking.
+- Fallback for read names not following the Illumina format.
+
+## 2.0.99rc6 (2026-04-15)
+
+### Added
+- **Carbon tracking**: CO2eq per job and per pipeline, with ENTSO-E and
+  Electricity Maps providers.
+- Live resource timeline, I/O read and write sampling, and pipeline wide CPU
+  timeline binning.
+- GPU and NPU support in the `parallel` queue.
+- Fair share scoring to select a SLURM partition and account.
+- `exclusive` type requirement.
+- `template_extra_path` in pipeline yaml.
+- Tracking of previous attempts on job reset.
+- `profile_name` tag on SnippetMd; profile files and variables are available
+  as `%(profile_<key>)s`. Reserved key and key collision checks in profiles.
+- Warning when a `~` wildcard input overlaps an output folder.
+
+### Changed
+- Queue lifecycle and monitor design consolidated in `BaseQueue`.
+- Entrypoints of docker containers are ignored by default.
+- List arguments expand selectively; arguments are collected recursively
+  inside composite and batch arguments.
+- Search shows several results when workflows share a name.
+
+### Fixed
+- `parallel` queue limits parallelism to available resources, with a race on
+  job status removed.
+- Jobs not submitted after dependencies were fulfilled.
+- Config file settings being ignored in some cases; queue variables reload when
+  queue modules reset.
+- Pipelines with integer arguments used as steps of other pipelines.
+- The given module path is honoured when loading environment modules.
+- `nargs` argument lists.
