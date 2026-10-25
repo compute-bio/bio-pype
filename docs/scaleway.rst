@@ -30,10 +30,11 @@ Three pieces do the work, and they reuse the same code in different roles:
     poll loop. It never runs snippet payloads itself.
 
 **The workers**
-    One instance per job, running ``pype snippets``, created at submit and
-    terminated as soon as the job reaches a terminal state. A worker mounts
-    what it needs from snapshots, runs one snippet, snapshots its outputs,
-    and dies.
+    One instance per job, running ``pype snippets``. A worker mounts what it
+    needs from snapshots, runs one snippet and snapshots its outputs. A failed
+    job's instance is terminated at once; after a successful one it is kept for
+    the next job while its first, always billed hour lasts (see
+    :ref:`scaleway_reuse`), then terminated.
 
 The storage half of this is described in :ref:`storage_backends`. This page
 covers the operational side.
@@ -450,14 +451,49 @@ What one job actually does
    not a running job.
 8. **On a terminal state**, in this order: the log directory is rsynced back,
    the worker's registry is merged into the working registry, any volumes the
-   worker left behind are deleted, the instance is terminated and the slot is
-   released.
+   worker left behind are deleted, and the instance is either kept for reuse
+   or terminated and its slot released.
 
 The volume cleanup in step 8 is the safety net that matters for the bill. A
 worker records every volume it creates and removes the record when it deletes
 it, so whatever remains recorded after the job is a volume the worker failed to
 clean up, and the coordinator deletes it. A worker that crashes hard still has
 its volumes reclaimed, as long as its logs made it back.
+
+.. _scaleway_reuse:
+
+Reusing instances
+^^^^^^^^^^^^^^^^^
+
+Scaleway bills an instance for its first hour whether or not it runs anything,
+and per minute after that. When a job completes, its instance is therefore kept
+idle rather than terminated, as long as at least three minutes of that hour
+remain and the job left no volume attached. A failed, cancelled or rejected job
+always terminates its instance, since its state cannot be trusted.
+
+A ready job first looks for an idle instance that can run it: the smallest one
+by price whose cores, memory and GPUs cover the request. A GPU job only takes a
+GPU instance and a CPU job never takes one. If none fits, a new instance is
+created as usual. An idle instance still holds one of the
+``PYPE_MAX_JOBS_IN_QUEUE`` slots, so when the cap is full and nothing idle fits,
+the idle instance closest to the end of its hour is terminated to make room.
+Idle instances past their hour are terminated on the next poll cycle, and all
+of them when the run ends.
+
+Reuse hands the instance a fresh job script and the current snapshot registry.
+Because the snapshot registry and carbon cache are refreshed, a reused job sees
+everything a new instance would.
+
+Every job, on a new or a reused instance, is given the cores and memory of the
+instance it runs on: ``ncpu`` is raised to the instance's core count and
+``mem`` to 90% of its RAM, in the job's ``PYPE_SNIPPET_REQUIREMENTS``. A
+request is never lowered, ``gpu`` is left as asked, and the requirements stored
+in the runtime are unchanged. A snippet that sizes threads or heap from its
+requirements therefore uses the whole instance, which also means its thread
+count depends on the instance type that happened to run it.
+
+``SCW_INSTANCE_REUSE_TTL_S`` (default 3600) is the length of the window;
+``0`` turns reuse off and restores one instance per job.
 
 Why a failed log rsync fails the job
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -677,6 +713,10 @@ Sizing and selection
        Scaleway's limit. Read on the worker.
    * - ``SCW_OBJECT_BUCKET``
      - Default bucket for ``harvest-results``, if ``--bucket`` is omitted.
+   * - ``SCW_INSTANCE_REUSE_TTL_S``
+     - Seconds of an instance's first, always billed hour during which a
+       finished worker is kept for the next job. Default 3600; ``0`` disables
+       reuse.
 
 Timeouts and resilience
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -946,7 +986,7 @@ baked at build time. Rebuild the image.
 instead of resolving through the snapshot registry.
 
 **Orphans after a hard kill.** A clean shutdown terminates every instance the
-run created, and volumes are reclaimed as described above. A ``kill -9`` on the
+run created, idle ones included, and volumes are reclaimed as described above. A ``kill -9`` on the
 coordinator leaves both behind: list them with the ``instances`` and
 ``volumes`` verbs and delete what you know is idle. Snapshots outlive the
 instances that made them and keep costing, so use ``harvest-results --purge``

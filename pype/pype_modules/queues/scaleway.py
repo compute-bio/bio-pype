@@ -58,7 +58,10 @@ from pype.misc import read_json, SubcommandHelpFormatter
 from pype.utils.logs import PipelineLogDir, QueueLogDir, SnippetLogDir
 from pype.utils.overlay import OverlayVolume, get_build_context
 from pype.utils.queue_base import BaseQueue
-from pype.utils.queue_commands import QueueCommandHandler
+from pype.utils.queue_commands import (
+    QueueCommandHandler,
+    _update_command_requirements,
+)
 from pype.utils.queues import register  # noqa: F401 — queue module entry point
 from pype.utils.queues import JobCountQuotaManager
 from pype.utils.resource_matcher import parse_mem_to_gb
@@ -115,6 +118,19 @@ _JOB_START_GRACE_S: int = _env_minutes("SCW_JOB_START_GRACE_MINUTES", 10)
 _KEEP_FAILED_INSTANCES: bool = os.environ.get(
     "SCW_KEEP_FAILED_INSTANCES", ""
 ).lower() in ("1", "true", "yes")
+
+# An instance is billed for at least this long whether or not it runs anything,
+# so a finished worker is kept for the next job until the window closes.  0
+# turns reuse off.
+_INSTANCE_REUSE_TTL_S: int = int(
+    os.environ.get("SCW_INSTANCE_REUSE_TTL_S", "3600")
+)
+# Not worth keeping, or claiming, an instance with less paid time than this
+# left: boot and seeding a new one is about as fast as the job's own start.
+_REUSE_MIN_REMAINING_S: int = 180
+# Share of an instance's RAM offered to a job as `mem`.  Not all of it: a
+# snippet that turns `mem` into a heap would leave the OS nothing.
+_MEM_FRACTION: float = 0.9
 
 # Shared, mutable pool of reusable volumes -- separate from
 # PYPE_SNAPSHOT_REGISTRY, which is immutable/permanent object storage.
@@ -411,8 +427,11 @@ def _ssh_run(
     key_path: Optional[str] = None,
     connect_timeout: int = 5,
     timeout: int = 15,
+    input: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
     """Run one command on an instance over SSH.  Raises on timeout, as Popen does.
+
+    *input* is fed to the remote command's stdin.
 
     A timeout kills ssh, which can leave a control socket it never finished
     setting up.  Cleared here, at the one place ssh is invoked, because a stale
@@ -433,6 +452,7 @@ def _ssh_run(
             capture_output=True,
             text=True,
             timeout=timeout,
+            input=input,
         )
     except subprocess.TimeoutExpired:
         _ssh_drop_master(ip, key_path)
@@ -1349,6 +1369,24 @@ def _parse_scw_time(value: Optional[str]) -> Optional[_dt.datetime]:
         return None
 
 
+def _needs(requirements: dict[str, Any]) -> tuple[int, float, int]:
+    """(ncpu, mem in GB, gpu) a job asks for, as the matcher reads them."""
+    return (
+        int(requirements.get("ncpu", 1)),
+        parse_mem_to_gb(str(requirements.get("mem", "1G"))),
+        int(requirements.get("gpu", 0)),
+    )
+
+
+def _type_fits(specs: dict[str, Any], requirements: dict[str, Any]) -> bool:
+    ncpu, mem_gb, gpu = _needs(requirements)
+    return (
+        int(specs.get("ncpus", 0)) >= ncpu
+        and specs.get("ram", 0) / (1024**3) >= mem_gb
+        and int(specs.get("gpu", 0)) >= gpu
+    )
+
+
 def _select_instance_type(
     server_types: dict[str, dict],
     requirements: dict[str, Any],
@@ -1361,27 +1399,41 @@ def _select_instance_type(
     Returns fallback unchanged if no types are loaded or nothing fits.
     """
 
-    if not server_types:
-        return fallback
-
-    ncpu_req = int(requirements.get("ncpu", 1))
-    mem_gb_req = parse_mem_to_gb(str(requirements.get("mem", "1G")))
-    gpu_req = int(requirements.get("gpu", 0))
-
-    candidates: list[tuple] = []
-    for type_name, specs in server_types.items():
-        ncpus = int(specs.get("ncpus", 0))
-        ram_gib = specs.get("ram", 0) / (1024**3)
-        gpu = int(specs.get("gpu", 0))
-        hourly = float(specs.get("hourly_price", 0) or 0)
-        if ncpus >= ncpu_req and ram_gib >= mem_gb_req and gpu >= gpu_req:
-            candidates.append((hourly, ncpus, ram_gib, type_name))
-
+    candidates: list[tuple] = [
+        (
+            float(specs.get("hourly_price", 0) or 0),
+            int(specs.get("ncpus", 0)),
+            specs.get("ram", 0) / (1024**3),
+            type_name,
+        )
+        for type_name, specs in server_types.items()
+        if _type_fits(specs, requirements)
+    ]
     if not candidates:
         return fallback
 
     candidates.sort()
     return candidates[0][3]
+
+
+def _scaled_requirements(
+    requirements: dict[str, Any], specs: dict[str, Any]
+) -> dict[str, Any]:
+    """`ncpu`/`mem` a job is given on an instance with *specs*.
+
+    The instance is paid for whole, so cores and RAM the job did not ask for
+    would sit idle.  Only ever raised: a requirement above the instance (a
+    fallback type, a wrong spec table) is passed through, never lowered.
+    """
+    ncpu, mem_gb, _gpu = _needs(requirements)
+    return {
+        "ncpu": max(ncpu, int(specs.get("ncpus", 0))),
+        "mem": "%dG"
+        % max(
+            math.ceil(mem_gb),
+            math.floor(specs.get("ram", 0) / (1024**3) * _MEM_FRACTION),
+        ),
+    }
 
 
 def _paged(
@@ -3220,6 +3272,10 @@ class ScalewayQueue(BaseQueue):
 
         # run_id → {server_id, ip, log_path, local_log_dir, last_ssh_ok_at}
         self._instance_info: dict[str, dict] = {}
+        # Finished workers kept for the next job while their paid hour lasts,
+        # server_id -> info.  Still counted by the quota manager: they are real
+        # provider instances.  Touched only from the loop thread.
+        self._idle_instances: dict[str, dict] = {}
         # The handler serves log requests on the command thread and needs to
         # reach a running job's instance.  The key path is passed as a getter
         # because it is generated later, in _initialize_queue.
@@ -3435,15 +3491,20 @@ class ScalewayQueue(BaseQueue):
             self._instance_info.pop(run_id, None)
             if not server_id:
                 continue
-            try:
-                self._compute_api.server_action(server_id, "terminate")
-                self.log.log.info(f"Terminated {server_id} ({reason})")
-            except Exception as e:
-                self.log.log.warning(
-                    f"Failed to terminate {server_id} during {reason}: {e}. "
-                    f"Run 'pype queues scaleway terminate <id>' to "
-                    f"reclaim it."
-                )
+            self._terminate_server(server_id, reason)
+        for server_id in list(self._idle_instances):
+            self._idle_instances.pop(server_id)
+            self._terminate_server(server_id, reason)
+
+    def _terminate_server(self, server_id: str, reason: str) -> None:
+        try:
+            self._compute_api.server_action(server_id, "terminate")
+            self.log.log.info(f"Terminated {server_id} ({reason})")
+        except Exception as e:
+            self.log.log.warning(
+                f"Failed to terminate {server_id} during {reason}: {e}. "
+                f"Run 'pype queues scaleway terminate <id>' to reclaim it."
+            )
 
     def _terminate_instances_atexit(self) -> None:
         """Last resort for a path that never reaches execute()'s finally.
@@ -3452,7 +3513,7 @@ class ScalewayQueue(BaseQueue):
         cleanup itself was interrupted, would otherwise leave instances running
         and billing with nothing left that knows their ids.
         """
-        if self._instance_info:
+        if self._instance_info or self._idle_instances:
             self._terminate_tracked_instances("interpreter exit")
         _pool_reclaim(self._storage_api, self.log)
 
@@ -3663,6 +3724,11 @@ class ScalewayQueue(BaseQueue):
             self._server_types, requirements, self._server_type
         )
 
+        reused = self._claim_idle(requirements)
+        if reused is not None:
+            return self._start_reused(run_id, reused, command, requirements,
+                                      local_log_dir, step_label, profile_slug)
+
         # Check availability before requesting; bounce back if the type is out of stock.
         try:
             availability = self._compute_api.get_server_availability()
@@ -3682,6 +3748,12 @@ class ScalewayQueue(BaseQueue):
                 f"anyway: {e}"
             )
 
+        # Room for it only by giving up a worker that is idle anyway.
+        if not self.handler.quota_mgr.can_allocate(1):
+            if not self._evict_idle():
+                return None
+
+        command = self._scale_command(command, requirements, server_type)
         user_data = self._build_cloud_init(
             command, local_log_dir, step_label, profile_slug
         )
@@ -3714,6 +3786,7 @@ class ScalewayQueue(BaseQueue):
             "log_path": local_log_dir,
             "local_log_dir": local_log_dir,
             "submitted_at": time.time(),
+            "created_at": time.time(),
             "seeded": False,
             "seeded_at": None,
             "provision_error": None,
@@ -3733,6 +3806,153 @@ class ScalewayQueue(BaseQueue):
             f"Launched instance {server_id} for {run_id}; provisioning"
         )
         return server_id
+
+    def _scale_command(
+        self, command: str, requirements: dict, server_type: str
+    ) -> str:
+        """Give the job the instance's cores and RAM, not just what it asked.
+
+        Only the command handed to the worker changes: the runtime keeps the
+        registered requirements, so resubmitting or editing resources behaves
+        as before.
+        """
+        specs = self._server_types.get(server_type)
+        if not specs:
+            return command
+        scaled = _scaled_requirements(requirements, specs)
+        self.log.log.info(
+            f"Running on {server_type} with ncpu={scaled['ncpu']} "
+            f"mem={scaled['mem']}"
+        )
+        return _update_command_requirements(command, scaled)
+
+    @staticmethod
+    def _paid_left(info: dict) -> float:
+        """Seconds of the first, always-billed hour an instance has left.
+
+        Past it Scaleway bills per minute, so nothing is gained by holding on.
+        """
+        return info["created_at"] + _INSTANCE_REUSE_TTL_S - time.time()
+
+    def _claim_idle(self, requirements: dict) -> Optional[dict]:
+        """Take the smallest idle instance that can run the job, or None.
+
+        A GPU job only goes to a GPU instance and a CPU job never takes one, so
+        an expensive tier is not treated as a universal spare.
+        """
+        wants_gpu = int(requirements.get("gpu", 0)) > 0
+        best = None
+        for info in self._idle_instances.values():
+            specs = self._server_types.get(info["server_type"])
+            left = self._paid_left(info)
+            if (
+                not specs
+                or left < _REUSE_MIN_REMAINING_S
+                or not _type_fits(specs, requirements)
+                or (int(specs.get("gpu", 0)) > 0) != wants_gpu
+            ):
+                continue
+            key = (float(specs.get("hourly_price", 0) or 0), left)
+            if best is None or key < best[0]:
+                best = (key, info)
+        if best is None:
+            return None
+        return self._idle_instances.pop(best[1]["server_id"])
+
+    def _evict_idle(self) -> bool:
+        """Terminate the idle instance closest to expiry to free a quota slot."""
+        if not self._idle_instances:
+            return False
+        info = min(self._idle_instances.values(), key=self._paid_left)
+        self._idle_instances.pop(info["server_id"])
+        self._terminate_server(info["server_id"], "making room")
+        self.handler.quota_mgr.release()
+        return True
+
+    def _start_reused(
+        self,
+        run_id: str,
+        idle: dict,
+        command: str,
+        requirements: dict,
+        local_log_dir: Optional[str],
+        step_label: str,
+        profile_slug: str,
+    ) -> str:
+        command = self._scale_command(
+            command, requirements, idle["server_type"]
+        )
+        info = {
+            "server_id": idle["server_id"],
+            "server_type": idle["server_type"],
+            "ip": idle["ip"],
+            "created_at": idle["created_at"],
+            "carbon_pushed_at": idle.get("carbon_pushed_at", 0.0),
+            "log_path": local_log_dir,
+            "local_log_dir": local_log_dir,
+            "submitted_at": time.time(),
+            "seeded": False,
+            "seeded_at": None,
+            "provision_error": None,
+            "abandoned": False,
+        }
+        self._instance_info[run_id] = info
+        script = self._job_script(command, local_log_dir, step_label, profile_slug)
+        threading.Thread(
+            target=self._reuse_instance,
+            args=(run_id, info, script),
+            daemon=True,
+            name=f"scw-reuse-{run_id}",
+        ).start()
+        self.log.log.info(
+            f"Reusing instance {info['server_id']} for {run_id} "
+            f"({self._paid_left(info) / 60:.0f} min of its paid hour left)"
+        )
+        return info["server_id"]
+
+    def _reuse_instance(self, run_id: str, info: dict, script: str) -> None:
+        """Hand a new job to an instance that is already up.
+
+        Same contract as `_provision_instance`: mutates only *info*, and a
+        failure becomes `provision_error`, which the loop turns into a failed
+        job.  The previous job's markers go first, or the poll would read its
+        exit code as this job's result.  The script gets a new name, because
+        bash reads a script as it runs and overwriting a live one corrupts it.
+        """
+        ip = info["ip"]
+        name = f"{_WORKER_STATE_DIR}/run_job_{int(time.time())}.sh"
+        steps = (
+            # `[r]un_job` so the pattern does not match this very command line.
+            (
+                f"pkill -f '[r]un_job'; rm -f {_MARKER_EXIT_CODE} "
+                f"{_MARKER_JOB_STARTED}; cat > {shlex.quote(self._registry_path())}",
+                json.dumps(self._working_registry, indent=2),
+            ),
+            (
+                f"cat > {name} && chmod +x {name} && "
+                f"(setsid nohup {name} >{_WORKER_STATE_DIR}/job.log 2>&1 "
+                f"</dev/null &)",
+                script,
+            ),
+        )
+        try:
+            for remote, payload in steps:
+                result = _ssh_run(
+                    ip, remote, self._ssh_key_path, input=payload, timeout=30
+                )
+                if _ssh_transport_failed(result) or result.returncode != 0:
+                    raise PypeError(
+                        result.stderr.strip() or f"exit {result.returncode}"
+                    )
+        except Exception as e:
+            info["provision_error"] = (
+                f"Reusing {info['server_id']} failed: {e}"
+            )
+            self.log.log.warning(info["provision_error"])
+            return
+        info["seeded_at"] = time.time()
+        info["last_ssh_ok_at"] = info["seeded_at"]
+        info["seeded"] = True
 
     def _get_allocation_unit(self, run_id: str) -> Optional[str]:
         return self._instance_info.get(run_id, {}).get("server_type")
@@ -3827,16 +4047,18 @@ class ScalewayQueue(BaseQueue):
         """
         return PYPE_SNAPSHOT_REGISTRY or _DEFAULT_SNAPSHOT_REGISTRY
 
-    def _build_cloud_init(
+    def _job_script(
         self,
         command: str,
         log_dir: Optional[str],
         step_label: str = "step",
         profile_slug: str = "unknown",
     ) -> str:
-        registry_json = json.dumps(self._working_registry, indent=2)
-        pool_json = json.dumps(_pool_read(self.log), indent=2)
+        """The script that runs one job on a worker.
 
+        Shared by cloud-init, which bakes it into a new instance, and by reuse,
+        which writes it to one that is already up.
+        """
         # Only what the command itself cannot carry.  `SnippetRuntime.get_runtime`
         # packs every non-default PYPE_* setting into the command as `VAR=value`
         # tokens, and an inline assignment beats an exported one, so anything
@@ -3921,6 +4143,21 @@ class ScalewayQueue(BaseQueue):
             )
         job_script_lines.append("while true; do sleep 60; done")
         job_script = "\n".join(job_script_lines)
+        return job_script
+
+    def _build_cloud_init(
+        self,
+        command: str,
+        log_dir: Optional[str],
+        step_label: str = "step",
+        profile_slug: str = "unknown",
+    ) -> str:
+        registry_json = json.dumps(self._working_registry, indent=2)
+        pool_json = json.dumps(_pool_read(self.log), indent=2)
+
+        job_script = self._job_script(
+            command, log_dir, step_label, profile_slug
+        )
 
         parts = [
             "#cloud-config",
@@ -4387,15 +4624,51 @@ class ScalewayQueue(BaseQueue):
             self.handler.quota_mgr.release()
             self._instance_info.pop(run_id, None)
             return
+        self._instance_info.pop(run_id, None)
+        if status == JobStatus.COMPLETED and self._worth_keeping(info):
+            # Billed for the hour either way: keep it for the next job.  The
+            # quota slot stays taken, the instance is still there.
+            info["abandoned"] = False
+            self._idle_instances[info["server_id"]] = info
+            self.log.log.info(
+                f"Keeping instance {info['server_id']} idle "
+                f"({self._paid_left(info) / 60:.0f} min of its paid hour left)"
+            )
+            return
+        self._terminate_server(info["server_id"], "job finished")
+        self.handler.quota_mgr.release()
+
+    def _worth_keeping(self, info: dict) -> bool:
+        """Whether a finished worker can safely take another job.
+
+        Only a clean one: a volume the job left attached would be billed and
+        would count against the instance's attach ceiling for the next job.
+        """
+        if _INSTANCE_REUSE_TTL_S <= 0 or self.shutdown_pending:
+            return False
+        if self._paid_left(info) < _REUSE_MIN_REMAINING_S:
+            return False
         try:
-            self._compute_api.server_action(info["server_id"], "terminate")
-            self.log.log.info(f"Terminated instance {info['server_id']}")
+            return (
+                self._storage_api.count_attached_volumes(info["server_id"])
+                == 1
+            )
         except Exception as e:
             self.log.log.warning(
-                f"Failed to terminate {info['server_id']}: {e}"
+                f"Could not check volumes on {info['server_id']}, "
+                f"not reusing it: {e}"
             )
-        self.handler.quota_mgr.release()
-        self._instance_info.pop(run_id, None)
+            return False
+
+    def _monitor_job_completion(self) -> None:
+        super()._monitor_job_completion()
+        # Every cycle, shutdown included: an idle instance past its hour is
+        # billed by the minute for nothing.
+        for info in list(self._idle_instances.values()):
+            if self._paid_left(info) < _REUSE_MIN_REMAINING_S:
+                self._idle_instances.pop(info["server_id"])
+                self._terminate_server(info["server_id"], "paid hour over")
+                self.handler.quota_mgr.release()
 
     def _wait_ssh(self, ip: str, timeout: int = 180) -> bool:
         """Poll until SSH accepts connections. Returns True if reachable within timeout."""
@@ -4616,7 +4889,8 @@ class ScalewayQueue(BaseQueue):
         Scaleway refusing the surplus with `quotas_exceeded`, once per job per
         poll cycle, which read like a provider problem and was ours.
         """
-        if self.handler.quota_mgr.can_allocate(1):
+        # An idle worker can be reused or evicted, so it never blocks a job.
+        if self.handler.quota_mgr.can_allocate(1) or self._idle_instances:
             return True
         stats = self.handler.quota_mgr.get_stats()
         self.log.log.debug(

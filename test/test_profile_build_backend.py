@@ -805,6 +805,7 @@ class TestInstancesAreNotLeftRunning(unittest.TestCase):
         queue.log = mock.MagicMock()
         queue._compute_api = mock.Mock()
         queue._storage_api = mock.Mock()
+        queue._idle_instances = {}
         queue._instance_info = {
             f"r{i}": {"server_id": f"srv-{i}", "ip": f"1.2.3.{i}"}
             for i in range(n)

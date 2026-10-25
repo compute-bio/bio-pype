@@ -22,6 +22,7 @@ def queue(max_jobs):
     q = ScalewayQueue.__new__(ScalewayQueue)
     q.log = types.SimpleNamespace(log=mock.Mock())
     q.handler = ScalewayCommandHandler(mock.Mock(), max_jobs)
+    q._idle_instances = {}
     return q
 
 
