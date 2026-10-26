@@ -1156,7 +1156,7 @@ hard-coding it.
      genome_fa:
        depends_on: []
        build:
-         snippet: _dowload_files
+         snippet: _download_files
          args:
            --urls: https://example.com/hg38.fa.gz
            --output: "%(ref_dir)s"

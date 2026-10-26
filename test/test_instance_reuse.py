@@ -78,6 +78,24 @@ class TestGoingIdle(unittest.TestCase):
             )
             self.assertEqual(q.handler.quota_mgr.get_current_queue_count(), 0)
 
+    def test_flag_keeps_the_instance_of_a_nonzero_exit_only(self):
+        cases = [("1", True), ("0", False), (None, False)]
+        for code, kept in cases:
+            q = queue()
+            i = info()
+            if code is not None:
+                i["exit_code"] = code
+            with mock.patch.object(scaleway, "_REUSE_AFTER_FAILURE", True):
+                self.finalize(q, JobStatus.FAILED, i)
+            self.assertEqual("srv" in q._idle_instances, kept, code)
+
+    def test_flag_off_terminates_a_nonzero_exit(self):
+        q = queue()
+        i = info()
+        i["exit_code"] = "1"
+        self.finalize(q, JobStatus.FAILED, i)
+        self.assertEqual(q._idle_instances, {})
+
     def test_a_leftover_volume_terminates_it(self):
         q = queue()
         q._storage_api.count_attached_volumes.return_value = 2

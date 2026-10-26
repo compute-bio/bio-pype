@@ -495,6 +495,12 @@ count depends on the instance type that happened to run it.
 ``SCW_INSTANCE_REUSE_TTL_S`` (default 3600) is the length of the window;
 ``0`` turns reuse off and restores one instance per job.
 
+By default only a job that succeeded leaves its instance for reuse.
+``SCW_REUSE_AFTER_FAILURE=1`` (also ``true`` or ``yes``) extends that to a job
+whose own command exited nonzero, so rerunning after fixing a profile does not
+pay for a new first hour. An instance that stopped answering or was rejected
+after a clean exit is always terminated.
+
 Why a failed log rsync fails the job
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -717,6 +723,9 @@ Sizing and selection
      - Seconds of an instance's first, always billed hour during which a
        finished worker is kept for the next job. Default 3600; ``0`` disables
        reuse.
+   * - ``SCW_REUSE_AFTER_FAILURE``
+     - ``1``, ``true`` or ``yes`` keeps the instance of a job that exited
+       nonzero for reuse. Default off.
 
 Timeouts and resilience
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -831,7 +840,7 @@ takes minutes::
 
     WORKFLOW=video_processing
     PROFILE=yolov8m
-    VERSION=2026.08.08-1
+    VERSION=2026.10.14-1
 
     pype registry sync https://codeberg.org/bio-pype/test-workflows-registry.git
     pype registry install "${WORKFLOW}==${VERSION}"
@@ -855,7 +864,7 @@ what was worth merging and left the rest::
     4.0 GB billed becomes 1.9 GB, saving 2.1 GB
     Saved 7 registry entries and <modules path> to snapshot 6825259f-...
       [pype-kind=profile-registry, pype-workflow=video_processing,
-       pype-profile=yolov8m, pype-version=2026.08.08-1]
+       pype-profile=yolov8m, pype-version=2026.10.14-1]
 
 **Optionally, report progress to compute.bio.** In ``~/.bio_pype/config``::
 
@@ -876,7 +885,7 @@ is a no-op you can skip, and on a fresh one it is the whole setup::
 
     WORKFLOW=video_processing
     PROFILE=yolov8m
-    VERSION=2026.08.08-1
+    VERSION=2026.10.14-1
 
     pype queues scaleway restore-registry --force \
       --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}

@@ -119,6 +119,13 @@ _KEEP_FAILED_INSTANCES: bool = os.environ.get(
     "SCW_KEEP_FAILED_INSTANCES", ""
 ).lower() in ("1", "true", "yes")
 
+# Reuse the instance of a job that exited nonzero, as for a success.  Off by
+# default; a failed snippet usually leaves a healthy instance, but it is the
+# likelier case for a bad one.
+_REUSE_AFTER_FAILURE: bool = os.environ.get(
+    "SCW_REUSE_AFTER_FAILURE", ""
+).lower() in ("1", "true", "yes")
+
 # An instance is billed for at least this long whether or not it runs anything,
 # so a finished worker is kept for the next job until the window closes.  0
 # turns reuse off.
@@ -4341,6 +4348,7 @@ class ScalewayQueue(BaseQueue):
                 self._refresh_carbon_cache(info)
                 if result.returncode == 0 and result.stdout.strip():
                     code = result.stdout.strip()
+                    info["exit_code"] = code
                     return (
                         (
                             JobStatus.COMPLETED
@@ -4625,7 +4633,16 @@ class ScalewayQueue(BaseQueue):
             self._instance_info.pop(run_id, None)
             return
         self._instance_info.pop(run_id, None)
-        if status == JobStatus.COMPLETED and self._worth_keeping(info):
+        # Only the job's own nonzero exit: a rejected completion read exit 0,
+        # and an unresponsive or errored instance never read one.
+        job_failed = (
+            status == JobStatus.FAILED
+            and _REUSE_AFTER_FAILURE
+            and info.get("exit_code") not in (None, "0")
+        )
+        if (
+            status == JobStatus.COMPLETED or job_failed
+        ) and self._worth_keeping(info):
             # Billed for the hour either way: keep it for the next job.  The
             # quota slot stays taken, the instance is still there.
             info["abandoned"] = False

@@ -68,7 +68,7 @@ workflow.  It downloads one model file and declares four conda environments:
      yolo_model:
        depends_on: []
        build:
-         snippet: _dowload_files
+         snippet: _download_files
          args:
            --urls: https://example.org/models/yolov8n.onnx
            --output: "%(models_dir)s"
@@ -348,7 +348,7 @@ So a snippet that produces several files should list all of them, even when
 only one is named by ``results_key``: the others are what makes the resume
 check honest.
 
-**Generic snippets number their results.**  ``_dowload_files``, shipped with
+**Generic snippets number their results.**  ``_download_files``, shipped with
 Bio_pype, accepts any number of URLs and cannot know what to call them, so it
 emits ``file_0``, ``file_1`` and so on in argument order.  This is why so many
 entries end in:
