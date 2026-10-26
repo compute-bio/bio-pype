@@ -6,6 +6,32 @@ are folded into the next tagged release.
 
 Entries marked **Breaking** need action when upgrading.
 
+## current
+
+### Added
+- `scaleway` queue: instances are reused within the 60 minute minimum billing
+  period. Instead of being terminated as soon as a job completes, the instance
+  is kept idle and given to the next job that fits it (the smallest idle
+  instance that satisfies the requirements; GPU jobs only take GPU instances
+  and CPU jobs never do). Idle instances still count against the instance cap,
+  and one is terminated to make room when a job needs a new instance and the
+  cap is full. Instances that outlive their first hour are terminated.
+- `SCW_INSTANCE_REUSE_TTL_S` (default 3600) sets the reuse window; `0` turns
+  reuse off.
+- `SCW_REUSE_AFTER_FAILURE` (default off): also reuse the instance of a job
+  whose command exited nonzero.
+
+### Changed
+- `scaleway` queue: every job now gets `ncpu` raised to the cores of the
+  instance it runs on and `mem` raised to 90% of its RAM (never lowered, `gpu`
+  untouched), so a snippet that sizes threads or memory from its requirements
+  uses the whole instance. The thread count of such a snippet now depends on
+  the instance type that happened to run it. The requirements stored in the
+  runtime yaml are unchanged.
+
+### Fixed
+- Spelling and outdated information in the docs.
+
 ## 2.0.99rc13 (2026-10-24)
 
 ### Added
