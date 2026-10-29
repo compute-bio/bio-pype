@@ -17,6 +17,7 @@ Example:
 import datetime as _dt
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -386,6 +387,13 @@ def snippets_args(parser, argv, profile):
             monitor.start(os.getpid(), interval=PYPE_MONITOR_INTERVAL)
             resource_stats = {}
             resource_samples = []
+
+            def _on_sigterm(signum, frame):
+                # queue cancel / walltime / memory kill: unwind so Command.close()
+                # stops the child processes and containers, exit as signalled
+                sys.exit(128 + signum)
+
+            signal.signal(signal.SIGTERM, _on_sigterm)
 
             try:
                 # Execute the snippet

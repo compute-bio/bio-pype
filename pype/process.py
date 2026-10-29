@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 from copy import copy
@@ -522,6 +523,7 @@ class Command:
                          needs to be mounted in the container
         """
         docker_cwd = tempfile.mkdtemp(dir=self.tmp)
+        self._docker_cwd = docker_cwd
         docker_data = {
             "user": self.uid(),
             "group": self.gid(),
@@ -578,7 +580,7 @@ class Command:
             )
         else:
             docker_cmd = (
-                f"{docker_data['docker']} run -i --rm "
+                f"{docker_data['docker']} run -i --rm --init "
                 f'--entrypoint "" '
                 f"{self.namespace.docker_extra_args} "
                 f"--user={docker_data['user']}:{docker_data['group']} "
@@ -769,6 +771,37 @@ class Command:
                 self.log.info(f"Close {node.procin.name} stdout stream")
             node = node.procin
 
+    def _terminate_chain(self, timeout: float = 10.0) -> None:
+        """SIGTERM every stage of the chain, reap it, SIGKILL after timeout.
+
+        On Ctrl+C a containerised stage does not stop on SIGINT (the shell in
+        the container catches it and waits for its foreground child), while
+        SIGTERM through the container client stops the container.
+        """
+        nodes = []
+        node = self
+        while node is not None:
+            nodes.append(node)
+            node = node.procin
+        for node in nodes:
+            if node.proc.poll() is None:
+                node.proc.terminate()
+        for node in nodes:
+            try:
+                node.proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                node.proc.kill()
+                node.proc.wait()
+
+    def _rm_docker_cwd(self) -> None:
+        """Remove the per-stage container working dir of the whole chain."""
+        node = self
+        while node is not None:
+            cwd = getattr(node, "_docker_cwd", None)
+            if cwd:
+                shutil.rmtree(cwd, ignore_errors=True)
+            node = node.procin
+
     def close(self, ignore_returncode: bool = False) -> tuple[Any, int]:
         """Close command and return result with exit code.
 
@@ -784,7 +817,13 @@ class Command:
         """
         if self.procin is not None:
             self.child_close()
-        res = self.proc.communicate()
+        try:
+            res = self.proc.communicate()
+        except BaseException:
+            self.log.warning(f"Interrupted, terminate {self.name} and upstream")
+            self._terminate_chain()
+            self._rm_docker_cwd()
+            raise
         returncode = self.proc.returncode
 
         self.log.info(f"Terminate {self.name} (exit code: {returncode})")
@@ -817,6 +856,7 @@ class Command:
                         )
                         seen_scratch.add(ov.scratch_dir)
         finally:
+            self._rm_docker_cwd()
             try:
                 self.backend.cleanup()
             except Exception as e:
