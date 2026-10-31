@@ -1441,13 +1441,12 @@ def _type_fits(specs: dict[str, Any], requirements: dict[str, Any]) -> bool:
 def _select_instance_type(
     server_types: dict[str, dict],
     requirements: dict[str, Any],
-    fallback: str,
-) -> str:
+) -> Optional[str]:
     """Return the cheapest Scaleway instance type that satisfies requirements.
 
     Parses ncpu/mem/gpu from requirements (same keys as SLURM/HPC queues).
     Sorts candidates by hourly_price ascending; falls back to (ncpus, ram).
-    Returns fallback unchanged if no types are loaded or nothing fits.
+    Returns None if nothing fits.
     """
 
     candidates: list[tuple] = [
@@ -1460,11 +1459,17 @@ def _select_instance_type(
         for type_name, specs in server_types.items()
         if _type_fits(specs, requirements)
     ]
-    if not candidates:
-        return fallback
+    return min(candidates)[3] if candidates else None
 
-    candidates.sort()
-    return candidates[0][3]
+
+def _largest_cpu_type(server_types: dict[str, dict]) -> Optional[str]:
+    """The biggest x86_64 type without a GPU, for a request nothing satisfies."""
+    cpu = [
+        (int(sp.get("ncpus", 0)), sp.get("ram", 0), name)
+        for name, sp in server_types.items()
+        if sp.get("arch", "x86_64") == "x86_64" and not int(sp.get("gpu", 0))
+    ]
+    return max(cpu)[2] if cpu else None
 
 
 def _scaled_requirements(
@@ -3876,16 +3881,35 @@ class ScalewayQueue(BaseQueue):
             for name, specs in self._server_types.items()
             if availability.get(name, "available") not in ("shortage", "unavailable")
         }
-        server_type = _select_instance_type(
-            in_stock, requirements, self._server_type
-        )
-        if server_type not in in_stock and any(
-            _type_fits(sp, requirements) for sp in self._server_types.values()
-        ):
+        server_type = _select_instance_type(in_stock, requirements)
+        if server_type is None:
+            if any(
+                _type_fits(sp, requirements)
+                for sp in self._server_types.values()
+            ):
+                self.log.log.warning(
+                    f"No in-stock instance type fits {run_id}, "
+                    f"will retry next poll cycle"
+                )
+                return None
+            if int(requirements.get("gpu", 0)) > 0:
+                # Never a CPU node for a GPU job.
+                self.log.log.error(
+                    f"No instance type has {requirements}; {run_id} "
+                    f"is not submitted"
+                )
+                return None
+            server_type = _largest_cpu_type(in_stock)
+            if server_type is None:
+                self.log.log.warning(
+                    f"No in-stock instance type for {run_id}, "
+                    f"will retry next poll cycle"
+                )
+                return None
             self.log.log.warning(
-                f"No in-stock instance type fits {run_id}, will retry next poll cycle"
+                f"No instance type has {requirements} for {run_id}; "
+                f"using the largest, {server_type}"
             )
-            return None
 
         reused = self._claim_idle(requirements)
         if reused is not None:
