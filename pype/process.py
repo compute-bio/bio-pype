@@ -373,7 +373,9 @@ class Command:
 
         def is_input_dir(path: str) -> bool:
             return any(
-                path == ov.path or Path(path).is_relative_to(ov.original_dir)
+                path == ov.path
+                or Path(path).is_relative_to(ov.original_dir)
+                or Path(ov.path).is_relative_to(path)
                 for ov in inputs
             )
 
