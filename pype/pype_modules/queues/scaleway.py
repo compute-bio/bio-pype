@@ -490,6 +490,9 @@ def _poll_until(
     return False
 
 
+_WORKER_PYPE_BIN = "/opt/pype-venv/bin/pype"
+
+
 def worker_image_name(base_image_label: str) -> str:
     """Canonical name for a pre-built worker snapshot.
 
@@ -1287,6 +1290,25 @@ class ScalewayComputeAPI(_ScalewayAPI):
         volumes = server.get("volumes", {})
         root_vol = volumes.get("0", {})
         arch = server.get("arch", "x86_64")
+
+        # Snapshotting is the point of no return, so check the thing the image
+        # exists to carry while the instance can still be inspected.
+        ip = (server.get("public_ip") or {}).get("address")
+        if server["state"] == "running" and ip:
+            probe = _ssh_run(
+                ip, f"test -x {_WORKER_PYPE_BIN}", connect_timeout=10, timeout=20
+            )
+            if probe.returncode != 0:
+                raise RuntimeError(
+                    f"{_WORKER_PYPE_BIN} is missing on {server_id} ({ip}); "
+                    f"not saving an image without pype. Look at "
+                    f"/var/log/pype-init.log on the instance."
+                )
+        else:
+            log.warning(
+                f"{server_id} is not running, cannot check that pype is "
+                f"installed before snapshotting"
+            )
 
         if root_vol.get("volume_type", "") in ("b_ssd", "sbs_volume"):
             if server["state"] != "stopped":
