@@ -1429,7 +1429,9 @@ def _needs(requirements: dict[str, Any]) -> tuple[int, float, int]:
 def _type_fits(specs: dict[str, Any], requirements: dict[str, Any]) -> bool:
     ncpu, mem_gb, gpu = _needs(requirements)
     return (
-        int(specs.get("ncpus", 0)) >= ncpu
+        # The worker image is x86_64; an arm64 type is refused at creation.
+        specs.get("arch", "x86_64") == "x86_64"
+        and int(specs.get("ncpus", 0)) >= ncpu
         and specs.get("ram", 0) / (1024**3) >= mem_gb
         and int(specs.get("gpu", 0)) >= gpu
     )
