@@ -2449,12 +2449,23 @@ class StorageBackend:
         snap_to_inputs: dict[str, list[str]] = {}
         for inp in inputs:
             entry = self._registry.get(inp)
-            if entry is None:
+            if entry is not None:
+                snaps = {entry["snapshot_id"]}
+            else:
+                # The registry keys files, a step may take their directory.
+                prefix = inp.rstrip("/") + "/"
+                snaps = {
+                    e["snapshot_id"]
+                    for key, e in self._registry.data().items()
+                    if key.startswith(prefix)
+                }
+            if not snaps:
                 self.log.log.warning(
                     f"Input not in registry, using real path: {inp}"
                 )
                 continue
-            snap_to_inputs.setdefault(entry["snapshot_id"], []).append(inp)
+            for snap_id in sorted(snaps):
+                snap_to_inputs.setdefault(snap_id, []).append(inp)
 
         for snap_id in self._mountable_inputs(snap_to_inputs):
             lower = Path(tempfile.mkdtemp(prefix="cow-lower-"))
@@ -2466,7 +2477,9 @@ class StorageBackend:
             self._mounts.append(str(lower))
             self._lower_dirs.append(str(lower))
 
-        for inp in (i for paths in snap_to_inputs.values() for i in paths):
+        for inp in dict.fromkeys(
+            i for paths in snap_to_inputs.values() for i in paths
+        ):
             p = Path(inp)
             parent = str(p.parent)
             odir = str(p) if parent in ("/", "") else parent

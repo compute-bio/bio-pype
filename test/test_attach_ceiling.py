@@ -296,6 +296,7 @@ class TestPrepareInputsAsAWhole(BackendTestCase):
             for i in range(count)
         }
         backend._registry.get.side_effect = entries.get
+        backend._registry.data.return_value = entries
         volumes = []
         with mock.patch(
             "pype.pype_modules.queues.scaleway._restore_and_mount",
@@ -323,6 +324,7 @@ class TestPrepareInputsAsAWhole(BackendTestCase):
         backend = self.backend()
         backend._registry = mock.Mock()
         backend._registry.get.return_value = None
+        backend._registry.data.return_value = {}
         volumes = []
         backend.prepare_inputs(["/data/local.bam"], volumes)
         self.assertEqual(volumes, [])
