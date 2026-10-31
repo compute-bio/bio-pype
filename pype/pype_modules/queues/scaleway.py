@@ -2261,6 +2261,7 @@ class StorageBackend:
         # to register each one in the shared pool with the right identity.
         self._vol_meta: dict[str, dict] = {}
         self._upper_dir: Optional[str] = None
+        self._merged_dir: Optional[Path] = None
         self._work_dir: Optional[str] = None
         # Original paths of snapshotted programs.  The merged-side path is computed
         # in prepare_outputs once we know where the overlayfs is mounted.
@@ -2450,7 +2451,13 @@ class StorageBackend:
         for inp in inputs:
             entry = self._registry.get(inp)
             if entry is not None:
-                snaps = {entry["snapshot_id"]}
+                # Companions (`x.fa` -> `x.fa.fai`): inputs are often declared
+                # with a trailing wildcard, which cannot see snapshot files.
+                snaps = {entry["snapshot_id"]} | {
+                    e["snapshot_id"]
+                    for key, e in self._registry.data().items()
+                    if key.startswith(inp + ".")
+                }
             else:
                 # The registry keys files, a step may take their directory.
                 prefix = inp.rstrip("/") + "/"
@@ -2716,6 +2723,7 @@ class StorageBackend:
 
         self._upper_dir = str(upper_dir)
         self._work_dir = str(work_dir)
+        self._merged_dir = merged_dir
 
         if not self._lower_dirs:
             empty = Path(tempfile.mkdtemp(prefix="cow-empty-lower-"))
@@ -2782,6 +2790,22 @@ class StorageBackend:
                 if not ov.bind_file:
                     ov.bind_file = str(merged_dir / ov.path.lstrip("/"))
 
+        # An output directory that holds (or lies inside) an input must stay on
+        # the merged view: its scratch dir is empty and would hide the input.
+        # harvest() maps the merged path back to the overlay upper.
+        inputs = [ov for ov in overlay_volumes if not ov.harvest]
+        for ov in overlay_volumes:
+            if not ov.harvest:
+                continue
+            odir = Path(ov.original_dir)
+            merged_odir = merged_dir / ov.original_dir.lstrip("/")
+            if merged_odir.is_dir() and any(
+                Path(i.path).is_relative_to(odir)
+                or odir.is_relative_to(i.original_dir)
+                for i in inputs
+            ):
+                ov.scratch_dir = str(merged_odir)
+
         # Bind-mount input directories from the overlayfs merged view onto their
         # original paths.  Binding at directory granularity (not per-file) exposes
         # all companion files built in the same snippet (e.g. .fa + .fa.fai) without
@@ -2807,14 +2831,11 @@ class StorageBackend:
         existence, `prepare_inputs` for a bind mount at the original path.  A
         caller that stats the filesystem instead will not find these files.
         """
-        sources = [(upper, f) for f in upper.rglob("*") if f.is_file()]
-        # An output beside an input is written through the input directory's
-        # bind, so it lands in the overlay upper at its own path, not in the
-        # per-output scratch dir.
-        merged_up = Path(self._upper_dir or "") / str(original_dir).lstrip("/")
-        if self._upper_dir and merged_up.is_dir():
-            sources += [(merged_up, f) for f in merged_up.rglob("*") if f.is_file()]
-        output_files = [f for _, f in sources]
+        # An output directory shared with an input is bound from the merged
+        # view (see prepare_outputs); its writes sit in the overlay upper.
+        if self._merged_dir and upper.is_relative_to(self._merged_dir):
+            upper = Path(self._upper_dir) / upper.relative_to(self._merged_dir)
+        output_files = [f for f in upper.rglob("*") if f.is_file()]
         if not output_files:
             self.log.log.info("Nothing in upper layer to harvest")
             return
@@ -2839,8 +2860,8 @@ class StorageBackend:
             entry_count,
             purpose="harvest",
         ) as staged:
-            for root, f in sources:
-                rel = f.relative_to(root)
+            for f in output_files:
+                rel = f.relative_to(upper)
                 original_path = str(original_dir / rel)
                 in_snap = original_path.lstrip("/")
                 dest = staged.mount / in_snap
