@@ -2807,7 +2807,14 @@ class StorageBackend:
         existence, `prepare_inputs` for a bind mount at the original path.  A
         caller that stats the filesystem instead will not find these files.
         """
-        output_files = [f for f in upper.rglob("*") if f.is_file()]
+        sources = [(upper, f) for f in upper.rglob("*") if f.is_file()]
+        # An output beside an input is written through the input directory's
+        # bind, so it lands in the overlay upper at its own path, not in the
+        # per-output scratch dir.
+        merged_up = Path(self._upper_dir or "") / str(original_dir).lstrip("/")
+        if self._upper_dir and merged_up.is_dir():
+            sources += [(merged_up, f) for f in merged_up.rglob("*") if f.is_file()]
+        output_files = [f for _, f in sources]
         if not output_files:
             self.log.log.info("Nothing in upper layer to harvest")
             return
@@ -2832,8 +2839,8 @@ class StorageBackend:
             entry_count,
             purpose="harvest",
         ) as staged:
-            for f in output_files:
-                rel = f.relative_to(upper)
+            for root, f in sources:
+                rel = f.relative_to(root)
                 original_path = str(original_dir / rel)
                 in_snap = original_path.lstrip("/")
                 dest = staged.mount / in_snap
@@ -3021,6 +3028,19 @@ class StorageBackend:
         """
         if not paths:
             return
+
+        # A mount left by an earlier run (its cleanup found the path busy)
+        # would become a lower of the new overlay, and overlay-on-overlay past
+        # the kernel's stacking depth fails as a bare "wrong fs type".
+        stale = [p for p in paths if os.path.ismount(p)]
+        if stale:
+            raise PypeError(
+                f"{', '.join(stale)} is still mounted, probably left by an "
+                f"earlier build whose cleanup found it busy. Stop what holds "
+                f"it (`sudo fuser -vm {stale[0]}`; a leftover singularity or "
+                f"curl is the usual one) and run `sudo umount -R "
+                f"{stale[0]}`, then build again."
+            )
 
         # Restore already-staged program snapshots as read-only lower dirs.
         # These are accumulated locally; they must not mix into self._lower_dirs

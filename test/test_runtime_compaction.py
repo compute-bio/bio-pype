@@ -660,3 +660,16 @@ class TestBuildRestoresOneVolumePerSnapshot(unittest.TestCase):
         backend._restore_or_reuse = restore
         backend.prepare_build([build], program_keys=list(backend._registry))
         self.assertEqual(restored, ["snap-1", "snap-2"])
+
+
+class TestBuildRefusesAStaleMount(unittest.TestCase):
+    def test_a_mounted_build_path_fails_before_any_volume_is_attached(self):
+        from pype.pype_modules.queues.scaleway import StorageBackend
+        from pype.exceptions import PypeError
+
+        backend = object.__new__(StorageBackend)
+        backend._restore_or_reuse = mock.Mock()
+        with mock.patch("os.path.ismount", return_value=True):
+            with self.assertRaises(PypeError):
+                backend.prepare_build(["/opt/sif"], program_keys=["p/programs/a"])
+        backend._restore_or_reuse.assert_not_called()
