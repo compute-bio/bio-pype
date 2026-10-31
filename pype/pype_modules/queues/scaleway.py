@@ -1285,18 +1285,26 @@ class ScalewayComputeAPI(_ScalewayAPI):
             self._detach_extra_volumes(server_id, volumes, log)
 
             log.info(f"Snapshotting root volume {root_vol['id']}")
-            snap_body: dict = {"name": name, "volume_id": root_vol["id"]}
-            if self.project_id:
-                snap_body["project"] = self.project_id
-            snap_id = self._request("POST", "snapshots", snap_body)["snapshot"][
-                "id"
-            ]
-            self._wait_available(
-                f"snapshots/{snap_id}",
-                "snapshot",
-                f"Snapshot {snap_id}",
-                timeout,
-            )
+            if root_vol["volume_type"] == "sbs_volume":
+                # A block volume is unknown to the Instance API's snapshots.
+                blocks = ScalewayStorageAPI(
+                    self.secret_key, self.zone, self.project_id
+                )
+                snap_id = blocks.create_snapshot(root_vol["id"], name)["id"]
+                blocks.wait_snapshot(snap_id, timeout)
+            else:
+                snap_body: dict = {"name": name, "volume_id": root_vol["id"]}
+                if self.project_id:
+                    snap_body["project"] = self.project_id
+                snap_id = self._request("POST", "snapshots", snap_body)[
+                    "snapshot"
+                ]["id"]
+                self._wait_available(
+                    f"snapshots/{snap_id}",
+                    "snapshot",
+                    f"Snapshot {snap_id}",
+                    timeout,
+                )
 
             log.info(f"Creating image {name!r} from snapshot {snap_id}")
             img_body: dict = {
