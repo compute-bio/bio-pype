@@ -25,6 +25,7 @@ from pype.registry.git_utils import get_git_info, run_git
 from pype.registry.metadata import (
     PipelineMetadata,
     ProfileMetadata,
+    QueueMetadata,
     SnippetMetadata,
     WorkflowManifest,
 )
@@ -96,6 +97,7 @@ class SnippetRegistry:
         manifest.snippets = self._parse_snippets()
         self._resolve_references(manifest.snippets)
         manifest.pipelines = self._parse_pipelines()
+        manifest.queues = self._parse_queues()
         self._resolve_pipeline_total_steps(manifest.pipelines)
 
         # Aggregate workflow description from pipeline descriptions
@@ -156,7 +158,8 @@ class SnippetRegistry:
         tracked = self._git_tracked_files()
 
         def _process(path: Path):
-            if path.name.startswith("_") or "__pycache__" in str(path):
+            # `_name` snippets are hidden from listings, not from the registry
+            if path.stem == "__init__" or "__pycache__" in str(path):
                 return
             # Skip files not tracked in git — their raw_url would 404
             if tracked and path.resolve() not in tracked:
@@ -202,7 +205,7 @@ class SnippetRegistry:
         tracked = self._git_tracked_files()
 
         def keep(path: Path, label: str) -> bool:
-            if path.name.startswith("_") or "__pycache__" in str(path):
+            if "__pycache__" in str(path):
                 return False
             if tracked and path.resolve() not in tracked:
                 logger.warning(
@@ -304,6 +307,30 @@ class SnippetRegistry:
             build_arguments=build_arguments,
         )
 
+    def _parse_queues(self) -> list[QueueMetadata]:
+        """List queue modules (``queues/*.py``); they are code, not parsed."""
+        tracked = self._git_tracked_files()
+        queues = []
+        for path in sorted(self.root.glob("**/queues/*.py")):
+            if path.stem == "__init__" or "__pycache__" in str(path):
+                continue
+            if tracked and path.resolve() not in tracked:
+                logger.warning(
+                    "Skipping untracked queue (not in git): %s",
+                    path.relative_to(self.root),
+                )
+                continue
+            urls = self._file_urls(path)
+            queues.append(
+                QueueMetadata(
+                    path=str(path.relative_to(self.root)),
+                    name=path.stem,
+                    canonical_url=urls["canonical_url"],
+                    raw_url=urls["raw_url"],
+                )
+            )
+        return queues
+
     def _file_urls(self, path: Optional[Path]) -> dict[str, str]:
         """Return canonical and raw URLs for a file, empty without git info."""
         if path is None or not self.git_info:
@@ -395,7 +422,7 @@ class SnippetRegistry:
         tracked = self._git_tracked_files()
         for pattern in ["**/pipelines/**/*.yaml"]:
             for path in self.root.glob(pattern):
-                if path.name.startswith("_") or "__pycache__" in str(path):
+                if "__pycache__" in str(path):
                     continue
                 if tracked and path.resolve() not in tracked:
                     logger.warning(

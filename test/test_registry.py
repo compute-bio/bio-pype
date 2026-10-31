@@ -407,3 +407,53 @@ class TestPublishedVersionYaml(WorkflowRepoTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnderscoreAndQueuesArePublished(WorkflowRepoTestCase):
+    """`_name` only hides from listings; queue modules ship like profiles."""
+
+    profiles = {"_hidden.yaml": PROFILE_YAML}
+
+    @classmethod
+    def setUpClass(cls):
+        # Files must exist before the base class commits them.
+        super().setUpClass()
+        queues = cls.repo / "wf" / "queues"
+        (queues / "__pycache__").mkdir(parents=True)
+        (queues / "mine.py").write_text("# queue\n")
+        (queues / "__init__.py").write_text("")
+        (queues / "__pycache__" / "mine.pyc").write_text("x")
+        git(cls.repo, "add", "-Af")
+        git(cls.repo, "commit", "-qm", "queues")
+        cls.registry = SnippetRegistry(str(cls.repo / "wf"))
+        cls.manifest = cls.registry.generate_manifest(name="wf")
+
+    def test_underscore_profile_is_published(self):
+        self.assertEqual([p.name for p in self.manifest.profiles], ["_hidden"])
+
+    def test_queue_is_published_without_init_or_cache(self):
+        self.assertEqual([q.name for q in self.manifest.queues], ["mine"])
+        self.assertTrue(self.manifest.queues[0].raw_url.endswith("mine.py"))
+
+
+class TestInstallFetchesQueues(unittest.TestCase):
+    def test_queue_lands_in_the_version_dir(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pype_install_test_"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        installer = PackageInstaller(
+            tmp, PackageDatabase(tmp / "db" / "installed.db")
+        )
+        installer._download_file = lambda url, dest: dest.write_text("q") or True
+        metadata = {
+            "workflow": {"name": "wf"},
+            "source": {},
+            "queues": [
+                {"name": "mine", "path": "queues/mine.py", "raw_url": "u"}
+            ],
+        }
+        result = installer.install(
+            metadata, "1.0", category="cat", registry_name="reg"
+        )
+        self.assertIs(result, InstallResult.INSTALLED)
+        found = list(tmp.rglob("queues/mine.py"))
+        self.assertEqual(len(found), 1)

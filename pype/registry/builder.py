@@ -205,6 +205,14 @@ class RegistryBuilder:
                 profile_dict["hashes"] = hashes
             profiles_with_hashes.append(profile_dict)
 
+        queues_with_hashes = []
+        for queue in manifest.queues:
+            queue_dict = queue.to_dict()
+            file_path = module_path / queue.path
+            if file_path.exists():
+                queue_dict["hashes"] = {"content": compute_file_hash(file_path)}
+            queues_with_hashes.append(queue_dict)
+
         version_data = {
             "version": version,
             "source": {
@@ -234,6 +242,7 @@ class RegistryBuilder:
             "snippets": [s.to_dict() for s in manifest.snippets],
             "pipelines": [p.to_dict() for p in manifest.pipelines],
             "profiles": profiles_with_hashes,
+            "queues": queues_with_hashes,
         }
 
         with open(version_file, "w") as f:

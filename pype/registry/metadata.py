@@ -244,6 +244,24 @@ class PipelineMetadata:
 
 
 @dataclass
+class QueueMetadata:
+    """A queue module the workflow ships; code, so only where to fetch it."""
+
+    path: str
+    name: str
+    canonical_url: str = ""
+    raw_url: str = ""
+
+    def to_dict(self) -> dict:
+        result = {"name": self.name, "path": self.path}
+        if self.canonical_url:
+            result["url"] = self.canonical_url
+        if self.raw_url:
+            result["raw_url"] = self.raw_url
+        return result
+
+
+@dataclass
 class WorkflowManifest:
     """Complete manifest for a workflow.
 
@@ -257,4 +275,5 @@ class WorkflowManifest:
     snippets: list[SnippetMetadata] = field(default_factory=list)
     profiles: list[ProfileMetadata] = field(default_factory=list)
     pipelines: list[PipelineMetadata] = field(default_factory=list)
+    queues: list[QueueMetadata] = field(default_factory=list)
     dependencies: list[dict] = field(default_factory=list)

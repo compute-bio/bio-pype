@@ -107,6 +107,7 @@ class PackageInstaller:
             snippets_dir = ensure_dir(version_dir / "snippets")
             pipelines_dir = ensure_dir(version_dir / "pipelines")
             profiles_dir = ensure_dir(version_dir / "profiles")
+            queues_dir = ensure_dir(version_dir / "queues")
 
             # Download files
             file_count = 0
@@ -126,6 +127,21 @@ class PackageInstaller:
                 raw_url = pipeline.get("raw_url", "")
                 if raw_url:
                     dest = pipelines_dir / Path(pipeline.get("path", "")).name
+                    if self._download_file(raw_url, dest):
+                        file_count += 1
+                    else:
+                        failed.append(dest.name)
+
+            for queue in metadata.get("queues", []):
+                raw_url = queue.get("raw_url", "")
+                if raw_url:
+                    logger.warning(
+                        "%s ships a queue module (%s); it runs on the "
+                        "coordinator",
+                        package_name,
+                        queue.get("name", ""),
+                    )
+                    dest = queues_dir / Path(queue.get("path", "")).name
                     if self._download_file(raw_url, dest):
                         file_count += 1
                     else:
