@@ -366,8 +366,12 @@ class Command:
             for ov in self.overlay_volumes
             if ov.harvest
         }
+        # A directory that is also an input is already bound from the merged
+        # view; redirecting it would hide the input. Its writes are harvested
+        # from the overlay upper instead.
+        input_dirs = {ov.original_dir for ov in self.overlay_volumes if not ov.harvest}
         for volume in self.volumes:
-            if volume.output and volume.to_bind in scratch:
+            if volume.output and volume.to_bind in scratch and volume.to_bind not in input_dirs:
                 volume.to_bind = scratch[volume.to_bind]
 
     def _reconcile_overlapping_volumes(self) -> None:
