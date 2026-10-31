@@ -2913,6 +2913,11 @@ class StorageBackend:
             f"Harvested {len(entries)} output file(s) → snapshot {snap_id}"
         )
 
+    def expand_wildcard(self, prefix: str) -> list[str]:
+        """Registered paths starting with `prefix`; a `name*` input cannot be
+        globbed on the filesystem when its files live in snapshots."""
+        return [k for k in self._registry.data() if k.startswith(prefix)]
+
     def recorded_sizes(self, paths: list[str]) -> dict[str, int]:
         """Sizes from the registry, with no snapshot restored and no I/O.
 

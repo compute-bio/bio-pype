@@ -294,7 +294,12 @@ class Command:
                 command=self.name,
             )
         if match == "recursive":
-            for file_in in glob(f"{in_file}*"):
+            matches = set(glob(f"{in_file}*"))
+            # A backend that keeps files elsewhere (snapshots) can list them.
+            expand = getattr(self.backend, "expand_wildcard", None)
+            if expand:
+                matches.update(expand(in_file))
+            for file_in in sorted(matches):
                 self.add_input(file_in, "exact")
         elif in_file not in self.inputs:
             self.inputs.append(in_file)
