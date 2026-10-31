@@ -2805,6 +2805,11 @@ class StorageBackend:
                 for i in inputs
             ):
                 ov.scratch_dir = str(merged_odir)
+                # Same directory-output handling as the scratch dirs above.
+                out_name = Path(ov.path).name
+                if not Path(ov.path).suffix or Path(ov.path).is_dir():
+                    (merged_odir / out_name).mkdir(parents=True, exist_ok=True)
+                ov.bind_file = str(merged_odir / out_name)
 
         # Bind-mount input directories from the overlayfs merged view onto their
         # original paths.  Binding at directory granularity (not per-file) exposes
