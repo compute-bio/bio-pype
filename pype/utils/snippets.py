@@ -938,7 +938,15 @@ class ChunksCommands:
         for output in chunk.output:
             if output == "None":
                 continue
-            harvest = any(Path(r).is_relative_to(output) for r in result_paths)
+            # An output may be a path or a file prefix (`prefix` -> `prefix.pac`).
+            harvest = any(
+                Path(r).is_relative_to(output)
+                or (
+                    Path(r).parent == Path(output).parent
+                    and Path(r).name.startswith(Path(output).name + ".")
+                )
+                for r in result_paths
+            )
             command.add_output(output, harvest=harvest)
 
     def resolve_io(self, chunk_id: str) -> None:
