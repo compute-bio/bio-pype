@@ -625,3 +625,38 @@ class TestTheSecondLock(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBuildRestoresOneVolumePerSnapshot(unittest.TestCase):
+    """Compaction packs programs into few snapshots; the build must not
+    attach a volume per program anyway (16 volumes is the instance ceiling)."""
+
+    def test_programs_sharing_a_snapshot_share_a_volume(self):
+        import tempfile
+        from pathlib import Path
+        from pype.pype_modules.queues.scaleway import StorageBackend
+
+        build = str(Path(tempfile.mkdtemp()) / "sif")
+        backend = object.__new__(StorageBackend)
+        backend.log = mock.MagicMock()
+        backend._vol_ids, backend._mounts = [], []
+        backend._registry = {
+            f"p/programs/{k}": {
+                "snapshot_id": "snap-1" if k < 3 else "snap-2",
+                "in_snapshot_path": f"{build}/{k}.sif",
+            }
+            for k in range(4)
+        }
+        backend._manifest_add = lambda *a: None
+        backend._provision_scratch = lambda *a: Path(tempfile.mkdtemp())
+        backend._mount_overlay = lambda *a: None
+        restored = []
+
+        def restore(snap, prefix, lower, purpose):
+            (lower / build.lstrip("/")).mkdir(parents=True)
+            restored.append(snap)
+            return f"vol-{snap}"
+
+        backend._restore_or_reuse = restore
+        backend.prepare_build([build], program_keys=list(backend._registry))
+        self.assertEqual(restored, ["snap-1", "snap-2"])

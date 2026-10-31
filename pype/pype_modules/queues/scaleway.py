@@ -1181,12 +1181,23 @@ class ScalewayComputeAPI(_ScalewayAPI):
         server_type: str,
         image_id: str,
         user_data: Optional[str] = None,
+        root_gb: Optional[int] = None,
     ) -> dict:
         body: dict = {
             "name": name,
             "commercial_type": server_type,
             "image": image_id,
         }
+        if root_gb:
+            # The block root defaults to the image's size (about 10 GB);
+            # cloud-init grows the filesystem into the larger volume.
+            body["volumes"] = {
+                "0": {
+                    "volume_type": "sbs_volume",
+                    "boot": True,
+                    "size": root_gb * 10**9,
+                }
+            }
         if self.project_id:
             body["project"] = self.project_id
         server = self._request("POST", "servers", body)["server"]
@@ -2983,6 +2994,7 @@ class StorageBackend:
         # build path (the singularity cache and the conda env dir) a flat list
         # would stack conda envs under /opt/sif and SIFs under the env dir.
         prog_lower_dirs: dict[str, list[str]] = {p: [] for p in paths}
+        restored: dict[str, Path] = {}
         for prog_key in program_keys or []:
             entry = self._registry.get(prog_key)
             if entry is None:
@@ -3009,28 +3021,34 @@ class StorageBackend:
                     f"Program {prog_key} not under any build path, skipping"
                 )
                 continue
-            lower = Path(tempfile.mkdtemp(prefix="cow-prog-build-lower-"))
-            purpose = f"prog-build:{_slug(prog_key, 16)}"
-            try:
-                vol_id = self._restore_or_reuse(
-                    entry["snapshot_id"], "cow-prog-build-lower-", lower,
-                    purpose,
-                )
-            except Exception as e:
-                self.log.log.warning(
-                    f"Failed to restore {prog_key} for build: {e}"
-                )
-                shutil.rmtree(lower, ignore_errors=True)
-                continue
-            self._vol_ids.append(vol_id)
-            self._manifest_add(vol_id, purpose)
-            self._mounts.append(str(lower))
+            snap_id = entry["snapshot_id"]
+            lower = restored.get(snap_id)
+            if lower is None:
+                # One volume per snapshot, not per program: compaction packs
+                # several programs into one snapshot.
+                lower = Path(tempfile.mkdtemp(prefix="cow-prog-build-lower-"))
+                purpose = f"prog-build:{_slug(prog_key, 16)}"
+                try:
+                    vol_id = self._restore_or_reuse(
+                        snap_id, "cow-prog-build-lower-", lower, purpose
+                    )
+                except Exception as e:
+                    self.log.log.warning(
+                        f"Failed to restore {prog_key} for build: {e}"
+                    )
+                    shutil.rmtree(lower, ignore_errors=True)
+                    continue
+                restored[snap_id] = lower
+                self._vol_ids.append(vol_id)
+                self._manifest_add(vol_id, purpose)
+                self._mounts.append(str(lower))
             # The snapshot stores artifacts at their full path relative to root
             # (e.g. opt/sif/docker/.../htslib.sif).  The overlayfs lowerdir for
             # /opt/sif must point to lower/opt/sif so the SIF appears at the right path.
             lower_sub = lower / matched_path.lstrip("/")
             if lower_sub.exists():
-                prog_lower_dirs[matched_path].append(str(lower_sub))
+                if str(lower_sub) not in prog_lower_dirs[matched_path]:
+                    prog_lower_dirs[matched_path].append(str(lower_sub))
                 self.log.log.info(f"Restored {prog_key} as build lower dir")
             else:
                 self.log.log.warning(
@@ -6474,6 +6492,14 @@ class QueueAdmin:
             default=DEFAULT_IMAGE_LABEL,
             help="Base OS image label. Default: %(default)s",
         )
+        spawn.add_argument(
+            "--root-gb",
+            dest="root_gb",
+            type=int,
+            default=None,
+            help="Root volume size in GB. Default: the image's (~10 GB), "
+            "too small for a profile build",
+        )
 
         save = actions.add_parser(
             "save-image",
@@ -6773,6 +6799,7 @@ class QueueAdmin:
             args.type,
             image_id,
             bootstrap_cloud_init(ssh_key, needs_init),
+            args.root_gb,
         )
         server_id = server["id"]
         api.server_action(server_id, "poweron")
