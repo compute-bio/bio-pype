@@ -3468,9 +3468,7 @@ class ScalewayQueue(BaseQueue):
                 f"Run: pype queues scaleway save-image <server-id> "
                 f"to snapshot a prepared instance for PYPE_SCW_WORKER_VERSION={PYPE_SCW_WORKER_VERSION}"
             )
-            self._image_id = self._compute_api.find_image(self._image_label)[
-                "id"
-            ]
+            self._image_id = self._image_label  # label => sbs root
             self._using_prebuilt_image = False
 
         self.log.log.info(
@@ -6756,7 +6754,9 @@ class QueueAdmin:
                 f"in place (~10 min). Snapshot it afterwards with: "
                 f"pype queues scaleway save-image <server-id>"
             )
-            image_id = api.find_image(image_label)["id"]
+            # A label, not an id: the API then defaults the root to
+            # sbs_volume on every type, so the saved image boots anywhere.
+            image_id = image_label
             needs_init = True
 
         log.log.info(f"Creating {args.type} instance {args.name!r}")
