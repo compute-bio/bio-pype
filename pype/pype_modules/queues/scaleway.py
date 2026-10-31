@@ -52,6 +52,7 @@ from pype.__config__ import (
     PYPE_MAX_JOBS_IN_QUEUE,
     PYPE_QUEUE_POLL_INTERVAL,
     PYPE_SNAPSHOT_REGISTRY,
+    PYPE_TMP,
 )
 from pype.exceptions import PypeError
 from pype.misc import read_json, SubcommandHelpFormatter
@@ -2783,6 +2784,23 @@ class StorageBackend:
                     )
                 )
 
+        # The job's tmp holds the big intermediates (an .sra before it is
+        # converted); on the instance it is the small root disk.  Redirect it to
+        # the scratch volume like an output dir; harvest() skips it.
+        tmp = str(Path(os.path.expandvars(PYPE_TMP)))
+        if tmp not in dir_to_outputs:
+            tmp_scratch = scratch_mount / "tmp"
+            tmp_scratch.mkdir(exist_ok=True)
+            overlay_volumes.append(
+                OverlayVolume(
+                    path=tmp,
+                    original_dir=tmp,
+                    scratch_dir=str(tmp_scratch),
+                    bind_file=str(tmp_scratch),
+                    harvest=True,
+                )
+            )
+
         # Backfill input OverlayVolumes: scratch_dir and bind_file were left empty
         # by prepare_inputs since merged_dir wasn't known at that point.
         for ov in overlay_volumes:
@@ -2838,6 +2856,8 @@ class StorageBackend:
         existence, `prepare_inputs` for a bind mount at the original path.  A
         caller that stats the filesystem instead will not find these files.
         """
+        if str(original_dir) == str(Path(os.path.expandvars(PYPE_TMP))):
+            return  # scratch space, not a result
         # An output directory shared with an input is bound from the merged
         # view (see prepare_outputs); its writes sit in the overlay upper.
         if self._merged_dir and upper.is_relative_to(self._merged_dir):
@@ -3837,35 +3857,40 @@ class ScalewayQueue(BaseQueue):
                     f"Failed to parse --profile from command for {run_id}: {e}"
                 )
 
-        # Select the cheapest instance type that satisfies this snippet's requirements.
+        # Select the cheapest instance type that satisfies this snippet's
+        # requirements and is in stock; a type in shortage would only bounce
+        # the job every poll cycle while a dearer one is free.
         requirements = job_data.get("requirements", {})
+        try:
+            availability = self._compute_api.get_server_availability()
+        except Exception as e:
+            # Non-fatal: submission goes ahead and the create call reports a
+            # shortage itself.  Still a warning, because it means every job
+            # this cycle is being placed blind.
+            availability = {}
+            self.log.log.warning(
+                f"Availability check failed, submitting anyway: {e}"
+            )
+        in_stock = {
+            name: specs
+            for name, specs in self._server_types.items()
+            if availability.get(name, "available") not in ("shortage", "unavailable")
+        }
         server_type = _select_instance_type(
-            self._server_types, requirements, self._server_type
+            in_stock, requirements, self._server_type
         )
+        if server_type not in in_stock and any(
+            _type_fits(sp, requirements) for sp in self._server_types.values()
+        ):
+            self.log.log.warning(
+                f"No in-stock instance type fits {run_id}, will retry next poll cycle"
+            )
+            return None
 
         reused = self._claim_idle(requirements)
         if reused is not None:
             return self._start_reused(run_id, reused, command, requirements,
                                       local_log_dir, step_label, profile_slug)
-
-        # Check availability before requesting; bounce back if the type is out of stock.
-        try:
-            availability = self._compute_api.get_server_availability()
-            avail = availability.get(server_type, "available")
-            if avail in ("shortage", "unavailable"):
-                self.log.log.warning(
-                    f"{server_type} not available ({avail}) for {run_id}, "
-                    f"will retry next poll cycle"
-                )
-                return None
-        except Exception as e:
-            # Non-fatal: submission goes ahead and the create call reports a
-            # shortage itself.  Still a warning, because it means every job
-            # this cycle is being placed blind.
-            self.log.log.warning(
-                f"Availability check for {server_type} failed, submitting "
-                f"anyway: {e}"
-            )
 
         # Room for it only by giving up a worker that is idle anyway.
         if not self.handler.quota_mgr.can_allocate(1):
