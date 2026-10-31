@@ -478,6 +478,12 @@ def build_profiles(parser, profiles_specs_list, argv):
         if _run_pull(current_profile, args.force, log, backend):
             sys.exit(1)
 
+        # The build overlay held one volume per registered program so the
+        # pull could see them. Pulling is done and new programs are staged;
+        # holding them through the file steps leaves no room under the
+        # instance's volume limit for the commands that run next.
+        backend.cleanup()
+
         log.log.info("\nStep 2: Building reference files...")
 
         built_files = {}
