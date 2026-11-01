@@ -155,11 +155,24 @@ _VOLUME_POOL_TTL_S: int = int(
 _POOL_CLAIM_WAIT_TIMEOUT_S: int = int(
     os.environ.get("SCW_POOL_CLAIM_WAIT_TIMEOUT_S", "10")
 )
+# How long a volume create refused for quota keeps retrying: parallel jobs
+# release volumes as they finish, so a full project is a wait, not a failure.
+_QUOTA_WAIT_S: int = int(os.environ.get("SCW_QUOTA_WAIT_S", "1800"))
+_QUOTA_RETRY_S: int = 30
 # Skip a profile build's own end-of-build pool drain, leaving its volumes for
 # a run that starts right after to pick up.
 _KEEP_BUILD_VOLUMES: bool = os.environ.get(
     "SCW_KEEP_BUILD_VOLUMES", ""
 ).lower() in ("1", "true", "yes")
+
+
+def _scratch_size_gb() -> float:
+    """The snippet's own `scratch_gb` requirement, else the global default."""
+    try:
+        req = json.loads(os.environ.get("PYPE_SNIPPET_REQUIREMENTS") or "{}")
+        return float(req.get("scratch_gb") or _DEFAULT_SCRATCH_SIZE_GB)
+    except (ValueError, TypeError, AttributeError):
+        return _DEFAULT_SCRATCH_SIZE_GB
 
 
 def _pool_read(log: Any) -> dict:
@@ -2365,7 +2378,7 @@ class StorageBackend:
         while True:
             claimed = _pool_claim(purpose, self.log, snapshot_id=snapshot_id)
             if claimed is None:
-                vol_id, _ = attach()
+                vol_id, _ = self._create_within_quota(attach)
                 return vol_id
             candidate_id, _meta = claimed
             try:
@@ -2378,6 +2391,27 @@ class StorageBackend:
                     f"attach, trying another: {e}"
                 )
 
+    def _create_within_quota(
+        self, attach: Callable[..., tuple[str, str]]
+    ) -> tuple[str, str]:
+        """attach() a fresh volume, waiting while the project quota is full.
+
+        The refusal comes before anything is created, so repeating is safe.
+        Idle pooled volumes still count against the quota, so they go first.
+        """
+        deadline = time.time() + _QUOTA_WAIT_S
+        while True:
+            try:
+                return attach()
+            except Exception as e:
+                if "quotas_exceeded" not in str(e) or time.time() > deadline:
+                    raise
+                self.log.log.warning(
+                    f"Volume quota full, retrying in {_QUOTA_RETRY_S}s: {e}"
+                )
+                _pool_reclaim(self._storage_api, self.log)
+                time.sleep(_QUOTA_RETRY_S)
+
     def _provision_scratch(self, prefix: str, purpose: str) -> Path:
         """Mount a scratch block volume, reusing a pooled one if possible.
         cleanup() returns it to the pool instead of deleting it. Use SI units
@@ -2389,7 +2423,7 @@ class StorageBackend:
                 self._storage_api,
                 self._server_id,
                 f"pype-tmp-{purpose}-{_pype_ts()}",
-                _DEFAULT_SCRATCH_SIZE_GB * 1_000_000_000,
+                _scratch_size_gb() * 1_000_000_000,
                 mount,
                 existing_vol_id=existing_vol_id,
             ),
