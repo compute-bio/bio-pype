@@ -31,6 +31,7 @@ def queue(max_jobs=8):
     q.log = types.SimpleNamespace(log=mock.Mock())
     q.handler = ScalewayCommandHandler(mock.Mock(), max_jobs)
     q._idle_instances = {}
+    q._last_pool_prune = float("inf")
     q._instance_info = {}
     q._server_types = TYPES
     q._storage_api = mock.Mock()

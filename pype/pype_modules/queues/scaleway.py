@@ -159,6 +159,10 @@ _POOL_CLAIM_WAIT_TIMEOUT_S: int = int(
 # release volumes as they finish, so a full project is a wait, not a failure.
 _QUOTA_WAIT_S: int = int(os.environ.get("SCW_QUOTA_WAIT_S", "1800"))
 _QUOTA_RETRY_S: int = 30
+# Idle pooled volumes still count against the project quota, whatever their
+# TTL.  The coordinator keeps the idle total under this, largest first.
+_POOL_MAX_GB: float = float(os.environ.get("SCW_POOL_MAX_GB", "300"))
+_POOL_PRUNE_EVERY_S: int = 60
 # Skip a profile build's own end-of-build pool drain, leaving its volumes for
 # a run that starts right after to pick up.
 _KEEP_BUILD_VOLUMES: bool = os.environ.get(
@@ -2078,6 +2082,58 @@ def _pool_reclaim(
         log.log.info(f"Deleted {len(targets)} pooled volume(s)")
 
 
+def _pool_prune(
+    api: ScalewayStorageAPI, log: Any, max_gb: float, ttl: float
+) -> int:
+    """Delete idle pooled volumes past their TTL, then the largest until the
+    idle total fits *max_gb*; forget entries whose volume is gone.
+
+    Only volumes the pool lists are touched, and only when unattached: one a
+    worker has claimed is in use and stays. Returns how many were deleted.
+    """
+    pool = {k: v for k, v in _pool_read(log).items() if isinstance(v, dict)}
+    if not pool:
+        return 0
+    try:
+        live = {v["id"]: v for v in api.list_volumes()}
+    except Exception as e:
+        log.log.warning(f"Could not list volumes to prune the pool: {e}")
+        return 0
+    now = time.time()
+    idle = []
+    for vol_id, meta in pool.items():
+        vol = live.get(vol_id)
+        if vol is None:
+            _pool_remove(vol_id, log)
+        elif vol.get("status") == "available":
+            idle.append(
+                (vol_id, int(vol.get("size") or 0) / 1e9,
+                 now - meta.get("created_at", 0))
+            )
+    victims = [i for i in idle if i[2] > ttl]
+    kept = sorted((i for i in idle if i[2] <= ttl), key=lambda i: (-i[1], -i[2]))
+    total = sum(i[1] for i in kept)
+    for item in kept:
+        if total <= max_gb:
+            break
+        victims.append(item)
+        total -= item[1]
+    deleted = 0
+    for vol_id, size_gb, _age in victims:
+        _pool_remove(vol_id, log)
+        try:
+            api.delete_volume(vol_id)
+            deleted += 1
+        except Exception as e:
+            log.log.warning(f"Could not delete pooled volume {vol_id}: {e}")
+    if deleted:
+        log.log.info(
+            f"Pruned {deleted} idle pooled volume(s); {total:.0f} GB left "
+            f"idle (cap {max_gb:.0f} GB)"
+        )
+    return deleted
+
+
 def _provision_and_mount(
     api: ScalewayStorageAPI,
     server_id: str,
@@ -3456,6 +3512,7 @@ class ScalewayQueue(BaseQueue):
         # server_id -> info.  Still counted by the quota manager: they are real
         # provider instances.  Touched only from the loop thread.
         self._idle_instances: dict[str, dict] = {}
+        self._last_pool_prune: float = 0.0
         # The handler serves log requests on the command thread and needs to
         # reach a running job's instance.  The key path is passed as a getter
         # because it is generated later, in _initialize_queue.
@@ -4874,6 +4931,11 @@ class ScalewayQueue(BaseQueue):
 
     def _monitor_job_completion(self) -> None:
         super()._monitor_job_completion()
+        if time.time() - self._last_pool_prune > _POOL_PRUNE_EVERY_S:
+            self._last_pool_prune = time.time()
+            _pool_prune(
+                self._storage_api, self.log, _POOL_MAX_GB, _VOLUME_POOL_TTL_S
+            )
         # Every cycle, shutdown included: an idle instance past its hour is
         # billed by the minute for nothing.
         for info in list(self._idle_instances.values()):
