@@ -3457,7 +3457,7 @@ class ScalewayCommandHandler(QueueCommandHandler):
 
     def _cancel_job_impl(self, queue_id: str) -> bool:
         try:
-            self._compute_api.server_action(queue_id, "terminate")
+            self._terminate_and_delete_volumes(queue_id)
             return True
         except Exception as e:
             # A cancel that quietly fails leaves an instance running and
@@ -3731,9 +3731,47 @@ class ScalewayQueue(BaseQueue):
             self._idle_instances.pop(server_id)
             self._terminate_server(server_id, reason)
 
+    def _terminate_and_delete_volumes(self, server_id: str) -> None:
+        """Terminate, then delete the volumes it had attached.
+
+        `terminate` removes only local volumes: an SBS root (and anything else
+        block) is detached and left behind, billing and counting against the
+        quota. Raises if the terminate itself fails.
+        """
+        api = self._compute_api
+        try:
+            vols = [
+                v["id"]
+                for v in api.get_server(server_id).get("volumes", {}).values()
+                if v.get("id")
+            ]
+        except Exception as e:
+            vols = []
+            self.log.log.warning(
+                f"Could not list the volumes of {server_id}, so they will "
+                f"not be deleted with it: {e}"
+            )
+        api.server_action(server_id, "terminate")
+        if not vols:
+            return
+
+        def gone() -> bool:
+            try:
+                api.get_server(server_id)
+            except Exception as e:
+                return "404" in str(e)
+            return False
+
+        _poll_until(gone, 120, 3)
+        for vol_id in vols:
+            _detach_and_delete(
+                self._storage_api, server_id, vol_id, self.log,
+                "terminate", detach=False,
+            )
+
     def _terminate_server(self, server_id: str, reason: str) -> None:
         try:
-            self._compute_api.server_action(server_id, "terminate")
+            self._terminate_and_delete_volumes(server_id)
             self.log.log.info(f"Terminated {server_id} ({reason})")
         except Exception as e:
             self.log.log.warning(
