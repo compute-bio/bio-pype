@@ -216,6 +216,8 @@ def normalize_arguments(arg_dict: dict[str, Any]) -> list[dict[str, Any]]:
         # Case 1: simple string/number
         if isinstance(value, str):
             result.append({"prefix": prefix, "pipeline_arg": value})
+        elif isinstance(value, bool):  # before int: bool is an int subclass
+            result.append({"prefix": prefix, "pipeline_arg": value})
         elif isinstance(value, int):
             result.append({"prefix": prefix, "pipeline_arg": str(value)})
         elif isinstance(value, float):
