@@ -36,3 +36,33 @@ class TestProfiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSpecArgsAndBools(unittest.TestCase):
+
+    def test_bool_survives_normalize(self):
+        from pype.utils.pipeline import arg_dict_to_str, normalize_arguments
+
+        norm = normalize_arguments({"--flag": True, "--off": False, "--n": 3})
+        self.assertEqual([a["pipeline_arg"] for a in norm], [True, False, "3"])
+        self.assertEqual(
+            arg_dict_to_str({a["prefix"]: a["pipeline_arg"] for a in norm}, []),
+            ["--flag", "--n", "3"],
+        )
+
+    def test_self_referencing_variable_is_an_input(self):
+        import tempfile
+
+        from pype.utils.profiles import ProfileSpec
+
+        spec_yaml = (
+            "files:\n  f:\n    build:\n      snippet: s\n      args:\n"
+            "        --x: '%(foo)s'\n        --y: '%(bar)s'\n"
+            "        --z: '%(baz)s'\n    target:\n      results_key: k\n"
+            "variables:\n  foo: '%(foo)s'\n  bar: fixed\n  baz: '%(foo)s/y'\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml.spec") as fh:
+            fh.write(spec_yaml)
+            fh.flush()
+            spec = ProfileSpec(fh.name, "t")
+        self.assertEqual(spec.user_arguments(), ["foo"])

@@ -564,9 +564,15 @@ class ProfileSpec(Profile):
                 if isinstance(val, str):
                     all_refs.update(template_variables(val))
 
+        # A variable that references itself only forwards a CLI arg: still an input
+        defined_vars = {
+            k
+            for k, v in getattr(self, "variables", {}).items()
+            if not (isinstance(v, str) and k in template_variables(v))
+        }
         spec_defined = (
             auto_keys
-            | set(getattr(self, "variables", {}).keys())
+            | defined_vars
             | set(info_template_paths.keys())
         )
         return sorted(all_refs - spec_defined)
