@@ -11,26 +11,47 @@ Entries marked **Breaking** need action when upgrading.
 ### Added
 - `scaleway` queue: instances are reused within the 60 minute minimum billing
   period. Instead of being terminated as soon as a job completes, the instance
-  is kept idle and given to the next job that fits it (the smallest idle
-  instance that satisfies the requirements; GPU jobs only take GPU instances
-  and CPU jobs never do). Idle instances still count against the instance cap,
-  and one is terminated to make room when a job needs a new instance and the
-  cap is full. Instances that outlive their first hour are terminated.
+  is kept idle and given to the next job that fits it.
 - `SCW_INSTANCE_REUSE_TTL_S` (default 3600) sets the reuse window; `0` turns
   reuse off.
 - `SCW_REUSE_AFTER_FAILURE` (default off): also reuse the instance of a job
   whose command exited nonzero.
+- `scratch_gb` snippet requirement: the `scaleway` queue sizes the scratch
+  volume from it instead of the global default, so a fan-out of small jobs does
+  not mount a large scratch volume each.
+- `SCW_QUOTA_WAIT_S` (default 1800): a volume create refused for quota is
+  retried for this long instead of failing the job.
+- `SCW_POOL_MAX_GB` (default 300): idle pooled volumes still count against the
+  project quota, so the coordinator keeps their total under this, largest
+  first. Volumes of terminated instances are removed.
 
 ### Changed
 - `scaleway` queue: every job now gets `ncpu` raised to the cores of the
-  instance it runs on and `mem` raised to 90% of its RAM (never lowered, `gpu`
-  untouched), so a snippet that sizes threads or memory from its requirements
-  uses the whole instance. The thread count of such a snippet now depends on
-  the instance type that happened to run it. The requirements stored in the
-  runtime yaml are unchanged.
+  instance it runs on and `mem` raised to its RAM.
+- `scaleway` queue: the worker type is chosen by architecture, unavailable
+  instance types are skipped, and a job waits for a compatible instance instead
+  of failing. Block storage uses the SBS API, including dev instances.
+- `scaleway` queue: the tmp folder is bind mounted too, volume ordering in the
+  overlay is fixed, and harvest matches wildcard output paths held in
+  snapshots.
+- Snippets handle SIGTERM (queue cancel, walltime, memory kill): the child
+  processes and containers are stopped, and the per-stage container working
+  directories are removed. Docker containers run with `--init`.
 
 ### Fixed
 - Spelling and outdated information in the docs.
+- Boolean arguments in pipeline and profile spec steps (`--flag: true`) were
+  passed to the snippet as the text `True`; they now become the bare flag
+  (`false` drops it).
+- `pype profiles build`: a variable that references itself
+  (`key: '%(key)s'`) is exposed as a `--key` option instead of being treated as
+  already defined.
+- `scaleway` queue: fewer attached volumes during profile builds, cleanup of
+  volumes when a profile build is resumed, and fixes to `prepare_input` and
+  overlay harvest.
+- Registry: a workflow can ship queue modules (fetched and hash-checked on
+  install, with a warning since they run on the coordinator). Hidden snippets
+  and pipelines (leading `_`) are published as well.
 
 ## 2.0.99rc13 (2026-10-24)
 
