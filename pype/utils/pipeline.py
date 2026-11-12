@@ -654,17 +654,19 @@ class PipelineItem:
         # Set by Pipeline.submit before run() for aligned deps: {dep -> groups}
         self.aligned_dep_groups: dict[str, Any] = {}
 
-        try:
-            self.requirements = item["requirements"]
-        except KeyError:
-            if self.type == "snippet" or self.type == "batch_snippet":
-                # At least print the missing snippet to
-                # be fixed within issue #3
-                try:
-                    self.snippet = copy(pype_snippets_modules[self.name])
-                    self.requirements = self.snippet.requirements()
-                except KeyError:
-                    raise SnippetNotFoundError(self.name)
+        if self.type == "snippet" or self.type == "batch_snippet":
+            # At least print the missing snippet to
+            # be fixed within issue #3
+            try:
+                self.snippet = copy(pype_snippets_modules[self.name])
+            except KeyError:
+                raise SnippetNotFoundError(self.name)
+            self.requirements = self.snippet.requirements()
+        # step-level requirements override the snippet ones, key by key
+        self.requirements = {
+            **self.requirements,
+            **item.get("requirements", {}),
+        }
 
         # Support deprecated nested dependencies (for backwards compatibility)
         self.deps = []
