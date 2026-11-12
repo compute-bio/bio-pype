@@ -113,6 +113,41 @@ class TestProcessTreeTracker(unittest.TestCase):
         self.assertGreater(stats2["memory_vms_mb"], 0)
         self.assertEqual(stats2["process_count"], 1)
 
+    def test_cpu_does_not_spike_when_nested_processes_exit(self):
+        """A grandchild's CPU time must stay in the tree total as it exits.
+
+        The kernel moves an exiting process's CPU time into its parent's
+        cutime. Counted for the root only, a grandchild's time left the total
+        when it exited and returned in one sample when its parent did: a tree
+        that used one core reported many hundreds of percent, more the longer
+        it had run.
+        """
+        import subprocess
+
+        # root -> intermediate shell -> worker burning one core for 1s. The
+        # intermediate outlives the worker, then exits while the root lives on.
+        root = subprocess.Popen(
+            [
+                "bash",
+                "-c",
+                "bash -c 'timeout 1 sh -c \"while :; do :; done\"; sleep 0.6'; sleep 0.6",
+            ]
+        )
+        try:
+            peak = 0.0
+            while root.poll() is None:
+                pids = self.tracker.get_process_tree(root.pid)
+                stats = self.tracker.aggregate_tree_stats(pids)
+                peak = max(peak, stats["cpu_percent"])
+                time.sleep(0.2)
+        finally:
+            root.kill()
+            root.wait()
+
+        self.assertGreater(peak, 50, "the worker's CPU use was not seen at all")
+        # One core is the ceiling; leave room for sampling jitter.
+        self.assertLess(peak, 150, f"reported {peak:.0f}% for a single-core tree")
+
     def test_aggregate_empty_list(self):
         """Test aggregating with empty PID list."""
         stats = self.tracker.aggregate_tree_stats([])

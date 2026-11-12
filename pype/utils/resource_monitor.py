@@ -139,8 +139,9 @@ class ProcessTreeTracker:
         """Get CPU time statistics for a single process.
 
         include_children_time: if True, also add cutime/cstime (CPU time of
-        waited-for children). Use only for the root PID to capture short-lived
-        forked workers (e.g. R mclapply) that exit between samples.
+        waited-for children). This is what captures short-lived forked workers
+        (e.g. R mclapply) that exit between samples, and what keeps a tree's
+        total from losing a process's CPU time when that process exits.
         """
         try:
             with open(f"/proc/{pid}/stat", "r") as f:
@@ -227,10 +228,23 @@ class ProcessTreeTracker:
     ) -> dict[str, Any]:
         """Aggregate CPU, memory, and I/O stats across process tree.
 
-        include_children_time: fold the root's cutime/cstime (CPU time of
-        already-reaped children) into the total. Right when the tree *is* the
-        unit of work, wrong when monitoring a process whose children are
-        separately accounted for, such as a coordinator that spawns snippets.
+        include_children_time: fold every process's cutime/cstime (CPU time
+        of its already-reaped children) into the total. Right when the tree
+        *is* the unit of work, wrong when monitoring a process whose children
+        are separately accounted for, such as a coordinator that spawns
+        snippets.
+
+        The rates are differences of cumulative counters, so the total has to
+        stay cumulative as processes come and go. When a process exits, the
+        kernel moves its CPU time into its parent's cutime/cstime; counting
+        that for the root only meant a grandchild's time vanished from the
+        total when it exited and came back all at once when its parent did,
+        which showed up as one sample of thousands of percent CPU. Counting it
+        for every process keeps the time in the total throughout.
+
+        ``pids`` must list parents before their children, as
+        get_process_tree() does: read in that order, a child reaped mid-pass
+        is at worst missed for one sample, never counted twice.
         """
         current_time = time.time()
         total_cpu_time = 0
@@ -244,7 +258,7 @@ class ProcessTreeTracker:
         for pid in pids:
             cpu_stats = self.get_cpu_stats(
                 pid,
-                include_children_time=include_children_time and pid == root_pid,
+                include_children_time=include_children_time,
             )
             if cpu_stats:
                 total_cpu_time += cpu_stats["total_time"]
@@ -267,7 +281,7 @@ class ProcessTreeTracker:
                 cpu_delta = total_cpu_time - self._last_cpu_time.get(
                     pids[0], total_cpu_time
                 )
-                if cpu_delta >= 0:
+                if cpu_delta > 0:
                     cpu_percent = (cpu_delta / time_delta) * 100.0
                 last_read, last_write = self._last_io_bytes.get(
                     pids[0], (total_read_bytes, total_write_bytes)
@@ -280,8 +294,18 @@ class ProcessTreeTracker:
                 ) / (1024**2)
 
         if pids:
-            self._last_cpu_time[pids[0]] = total_cpu_time
-            self._last_io_bytes[pids[0]] = (total_read_bytes, total_write_bytes)
+            # The baselines only ever move up. A total can still dip for one
+            # sample (a process that exited but is not reaped yet, or one that
+            # went away mid-pass); lowering the baseline to follow it would
+            # report the recovery as a burst of work that never happened.
+            last_read, last_write = self._last_io_bytes.get(pids[0], (0, 0))
+            self._last_cpu_time[pids[0]] = max(
+                total_cpu_time, self._last_cpu_time.get(pids[0], 0)
+            )
+            self._last_io_bytes[pids[0]] = (
+                max(total_read_bytes, last_read),
+                max(total_write_bytes, last_write),
+            )
             self._last_sample_time[pids[0]] = current_time
 
         return {
