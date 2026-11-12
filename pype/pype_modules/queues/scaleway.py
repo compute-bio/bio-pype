@@ -136,9 +136,9 @@ _INSTANCE_REUSE_TTL_S: int = int(
 # Not worth keeping, or claiming, an instance with less paid time than this
 # left: boot and seeding a new one is about as fast as the job's own start.
 _REUSE_MIN_REMAINING_S: int = 180
-# Share of an instance's RAM offered to a job as `mem`.  Not all of it: a
-# snippet that turns `mem` into a heap would leave the OS nothing.
-_MEM_FRACTION: float = 0.9
+# Share of an instance's RAM offered to a job as `mem`.  Setting a value smaller
+# would leave the OS the remaining memory.
+_MEM_FRACTION: float = 1.0
 
 # Shared, mutable pool of reusable volumes -- separate from
 # PYPE_SNAPSHOT_REGISTRY, which is immutable/permanent object storage.
