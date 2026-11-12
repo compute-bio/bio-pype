@@ -208,7 +208,7 @@ Configuration
 Enable API integration by setting environment variables or adding to
 ``~/.bio_pype/config``::
 
-    COMPUTE_BIO_API_URL=https://api.compute.bio
+    COMPUTE_BIO_API_URL=https://app.compute.bio/api/v1
     COMPUTE_BIO_TOKEN=your_api_token_here
 
 See :ref:`configuration` for details on compute.bio API configuration, and
