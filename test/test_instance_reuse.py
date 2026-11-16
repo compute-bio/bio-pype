@@ -31,8 +31,10 @@ def queue(max_jobs=8):
     q.log = types.SimpleNamespace(log=mock.Mock())
     q.handler = ScalewayCommandHandler(mock.Mock(), max_jobs)
     q._idle_instances = {}
-    q._last_pool_prune = float("inf")
     q._instance_info = {}
+    q._batch_outputs = {}
+    q._batch_durations = {}
+    q.scheduler = None
     q._server_types = TYPES
     q._storage_api = mock.Mock()
     q._storage_api.count_attached_volumes.return_value = 1
@@ -250,7 +252,7 @@ class TestReuse(unittest.TestCase):
 class TestScaling(unittest.TestCase):
     def test_raised_to_the_instance(self):
         got = _scaled_requirements({"ncpu": 2, "mem": "4G"}, TYPES["BIG"])
-        self.assertEqual(got, {"ncpu": 8, "mem": "28G"})
+        self.assertEqual(got, {"ncpu": 8, "mem": "32G"})
 
     def test_never_lowered(self):
         got = _scaled_requirements({"ncpu": 16, "mem": "60G"}, TYPES["BIG"])
@@ -261,7 +263,7 @@ class TestScaling(unittest.TestCase):
         cmd = "PYPE_SNIPPET_REQUIREMENTS='{\"ncpu\": 2}' pype snippets x"
         out = q._scale_command(cmd, {"ncpu": 2, "mem": "4G"}, "BIG")
         self.assertIn('"ncpu": 8', out)
-        self.assertIn("28G", out)
+        self.assertIn("32G", out)
         self.assertIn('"ncpu": 2', cmd)
 
     def test_injected_when_absent(self):

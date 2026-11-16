@@ -84,7 +84,6 @@ class BackendTestCase(unittest.TestCase):
         backend._lower_dirs = []
         backend._mounts = []
         backend._vol_ids = []
-        backend._vol_meta = {}
         backend._manifest_add = mock.Mock()
         backend._manifest_remove = mock.Mock()
         return backend

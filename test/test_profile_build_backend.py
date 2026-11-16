@@ -870,7 +870,7 @@ class TestProfileCompaction(unittest.TestCase):
 
     def _args(self, **over):
         args = mock.Mock(
-            max_size_gb=1.0, keep_originals=False, dry_run=True
+            max_size_gb=1.0, keep_originals=False, dry_run=True, single=False
         )
         for k, v in over.items():
             setattr(args, k, v)
@@ -895,6 +895,20 @@ class TestProfileCompaction(unittest.TestCase):
         ) as merge:
             self.admin._compact(args or self._args(), self.log)
         return merge
+
+    def test_single_merges_everything_whatever_the_sizes(self):
+        self._registry(
+            {
+                "p/programs/a": {"snapshot_id": "s1", "in_snapshot_path": "/a"},
+                "/ref/big.fa": {"snapshot_id": "big", "in_snapshot_path": "/r"},
+            }
+        )
+        merge = self._run(
+            {"s1": 900_000_000, "big": 20_000_000_000},
+            self._args(single=True, dry_run=False),
+        )
+        self.assertEqual(merge.call_args.args[4], ["s1", "big"])
+        self.assertEqual(merge.call_args.kwargs["cap_bytes"], 10**13)
 
     def _messages(self):
         return " ".join(

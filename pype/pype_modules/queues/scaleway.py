@@ -140,34 +140,35 @@ _REUSE_MIN_REMAINING_S: int = 180
 # would leave the OS the remaining memory.
 _MEM_FRACTION: float = 1.0
 
-# Shared, mutable pool of reusable volumes -- separate from
-# PYPE_SNAPSHOT_REGISTRY, which is immutable/permanent object storage.
-_DEFAULT_VOLUME_POOL_REGISTRY: str = "/var/lib/pype/volume_pool_registry.json"
-# A volume's paid-for window; entries older than this are not offered.
-_VOLUME_POOL_TTL_S: int = int(
-    os.environ.get("SCW_VOLUME_POOL_TTL_S", "3600")
-)
-# A claimed candidate should already be available almost immediately -- if
-# it isn't, another job actually has it attached (a losing race, not a slow
-# provision), and 300s (the default, sized for a volume freshly created from
-# nothing) would block the whole job waiting for someone else's volume to
-# free up instead of trying the next candidate. Short on purpose.
-_POOL_CLAIM_WAIT_TIMEOUT_S: int = int(
-    os.environ.get("SCW_POOL_CLAIM_WAIT_TIMEOUT_S", "10")
-)
-# How long a volume create refused for quota keeps retrying: parallel jobs
-# release volumes as they finish, so a full project is a wait, not a failure.
+# How long a volume create refused for quota keeps retrying on a worker.  The
+# coordinator's storage ledger is what keeps a run inside the quota; this is
+# the backstop for what it cannot see (another run, a rough estimate).
 _QUOTA_WAIT_S: int = int(os.environ.get("SCW_QUOTA_WAIT_S", "1800"))
 _QUOTA_RETRY_S: int = 30
-# Idle pooled volumes still count against the project quota, whatever their
-# TTL.  The coordinator keeps the idle total under this, largest first.
-_POOL_MAX_GB: float = float(os.environ.get("SCW_POOL_MAX_GB", "300"))
-_POOL_PRUNE_EVERY_S: int = 60
-# Skip a profile build's own end-of-build pool drain, leaving its volumes for
-# a run that starts right after to pick up.
-_KEEP_BUILD_VOLUMES: bool = os.environ.get(
-    "SCW_KEEP_BUILD_VOLUMES", ""
-).lower() in ("1", "true", "yes")
+# The project's block storage quota, in GB of provisioned volumes.  A job is
+# admitted only while its estimated volumes fit under it, so a full project
+# keeps jobs pending instead of leaving booted, billed workers retrying.
+# ponytail: a setting because reading the real quota needs an IAM call with
+# organization scope; read it from the API if the default ever misleads.
+_VOLUME_QUOTA_GB: float = float(os.environ.get("SCW_VOLUME_QUOTA_GB", "3000"))
+# Kept free for what the ledger does not plan: the coordinator's own volumes
+# during a merge, a harvest launched by hand.
+_VOLUME_QUOTA_RESERVE_GB: float = float(
+    os.environ.get("SCW_VOLUME_QUOTA_RESERVE_GB", "100")
+)
+# A batch lane: an instance that runs a batch's iterations one after another
+# and keeps the snapshots they read restored and attached in between.  Kept
+# volumes are mounted under here on the worker, one directory per snapshot id,
+# so the mount table is the record of what is kept and nothing can go stale.
+_KEPT_ROOT: str = "/var/lib/pype/kept"
+# How long an idle lane outlives its paid hour while its batch still has
+# iterations that are not ready yet; past the hour it bills by the minute.
+_LANE_IDLE_GRACE_S: int = 120
+# Scaleway's largest block volume.  The cap for a merge meant to end in one
+# snapshot whatever its size.
+_MAX_VOLUME_BYTES: int = 10_000_000_000_000
+# Root disk of a worker, counted because an SBS root is a volume like any other.
+_WORKER_ROOT_GB: float = 20.0
 
 
 def _scratch_size_gb() -> float:
@@ -177,70 +178,6 @@ def _scratch_size_gb() -> float:
         return float(req.get("scratch_gb") or _DEFAULT_SCRATCH_SIZE_GB)
     except (ValueError, TypeError, AttributeError):
         return _DEFAULT_SCRATCH_SIZE_GB
-
-
-def _pool_read(log: Any) -> dict:
-    return read_json(
-        _DEFAULT_VOLUME_POOL_REGISTRY, log, "volume pool registry"
-    )
-
-
-def _pool_write(mutate: Callable[[dict], None], log: Any) -> None:
-    data = _pool_read(log)
-    mutate(data)
-    try:
-        os.makedirs(
-            os.path.dirname(_DEFAULT_VOLUME_POOL_REGISTRY), exist_ok=True
-        )
-        tmp = f"{_DEFAULT_VOLUME_POOL_REGISTRY}.tmp"
-        with open(tmp, "wt") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, _DEFAULT_VOLUME_POOL_REGISTRY)
-    except OSError as e:
-        log.log.warning(f"Failed to write volume pool registry: {e}")
-
-
-def _pool_add(
-    vol_id: str,
-    purpose: str,
-    log: Any,
-    snapshot_id: Optional[str] = None,
-) -> None:
-    entry: dict[str, Any] = {"purpose": purpose, "created_at": time.time()}
-    if snapshot_id:
-        entry["snapshot_id"] = snapshot_id
-    _pool_write(lambda data: data.__setitem__(vol_id, entry), log)
-
-
-def _pool_remove(vol_id: str, log: Any) -> None:
-    _pool_write(lambda data: data.pop(vol_id, None), log)
-
-
-def _pool_merge_from(path: Path, log: Any) -> None:
-    """Union-merge a worker's returned pool snapshot into ours."""
-    incoming = read_json(path, log, "volume pool registry (worker copy)")
-    if incoming:
-        _pool_write(lambda data: data.update(incoming), log)
-
-
-def _pool_claim(
-    purpose: str, log: Any, snapshot_id: Optional[str] = None
-) -> Optional[tuple[str, dict]]:
-    """Pop one candidate matching purpose (or snapshot_id, if given) and not
-    past its TTL, or None."""
-    for vol_id, meta in _pool_read(log).items():
-        if not isinstance(meta, dict):
-            continue
-        if time.time() - meta.get("created_at", 0) > _VOLUME_POOL_TTL_S:
-            continue
-        if snapshot_id is not None:
-            if meta.get("snapshot_id") != snapshot_id:
-                continue
-        elif meta.get("purpose") != purpose:
-            continue
-        _pool_remove(vol_id, log)
-        return vol_id, meta
-    return None
 
 
 # Runtime compaction of this run's harvest snapshots.  Every completed snippet
@@ -2038,18 +1975,12 @@ def _restore_and_mount(
     snapshot_id: str,
     vol_name: str,
     mountpoint: Path,
-    existing_vol_id: Optional[str] = None,
 ) -> tuple[str, str]:
-    """CoW-restore snapshot (or reuse an existing volume for it) -> attach ->
-    mount read-only. Returns (volume_id, device). existing_vol_id is never
-    reformatted."""
-    if existing_vol_id is not None:
-        vol_id = existing_vol_id
-        api.wait_volume(vol_id, timeout=_POOL_CLAIM_WAIT_TIMEOUT_S)
-    else:
-        vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
-        vol_id = vol["id"]
-        api.wait_volume(vol_id)
+    """CoW-restore snapshot -> attach -> mount read-only.
+    Returns (volume_id, device)."""
+    vol = api.create_volume_from_snapshot(vol_name, snapshot_id)
+    vol_id = vol["id"]
+    api.wait_volume(vol_id)
     before = _get_disk_devices()
     api.attach_volume(server_id, vol_id)
     device = _wait_new_device(before)
@@ -2060,80 +1991,6 @@ def _restore_and_mount(
     return vol_id, device
 
 
-def _pool_reclaim(
-    api: ScalewayStorageAPI, log: Any, max_age: Optional[float] = None
-) -> None:
-    """Delete pool entries older than max_age, or all of them if None."""
-    now = time.time()
-    targets = [
-        vol_id
-        for vol_id, meta in _pool_read(log).items()
-        if isinstance(meta, dict)
-        and (max_age is None or now - meta.get("created_at", 0) > max_age)
-    ]
-    for vol_id in targets:
-        _pool_remove(vol_id, log)
-        try:
-            api.wait_volume(vol_id, target="available", timeout=30)
-            api.delete_volume(vol_id)
-        except Exception as e:
-            log.log.warning(f"Could not delete pooled volume {vol_id}: {e}")
-    if targets:
-        log.log.info(f"Deleted {len(targets)} pooled volume(s)")
-
-
-def _pool_prune(
-    api: ScalewayStorageAPI, log: Any, max_gb: float, ttl: float
-) -> int:
-    """Delete idle pooled volumes past their TTL, then the largest until the
-    idle total fits *max_gb*; forget entries whose volume is gone.
-
-    Only volumes the pool lists are touched, and only when unattached: one a
-    worker has claimed is in use and stays. Returns how many were deleted.
-    """
-    pool = {k: v for k, v in _pool_read(log).items() if isinstance(v, dict)}
-    if not pool:
-        return 0
-    try:
-        live = {v["id"]: v for v in api.list_volumes()}
-    except Exception as e:
-        log.log.warning(f"Could not list volumes to prune the pool: {e}")
-        return 0
-    now = time.time()
-    idle = []
-    for vol_id, meta in pool.items():
-        vol = live.get(vol_id)
-        if vol is None:
-            _pool_remove(vol_id, log)
-        elif vol.get("status") == "available":
-            idle.append(
-                (vol_id, int(vol.get("size") or 0) / 1e9,
-                 now - meta.get("created_at", 0))
-            )
-    victims = [i for i in idle if i[2] > ttl]
-    kept = sorted((i for i in idle if i[2] <= ttl), key=lambda i: (-i[1], -i[2]))
-    total = sum(i[1] for i in kept)
-    for item in kept:
-        if total <= max_gb:
-            break
-        victims.append(item)
-        total -= item[1]
-    deleted = 0
-    for vol_id, size_gb, _age in victims:
-        _pool_remove(vol_id, log)
-        try:
-            api.delete_volume(vol_id)
-            deleted += 1
-        except Exception as e:
-            log.log.warning(f"Could not delete pooled volume {vol_id}: {e}")
-    if deleted:
-        log.log.info(
-            f"Pruned {deleted} idle pooled volume(s); {total:.0f} GB left "
-            f"idle (cap {max_gb:.0f} GB)"
-        )
-    return deleted
-
-
 def _provision_and_mount(
     api: ScalewayStorageAPI,
     server_id: str,
@@ -2141,17 +1998,12 @@ def _provision_and_mount(
     size_bytes: int,
     mountpoint: Path,
     inodes: Optional[int] = None,
-    existing_vol_id: Optional[str] = None,
 ) -> tuple[str, str]:
-    """Create (or reuse) a volume -> attach -> format ext4 -> mount rw.
-    Returns (volume_id, device). existing_vol_id is always reformatted."""
-    if existing_vol_id is not None:
-        vol_id = existing_vol_id
-        api.wait_volume(vol_id, timeout=_POOL_CLAIM_WAIT_TIMEOUT_S)
-    else:
-        vol = api.create_empty_volume(vol_name, size_bytes)
-        vol_id = vol["id"]
-        api.wait_volume(vol_id)
+    """Create a volume -> attach -> format ext4 -> mount rw.
+    Returns (volume_id, device)."""
+    vol = api.create_empty_volume(vol_name, size_bytes)
+    vol_id = vol["id"]
+    api.wait_volume(vol_id)
     before = _get_disk_devices()
     api.attach_volume(server_id, vol_id)
     device = _wait_new_device(before)
@@ -2333,10 +2185,9 @@ class StorageBackend:
         self._mounts: list[str] = (
             []
         )  # dirs to umount in cleanup (reverse order)
-        self._vol_ids: list[str] = []  # volumes to return to the pool (or delete) in cleanup
-        # vol_id -> {"purpose": str, "snapshot_id": Optional[str]}, for cleanup()
-        # to register each one in the shared pool with the right identity.
-        self._vol_meta: dict[str, dict] = {}
+        self._vol_ids: list[str] = []  # volumes to delete in cleanup
+        # The ones cleanup leaves attached for the lane's next iteration.
+        self._kept_vol_ids: set = set()
         self._upper_dir: Optional[str] = None
         self._merged_dir: Optional[Path] = None
         self._work_dir: Optional[str] = None
@@ -2423,37 +2274,12 @@ class StorageBackend:
             on_released=self._manifest_remove,
         )
 
-    def _claim_or_create(
-        self,
-        purpose: str,
-        attach: Callable[..., tuple[str, str]],
-        snapshot_id: Optional[str] = None,
-    ) -> str:
-        """Try each pooled candidate via attach(existing_vol_id=...); create
-        fresh (attach() with no id) if none of them work."""
-        while True:
-            claimed = _pool_claim(purpose, self.log, snapshot_id=snapshot_id)
-            if claimed is None:
-                vol_id, _ = self._create_within_quota(attach)
-                return vol_id
-            candidate_id, _meta = claimed
-            try:
-                vol_id, _ = attach(existing_vol_id=candidate_id)
-                self.log.log.info(f"Reused pooled volume {vol_id} ({purpose})")
-                return vol_id
-            except Exception as e:
-                self.log.log.warning(
-                    f"Pooled volume {candidate_id} ({purpose}) failed to "
-                    f"attach, trying another: {e}"
-                )
-
     def _create_within_quota(
         self, attach: Callable[..., tuple[str, str]]
     ) -> tuple[str, str]:
         """attach() a fresh volume, waiting while the project quota is full.
 
         The refusal comes before anything is created, so repeating is safe.
-        Idle pooled volumes still count against the quota, so they go first.
         """
         deadline = time.time() + _QUOTA_WAIT_S
         while True:
@@ -2465,28 +2291,23 @@ class StorageBackend:
                 self.log.log.warning(
                     f"Volume quota full, retrying in {_QUOTA_RETRY_S}s: {e}"
                 )
-                _pool_reclaim(self._storage_api, self.log)
                 time.sleep(_QUOTA_RETRY_S)
 
     def _provision_scratch(self, prefix: str, purpose: str) -> Path:
-        """Mount a scratch block volume, reusing a pooled one if possible.
-        cleanup() returns it to the pool instead of deleting it. Use SI units
+        """Mount a scratch block volume; cleanup() deletes it. SI units
         (10^9) to match Scaleway's quota accounting."""
         mount = Path(tempfile.mkdtemp(prefix=prefix))
-        vol_id = self._claim_or_create(
-            purpose,
-            lambda existing_vol_id=None: _provision_and_mount(
+        vol_id, _ = self._create_within_quota(
+            lambda: _provision_and_mount(
                 self._storage_api,
                 self._server_id,
                 f"pype-tmp-{purpose}-{_pype_ts()}",
                 _scratch_size_gb() * 1_000_000_000,
                 mount,
-                existing_vol_id=existing_vol_id,
-            ),
+            )
         )
         self._mounts.append(str(mount))
         self._vol_ids.append(vol_id)
-        self._vol_meta[vol_id] = {"purpose": purpose}
         self._manifest_add(vol_id, purpose)
         return mount
 
@@ -2518,28 +2339,79 @@ class StorageBackend:
         self._mounts.append(str(target))
         self.log.log.info(f"Bind-mounted {source} → {target}")
 
+    @staticmethod
+    def _keeping_inputs() -> bool:
+        """Whether this job runs on a batch lane (set by the job script)."""
+        return os.environ.get("PYPE_SCW_KEEP_INPUTS") == "1"
+
+    def _is_kept(self, snapshot_id: str) -> bool:
+        return self._keeping_inputs() and os.path.ismount(
+            os.path.join(_KEPT_ROOT, snapshot_id)
+        )
+
     def _restore_or_reuse(
         self, snapshot_id: str, prefix: str, mountpoint: Path, purpose: str
     ) -> str:
-        """Mount snapshot_id read-only at mountpoint, reusing a pooled volume
-        already holding this exact content if possible. Returns the volume id."""
-        vol_id = self._claim_or_create(
-            purpose,
-            lambda existing_vol_id=None: _restore_and_mount(
+        """Mount snapshot_id read-only at mountpoint. Returns the volume id.
+
+        On a batch lane the restored volume is mounted once under _KEPT_ROOT
+        and bound to *mountpoint*, so the next iteration on this instance finds
+        it there instead of restoring its own copy. cleanup() unmounts the bind
+        and leaves the volume; the coordinator removes it with the lane.
+        """
+        restore = lambda target: self._create_within_quota(
+            lambda: _restore_and_mount(
                 self._storage_api,
                 self._server_id,
                 snapshot_id,
                 f"pype-tmp-{purpose}-{_pype_ts()}",
-                mountpoint,
-                existing_vol_id=existing_vol_id,
-            ),
-            snapshot_id=snapshot_id,
+                target,
+            )
+        )[0]
+        if not self._keeping_inputs():
+            return restore(mountpoint)
+        kept = Path(_KEPT_ROOT) / snapshot_id
+        sidecar = Path(_KEPT_ROOT) / f"{snapshot_id}.json"
+        if os.path.ismount(kept):
+            vol_id = json.loads(sidecar.read_text())["vol_id"]
+            self.log.log.info(f"Reusing kept volume {vol_id} ({purpose})")
+        else:
+            vol_id = restore(kept)
+            sidecar.write_text(
+                json.dumps({"vol_id": vol_id, "purpose": purpose})
+            )
+        self._kept_vol_ids.add(vol_id)
+        mountpoint.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            _sudo(["mount", "--bind", str(kept), str(mountpoint)]), check=True
         )
-        self._vol_meta[vol_id] = {
-            "purpose": purpose,
-            "snapshot_id": snapshot_id,
-        }
         return vol_id
+
+    def _drop_unneeded_kept(self, needed: set) -> None:
+        """Release kept input volumes this iteration does not read.
+
+        A batch whose iterations share their inputs keeps everything. One with
+        an input of its own per iteration (a sample each) would otherwise pile
+        a volume per finished iteration onto the lane, against both the quota
+        and the attach ceiling. Programs stay: they are small and shared.
+        """
+        for sidecar in Path(_KEPT_ROOT).glob("*.json"):
+            try:
+                meta = json.loads(sidecar.read_text())
+            except (OSError, ValueError) as e:
+                self.log.log.warning(f"Unreadable kept record {sidecar}: {e}")
+                continue
+            if meta.get("purpose") != "input" or sidecar.stem in needed:
+                continue
+            _discard_mounted_volume(
+                self._storage_api,
+                self._server_id,
+                meta["vol_id"],
+                Path(_KEPT_ROOT) / sidecar.stem,
+                self.log,
+                "kept input no longer needed",
+            )
+            sidecar.unlink(missing_ok=True)
 
     def prepare_inputs(
         self, inputs: list[str], overlay_volumes: list[OverlayVolume]
@@ -2572,6 +2444,8 @@ class StorageBackend:
             for snap_id in sorted(snaps):
                 snap_to_inputs.setdefault(snap_id, []).append(inp)
 
+        if self._keeping_inputs():
+            self._drop_unneeded_kept(set(snap_to_inputs))
         for snap_id in self._mountable_inputs(snap_to_inputs):
             lower = Path(tempfile.mkdtemp(prefix="cow-lower-"))
             vol_id = self._restore_or_reuse(
@@ -2616,6 +2490,12 @@ class StorageBackend:
         """
         if not snap_to_inputs:
             return []
+        # A snapshot the lane already holds needs no slot of its own.
+        kept = [s for s in snap_to_inputs if self._is_kept(s)]
+        if kept:
+            return kept + self._mountable_inputs(
+                {s: v for s, v in snap_to_inputs.items() if s not in kept}
+            )
         budget = _attach_budget(
             self._storage_api,
             self._server_id,
@@ -2694,7 +2574,6 @@ class StorageBackend:
             mount,
         )
         self._vol_ids.append(vol_id)
-        self._vol_meta[vol_id] = {"purpose": "input-consolidated"}
         self._manifest_add(vol_id, "input-consolidated")
         self._mounts.append(str(mount))
         self._lower_dirs.append(str(mount))
@@ -3126,40 +3005,25 @@ class StorageBackend:
         return result
 
     def cleanup(self) -> None:
-        """Umount all mounts in reverse order; return every volume to the
-        pool, or delete it if it fails to detach. Resets per-execution state
-        so the instance can be reused across snippets."""
+        """Umount all mounts in reverse order; detach and delete every volume.
+
+        A volume never outlives the job that created it: a detached one still
+        counts against the project quota, and nothing else would know to
+        remove it. Resets per-execution state so the instance can be reused
+        across snippets."""
         self._cleaned_up = True
         for mnt in reversed(self._mounts):
             _umount(mnt, self.log, "cleanup")
         for vol_id in self._vol_ids:
-            meta = self._vol_meta.get(vol_id, {})
-            purpose = meta.get("purpose", "?")
-            try:
-                self._storage_api.detach_volume(self._server_id, vol_id)
-                self._storage_api.wait_volume(
-                    vol_id, target="available", timeout=60
-                )
-            except Exception as e:
-                self.log.log.warning(
-                    f"Could not detach {vol_id} ({purpose}) for the pool, "
-                    f"deleting instead: {e}"
-                )
+            if vol_id not in self._kept_vol_ids:
                 _detach_and_delete(
                     self._storage_api, self._server_id, vol_id, self.log,
                     "cleanup",
                 )
-                self._manifest_remove(vol_id)
-                continue
-            _pool_add(
-                vol_id, purpose, self.log,
-                snapshot_id=meta.get("snapshot_id"),
-            )
-            self.log.log.info(f"Returned volume {vol_id} to the pool ({purpose})")
             self._manifest_remove(vol_id)
+        self._kept_vol_ids.clear()
         self._mounts.clear()
         self._vol_ids.clear()
-        self._vol_meta.clear()
         self._lower_dirs.clear()
         self._bind_paths.clear()
         self._upper_dir = None
@@ -3512,7 +3376,19 @@ class ScalewayQueue(BaseQueue):
         # server_id -> info.  Still counted by the quota manager: they are real
         # provider instances.  Touched only from the loop thread.
         self._idle_instances: dict[str, dict] = {}
-        self._last_pool_prune: float = 0.0
+        # Storage ledger: (fetched_at, live GB, GB per server id), a snapshot's
+        # restored size (it never changes), and the jobs already reported as
+        # waiting for storage so the log says it once.
+        self._volumes_seen: tuple[float, float, dict] = (0.0, 0.0, {})
+        self._snapshot_gb_cache: dict[str, float] = {}
+        self._storage_deferred: set = set()
+        # Batches, by batch_id: wall time of each finished iteration (what the
+        # lane rule estimates from) and the registry keys its iterations
+        # harvested (what is merged into one snapshot when it finishes).
+        # In memory only: a resumed run ramps up and merges nothing it did not
+        # see finish.
+        self._batch_durations: dict[str, list[float]] = {}
+        self._batch_outputs: dict[str, set] = {}
         # The handler serves log requests on the command thread and needs to
         # reach a running job's instance.  The key path is passed as a getter
         # because it is generated later, in _initialize_queue.
@@ -3788,10 +3664,9 @@ class ScalewayQueue(BaseQueue):
         """
         if self._instance_info or self._idle_instances:
             self._terminate_tracked_instances("interpreter exit")
-        _pool_reclaim(self._storage_api, self.log)
 
     def _on_queue_drained(self) -> None:
-        """Prune the volume pool's stale entries; merge wasteful harvest snapshots.
+        """Merge wasteful harvest snapshots.
 
         Safe here and nowhere else: no job of this run is executing, and none
         can start while this runs, because the loop calls it on its own thread
@@ -3810,7 +3685,6 @@ class ScalewayQueue(BaseQueue):
         rewrote, so a fresh bin with room left is picked up as a target rather
         than sitting beside new small snapshots that never join it.
         """
-        _pool_reclaim(self._storage_api, self.log, max_age=_VOLUME_POOL_TTL_S)
         if not _RUNTIME_COMPACT:
             return
         for _pass in range(_MAX_COMPACT_PASSES):
@@ -3966,7 +3840,6 @@ class ScalewayQueue(BaseQueue):
 
     def _cleanup_queue(self) -> None:
         self._terminate_tracked_instances("queue cleanup")
-        _pool_reclaim(self._storage_api, self.log)
         if self._ssh_key_path:
             shutil.rmtree(
                 os.path.dirname(self._ssh_key_path), ignore_errors=True
@@ -3995,6 +3868,13 @@ class ScalewayQueue(BaseQueue):
         # requirements and is in stock; a type in shortage would only bounce
         # the job every poll cycle while a dearer one is free.
         requirements = job_data.get("requirements", {})
+        # Lanes are instance reuse with affinity, so off when reuse is off.
+        batch_id = (
+            job_data.get("batch_id") if _INSTANCE_REUSE_TTL_S > 0 else None
+        )
+        storage_gb = self._job_storage_gb(job_data)
+        if not self._storage_admits(run_id, storage_gb):
+            return None
         try:
             availability = self._compute_api.get_server_availability()
         except Exception as e:
@@ -4040,10 +3920,22 @@ class ScalewayQueue(BaseQueue):
                 f"using the largest, {server_type}"
             )
 
-        reused = self._claim_idle(requirements)
+        reused = self._claim_idle(requirements, batch_id)
         if reused is not None:
-            return self._start_reused(run_id, reused, command, requirements,
-                                      local_log_dir, step_label, profile_slug)
+            server_id = self._start_reused(
+                run_id, reused, command, requirements,
+                local_log_dir, step_label, profile_slug,
+                keep_inputs=bool(batch_id),
+            )
+            self._instance_info[run_id].update(
+                storage_gb=storage_gb, batch_id=batch_id
+            )
+            return server_id
+
+        # It waits for one of its batch's lanes unless another is worth a new
+        # instance.
+        if batch_id and not self._lane_worth_opening(batch_id):
+            return None
 
         # Room for it only by giving up a worker that is idle anyway.
         if not self.handler.quota_mgr.can_allocate(1):
@@ -4052,7 +3944,8 @@ class ScalewayQueue(BaseQueue):
 
         command = self._scale_command(command, requirements, server_type)
         user_data = self._build_cloud_init(
-            command, local_log_dir, step_label, profile_slug
+            command, local_log_dir, step_label, profile_slug,
+            keep_inputs=bool(batch_id),
         )
         server_name = f"pype-wkr-{self._run_fingerprint}-{_pype_ts()}"
 
@@ -4084,6 +3977,8 @@ class ScalewayQueue(BaseQueue):
             "local_log_dir": local_log_dir,
             "submitted_at": time.time(),
             "created_at": time.time(),
+            "storage_gb": storage_gb,
+            "batch_id": batch_id,
             "seeded": False,
             "seeded_at": None,
             "provision_error": None,
@@ -4103,6 +3998,307 @@ class ScalewayQueue(BaseQueue):
             f"Launched instance {server_id} for {run_id}; provisioning"
         )
         return server_id
+
+    # --- Batch lanes --------------------------------------------------------
+    # A batch's iterations read the same inputs, and every instance that runs
+    # one needs its own restored copy. So the batch runs on a few instances
+    # ("lanes") that each keep their copy between iterations, instead of one
+    # instance and one copy per iteration. How many is not a setting: a lane is
+    # opened when the work left would fill its paid hour.
+
+    def _batch_pending(self, batch_id: str) -> int:
+        """Iterations of a batch not handed to an instance yet."""
+        snap = self.scheduler.snap if self.scheduler else {}
+        return sum(
+            1
+            for run_id, job in snap.items()
+            if job.get("batch_id") == batch_id
+            and job.get("status") == JobStatus.PENDING.value
+            # Submitted earlier in this same cycle; the snapshot is older.
+            and run_id not in self._instance_info
+        )
+
+    def _lane_worth_opening(self, batch_id: str) -> bool:
+        """Whether a batch should get one more instance.
+
+        The first lane always. After that, only if the new lane would fill the
+        hour it is billed for anyway: with the pending iterations shared
+        evenly, or with a single iteration that long by itself. The duration is
+        what this run has observed, the mean of the finished iterations or else
+        how long the first has been going, never the requested walltime, which
+        is a ceiling set to avoid a scheduler's kill and says nothing.
+        """
+        running = [
+            i for i in self._instance_info.values()
+            if i.get("batch_id") == batch_id
+        ]
+        lanes = len(running) + sum(
+            1 for i in self._idle_instances.values()
+            if i.get("lane") == batch_id
+        )
+        if not lanes:
+            return True
+        done = self._batch_durations.get(batch_id)
+        if done:
+            duration = sum(done) / len(done)
+        else:
+            duration = max(
+                (time.time() - i["submitted_at"] for i in running), default=0.0
+            )
+        share = self._batch_pending(batch_id) * duration / (lanes + 1)
+        return max(duration, share) >= _INSTANCE_REUSE_TTL_S
+
+    def _release_lane(self, info: dict) -> bool:
+        """Remove the volumes a lane kept, leaving a plain idle instance.
+
+        Unmounted on the worker first: detaching under a live mount leaves a
+        dead one the next job would trust. False means the instance is not
+        clean and should be terminated, which removes its volumes anyway.
+        """
+        result = _ssh_retrying(
+            info["ip"],
+            f"sudo umount {_KEPT_ROOT}/*/ 2>/dev/null; rm -rf {_KEPT_ROOT}",
+            self._ssh_key_path,
+            "releasing lane volumes",
+            self.log,
+        )
+        if result is None or result.returncode != 0:
+            return False
+        server_id = info["server_id"]
+        try:
+            volumes = self._compute_api.get_server(server_id).get("volumes", {})
+        except Exception as e:
+            self.log.log.warning(
+                f"Could not list the volumes of lane {server_id}: {e}"
+            )
+            return False
+        for slot, vol in volumes.items():
+            if str(slot) != "0" and vol.get("id"):
+                _detach_and_delete(
+                    self._storage_api, server_id, vol["id"], self.log,
+                    "lane release",
+                )
+        return True
+
+    def _batch_settled(self, batch_id: str, jobs: dict) -> Optional[bool]:
+        """True when every iteration completed, False when the batch ended
+        otherwise, None while it is still going or still being read."""
+        ids = {r for r, j in jobs.items() if j.get("batch_id") == batch_id}
+        statuses = {jobs[r].get("status") for r in ids}
+        if statuses - {
+            JobStatus.COMPLETED.value,
+            JobStatus.FAILED.value,
+            JobStatus.CANCELLED.value,
+        }:
+            return None
+        # A running job that depends on the batch may have its snapshots
+        # restored, or be about to: they cannot be replaced under it.
+        for run_id in self._instance_info:
+            if ids & set(jobs.get(run_id, {}).get("dependencies") or []):
+                return None
+        return statuses == {JobStatus.COMPLETED.value}
+
+    def _merge_finished_batches(self) -> None:
+        """One snapshot for each batch whose last iteration has completed.
+
+        Called from the monitor, so after this cycle's completions are
+        recorded and before the next cycle submits what was waiting on them:
+        the step that gathers a batch then mounts one volume, not one per
+        iteration, whatever the width of the scatter.
+        """
+        if not self._batch_outputs:
+            return
+        jobs = self.runtime.job_entries()
+        for batch_id in list(self._batch_outputs):
+            settled = self._batch_settled(batch_id, jobs)
+            if settled is None:
+                continue
+            keys = self._batch_outputs.pop(batch_id)
+            if settled:
+                self._merge_batch(batch_id, keys)
+
+    def _merge_batch(self, batch_id: str, keys: set) -> None:
+        # ponytail: copies the batch's whole output on the coordinator and
+        # blocks the loop meanwhile. If that hurts, give each lane one output
+        # volume that accumulates its iterations and attach those directly.
+        registry = self._working_registry
+        budget = _VOLUME_QUOTA_GB - _VOLUME_QUOTA_RESERVE_GB
+        for _pass in range(_MAX_COMPACT_PASSES):
+            sources = sorted(
+                {registry[k]["snapshot_id"] for k in keys if k in registry}
+                - self._build_snapshot_ids
+            )
+            if len(sources) < 2:
+                return
+            sizes = {s: self._snapshot_gb(s) for s in sources}
+            # Every source restored, plus the volume they are copied into.
+            need = 2 * sum(sizes.values())
+            committed = self._storage_committed_gb()
+            if committed is not None and committed + need > budget:
+                self.log.log.warning(
+                    f"Not merging batch {batch_id}: it needs about "
+                    f"{need:.0f} GB of volumes and {committed:.0f} of "
+                    f"{budget:.0f} GB are committed. Its {len(sources)} "
+                    f"snapshots stay as they are."
+                )
+                return
+            by_snapshot: dict[str, list[str]] = {}
+            for key, entry in registry.items():
+                if entry.get("snapshot_id") in sizes:
+                    by_snapshot.setdefault(entry["snapshot_id"], []).append(key)
+            self.log.log.info(
+                f"Batch {batch_id} finished: merging its {len(sources)} "
+                f"snapshots ({sum(sizes.values()):.0f} GB) into one"
+            )
+            try:
+                merged = merge_snapshots(
+                    self._storage_api,
+                    _get_instance_id(),
+                    _DictRegistry(registry),
+                    by_snapshot,
+                    sources,
+                    self.log,
+                    cap_bytes=_MAX_VOLUME_BYTES,
+                    name_prefix=f"pype-batch-{self._run_fingerprint}",
+                    billed_per_snapshot={
+                        s: int(gb * 1e9) for s, gb in sizes.items()
+                    },
+                    protected=self._build_snapshot_ids,
+                )
+            except Exception as e:
+                # The registry is rewritten only after every source is in
+                # hand, so the originals are still what it names.
+                self.log.log.warning(
+                    f"Merging batch {batch_id} failed, leaving its snapshots "
+                    f"as they are: {e}"
+                )
+                return
+            if not merged:
+                return
+            self._save_working_registry()
+
+    def _get_ready_jobs_queue_specific(self) -> list[tuple[str, dict[str, Any]]]:
+        """Single jobs before batch iterations.
+
+        A batch always has its lanes to make progress on, while a single job is
+        usually what the rest of the DAG is waiting for.
+        """
+        return sorted(
+            super()._get_ready_jobs_queue_specific(),
+            key=lambda item: bool(item[1].get("batch_id")),
+        )
+
+    # --- Storage ledger -----------------------------------------------------
+    # The project quota is on provisioned volume GB, and a worker that finds it
+    # full has already booted and is billing.  So the coordinator decides: a job
+    # is admitted only if the volumes it will create fit beside every live
+    # volume and beside what already-admitted jobs have yet to create.
+
+    def _snapshot_gb(self, snap_id: str) -> float:
+        """Size of the volume restoring this snapshot creates."""
+        if snap_id not in self._snapshot_gb_cache:
+            try:
+                size = int(
+                    self._storage_api.get_snapshot(snap_id).get("size") or 0
+                )
+            except Exception as e:
+                # Not cached, so the next cycle asks again.
+                self.log.log.warning(
+                    f"Could not size snapshot {snap_id} for the storage "
+                    f"ledger, counting it as empty: {e}"
+                )
+                return 0.0
+            self._snapshot_gb_cache[snap_id] = size / 1e9
+        return self._snapshot_gb_cache[snap_id]
+
+    def _job_storage_gb(self, job_data: dict[str, Any]) -> float:
+        """Upper estimate of the volume GB one job holds at its peak.
+
+        Inputs are resolved the way the worker's `prepare_inputs` resolves
+        them, against every path on the command line, since the coordinator
+        cannot tell an input from an output. The whole profile is counted
+        because which reference files a snippet reads is known only to the
+        snippet. Scratch counts twice: `harvest` copies the outputs to a
+        staging volume while the scratch volume still holds them.
+        """
+        command = job_data.get("command", "")
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            tokens = command.split()
+        paths = [t.rstrip("/") for t in tokens if t.startswith("/") and len(t) > 1]
+        snaps = set(self._build_snapshot_ids)
+        for key, entry in self._working_registry.items():
+            snap_id = entry.get("snapshot_id") if isinstance(entry, dict) else None
+            if snap_id and any(
+                key == p or key.startswith(p + ".") or key.startswith(p + "/")
+                for p in paths
+            ):
+                snaps.add(snap_id)
+        requirements = job_data.get("requirements") or {}
+        scratch = float(requirements.get("scratch_gb") or _DEFAULT_SCRATCH_SIZE_GB)
+        return (
+            _WORKER_ROOT_GB
+            + sum(self._snapshot_gb(s) for s in snaps)
+            + 2 * scratch
+        )
+
+    def _storage_committed_gb(self) -> Optional[float]:
+        """Quota GB spoken for, or None when the project cannot be listed.
+
+        Every live volume in the zone, whoever made it, plus the part of each
+        admitted job's estimate its instance has not provisioned yet. One
+        listing per poll cycle serves every job considered in it.
+        """
+        fetched_at, live, per_server = self._volumes_seen
+        if time.time() - fetched_at > POLL_INTERVAL:
+            try:
+                volumes = self._storage_api.list_volumes()
+            except Exception as e:
+                self.log.log.warning(
+                    f"Could not list volumes for the storage ledger: {e}"
+                )
+                return None
+            live, per_server = 0.0, defaultdict(float)
+            for vol in volumes:
+                gb = int(vol.get("size") or 0) / 1e9
+                live += gb
+                for ref in vol.get("references") or []:
+                    per_server[ref.get("product_resource_id")] += gb
+            self._volumes_seen = (time.time(), live, per_server)
+        pending = sum(
+            max(0.0, info.get("storage_gb", 0.0) - per_server.get(info["server_id"], 0.0))
+            for info in self._instance_info.values()
+        )
+        return live + pending
+
+    def _storage_admits(self, run_id: str, need_gb: float) -> bool:
+        """Whether a job's volumes fit under the project quota right now."""
+        committed = self._storage_committed_gb()
+        if committed is None:
+            return True  # blind: the worker's own quota wait is the backstop
+        budget = _VOLUME_QUOTA_GB - _VOLUME_QUOTA_RESERVE_GB
+        if committed + need_gb <= budget:
+            self._storage_deferred.discard(run_id)
+            return True
+        if not self._instance_info:
+            # Nothing of this run will ever free storage, so waiting is a
+            # deadlock. Said every cycle it happens: it means the estimate, the
+            # quota setting or someone else's volumes need looking at.
+            self.log.log.warning(
+                f"{run_id} needs about {need_gb:.0f} GB of volumes with "
+                f"{committed:.0f} of {budget:.0f} GB committed and no job of "
+                f"this run running to release any; submitting anyway"
+            )
+            return True
+        if run_id not in self._storage_deferred:
+            self._storage_deferred.add(run_id)
+            self.log.log.info(
+                f"Holding {run_id}: it needs about {need_gb:.0f} GB of volumes "
+                f"and {committed:.0f} of {budget:.0f} GB are committed; it "
+                f"starts when running jobs release storage"
+            )
+        return False
 
     def _scale_command(
         self, command: str, requirements: dict, server_type: str
@@ -4131,25 +4327,33 @@ class ScalewayQueue(BaseQueue):
         """
         return info["created_at"] + _INSTANCE_REUSE_TTL_S - time.time()
 
-    def _claim_idle(self, requirements: dict) -> Optional[dict]:
+    def _claim_idle(
+        self, requirements: dict, batch_id: Optional[str] = None
+    ) -> Optional[dict]:
         """Take the smallest idle instance that can run the job, or None.
 
         A GPU job only goes to a GPU instance and a CPU job never takes one, so
         an expensive tier is not treated as a universal spare.
+
+        A lane serves only its own batch, which takes it before anything else
+        and whatever is left of its paid hour: it already holds the inputs.
         """
         wants_gpu = int(requirements.get("gpu", 0)) > 0
         best = None
         for info in self._idle_instances.values():
             specs = self._server_types.get(info["server_type"])
             left = self._paid_left(info)
+            lane = info.get("lane")
+            if lane and lane != batch_id:
+                continue
             if (
                 not specs
-                or left < _REUSE_MIN_REMAINING_S
+                or (left < _REUSE_MIN_REMAINING_S and not lane)
                 or not _type_fits(specs, requirements)
                 or (int(specs.get("gpu", 0)) > 0) != wants_gpu
             ):
                 continue
-            key = (float(specs.get("hourly_price", 0) or 0), left)
+            key = (not lane, float(specs.get("hourly_price", 0) or 0), left)
             if best is None or key < best[0]:
                 best = (key, info)
         if best is None:
@@ -4160,7 +4364,11 @@ class ScalewayQueue(BaseQueue):
         """Terminate the idle instance closest to expiry to free a quota slot."""
         if not self._idle_instances:
             return False
-        info = min(self._idle_instances.values(), key=self._paid_left)
+        # A lane last: it holds restored inputs its batch would pay for again.
+        info = min(
+            self._idle_instances.values(),
+            key=lambda i: (bool(i.get("lane")), self._paid_left(i)),
+        )
         self._idle_instances.pop(info["server_id"])
         self._terminate_server(info["server_id"], "making room")
         self.handler.quota_mgr.release()
@@ -4175,6 +4383,7 @@ class ScalewayQueue(BaseQueue):
         local_log_dir: Optional[str],
         step_label: str,
         profile_slug: str,
+        keep_inputs: bool = False,
     ) -> str:
         command = self._scale_command(
             command, requirements, idle["server_type"]
@@ -4194,7 +4403,9 @@ class ScalewayQueue(BaseQueue):
             "abandoned": False,
         }
         self._instance_info[run_id] = info
-        script = self._job_script(command, local_log_dir, step_label, profile_slug)
+        script = self._job_script(
+            command, local_log_dir, step_label, profile_slug, keep_inputs
+        )
         threading.Thread(
             target=self._reuse_instance,
             args=(run_id, info, script),
@@ -4350,6 +4561,7 @@ class ScalewayQueue(BaseQueue):
         log_dir: Optional[str],
         step_label: str = "step",
         profile_slug: str = "unknown",
+        keep_inputs: bool = False,
     ) -> str:
         """The script that runs one job on a worker.
 
@@ -4391,6 +4603,11 @@ class ScalewayQueue(BaseQueue):
         }
         if self._project_id:
             env_vars["SCW_DEFAULT_PROJECT_ID"] = self._project_id
+        if keep_inputs:
+            # A batch lane: the backend leaves restored inputs attached for the
+            # next iteration. Per job, so a later job on the same instance that
+            # is not of a batch does not inherit it.
+            env_vars["PYPE_SCW_KEEP_INPUTS"] = "1"
         # SCW_* cannot travel in the command at all, and the scratch volume is
         # created worker-side by _provision_scratch, so this is the only route
         # for a coordinator's setting to reach the instance that acts on it.
@@ -4432,12 +4649,6 @@ class ScalewayQueue(BaseQueue):
             run_line,
             f"echo $? > {_MARKER_EXIT_CODE}",
         ]
-        if log_dir:
-            job_script_lines.append(
-                f"cp {_DEFAULT_VOLUME_POOL_REGISTRY} "
-                f"{shlex.quote(log_dir)}/volume_pool_registry.json "
-                f"2>/dev/null || true"
-            )
         job_script_lines.append("while true; do sleep 60; done")
         job_script = "\n".join(job_script_lines)
         return job_script
@@ -4448,12 +4659,12 @@ class ScalewayQueue(BaseQueue):
         log_dir: Optional[str],
         step_label: str = "step",
         profile_slug: str = "unknown",
+        keep_inputs: bool = False,
     ) -> str:
         registry_json = json.dumps(self._working_registry, indent=2)
-        pool_json = json.dumps(_pool_read(self.log), indent=2)
 
         job_script = self._job_script(
-            command, log_dir, step_label, profile_slug
+            command, log_dir, step_label, profile_slug, keep_inputs
         )
 
         parts = [
@@ -4468,11 +4679,6 @@ class ScalewayQueue(BaseQueue):
             f"  - path: {self._registry_path()}",
             "    content: |",
             _indent(registry_json),
-            "    owner: ubuntu:ubuntu",
-            "    permissions: '0644'",
-            f"  - path: {_DEFAULT_VOLUME_POOL_REGISTRY}",
-            "    content: |",
-            _indent(pool_json),
             "    owner: ubuntu:ubuntu",
             "    permissions: '0644'",
         ]
@@ -4734,14 +4940,19 @@ class ScalewayQueue(BaseQueue):
         if snap_reg:
             self._working_registry.update(snap_reg)
             self._save_working_registry()
-        pool_copy = Path(info["local_log_dir"]) / "volume_pool_registry.json"
-        if pool_copy.is_file():
-            _pool_merge_from(pool_copy, self.log)
 
         if status == JobStatus.COMPLETED:
             problem = self._unusable_outputs(snippet_log, snap_reg)
             if problem:
                 status = self._reject_completion(run_id, snap_reg, problem)
+        if status == JobStatus.COMPLETED and info.get("batch_id"):
+            self._batch_durations.setdefault(info["batch_id"], []).append(
+                time.time() - info["submitted_at"]
+            )
+            if snap_reg:
+                self._batch_outputs.setdefault(info["batch_id"], set()).update(
+                    snap_reg
+                )
 
         self._cleanup_stranded_volumes(info, snippet_log)
         self._finalize_instance(run_id, info, status)
@@ -4930,12 +5141,28 @@ class ScalewayQueue(BaseQueue):
             and _REUSE_AFTER_FAILURE
             and info.get("exit_code") not in (None, "0")
         )
-        if (
-            status == JobStatus.COMPLETED or job_failed
-        ) and self._worth_keeping(info):
+        batch_id = info.get("batch_id")
+        # A lane stays for its batch whatever is left of its hour and whatever
+        # it has attached: the next iteration is why both are there.
+        lane = (
+            batch_id
+            if status == JobStatus.COMPLETED
+            and not self.shutdown_pending
+            and self._batch_pending(batch_id) > 0
+            else None
+        ) if batch_id else None
+        if batch_id and not lane and status == JobStatus.COMPLETED:
+            # The batch's last iteration here; hand it on as a plain instance.
+            self._release_lane(info)
+        if lane or (
+            (status == JobStatus.COMPLETED or job_failed)
+            and self._worth_keeping(info)
+        ):
             # Billed for the hour either way: keep it for the next job.  The
             # quota slot stays taken, the instance is still there.
             info["abandoned"] = False
+            info["lane"] = lane
+            info["idle_since"] = time.time()
             self._idle_instances[info["server_id"]] = info
             self.log.log.info(
                 f"Keeping instance {info['server_id']} idle "
@@ -4969,18 +5196,31 @@ class ScalewayQueue(BaseQueue):
 
     def _monitor_job_completion(self) -> None:
         super()._monitor_job_completion()
-        if time.time() - self._last_pool_prune > _POOL_PRUNE_EVERY_S:
-            self._last_pool_prune = time.time()
-            _pool_prune(
-                self._storage_api, self.log, _POOL_MAX_GB, _VOLUME_POOL_TTL_S
-            )
         # Every cycle, shutdown included: an idle instance past its hour is
         # billed by the minute for nothing.
         for info in list(self._idle_instances.values()):
-            if self._paid_left(info) < _REUSE_MIN_REMAINING_S:
+            lane = info.get("lane")
+            if lane and self._batch_pending(lane) == 0:
+                # Nothing left for it: a plain idle instance if it comes clean.
+                info["lane"] = lane = None
+                reason = (
+                    None
+                    if self._release_lane(info) and self._worth_keeping(info)
+                    else "batch finished"
+                )
+            elif self._paid_left(info) >= _REUSE_MIN_REMAINING_S:
+                reason = None
+            elif lane and (
+                time.time() - info.get("idle_since", 0) <= _LANE_IDLE_GRACE_S
+            ):
+                reason = None  # its next iteration is claimed within a cycle
+            else:
+                reason = "paid hour over"
+            if reason:
                 self._idle_instances.pop(info["server_id"])
-                self._terminate_server(info["server_id"], "paid hour over")
+                self._terminate_server(info["server_id"], reason)
                 self.handler.quota_mgr.release()
+        self._merge_finished_batches()
 
     def _wait_ssh(self, ip: str, timeout: int = 180) -> bool:
         """Poll until SSH accepts connections. Returns True if reachable within timeout."""
@@ -6044,6 +6284,9 @@ class QueueAdmin:
             if snap_id:
                 by_snapshot.setdefault(snap_id, []).append(key)
 
+        if args.single:
+            # Every snapshot is a candidate and the bin has no practical cap.
+            args.max_size_gb = args.bin_size_gb = _MAX_VOLUME_BYTES / 1e9
         threshold = int(args.max_size_gb * 1_000_000_000)
         wasteful: list[str] = []
         billed_per_snapshot: dict[str, int] = {}
@@ -6895,6 +7138,18 @@ class QueueAdmin:
                 "Set it very high to merge everything into one volume, at the "
                 "cost of a step needing one small file restoring all of them. "
                 "Default: %(default)s"
+            ),
+        )
+        compact.add_argument(
+            "--single",
+            action="store_true",
+            help=(
+                "Merge the whole registry into one snapshot, whatever the "
+                "sizes: every job then attaches one profile volume instead of "
+                "one per program and reference file, at the cost of restoring "
+                "all of it each time. Overrides --max-size-gb and "
+                "--bin-size-gb. Run it again if more snapshots exist than one "
+                "instance can attach at once."
             ),
         )
         compact.add_argument(

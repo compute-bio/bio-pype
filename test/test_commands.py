@@ -162,7 +162,11 @@ class TestProfileErrorHandling(unittest.TestCase):
         mock_modules.return_value = {"pipelines": raising_module}
 
         stderr = StringIO()
-        with patch("sys.stderr", stderr):
+        # Pinned: a developer with PYPE_TRACEBACK=1 in their own config would
+        # otherwise get the traceback this test says is not shown.
+        with patch("sys.stderr", stderr), patch(
+            "pype.commands.PYPE_TRACEBACK", False
+        ):
             with self.assertRaises(SystemExit) as caught:
                 main()
         self.assertEqual(1, caught.exception.code)
