@@ -128,6 +128,14 @@ def validate_args(parser: ArgumentParser, argv: list[str]) -> None:
     all_parser = subparsers.add_parser(
         "all", add_help=False, help="Validate entire workspace"
     )
+    # Without this a path given the way `validate snippet <path>` takes one
+    # was dropped by parse_known_args, and the current directory was
+    # validated instead: "0/0 valid" for a workspace that was never read.
+    all_parser.add_argument(
+        "path",
+        nargs="?",
+        help="Workspace root directory (same as --workspace)",
+    )
     all_parser.add_argument(
         "--workspace",
         default=".",
@@ -385,7 +393,7 @@ def _validate_all(args) -> None:
     Args:
         args: Parsed arguments with workspace, format, no_warnings
     """
-    workspace = Path(args.workspace)
+    workspace = Path(getattr(args, "path", None) or args.workspace)
     context = discover_modules(workspace)
 
     results = []
