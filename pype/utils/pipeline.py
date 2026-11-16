@@ -173,8 +173,12 @@ def get_pipelines(
         except AttributeError:
             pass
         except Exception as e:
+            # Name the file and the reason: one bad pipeline stops every
+            # pipeline command, and "Failed to load pipelines" alone left its
+            # author looking for which one and why.
             raise PipelineError(
-                "Failed to load pipelines", context={"error": str(e)}
+                f"Failed to load pipeline {pipeline}: {e}",
+                context={"error": str(e)},
             ) from e
     return pipes
 
