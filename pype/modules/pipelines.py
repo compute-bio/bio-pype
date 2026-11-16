@@ -32,6 +32,9 @@ from pype.utils.logs import PipelineLogDir
 from pype.utils.pipeline import get_pipelines, get_visible_pipelines
 
 
+_DEFAULT_QUEUE = "dry_run"
+
+
 def _get_queue_system() -> tuple[list[str], str]:
     """Get available queue systems and default queue.
 
@@ -41,15 +44,20 @@ def _get_queue_system() -> tuple[list[str], str]:
     Raises:
         PypeError: If no queue systems are available
     """
-    queues = get_modules_names(PYPE_QUEUES)
+    # Sorted: the listing has no stable order, and the default used to be
+    # whichever name came first, so a run without --queue went to a different
+    # queue from one invocation to the next.
+    queues = sorted(get_modules_names(PYPE_QUEUES))
     if len(queues) < 1:
         raise PypeError(
             f"There are no queues in {PYPE_QUEUES.__path__[0]} to run a pipeline!!"
         )
-    try:
-        default_q = PYPE_QUEUES.default
-    except AttributeError:
-        default_q = queues[0]
+    # A queue package may name its own default.  Otherwise dry_run: a forgotten
+    # --queue then registers the jobs and executes nothing, which is the only
+    # choice that cannot submit work somewhere by accident.
+    default_q = getattr(PYPE_QUEUES, "default", None)
+    if default_q not in queues:
+        default_q = _DEFAULT_QUEUE if _DEFAULT_QUEUE in queues else queues[0]
     return queues, default_q
 
 
