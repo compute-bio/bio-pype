@@ -34,7 +34,9 @@ Three pieces do the work, and they reuse the same code in different roles:
     needs from snapshots, runs one snippet and snapshots its outputs. A failed
     job's instance is terminated at once; after a successful one it is kept for
     the next job while its first, always billed hour lasts (see
-    :ref:`scaleway_reuse`), then terminated.
+    :ref:`scaleway_reuse`), then terminated. The iterations of a batch step
+    share a few instances that keep their inputs attached (see
+    :ref:`scaleway_batches`).
 
 The storage half of this is described in :ref:`storage_backends`. This page
 covers the operational side.
@@ -112,23 +114,39 @@ It is injected into instances you create yourself, so that you can log into
 them. The coordinator generates its own throwaway keypair for each run and
 uses that for the workers, so your key never reaches them.
 
-**Quota headroom.** A run holds one instance per concurrent job, plus one block
-volume per mounted snapshot. The default scratch volume is 100 GB per running
-job, against a typical 500 GB block storage quota, so five concurrent jobs is
-the practical ceiling before you raise the quota or lower
-``SCW_SCRATCH_SIZE_GB``. ``PYPE_MAX_JOBS_IN_QUEUE`` (default 10) caps the
-instance count, and the queue enforces that cap before it submits, so a
-surplus of ready jobs waits locally rather than being refused by the API. A
-quota rejection from the API is still not fatal: the job stays pending and is
-retried on the next poll.
+**Quota headroom.** Two project quotas bound a run, and the queue checks both
+before it creates anything. ``PYPE_MAX_JOBS_IN_QUEUE`` (default 8) caps the
+instance count. ``SCW_VOLUME_QUOTA_GB`` (default 3000) is the block storage
+quota, in GB of provisioned volumes: tell the queue what your project's
+actually is, because it is not read from the API. A job whose volumes would not
+fit stays pending, with no instance created, until running jobs release
+storage; see `The storage ledger`_. A surplus of ready jobs therefore waits on
+the coordinator rather than on booted, billed workers.
 
-**Size the scratch volume for the workflow, not for the site.** This is the
+What one job holds is larger than its scratch volume: every snapshot it reads
+is restored to a volume of its own, on every instance that reads it. A step
+scattered over eleven instances restores eleven copies of its input, which is
+how a 99 GB BAM filled a 3 TB quota on the run that prompted this design.
+
+**Size the scratch volume for the step, not for the site.** This is the
 setting that most repays a moment's thought, because it is the one resource
-multiplied by *both* concurrency and duration: at ``PYPE_MAX_JOBS_IN_QUEUE=20``
-the default reserves 2 TB of block storage for the life of the run. It is read
-from the environment on each submission, so it belongs beside the pipeline
-invocation rather than in a config file, and the right value is a property of
-the step rather than of the machine.
+multiplied by *both* concurrency and duration. A snippet states its own in its
+requirements, beside ``ncpu`` and ``mem``::
+
+    ## requirements
+
+    ```yaml
+    ncpu: 2
+    time: '24:00:00'
+    mem: 8gb
+    scratch_gb: 50
+    ```
+
+``SCW_SCRATCH_SIZE_GB`` (default 100) is what a snippet without ``scratch_gb``
+gets. It is read from the environment on each submission, so it belongs beside
+the pipeline invocation rather than in a config file. A scatter step that
+writes a few megabytes should say so: the default on each of its iterations is
+what fills a quota.
 
 Get it wrong in either direction and it costs you. Too large and you pay for
 storage nobody writes to, and you may hit the block storage quota before the
@@ -323,6 +341,14 @@ the registry to point at the merged snapshots, and only then deletes the
 originals. ``--dry-run`` reports what it would do; ``--keep-originals``
 rewrites the registry without deleting anything, so you can check first.
 
+``compact --single`` goes further and merges the whole registry into one
+snapshot, whatever the sizes. It trades storage for attachments: every job then
+restores the entire profile, but attaches one volume for it instead of one per
+program and reference file, and an instance takes only 16. Worth it when a step
+reads several reference files, which on a genome profile is most of them. Run
+it again if it reports a remainder, since one pass merges only as many
+snapshots as the coordinator can attach at once.
+
 Finally, save the registry itself, which is the subject of the next section::
 
     pype queues scaleway save-registry \
@@ -409,6 +435,9 @@ snapshots that registry owns. See `Storage while a run is in flight`_.
 What one job actually does
 --------------------------
 
+0. **Storage is checked first.** The job's volumes are estimated and it is
+   submitted only if they fit under the project quota; otherwise it stays
+   pending and nothing below happens yet. See `The storage ledger`_.
 1. **The instance type is chosen from the snippet's requirements.** The
    cheapest type satisfying the requested cpus, memory and gpus is picked from
    the live catalogue of instance types. There is no partitions config file to
@@ -454,6 +483,11 @@ What one job actually does
    worker left behind are deleted, and the instance is either kept for reuse
    or terminated and its slot released.
 
+A worker detaches and deletes every volume it created when its snippet ends,
+whether it succeeded or not: a detached volume still counts against the quota,
+and nothing else would know to remove it. The one exception is a batch lane,
+which keeps its inputs for the next iteration (see :ref:`scaleway_batches`).
+
 The volume cleanup in step 8 is the safety net that matters for the bill. A
 worker records every volume it creates and removes the record when it deletes
 it, so whatever remains recorded after the job is a volume the worker failed to
@@ -486,7 +520,7 @@ everything a new instance would.
 
 Every job, on a new or a reused instance, is given the cores and memory of the
 instance it runs on: ``ncpu`` is raised to the instance's core count and
-``mem`` to 90% of its RAM, in the job's ``PYPE_SNIPPET_REQUIREMENTS``. A
+``mem`` to its RAM, in the job's ``PYPE_SNIPPET_REQUIREMENTS``. A
 request is never lowered, ``gpu`` is left as asked, and the requirements stored
 in the runtime are unchanged. A snippet that sizes threads or heap from its
 requirements therefore uses the whole instance, which also means its thread
@@ -500,6 +534,65 @@ By default only a job that succeeded leaves its instance for reuse.
 whose own command exited nonzero, so rerunning after fixing a profile does not
 pay for a new first hour. An instance that stopped answering or was rejected
 after a clean exit is always terminated.
+
+.. _scaleway_batches:
+
+Batch steps: lanes
+^^^^^^^^^^^^^^^^^^
+
+.. note::
+
+   Lanes, the batch merge and the storage ledger are new and have not been
+   validated on a live run yet. Treat this section as the intended behaviour.
+
+The iterations of a ``batch_snippet`` step usually read the same inputs, and a
+volume attaches to one instance at a time. One instance per iteration therefore
+means one restored copy of those inputs per iteration. Instead, a batch runs on
+a few instances, its *lanes*. An instance that completes an iteration is kept
+for the next one of the same batch and leaves the snapshots it restored
+attached, so that iteration restores nothing. Only its own batch can claim a
+lane, and it does so before taking any other idle instance.
+
+**How many lanes is not a setting.** To first order it does not change the
+cost: five lanes for one hour and one lane for five hours are the same
+instance-minutes and the same GB-hours of restored inputs. What an extra lane
+can waste is the rest of its first, always billed hour. So the first lane is
+always opened, and each further one only when it would fill that hour, either
+with its even share of the pending iterations or with a single iteration that
+long. The duration used is what the run has observed: the mean of the
+iterations that finished, or, before any has, how long the first has been
+running. The requested walltime is never used, since it is a ceiling chosen to
+avoid a scheduler's kill.
+
+In practice a batch starts on one lane and ramps up within minutes if its
+iterations are long: with 19 pending, a first iteration still running after
+about seven minutes justifies a second lane. A batch of twenty two-minute
+iterations stays on one lane, which is right, because it is forty minutes of
+work. The instance cap and the storage quota bound the rest, and ready jobs
+that are not part of a batch are submitted before iterations, since a batch
+always has its lanes to progress on.
+
+A lane is kept past its paid hour while its batch has iterations pending. An
+idle one past that hour is terminated after two minutes if nothing claims it,
+which is the case of iterations waiting on something else. When the batch has
+nothing left, the lane's kept volumes are removed and it becomes an ordinary
+idle instance, or is terminated if they cannot be removed cleanly.
+
+Inputs that differ per iteration, one sample each for instance, are released
+when the next iteration does not read them, so a lane does not accumulate a
+volume per finished iteration. Such a batch still saves the reference and
+program restores.
+
+**When the batch finishes, its outputs become one snapshot.** Each iteration
+harvests its own snapshot as usual. When the last one completes, and before the
+step that gathers them is submitted, the coordinator merges them. The gather
+step then attaches one volume, not one per iteration, so the 16 volume ceiling
+no longer depends on the width of a scatter. The merge is skipped, leaving the
+snapshots as they are, if an iteration failed, if a running job depends on the
+batch, or if the quota has no room for the copy; a wide fan-in is then handled
+on the worker as described in step 5 above.
+
+Lanes follow instance reuse: ``SCW_INSTANCE_REUSE_TTL_S=0`` turns both off.
 
 Why a failed log rsync fails the job
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -525,6 +618,46 @@ job is failed.
 
 Storage while a run is in flight
 --------------------------------
+
+The storage ledger
+^^^^^^^^^^^^^^^^^^
+
+The block storage quota is on provisioned volume GB, and a worker that finds it
+full has already booted and is billing. So the coordinator decides. Before a
+job is submitted its volumes are estimated, deliberately on the high side:
+
+- every snapshot holding a path named on the job's command line, resolved as
+  the worker resolves inputs (the coordinator cannot tell an input from an
+  output, so both count);
+- the whole profile, since which reference files a snippet reads is known only
+  to the snippet;
+- the root disk;
+- the scratch volume, twice, because outputs are copied to a staging volume
+  while scratch still holds them.
+
+The job is admitted if that fits beside everything already committed: every
+volume in the zone, whoever created it, plus the part of each running job's
+estimate its instance has not provisioned yet. ``SCW_VOLUME_QUOTA_RESERVE_GB``
+(default 100) is held back for what the ledger does not plan, such as the
+coordinator's own merges.
+
+A job that does not fit is reported once::
+
+    Holding <job>: it needs about 265 GB of volumes and 2810 of 2900 GB are
+    committed; it starts when running jobs release storage
+
+Smaller ready jobs are still considered, so one large job does not stall the
+run. Three cases let a job through anyway, each on purpose. If the project
+cannot be listed, the job is submitted and a worker's own wait is the backstop:
+a volume create refused for quota is retried every 30 seconds for
+``SCW_QUOTA_WAIT_S`` (default 1800). If no job of the run is running, nothing
+would ever release storage, so the job is submitted with a warning rather than
+held forever; that warning means the quota setting, the estimate or someone
+else's volumes need looking at. And the estimate does not include a job's
+*outputs* beyond its scratch volume, so a step can still fill its scratch.
+
+Runtime compaction
+^^^^^^^^^^^^^^^^^^
 
 Every completed snippet snapshots its outputs, and Scaleway bills a 1 GB floor
 per snapshot, so a wide DAG of small steps accumulates hundreds of nearly empty
@@ -711,9 +844,17 @@ Sizing and selection
        ``ubuntu_noble``. The queue and the helpers read the same value, so a
        change applies to both.
    * - ``SCW_SCRATCH_SIZE_GB``
-     - Scratch volume per job. Default 100. Read *on the worker*, and carried
-       there by the queue, so setting it on the coordinator is what takes
-       effect.
+     - Scratch volume for a job whose snippet declares no ``scratch_gb``.
+       Default 100. Read *on the worker*, and carried there by the queue, so
+       setting it on the coordinator is what takes effect.
+   * - ``SCW_VOLUME_QUOTA_GB``
+     - The project's block storage quota, in GB of provisioned volumes.
+       Default 3000. Jobs are admitted against it.
+   * - ``SCW_VOLUME_QUOTA_RESERVE_GB``
+     - Part of that quota jobs are never admitted into. Default 100.
+   * - ``SCW_QUOTA_WAIT_S``
+     - How long a worker retries a volume create refused for quota before the
+       job fails. Default 1800.
    * - ``SCW_MAX_ATTACHED_VOLUMES``
      - The instance attach ceiling, root included. Default 16, which is
        Scaleway's limit. Read on the worker.
@@ -781,7 +922,7 @@ pype settings the coordinator needs
    * - Variable
      - Meaning
    * - ``PYPE_MAX_JOBS_IN_QUEUE``
-     - Maximum concurrent instances. Default 10.
+     - Maximum concurrent instances. Default 8.
    * - ``PYPE_QUEUE_POLL_INTERVAL``
      - Seconds between poll cycles. Default 15.
    * - ``PYPE_OVERLAY_MODE``
@@ -798,7 +939,8 @@ pype settings the coordinator needs
 The ``PYPE_SCW_WORKFLOW_SLUG``, ``PYPE_SCW_PROFILE_SLUG``,
 ``PYPE_SCW_STEP_LABEL`` and ``PYPE_SCW_RUN_FINGERPRINT`` variables are internal.
 The queue sets them per job so a worker names its snapshots consistently; do not
-set them by hand.
+set them by hand. ``PYPE_SCW_KEEP_INPUTS`` is internal too: it marks a job
+running on a batch lane.
 
 
 A complete run, end to end
@@ -806,6 +948,8 @@ A complete run, end to end
 
 The `test-workflows-registry <https://codeberg.org/bio-pype/test-workflows-registry>`_
 contains toy workflows with some complexity that do not require protected data.
+The same workflow run locally, which is the better place to start, is in
+:ref:`first_run`.
 The video_processing workflow downloads a public video and processes it with a series
 of video-processing tools. The commands below show a real test run using Blender's
 open-source BigBuckBunny video. Credentials and addresses have been removed.
@@ -982,6 +1126,20 @@ now bounded by a measured budget, but if it does, lower
 ``SCW_COMPACT_MAX_SOURCES`` and check whether the coordinator is carrying
 volumes of its own.
 
+**Jobs stay pending with "Holding ... it needs about N GB".** The storage
+ledger at work: the project's volumes are committed. It resolves as running
+jobs finish. If it does not, list what holds the quota with
+``pype queues scaleway volumes``, and check ``SCW_VOLUME_QUOTA_GB`` against the
+project's real quota.
+
+**"Volume quota full, retrying in 30s" on a worker.** The ledger let a job
+through that did not fit, which means the quota setting is higher than the
+project's, or another run is using the same project.
+
+**"No space left on device".** The step wrote more than its scratch volume.
+Give the snippet a ``scratch_gb`` sized for its outputs and temporary files. A
+gather step is the usual case: its output is the sum of what it gathers.
+
 **"rclone is not installed".** The image predates rclone being added to the
 provisioning script. ``apt-get install -y rclone`` on the coordinator gets you
 through the harvest; rebuild the image for the next run.
@@ -1005,23 +1163,27 @@ at the end of a run rather than leaving result snapshots around.
 Known limitations
 -----------------
 
-- **The scratch volume has a fixed size per job**, rather than one derived from
-  the snippet's declared outputs. A step producing more than
-  ``SCW_SCRATCH_SIZE_GB`` fills its volume instead of growing it, and dies with
-  ``No space left on device`` partway through its work. Deriving the size from
-  what the step declares it will write would address both halves of the problem
-  described under `Before you start`_: the failure mode, which is the expensive
-  one when a long step is lost late, and the storage reserved but never
-  written. Until then the setting is per run and per workflow, so set it
-  deliberately for each pipeline.
-- **A job's inputs are not known at submit time.** They are built on the worker
-  as the snippet declares them, so the coordinator cannot merge a step's input
-  snapshots before the instance exists; the worker consolidates them itself
-  instead, which costs a copy. If job inputs ever become known at submission,
-  merging them on the coordinator would be cheaper.
-- **There is no array-job style submission.** Each iteration of a batch step is
-  its own instance. Per-iteration dependency alignment (``batch_align``) makes
-  the shape expressible, but nothing exploits it here yet.
+- **The scratch volume is declared, not derived.** A step producing more than
+  its ``scratch_gb`` (or ``SCW_SCRATCH_SIZE_GB``) fills its volume instead of
+  growing it, and dies with ``No space left on device`` partway through its
+  work, which is expensive when a long step is lost late. The storage ledger
+  does not catch this: it cannot see how much a step will write.
+- **A job's inputs are not known exactly at submit time.** They are built on
+  the worker as the snippet declares them. The ledger estimates them from the
+  command line, on the high side, and a wide fan-in that was not merged is
+  still consolidated on the worker, which costs a copy.
+- **A batch merge blocks the poll loop.** The copy runs on the coordinator and
+  nothing is submitted or polled while it does; for a batch producing 150 GB
+  that is many minutes.
+- **What the run knows about a batch is in memory.** A resumed run starts each
+  batch on one lane again, and does not merge a batch it did not see finish.
+- **Only ``batch_snippet`` steps get lanes.** The iterations of a
+  ``batch_pipeline`` are separate jobs with nothing marking them as a batch.
+- **A batch iteration is admitted on its full estimate** even when it is about
+  to reuse a lane that already holds its inputs, so a batch can wait for
+  storage it would not have used.
+- **There is no array-job style submission.** Lanes are the nearest thing:
+  iterations remain individual jobs in the DAG.
 - **Attaching a volume on the coordinator is not thread safe.** The new device
   is resolved by diffing the block device list around the attach, which is
   correct only while one thing attaches at a time. Nothing else attaches on the

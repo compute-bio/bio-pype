@@ -17,8 +17,8 @@ you:
 
 .. code:: console
 
-   pype profiles build t2t --reference-dir /data/references \
-       --conda-envs /data/envs --tmp /scratch
+   pype profiles build t2t --reference_dir /data/references \
+       --conda_envs /data/envs --tmp /scratch
 
 This page is the format reference.  For the structure of the *output* profile,
 its namespace types and how snippets consume it, see :ref:`profiles`.
@@ -103,8 +103,8 @@ Building it:
 
 .. code:: console
 
-   pype profiles build yolov8n --models-dir /data/models \
-       --conda-envs /data/envs --tmp /scratch
+   pype profiles build yolov8n --models_dir /data/models \
+       --conda_envs /data/envs --tmp /scratch
 
 produces ``yolov8n.yaml`` with the model path filled in and every
 ``%(conda_envs)s`` resolved:
@@ -454,7 +454,8 @@ From that set, everything the spec can satisfy on its own is subtracted:
 - every ``info.template_paths`` key
 
 What remains becomes a **required** CLI argument, converted to a flag by
-prefixing ``--``: ``%(reference_dir)s`` becomes ``--reference-dir``.  Built file
+prefixing ``--`` to the name exactly as written: ``%(reference_dir)s`` becomes
+``--reference_dir``, underscore included.  Built file
 keys are also resolvable, since a step's output is available to later steps.
 
 This has one very useful property: **a typo cannot fail silently.**  Writing

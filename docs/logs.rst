@@ -13,32 +13,53 @@ Bio_pype organizes logs hierarchically in PYPE_LOGDIR (default:
 runtime state and nested logs::
 
     ~/.bio_pype/logs/
-    └── 251114144825.886245_6TEJ_genomic_analysis/    # Main run: timestamp_runid_name
+    └── 251114144825.886245_6TEJ_genomic_analysis/     # Run: timestamp_runid_name
         ├── 251114144825.886245_6TEJ_genomic_analysis.log  # Main pipeline log
         ├── pipeline_runtime.yaml                      # Runtime state (jobs, status)
-        ├── pipeline_runtime.yaml.lock                 # Lock file for concurrent access
+        ├── pipeline_outputs.tsv                       # Every declared output
+        ├── pipeline_power_profile.yaml                # Power use over the run
+        ├── coordinator_resources.json                 # What the coordinator itself used
+        ├── coordinator.lock                           # Present while a coordinator drives the run
         ├── profile.yaml                               # Profile snapshot
         ├── parallel_run/                              # Queue-specific directory
         │   └── parallel_run.log
-        ├── 251114144826_XXXX_align_reads/             # Nested pipeline step
-        │   ├── 251114144826_XXXX_align_reads.log
-        │   ├── stdout                                 # Job stdout
-        │   ├── stderr                                 # Job stderr
-        │   └── align_reads/                           # Snippet outputs
+        ├── 251114144826.123456_XXXX_align_reads_parallel/  # One job: ..._<name>_<queue>
+        │   ├── 251114144826.123456_XXXX_align_reads_parallel.log
+        │   ├── stdout                                 # Job stdout, current attempt
+        │   ├── stderr                                 # Job stderr, current attempt
+        │   ├── stderr.1                               # Kept from attempt 1, after a resubmission
+        │   └── align_reads/                           # Written by the snippet itself
         │       ├── align_reads.log
-        │       └── profile.yaml
-        └── 251114144827_YYYY_sort_bam/                # Another nested step
+        │       ├── profile.yaml
+        │       ├── input_manifest.json
+        │       ├── data_sizes.json
+        │       ├── resource_consumption.json
+        │       └── resource_samples.json
+        └── 251114144827.654321_YYYY_sort_bam_parallel/
             └── (similar structure)
 
 **Key components:**
 
 - **Run directory name**: ``<timestamp>_<run_id>_<pipeline_name>``
 - **Main log**: ``<timestamp>_<run_id>_<pipeline_name>.log``
-- **Runtime state**: ``pipeline_runtime.yaml`` tracks all jobs and their status
+- **Runtime state**: ``pipeline_runtime.yaml`` tracks all jobs and their status.
+  It is what ``pype resume`` takes.
+- **Coordinator lock**: ``coordinator.lock`` records which process is driving
+  the run, so a second one cannot; see :ref:`resume_lock`.
 - **Profile snapshot**: ``profile.yaml`` preserves profile used for this run
-- **Nested pipelines**: Steps that are pipelines get their own subdirectories
+- **Job directories**: one per job, named ``<timestamp>_<id>_<job name>_<queue>``
+- **Attempts**: a resubmitted job runs the same command, so its ``stdout`` and
+  ``stderr`` would be overwritten. The previous ones are renamed ``stdout.<n>``
+  and ``stderr.<n>`` first, ``n`` being the attempt they belong to; the plain
+  names are always the current attempt.
+- **Resource files**: the ``.json`` files under the snippet's own directory are
+  where the resource, data size and carbon figures of :ref:`carbon_tracking`
+  come from.
 - **Queue directories**: Queue systems may create working directories (e.g.,
   ``parallel_run/``)
+
+A cloud queue adds files of its own, such as ``snapshot_registry.json``; see
+:ref:`scaleway`.
 
 Log File Types
 --------------

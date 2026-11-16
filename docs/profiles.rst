@@ -26,7 +26,7 @@ Profiles must be organized as a Python module:
 ::
 
    my_profiles/
-   ├── __init__.py           # Required for module
+   ├── __init__.py           # Optional
    ├── hg38_cluster.yaml     # Example profile
    ├── hg38_docker.yaml      # Another profile
    └── hg19_local.yaml       # Another profile
@@ -807,7 +807,8 @@ Organization
    execution environments
 -  **Meaningful names**: Use descriptive names like ``hg38_cluster.yaml`` or
    ``hg38_docker.yaml``
--  **Module structure**: Keep profiles in a Python module with ``__init__.py``
+-  **Module structure**: Keep profiles together in one directory, named by
+   ``PYPE_PROFILES`` or as the ``profiles`` folder of ``PYPE_MODULES``
 
 Portability
 ~~~~~~~~~~~
@@ -1101,7 +1102,7 @@ for you** from a declarative *spec* file.
 
 This is the recommended entry point for setting up a new environment::
 
-    pype profiles build hg38 --ref-dir /data/references
+    pype profiles build hg38 --ref_dir /data/references
 
 Given an ``hg38.yaml.spec`` describing where reference files come from and how
 to build them, this single command will:
@@ -1131,7 +1132,7 @@ re-run without repeating completed work.
    * - ``--log``
      - Directory for build logs (default: ``PYPE_LOGDIR``).
    * - ``--<arg>``
-     - Spec-specific arguments (e.g. ``--ref-dir``), auto-discovered from the
+     - Spec-specific arguments (e.g. ``--ref_dir``), auto-discovered from the
        spec; see below.  Each is required.
 
 The build runs the snippets **sequentially in-process** (not through a queue),

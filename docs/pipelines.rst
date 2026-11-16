@@ -136,6 +136,11 @@ Steps/Items
 
         The value may use string interpolation with pipeline variables (%(variable_name)s).
 
+        A value is either one variable or fixed text, never a mix:
+        ``'%(out_dir)s/result.txt'`` is rejected when the pipeline is loaded.
+        Build such a path inside the snippet, from separate arguments, or
+        derive it with ``template_paths`` (see :ref:`run`).
+
       2. Multiple Values per Prefix
 
           Use lists when the same argument appears multiple times:
@@ -645,6 +650,30 @@ Give the producer ``final_outputs`` so that a later run treats it as complete
 instead of rebuilding what was cleaned. ``clean_after`` is accepted on
 ``snippet`` steps only.
 
+Not Waiting for a Step
+~~~~~~~~~~~~~~~~~~~~~~
+
+A step normally hands its jobs to the steps that depend on it, which then wait
+for them. ``mute: true`` makes a step hand on only what it was itself waiting
+for: it still runs, but nothing downstream waits for it or is cancelled when it
+fails.
+
+.. code-block:: yaml
+
+    steps:
+      step_qc_plot:
+        name: plot_qc
+        type: snippet
+        depends_on: [step_align]
+        mute: true
+        arguments:
+          --input: '%(bam)s'
+
+Use it for a side branch whose result nothing else reads, such as a plot or a
+notification. A step that depends on a muted one starts as soon as the muted
+step's own dependencies are done, so never mute a step whose outputs are
+consumed.
+
 Output Path Conflicts
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -731,6 +760,9 @@ Step Structure (API 2.1.0)
        type: snippet|pipeline|batch_snippet|batch_pipeline
        depends_on: [list_of_step_ids]
        final_outputs: [result_keys_to_tag_as_deliverables]   # optional
+       clean_after: [paths_to_remove_when_done]              # optional, snippet only
+       batch_align: {dep_step: shared_key}                   # optional, batch steps
+       mute: true                                            # optional
        arguments:
          --arg: value
 

@@ -80,6 +80,11 @@ bio-pype::
 
     export PYPE_MODULES=$(pype registry path somatic==2026.03.11-1)
 
+``pype-activate`` is a shortcut for exactly that line, to be sourced so that it
+can change the current shell::
+
+    source pype-activate somatic==2026.03.11-1
+
 To make this permanent for a specific project, add it to your shell profile or
 a project activation script.
 
@@ -89,7 +94,7 @@ Workflow packages often include a profile **spec** (a ``.yaml.spec`` file). When
 one is present, build the profile automatically. Bio_pype downloads and builds
 the reference files and pulls the software for you::
 
-    pype profiles build hg38 --ref-dir /data/references
+    pype profiles build hg38 --ref_dir /data/references
 
 If the package ships a plain profile template instead, edit it to point at
 resources you already have::

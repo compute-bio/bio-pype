@@ -124,8 +124,8 @@ extension), not the title. The title is for documentation only.
 3. Requirements (Required)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Specifies computational resources for job schedulers. All three fields
-are required.
+Specifies computational resources for job schedulers. Three fields are
+required; two more are optional.
 
 .. code:: markdown
 
@@ -138,6 +138,17 @@ are required.
    ​```
 
 **Required fields:** ``ncpu``, ``time``, ``mem``
+
+**Optional fields:**
+
+- ``gpu``: number of GPUs. A queue that knows about GPUs places the job
+  accordingly (a GPU partition, a GPU instance type).
+- ``scratch_gb``: size in GB of the job's scratch volume on a cloud queue,
+  where every write lands on a volume created for the job. Size it for the
+  step's outputs and temporary files; see :ref:`scaleway`. Ignored elsewhere.
+
+``time`` is a ceiling for the scheduler, not an estimate: set it high enough
+that the job is never killed for running long.
 
 These values can be referenced in code chunks using ``%(requirements_ncpu)s``,
 ``%(requirements_time)s``, ``%(requirements_mem)s``.
@@ -453,7 +464,7 @@ Python snippets must be in a proper Python module:
 ::
 
    my_snippets/
-   ├── __init__.py          # Required for module
+   ├── __init__.py          # Optional
    ├── align_reads.py       # Snippet file
    └── process_variants.py  # Another snippet
 

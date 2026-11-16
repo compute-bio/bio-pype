@@ -11,7 +11,16 @@ Requirements
 Bio-pype requires:
 
 - Python 3.12 or later
-- PyYAML, psutil, rich, semantic-version (installed automatically with pip)
+- The Python dependencies, installed automatically with pip
+- For most workflows, something to run their tools in: a container runtime
+  (docker or singularity) and/or conda. Which one a workflow needs is decided
+  by its profile, not by Bio_pype. Bio_pype calls ``docker`` and ``conda`` by
+  default; if you use singularity, mamba or micromamba instead, say so::
+
+      export PYPE_DOCKER=singularity
+      export PYPE_CONDA=mamba
+
+  See :ref:`configuration` to make that permanent.
 
 Installation
 ------------
@@ -34,6 +43,11 @@ From Source
 For latest features or development::
 
     pip install git+https://codeberg.org/bio-pype/bio-pype.git
+
+.. tip::
+
+   New to Bio_pype? :ref:`first_run` walks through a complete run of a small
+   example workflow that needs no reference data.
 
 Quick Start: Using Workflows from the Registry
 ----------------------------------------------
@@ -63,17 +77,24 @@ No manual directory setup is required.
    data, software, and system settings).
 
    If the workflow ships a profile **spec** (a ``.yaml.spec`` file), let Bio_pype
-   fetch and build everything for you, with no manual editing needed::
+   fetch and build everything for you, with no manual editing needed. The
+   flags after the profile name belong to the spec, so they differ per
+   workflow; ``pype profiles build hg38 --help`` lists them::
 
-    pype profiles build hg38 --ref-dir /data/references
+    pype profiles build hg38 --ref_dir /data/references
 
    Otherwise, edit an existing profile to point at resources you already have::
 
     pype profiles edit hg38
 
-6. **Run a pipeline**::
+6. **Run a pipeline**. ``pype run`` lists the pipelines the workflow offers,
+   and ``pype run <pipeline> --help`` the arguments one takes::
 
-    pype run my_pipeline --sample sample_name --project_dir /scratch/project
+    pype --profile hg38 run --queue parallel <pipeline> \
+        --sample sample_name --project_dir /scratch/project
+
+   Name the queue: without ``--queue`` the run goes to ``dry_run``, which
+   registers the jobs and executes nothing.
 
 When a spec is available, :ref:`building_profiles` is the recommended path,
 since it downloads and builds the reference files and pulls the software

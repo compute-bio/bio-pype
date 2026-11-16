@@ -26,6 +26,7 @@ themselves and :ref:`profile_specs` for the spec that generates them.
 
    about
    install
+   first_run
    configure
 
 .. toctree::

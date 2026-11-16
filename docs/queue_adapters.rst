@@ -46,7 +46,8 @@ machinery resolves three functions from it by name:
        Instantiates your ``BaseQueue`` subclass and calls ``.execute()`` on it.
    * - ``get_handler(runtime_data=None, runtime_file=None) -> QueueCommandHandler``
      - Returns the handler used for out-of-loop operations: API remote commands
-       and ``resume --sync`` reconciliation. Optional, but recommended.
+       and the reconciliation every ``pype resume`` starts with. Optional, but
+       recommended.
 
 A cloud adapter additionally exposes a ``StorageBackend`` class; see
 :ref:`storage_backends`.
@@ -82,7 +83,7 @@ Backend-specific behaviour is split across two collaborating classes:
 ``QueueCommandHandler`` (``pype/utils/queue_commands.py``)
     Owns the **per-job operations**: submit, status check, cancel, queue load.
     The same handler is reused outside the loop to service compute.bio remote
-    commands and ``resume --sync`` (via ``get_all_job_states``), so implementing
+    commands and ``pype resume`` (via ``get_all_job_states``), so implementing
     it once covers all three call paths.
 
 You can supply a handler to ``BaseQueue`` and let the default hook
@@ -130,6 +131,51 @@ The remaining hooks have working defaults, so override them only when needed:
 
 If you do not provide a handler, ``_submit_job`` and ``_check_job_status`` raise
 ``NotImplementedError``, so you must either pass a handler or override both.
+
+A further set of hooks does nothing by default. Each exists because some queue
+needed it, and one of them is easy to miss:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 68
+
+   * - Method
+     - When to override
+   * - ``_admits_another_job(self) -> bool``
+     - **Whenever your queue has any limit** on concurrent jobs: a scheduler
+       quota, a cloud instance cap. The default returns ``True``, and its
+       permissiveness is invisible: everything still runs, and only a negative
+       ``available_slots`` in the progress display shows that nothing is being
+       held back. Returning ``False`` stops this cycle's submissions; the ready
+       jobs are tried again on the next.
+   * - ``_get_allocation_unit(self, run_id) -> str | None``
+     - To record where a job went (a partition, an instance type) on its
+       runtime entry, right after submission.
+   * - ``_collect_job_artifacts(self, run_id, job_data)``
+     - When a job's log directory is not on a filesystem the coordinator
+       shares. Called *before* the terminal status is written, because that
+       write reads the job's resource and size files and never looks again.
+   * - ``_on_job_terminal(self, run_id, status)``
+     - To release what one job held (an instance, a volume) once it has
+       completed, failed or been cancelled.
+   * - ``_on_queue_drained(self)``
+     - For work that is only safe while no job of the run is executing. It is
+       called on the loop thread, before the next submissions.
+   * - ``_clean_outputs(self, paths)``
+     - When ``clean_after`` paths cannot be deleted as local files. The default
+       goes through the storage backend.
+   * - ``_on_pipeline_complete(self, manifest_path, runtime_data)``
+     - For anything to do once, when the whole run has finished.
+
+On the handler, set ``JOB_ID_ENV_VARS`` to the environment variable(s) in which
+your scheduler gives a job its id (``("SLURM_JOB_ID",)``). The coordinator is
+often itself a batch job, and that id is what lets ``pype resume`` tell a dead
+coordinator from a live one on another host; see :ref:`resume_lock`.
+
+A module may also define a ``QueueAdmin`` class, with ``add_parser`` and
+``queue_admin`` methods, to offer helper commands as
+``pype queues <name> ...``. The Scaleway module uses it for everything in
+:ref:`scaleway`.
 
 
 Worked example
@@ -279,5 +325,4 @@ See also
 
 - :ref:`queues` - Using the built-in queue systems
 - :ref:`storage_backends` - The ``StorageBackend`` interface for cloud adapters
-- :ref:`resume` - How ``resume --sync`` uses the handler's
-  ``get_all_job_states``
+- :ref:`resume` - How a resume uses the handler's ``get_all_job_states``

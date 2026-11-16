@@ -28,7 +28,10 @@ Bio_pype ships seven queue modules. Select one per run with ``--queue``::
 
     pype pipelines --queue slurm my_pipeline --input data.txt
 
-If ``--queue`` is omitted, the default configured queue is used. To run on a
+If ``--queue`` is omitted the run goes to ``dry_run``, which registers the jobs
+and their dependencies and executes nothing, so a forgotten flag never submits
+work anywhere. A custom queue package can name another default by defining
+``default`` in its ``__init__.py``. To run on a
 system not listed here (SGE, another cloud, …), you implement a small adapter.
 See :ref:`queue_adapters`.
 

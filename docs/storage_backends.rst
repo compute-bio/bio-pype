@@ -20,7 +20,7 @@ Overview
 --------
 
 The backend is selected via the ``PYPE_OVERLAY_MODE`` environment variable (or
-``pype_overlay_mode`` in the config file).  Three values are built in; any other
+``PYPE_OVERLAY_MODE`` in the config file).  Three values are built in; any other
 value is resolved as a queue-module name:
 
 .. list-table::
@@ -69,12 +69,15 @@ These are called once per snippet run, in order, by ``Command.run()`` and
         For Direct/Overlay: no-op (inputs are already on disk).
         """
 
-    def restore_program(self, profile_name: str, program_key: str) -> None:
+    def restore_program(
+        self, profile_name: str, program_key: str, namespace_type: Optional[str] = None
+    ) -> None:
         """Make the snippet's program (SIF image or conda env) available.
 
         For cloud backends: restore the program snapshot as an additional overlayfs
         lower dir so the SIF or conda prefix appears at its expected path inside
-        /mnt/merged/.
+        the merged view.  namespace_type lets the backend fail early for a docker
+        or conda program that has no snapshot, instead of later and obscurely.
         For Direct/Overlay: no-op (program is already at its profile-defined path).
         """
 
@@ -90,7 +93,8 @@ These are called once per snippet run, in order, by ``Command.run()`` and
         populate overlay_volumes so the path-substitution machinery redirects writes.
         For cloud backends: provision a scratch block volume; mount the full overlayfs
         (lower dirs from prepare_inputs + restore_program, upper on the scratch volume);
-        populate overlay_volumes with /mnt/merged/-prefixed paths.
+        populate overlay_volumes with paths inside the merged view, which is
+        mounted on the scratch volume.
         For Direct: no-op.
         """
 
@@ -111,7 +115,9 @@ These are called once per snippet run, in order, by ``Command.run()`` and
         Always called from Command.close() in a finally block, regardless of exit code.
         For Overlay: rmtree the scratch base directory.
         For cloud backends: umount all overlayfs and bind mounts in reverse order;
-        detach and delete all transient block volumes.
+        detach and delete all transient block volumes.  The Scaleway backend
+        leaves restored inputs attached when the job runs on a batch lane, see
+        :ref:`scaleway_batches`.
         For Direct: no-op.
         """
 
@@ -135,6 +141,15 @@ These are called once per snippet run, in order, by ``Command.run()`` and
         file was harvested.  A path with no recorded size is *absent* from the
         result rather than zero, so the caller can tell "not known here" from
         "empty".
+        """
+
+    def remove(self, paths: List[str]) -> Dict[str, bool]:
+        """Delete finished intermediates named by a step's ``clean_after``.
+
+        Direct/Overlay: delete the paths locally; a failure warns and reports
+        False, never raises.  A cloud queue whose files live in snapshots
+        overrides ``BaseQueue._clean_outputs`` instead, since only the
+        coordinator holds the registry that names them.
         """
 
 Build-time methods
@@ -255,7 +270,7 @@ Implementing a new backend
 ---------------------------
 
 A new backend (e.g. for AWS or GCP) is a class in a queue module that implements
-all eight methods above.  Register it by placing the class at module level under
+the methods above.  Register it by placing the class at module level under
 the name ``StorageBackend``::
 
     # pype/pype_modules/queues/my_cloud.py
@@ -265,11 +280,12 @@ the name ``StorageBackend``::
             ...
 
         def prepare_inputs(self, inputs, overlay_volumes): ...
-        def restore_program(self, profile_name, program_key): ...
+        def restore_program(self, profile_name, program_key, namespace_type=None): ...
         def prepare_outputs(self, outputs, output_harvest, overlay_volumes): ...
         def harvest(self, upper, original_dir): ...
         def cleanup(self): ...
         def check_outputs(self, paths): ...
+        def recorded_sizes(self, paths): ...
         def prepare_build(self, paths, program_keys=None): ...
         def stage_program(self, profile_name, program_key, artifact_path): ...
 

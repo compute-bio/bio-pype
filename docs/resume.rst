@@ -53,8 +53,11 @@ When you resume a pipeline:
 1. Runtime YAML is read to extract environment and metadata
 2. All PYPE_* environment variables are restored
 3. Job statuses are checked to determine what needs to run
-4. Queue system's ``post_run`` method continues execution
-5. Only incomplete jobs are executed (completed jobs are skipped)
+4. The run's lock is taken, so only one process drives it (see
+   `One coordinator per run`_)
+5. The runtime is reconciled with the queue's real state; nothing is cancelled
+6. The queue module's ``execute`` function continues execution
+7. Only incomplete jobs are executed (completed jobs are skipped)
 
 Basic Resume Workflow
 ^^^^^^^^^^^^^^^^^^^^^
@@ -97,6 +100,9 @@ Basic Syntax
 - ``--status``: Print pipeline status and exit (no execution)
 - ``--force-errors``: Re-run failed jobs
 - ``--force-all``: Re-run all jobs regardless of status
+- ``--cancel-running``: Cancel running and submitted jobs before resuming
+- ``--force-takeover``: Drive the run although another coordinator holds its lock
+- ``--sync``: Deprecated, accepted and ignored; what it did is now the default
 
 Command Line Options
 --------------------
@@ -133,7 +139,7 @@ Print a summary of the pipeline status without executing::
 
 Change the queue system when resuming::
 
-    $ pype resume --queue local logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    $ pype resume --queue parallel logs/251112224941_genomic_analysis/pipeline_runtime.yaml
 
 **When to use:**
 
@@ -181,48 +187,75 @@ Reset all jobs to pending and re-execute the entire pipeline::
 - Testing after significant changes
 - Regenerating all outputs
 
---sync: Reconcile Without Cancelling
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Reconciling with the queue (the default)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Reconcile the runtime YAML with the *actual* queue and log state, **without
-cancelling any jobs**, then continue::
-
-    $ pype resume --sync logs/251112224941_genomic_analysis/pipeline_runtime.yaml
-
-This is the key difference from a normal resume.  A plain ``pype resume``
-assumes the previously running jobs are stale and **cancels** any ``running`` /
-``submitted`` jobs before resubmitting them, to avoid duplicate execution.  That
-is wrong when the jobs are in fact still alive, for example when only the
-*coordinator* process died (a wall-time kill, a dropped SSH session, a crashed
-login node) while the queued jobs kept running normally.
-
-``--sync`` handles exactly that case.  It:
+A resume never assumes the jobs of the interrupted run are dead. Usually they
+are not: only the *coordinator* process died (a wall-time kill, a dropped SSH
+session, a crashed login node) while the queued jobs kept running. So before
+anything is submitted, a plain ``pype resume``:
 
 1. Bulk-queries the queue handler for the true state of every non-completed job
    (``get_all_job_states``), falling back to per-job log inspection when the
    handler cannot answer.
 2. Updates each job's status in the YAML (``completed``, ``failed``, ``running``
    or ``submitted``), reconstructing ``started_at`` / ``completed_at`` from the
-   snippet logs where the metadata is missing.
+   snippet logs where the metadata is missing. A job that had been submitted
+   and can no longer be traced anywhere has its attempt archived and goes back
+   to ``pending``.
 3. Writes the reconciled YAML and resumes, picking up genuinely pending work
    while leaving the still-running jobs untouched.
 
-**Effect:**
+No job is cancelled, and completed jobs keep their records and resource
+timelines.
 
-- No job is cancelled; in-flight jobs continue running in the scheduler
-- Already-completed jobs and their resource timelines are preserved as-is
-- Only the *coordinator's* view of the world is rebuilt from ground truth
+``--sync`` used to select this behaviour when the default was to cancel. It is
+still accepted, and does nothing.
+
+--cancel-running: Cancel In-Flight Jobs First
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Cancel every ``running`` and ``submitted`` job before resuming, then run them
+again::
+
+    $ pype resume --cancel-running logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+
+This was the default once. It destroys in-flight work, so it is now opt-in.
 
 **When to use:**
 
-- The coordinator hit its wall-time limit but the worker jobs were still running
-- A pipeline was interrupted at the driver level (network/login-node loss)
-- The runtime YAML has drifted from the real queue state and you want it
-  re-synced before continuing
+- The running jobs are known to be wrong (bad input, bad configuration) and
+  should not be allowed to finish
+- You are moving the run to another queue with ``--queue`` and do not want the
+  old jobs to continue alongside the new ones
 
-``--sync`` can be combined with ``--queue`` and works with any queue handler;
-handlers that implement ``get_all_job_states`` give the fastest, most accurate
-reconciliation.
+.. _resume_lock:
+
+One coordinator per run
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Exactly one process may drive a run. A coordinator holds ``coordinator.lock``
+in the run directory for as long as it executes, and a resume takes that lock
+before it reads, reconciles or cancels anything. Two coordinators on one
+``pipeline_runtime.yaml`` do not interleave, they overwrite each other's state
+once per poll interval, so this is what keeps a run from being lost.
+
+What a resume does when the lock is held depends on who holds it:
+
+- **The holder is alive.** The resume reports that the run is already being
+  driven and exits successfully, having changed nothing. Pressing resume twice
+  is therefore harmless.
+- **The holder is gone.** A stale lock records who held it (scheduler job id,
+  host and pid), so a dead holder is recognised and the resume proceeds.
+- **It cannot be told.** For example the lock names another host and no
+  scheduler job id. The resume refuses, and says so.
+
+``--force-takeover`` (or ``PYPE_FORCE_TAKEOVER=1``) overrides the last case::
+
+    $ pype resume --force-takeover logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+
+Use it only when that coordinator is definitely gone. Forcing a takeover of a
+live run is how two coordinators end up on the same file.
 
 Environment Restoration
 -----------------------
@@ -325,7 +358,7 @@ Example 4: Switch Queue System
 .. code-block:: bash
 
     # Original run was on SLURM, but cluster is down
-    $ pype resume --queue local logs/251112224941_genomic_analysis/pipeline_runtime.yaml
+    $ pype resume --queue parallel logs/251112224941_genomic_analysis/pipeline_runtime.yaml
     # INFO: Using queue: local
     # Runs remaining jobs locally instead of on SLURM
 
@@ -342,13 +375,13 @@ Example 5: Complete Re-execution
 Queue System Integration
 -------------------------
 
-The resume command works with all queue systems by calling their ``post_run``
-method:
+The resume command works with every queue module by calling its ``execute``
+function, the same entry point a first run uses:
 
-- **SLURM** (``--queue slurm``): Monitors job queue and continues execution
-- **PBS/Torque** (``--queue pbs``): Monitors job queue and continues execution
-- **Local** (``--queue local``): Runs remaining jobs locally without queueing
-- **None** (``--queue none``): Direct execution without queue system
+- **Schedulers** (``slurm``, ``lsf``, ``pbs``, ``pbs_pro``): reconcile with the
+  scheduler, then submit and monitor what is left
+- **Local** (``--queue parallel``): runs the remaining jobs on this machine
+- **Cloud** (``scaleway``): see :ref:`scaleway`
 
 The queue system can be overridden using ``--queue`` to switch between systems
 when resuming.
@@ -430,13 +463,11 @@ Jobs Still Show as Running
     $ squeue -u $USER        # SLURM
     $ qstat -u $USER         # PBS/Torque
 
-2. Manually update status in YAML if jobs are dead::
+2. Run ``pype resume`` again. It reconciles each job with the queue and with
+   its logs before doing anything else, so a job that died is recorded as such
+   without editing the file by hand.
 
-    # Edit pipeline_runtime.yaml
-    # Change: status: running
-    # To: status: failed  (or pending to retry)
-
-3. Use ``--force-errors`` or ``--force-all`` to reset statuses
+3. Use ``--force-errors`` to re-run the ones that failed
 
 YAML Parsing Errors
 ^^^^^^^^^^^^^^^^^^^^
@@ -453,10 +484,16 @@ YAML Parsing Errors
 
 3. Restore from backup if available
 
-Post-run Method Not Found
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+"This run is already being driven by ..."
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-**Symptom:** ``Queue module does not have post_run method``
+Not an error: another coordinator holds the run's lock and is alive, so there
+is nothing for this resume to do. See :ref:`resume_lock`.
+
+Execute Method Not Found
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+**Symptom:** ``Queue module <name> does not have execute method``
 
 **Cause:** Custom queue module missing required method
 
@@ -466,11 +503,12 @@ Post-run Method Not Found
 
     $ ls $PYPE_MODULES/queues/
 
-2. Check queue module has ``post_run`` function
+2. Check the queue module defines ``execute`` (older adapters called it
+   ``post_run``; see :ref:`queue_adapters`)
 
 3. Use different queue system::
 
-    $ pype resume --queue local pipeline_runtime.yaml
+    $ pype resume --queue parallel pipeline_runtime.yaml
 
 Best Practices
 --------------

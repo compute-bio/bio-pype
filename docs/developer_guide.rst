@@ -14,6 +14,7 @@ are installed and run before authoring your own.
    :maxdepth: 2
    :caption: Writing modules
 
+   first_workflow
    snippets
    pipelines
    profiles
