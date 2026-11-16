@@ -49,7 +49,7 @@ def _run():
         formatter_class=lambda prog: SubcommandHelpFormatter(
             prog, max_help_position=20, width=75
         ),
-        description=("A python pipeliens manager oriented for bioinformatics"),
+        description=("A python pipelines manager oriented for bioinformatics"),
         add_help=False,
         epilog="This is version %s - %s - %s" % (VERSION, AUTHOR, DATE),
     )
