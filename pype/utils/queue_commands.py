@@ -937,7 +937,7 @@ class QueueCommandHandler(ABC):
             target["status"] = "pending"
             data[run_id] = target
 
-            reset_count = 0
+            reset_deps: list[str] = []
             for dep_run_id in dependent_ids:
                 dep = data.get(dep_run_id, {})
                 if dep.get("status") in (
@@ -949,15 +949,18 @@ class QueueCommandHandler(ABC):
                     _archive_job_attempt(dep)
                     dep["status"] = "pending"
                     data[dep_run_id] = dep
-                    reset_count += 1
+                    reset_deps.append(dep_run_id)
 
             msg = f"Job '{run_id}' reset to pending"
-            if reset_count:
-                msg += f"; {reset_count} dependent(s) also reset"
+            if reset_deps:
+                msg += f"; {len(reset_deps)} dependent(s) also reset"
             return {
                 "success": True,
                 "message": msg,
-                "reset_dependents": reset_count,
+                "reset_dependents": len(reset_deps),
+                # Every job now pending, so the UI can show it without waiting
+                # for the next progress push.
+                "reset": [run_id, *reset_deps],
             }
 
         return self.apply_runtime_change(_do_reset)
@@ -981,6 +984,7 @@ class QueueCommandHandler(ABC):
             {rid: job.get("dependencies", []) for rid, job in jobs.items()}
         ).static_order()
 
+        resubmitted: list[str] = []
         reset: list[str] = []
         errors: dict[str, str] = {}
         for rid in order:
@@ -991,19 +995,23 @@ class QueueCommandHandler(ABC):
                 continue
             result = self.resubmit_job({"run_id": rid})
             if result.get("success"):
-                reset.append(rid)
+                resubmitted.append(rid)
+                reset.extend(result.get("reset", [rid]))
             else:
                 errors[rid] = result.get("error", "unknown error")
 
-        if not reset and not errors:
+        if not resubmitted and not errors:
             message = "Nothing to resubmit"
         else:
-            message = f"Resubmitted {len(reset)} job(s)"
+            message = f"Resubmitted {len(resubmitted)} job(s)"
+            if len(reset) > len(resubmitted):
+                message += f", {len(reset) - len(resubmitted)} downstream also reset"
             if errors:
                 message += f"; {len(errors)} could not be resubmitted"
         result = {
             "success": not errors,
             "message": message,
+            "resubmitted": resubmitted,
             "reset": reset,
             "errors": errors,
         }

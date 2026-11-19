@@ -305,6 +305,7 @@ class TestResubmitDependencies(APICommandTestCase):
         self.assertEqual(
             self.handler.runtime.read()["BBBBBBBBBB"]["status"], "pending"
         )
+        self.assertEqual(result["reset"], ["BBBBBBBBBB"])
 
     def test_failed_parent_is_refused(self):
         self.set_status(AAAAAAAAAA="failed", BBBBBBBBBB="cancelled")
@@ -321,7 +322,14 @@ class TestResubmitDependencies(APICommandTestCase):
 
         result = self.call("resubmit_job", {"all_failed": True})
         self.assertTrue(result["success"], result)
-        self.assertEqual(set(result["reset"]), {"BBBBBBBBBB", "DDDDDDDDDD"})
+        self.assertEqual(
+            set(result["resubmitted"]), {"BBBBBBBBBB", "DDDDDDDDDD"}
+        )
+        # Downstream jobs are reported too, so the UI can show them pending.
+        self.assertEqual(
+            set(result["reset"]),
+            {"BBBBBBBBBB", "CCCCCCCCCC", "DDDDDDDDDD", "EEEEEEEEEE"},
+        )
         data = self.handler.runtime.read()
         for rid in ("BBBBBBBBBB", "CCCCCCCCCC", "DDDDDDDDDD", "EEEEEEEEEE"):
             self.assertEqual(data[rid]["status"], "pending", rid)
