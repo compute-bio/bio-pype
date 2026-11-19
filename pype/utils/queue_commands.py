@@ -30,12 +30,21 @@ import os
 import re
 import shlex
 from abc import ABC, abstractmethod
+from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any, Optional, Union
 
 from pype.utils.logs import QueueLogDir
 from pype.utils.runlock import default_host_info
 from pype.utils.runtime import Runtime, _archive_job_attempt
+
+# Statuses that mean a dependency will eventually complete. "failed"/"cancelled"
+# are the only ones that block a dependent from ever running; a job reset under
+# such a parent would sit pending forever ("BLOCKED JOBS DETECTED"). Anything
+# else is fine to wait on: each queue's _get_ready_jobs_queue_specific decides
+# when a pending job actually goes out (SLURM/PBS/LSF once parents have a
+# queue_id, coordinator-scheduled queues once parents complete).
+_WILL_COMPLETE = {"completed", "pending", "submitted", "running"}
 
 
 def api_command(_method=None, *, needs_run_lock: bool = False):
@@ -813,9 +822,16 @@ class QueueCommandHandler(ABC):
                 - resources: optional dict of requirement overrides,
                   e.g. {"mem": "32G", "time": "4h", "ncpu": 8}
 
+        Bulk form, resubmitting every failed/cancelled job of the run:
+
+            {"type": "resubmit_job", "message": '{"all_failed": true}'}
+
         Returns:
             Dict with success status and reset_dependents count
         """
+        if data.get("all_failed") is True:
+            return self._resubmit_all_failed()
+
         run_id = data.get("run_id")
         resources = data.get("resources")
 
@@ -840,10 +856,13 @@ class QueueCommandHandler(ABC):
 
         for dep_id in job.get("dependencies", []):
             dep_status = runtime_data.get(dep_id, {}).get("status", "unknown")
-            if dep_status != "completed":
+            if dep_status not in _WILL_COMPLETE:
                 return {
                     "success": False,
-                    "error": f"Dependency '{dep_id}' is not completed (status: {dep_status})",
+                    "error": (
+                        f"Dependency '{dep_id}' is {dep_status}; "
+                        "resubmit it first"
+                    ),
                 }
 
         # Build reverse dependency graph, BFS to find resettable transitive dependents.
@@ -856,11 +875,6 @@ class QueueCommandHandler(ABC):
                 continue
             for dep_id in jdata.get("dependencies", []):
                 reverse_deps.setdefault(dep_id, []).append(rid)
-
-        # Statuses that mean a dep will eventually complete (not permanently blocked).
-        # "failed"/"cancelled" are the only statuses that block a dependent from
-        # ever running — those are excluded so the dependent stays cancelled.
-        _WILL_COMPLETE = {"completed", "pending", "submitted", "running"}
 
         reset_set: set = {run_id}
         frontier = [run_id]
@@ -947,6 +961,58 @@ class QueueCommandHandler(ABC):
             }
 
         return self.apply_runtime_change(_do_reset)
+
+    def _resubmit_all_failed(self) -> dict[str, Any]:
+        """Resubmit every failed/cancelled job, one at a time, parents first.
+
+        Each job goes through the ordinary single-job resubmit_job, so the
+        validation, the dependent reset and the single-writer hand-off are the
+        same code. Live state is re-read before every job: an earlier job's
+        reset has usually already taken its descendants back to pending, and
+        those are skipped rather than reported as errors.
+        """
+        snapshot = self.runtime.read()
+        jobs = {
+            rid: job
+            for rid, job in snapshot.items()
+            if not Runtime.is_metadata_key(rid) and isinstance(job, dict)
+        }
+        order = TopologicalSorter(
+            {rid: job.get("dependencies", []) for rid, job in jobs.items()}
+        ).static_order()
+
+        reset: list[str] = []
+        errors: dict[str, str] = {}
+        for rid in order:
+            if self.runtime.read().get(rid, {}).get("status") not in (
+                "failed",
+                "cancelled",
+            ):
+                continue
+            result = self.resubmit_job({"run_id": rid})
+            if result.get("success"):
+                reset.append(rid)
+            else:
+                errors[rid] = result.get("error", "unknown error")
+
+        if not reset and not errors:
+            message = "Nothing to resubmit"
+        else:
+            message = f"Resubmitted {len(reset)} job(s)"
+            if errors:
+                message += f"; {len(errors)} could not be resubmitted"
+        result = {
+            "success": not errors,
+            "message": message,
+            "reset": reset,
+            "errors": errors,
+        }
+        if errors:
+            # compute.bio shows "error" when a command fails.
+            result["error"] = message + ": " + "; ".join(
+                f"{rid}: {msg}" for rid, msg in errors.items()
+            )
+        return result
 
     @api_command(needs_run_lock=True)
     def edit_job_resources(self, data: dict[str, Any]) -> dict[str, Any]:

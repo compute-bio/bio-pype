@@ -277,6 +277,62 @@ class TestCommandRequirementsRewrite(unittest.TestCase):
         self.assertTrue(out.endswith("pype snippets --log /x foo"))
 
 
+class TestResubmitDependencies(APICommandTestCase):
+    """A resubmitted job may wait on parents that are still on their way.
+
+    The scheduler only submits a pending job once each queue's readiness rule
+    allows it, so a running parent is fine. Only a failed/cancelled parent is
+    refused: the job could never run.
+    """
+
+    def set_status(self, **statuses):
+        def change(d):
+            for rid, status in statuses.items():
+                d[rid]["status"] = status
+
+        self.handler.runtime.apply(change)
+
+    def add_job(self, rid, status, deps):
+        self.handler.runtime.apply(
+            lambda d: d.update({rid: {"status": status, "dependencies": deps}})
+        )
+
+    def test_running_parent_is_accepted(self):
+        """Cancel a just-started job, bump its memory, resubmit it."""
+        self.set_status(AAAAAAAAAA="running", BBBBBBBBBB="cancelled")
+        result = self.call("resubmit_job", {"run_id": "BBBBBBBBBB"})
+        self.assertTrue(result["success"], result)
+        self.assertEqual(
+            self.handler.runtime.read()["BBBBBBBBBB"]["status"], "pending"
+        )
+
+    def test_failed_parent_is_refused(self):
+        self.set_status(AAAAAAAAAA="failed", BBBBBBBBBB="cancelled")
+        result = self.call("resubmit_job", {"run_id": "BBBBBBBBBB"})
+        self.assertFalse(result["success"])
+        self.assertIn("resubmit it first", result["error"])
+
+    def test_all_failed_resets_every_branch(self):
+        # A cancelled child of the existing failed BBBBBBBBBB, plus an
+        # independent failed root with its own cancelled child.
+        self.add_job("CCCCCCCCCC", "cancelled", ["BBBBBBBBBB"])
+        self.add_job("DDDDDDDDDD", "failed", [])
+        self.add_job("EEEEEEEEEE", "cancelled", ["DDDDDDDDDD"])
+
+        result = self.call("resubmit_job", {"all_failed": True})
+        self.assertTrue(result["success"], result)
+        self.assertEqual(set(result["reset"]), {"BBBBBBBBBB", "DDDDDDDDDD"})
+        data = self.handler.runtime.read()
+        for rid in ("BBBBBBBBBB", "CCCCCCCCCC", "DDDDDDDDDD", "EEEEEEEEEE"):
+            self.assertEqual(data[rid]["status"], "pending", rid)
+        self.assertEqual(data["AAAAAAAAAA"]["status"], "completed")
+
+        again = self.call("resubmit_job", {"all_failed": True})
+        self.assertTrue(again["success"])
+        self.assertEqual(again["reset"], [])
+        self.assertEqual(again["message"], "Nothing to resubmit")
+
+
 class TestAttemptTargeting(APICommandTestCase):
     """A command names the iteration of the job it was issued for.
 
