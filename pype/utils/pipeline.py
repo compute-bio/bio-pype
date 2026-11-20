@@ -550,6 +550,20 @@ def resolve_item_arguments(item: "PipelineItem", argv: list[str]) -> Any:
         raise PipelineItemError(str(e), item.name, item.type) from e
 
 
+def step_arguments(item: Any) -> list:
+    """Arguments a step reads from its pipeline.
+
+    Its ``arguments``, the ``clean_after`` paths (a value used only there is
+    still a pipeline argument) and the legacy (API 2.0.0) dependencies.
+    """
+    arguments = dump_arguments(item.arguments)
+    if getattr(item, "clean_after", None) is not None:
+        arguments += dump_arguments(item.clean_after)
+    for dep in getattr(item, "deps", None) or []:
+        arguments += dump_arguments(dep.arguments, dep)
+    return arguments
+
+
 def dump_arguments(
     item_arguments: PipelineItemArguments, pipeline_item: Optional[Any] = None
 ) -> list[Any]:
@@ -1303,12 +1317,7 @@ def pipeline_argparse_ui(
     parser_batch = None
     parser_opt = None
     for item in pipeline.pipelineitems:
-        arguments_items += dump_arguments(item.arguments)
-        try:
-            for dep in item.deps:
-                arguments_items += dump_arguments(dep.arguments, dep)
-        except AttributeError:
-            pass
+        arguments_items += step_arguments(item)
     for arg in arguments_items:
         # Skip composite arguments (they have value=None and shouldn't be counted as pipeline args)
         if hasattr(arg, "type") and arg.type == "composite_arg":

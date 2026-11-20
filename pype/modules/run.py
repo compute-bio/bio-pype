@@ -47,7 +47,7 @@ from pype.modules.pipelines import (
     _get_queue_system,
 )
 from pype.utils.arguments import compose_batch_description, get_arg_from_string
-from pype.utils.pipeline import dump_arguments, get_pipelines
+from pype.utils.pipeline import get_pipelines, step_arguments
 from pype.utils.templates import (
     create_template_directories,
     resolve_templates,
@@ -143,12 +143,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     arguments_values = []
 
     for item in pipeline.pipelineitems:
-        arguments_items += dump_arguments(item.arguments)
-        try:
-            for dep in item.deps:
-                arguments_items += dump_arguments(dep.arguments, dep)
-        except AttributeError:
-            pass
+        arguments_items += step_arguments(item)
 
     # Build unique list of argument objects
     for arg in arguments_items:
@@ -510,7 +505,7 @@ def run_args(
                 # Get all actual pipeline arguments (from %(name)s tags in steps)
                 all_step_args = set()
                 for item in pipeline.pipelineitems:
-                    arguments_items = dump_arguments(item.arguments)
+                    arguments_items = step_arguments(item)
                     for arg in arguments_items:
                         if (
                             hasattr(arg, "value")

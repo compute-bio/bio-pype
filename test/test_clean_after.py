@@ -23,7 +23,7 @@ from pype.exceptions import PipelineDependencyError
 from pype.modules.pipelines import pipelines
 from pype.pype_modules.queues.scaleway import ScalewayQueue
 from pype.utils.overlay import DirectStorageBackend
-from pype.utils.pipeline import Pipeline
+from pype.utils.pipeline import Pipeline, step_arguments
 from pype.utils.queue_base import BaseQueue
 
 LOG_ROOT = "test/data/tmp/clean_after"
@@ -55,6 +55,34 @@ class TestParse(unittest.TestCase):
             )
         with self.assertRaises(PipelineDependencyError):
             Pipeline(path, "bad")
+
+    def test_a_value_used_only_in_clean_after_is_a_pipeline_argument(self):
+        # e.g. a nested pipeline handed extra intermediates to remove by its caller
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = os.path.join(tmp, "extra.yaml")
+        with open(path, "wt") as handle:
+            yaml.safe_dump(
+                {
+                    "info": {"description": "x", "api": "2.1.0"},
+                    "steps": {
+                        "a": {
+                            "name": "lower_fa",
+                            "type": "snippet",
+                            "arguments": {"-i": "%(in_fa)s", "-o": "%(out_fa)s"},
+                            "clean_after": ["%(in_fa)s", "%(extra)s"],
+                        }
+                    },
+                },
+                handle,
+            )
+        pipeline = Pipeline(path, "extra")
+        values = {
+            arg.value
+            for item in pipeline.pipelineitems
+            for arg in step_arguments(item)
+        }
+        self.assertEqual(values, {"%(in_fa)s", "%(out_fa)s", "%(extra)s"})
 
 
 class TestDryRun(unittest.TestCase):
