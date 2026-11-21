@@ -512,11 +512,9 @@ def run_args(
                             and isinstance(arg.value, str)
                             and arg.value
                         ):
-                            arg_str = arg.value
-                            if arg_str.startswith("%(") and arg_str.endswith(
-                                ")s"
-                            ):
-                                clean_arg = arg_str[2:-2]
+                            # %(name)s, %(name)i and %(name)f alike
+                            clean_arg = get_arg_from_string(arg.value)["arg"]
+                            if clean_arg:
                                 all_step_args.add(clean_arg)
 
                 # Add resolved template arguments that are actually used in pipeline
