@@ -44,6 +44,10 @@ classifiers = [
     "Topic :: Utilities"
 ]
 
+[project.urls]
+Funding = "https://liberapay.com/bio-pype/donate"
+Donate = "https://ko-fi.com/computebio"
+
 [project.optional-dependencies]
 test = [
     "pytest>=7.0",

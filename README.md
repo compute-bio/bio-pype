@@ -47,3 +47,9 @@ For detailed documentation, visit our [Read the Docs](http://bio-pype.readthedoc
 or
 
 [![](https://dcbadge.limes.pink/api/server/dakaAyQhVP)](https://discord.gg/dakaAyQhVP)
+
+## Support
+
+bio-pype is free and open source. If it is useful to you, you can support its
+development on [Liberapay](https://liberapay.com/bio-pype/donate) (recurring)
+or [Ko-fi](https://ko-fi.com/computebio) (one-off).

@@ -94,6 +94,14 @@ Environment variables allow custom module locations::
 
 For complete documentation, visit our `Read the Docs`_ site.
 
+Support
+-------
+
+bio-pype is free and open source. If it is useful to you, you can support its
+development on Liberapay_ (recurring) or Ko-fi_ (one-off).
+
+.. _Liberapay: https://liberapay.com/bio-pype/donate
+.. _Ko-fi: https://ko-fi.com/computebio
 .. _argparse: https://docs.python.org/3/library/argparse.html
 .. _Modules: http://modules.sourceforge.net
 .. _Docker: https://www.docker.com
