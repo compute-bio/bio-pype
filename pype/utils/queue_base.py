@@ -598,6 +598,7 @@ class BaseQueue(ABC):
         # Initialize queue-specific services
         self._initialize_queue()
         self._setup_scheduler()
+        self._clean_after_unobserved_completions()
 
         # Persist queue config, API metadata, run_id written during init
         self.runtime.flush()
@@ -1022,15 +1023,27 @@ class BaseQueue(ABC):
                 "clean_after for %s failed: %s" % (run_id, e)
             )
 
+    def _clean_after_unobserved_completions(self) -> None:
+        """Run clean_after for every job already completed at startup.
+
+        A job can complete while no coordinator watches it (walltime hit,
+        then resume syncs it to completed), so the hook above never fired.
+        Backends treat an already removed path as done, so repeating it on
+        every start is harmless.
+        """
+        for run_id, job in self.runtime.job_entries().items():
+            if job.get("status") == JobStatus.COMPLETED.value and job.get(
+                "clean_after"
+            ):
+                self._clean_after_completion(run_id)
+
     def _clean_outputs(self, paths: list[str]) -> None:
         """Remove finished intermediates through the storage backend.
 
         Override where outputs live somewhere the backend cannot reach from
         here (e.g. a cloud queue's snapshot registry).
         """
-        for path, ok in _resolve_backend(self.log).remove(paths).items():
-            if ok:
-                self.log.log.info("clean_after: removed %s" % path)
+        _resolve_backend(self.log).remove(paths)
 
     def _read_job_resource_samples(
         self, run_id: str, job_data: dict[str, Any]

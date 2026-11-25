@@ -51,10 +51,16 @@ def _remove_local_paths(paths: list[str], logger) -> dict[str, bool]:
     removed = {}
     for path in paths:
         try:
-            if os.path.isdir(path) and not os.path.islink(path):
-                shutil.rmtree(path)
-            elif os.path.lexists(path):
-                os.remove(path)
+            if not os.path.lexists(path):
+                logger.info(
+                    "clean_after: %s already missing, nothing to do" % path
+                )
+            else:
+                logger.info("clean_after: removing %s" % path)
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
             removed[path] = True
         except OSError as e:
             logger.warning("Could not remove %s: %s" % (path, e))

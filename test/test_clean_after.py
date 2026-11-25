@@ -163,6 +163,26 @@ class TestHook(unittest.TestCase):
         q.log.log.warning.assert_called_once()
 
 
+class TestUnobservedCompletion(unittest.TestCase):
+    """A job completed while no coordinator watched (walltime, then resume)."""
+
+    def test_startup_cleans_completed_jobs_only(self):
+        q = _Q({})
+        jobs = {
+            "done": {"status": "completed", "clean_after": ["/a"]},
+            "failed": {"status": "failed", "clean_after": ["/b"]},
+            "pending": {"status": "pending", "clean_after": ["/c"]},
+            "plain": {"status": "completed"},
+            "__pipeline_metadata__": {"status": "completed"},
+        }
+        q.runtime.read.return_value = jobs
+        q.runtime.job_entries.return_value = {
+            k: v for k, v in jobs.items() if not k.startswith("__")
+        }
+        q._clean_after_unobserved_completions()
+        self.assertEqual(q.cleaned, [["/a"]])
+
+
 def _scaleway(registry, build=()):
     q = ScalewayQueue.__new__(ScalewayQueue)
     q.log = _log()
