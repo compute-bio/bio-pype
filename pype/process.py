@@ -286,8 +286,14 @@ class Command:
         self._output_harvest[out_file] = harvest
         self._record_input_manifest("outputs", out_file)
 
-    def add_input(self, in_file: str, match: str = "exact") -> None:
-        """Add input file(s) to track."""
+    def add_input(
+        self, in_file: str, match: str = "exact", intermediate: bool = False
+    ) -> None:
+        """Add input file(s) to track.
+
+        intermediate: produced earlier in this same snippet. Still mounted,
+        but kept out of the input manifest and so out of the input size.
+        """
         if not isinstance(in_file, str):
             raise CommandError(
                 f"add_input expects a path string, got {type(in_file).__name__}: {in_file!r}",
@@ -299,11 +305,14 @@ class Command:
             expand = getattr(self.backend, "expand_wildcard", None)
             if expand:
                 matches.update(expand(in_file))
+            if not matches:
+                self.log.warning(f"Input pattern '{in_file}*' matched no file")
             for file_in in sorted(matches):
-                self.add_input(file_in, "exact")
+                self.add_input(file_in, "exact", intermediate)
         elif in_file not in self.inputs:
             self.inputs.append(in_file)
-            self._record_input_manifest("inputs", in_file)
+            if not intermediate:
+                self._record_input_manifest("inputs", in_file)
 
     def _record_input_manifest(self, key: str, path: str) -> None:
         """Merge a declared input/output path into input_manifest.json.
@@ -326,11 +335,58 @@ class Command:
         paths = set(data.get(key, []))
         paths.add(path)
         data[key] = sorted(paths)
+        sizes = data.setdefault("sizes", {})
+        if key == "inputs" and path not in sizes:
+            # Sized now, before the command runs: what a prediction sees.
+            size = self._input_size(path)
+            if size is not None:
+                sizes[path] = size
+            if self._is_reference(path):
+                data["reference"] = sorted(
+                    set(data.get("reference", [])) | {path}
+                )
         try:
             with open(manifest_path, "w") as f:
                 json.dump(data, f, indent=2)
         except OSError as e:
             self.log.warning(f"Failed to write input manifest: {e}")
+
+    def _input_size(self, path: str) -> Optional[int]:
+        """Bytes in path (a directory is walked), else what the backend recorded."""
+        p = Path(path)
+        try:
+            if p.is_file():
+                return p.stat().st_size
+            if p.is_dir():
+                return sum(
+                    f.stat().st_size for f in p.rglob("*") if f.is_file()
+                )
+        except OSError as e:
+            self.log.warning(f"Could not determine size of input '{path}': {e}")
+            return None
+        recorded = self.backend.recorded_sizes([path])
+        if path in recorded:
+            return recorded[path]
+        self.log.warning(
+            f"Input '{path}' could not be sized: it is not on this filesystem "
+            f"and the storage backend recorded no size for it. It contributes "
+            f"nothing to the data total."
+        )
+        return None
+
+    def _is_reference(self, path: str) -> bool:
+        """True if path is a profile file, sits beside one, or contains one."""
+        files = getattr(self.profile, "files", None)
+        if not isinstance(files, dict):
+            return False
+        values = [v for v in files.values() if isinstance(v, str) and v]
+        return any(
+            path == v
+            or has_same_basedir(path, v)
+            or is_direct_child_of(v, path)
+            or Path(path).is_relative_to(v)
+            for v in values
+        )
 
     def add_volume(self, path: str, output: bool = False) -> None:
         """Add volume to track."""

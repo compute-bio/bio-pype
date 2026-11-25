@@ -37,6 +37,11 @@ Once enabled, three artifacts are produced automatically:
 
 The *SCI* line (Software Carbon Intensity) is shown only when input/output data
 sizes were recorded; it expresses grams of CO2eq per GB of data processed.
+A snippet's input is what it is handed through its arguments, sized when each
+input is declared and before its command runs. Files it passes between its own
+commands are not counted. Profile files (reference genome, indexes, caches) are
+recorded apart as ``reference_size_bytes`` in ``data_sizes.json`` and are not
+part of the SCI.
 
 **Power profile**: a time-binned curve of total instantaneous pipeline power is
 written to ``pipeline_power_profile.yaml`` in the pipeline log directory.  Each

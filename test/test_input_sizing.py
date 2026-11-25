@@ -1,24 +1,25 @@
-"""A snippet's inputs are sized against the backend, not just the filesystem.
+"""A snippet's input size is what it is handed before it runs.
 
-Inputs are measured *after* the snippet runs, because input_manifest.json only
-exists by then. On a backend that moves data elsewhere, that is too late: the
-overlay is torn down and every input lives inside a snapshot, so `Path.is_file`
-answers False and the input silently contributes zero.
+Each input is sized by Command.add_input when it is declared, before its
+command runs, because that is the only figure a prediction can know in
+advance. Profile files are recorded apart as reference data, and what one
+chunk hands the next is not recorded at all.
 
-That happened on a real 20-step Scaleway run. Every step recorded
-`input_size_bytes: 0` while outputs were counted correctly through
-`check_outputs`, so the run reported 0.39 GB processed instead of 1.14 GB and
-an SCI of 14.41 gCO2/GB against the 1.31 the same pipeline produced locally.
-Nothing in the log said anything was missing.
+The rule this replaced dropped any input under a declared output directory.
+A pipeline routinely shares one folder between steps (delly calls and delly
+filter), so a real input sized as a few bytes against hundreds of MB out.
 """
 
+import json
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pype.modules.snippets import compute_input_size
-from pype.utils.overlay import DirectStorageBackend
+from pype.process import Command
+from pype.utils.snippets import ChunksCommands, CodeChunk
 
 
 class RecordingBackend:
@@ -30,10 +31,8 @@ class RecordingBackend:
 
     def __init__(self, sizes):
         self._sizes = sizes
-        self.asked = None
 
     def recorded_sizes(self, paths):
-        self.asked = list(paths)
         return {p: s for p, s in self._sizes.items() if p in paths}
 
 
@@ -42,6 +41,7 @@ class InputSizeTestCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        (self.root / "log").mkdir()
         self.warnings = []
         logger = types.SimpleNamespace(
             warning=self.warnings.append,
@@ -49,7 +49,10 @@ class InputSizeTestCase(unittest.TestCase):
             debug=lambda *a: None,
             error=lambda *a: None,
         )
-        self.log = types.SimpleNamespace(log=logger)
+        self.log = types.SimpleNamespace(
+            log=logger, __path__=str(self.root / "log")
+        )
+        self.profile = types.SimpleNamespace(files={})
 
     def file(self, name, size):
         p = self.root / name
@@ -57,104 +60,124 @@ class InputSizeTestCase(unittest.TestCase):
         p.write_bytes(b"x" * size)
         return str(p)
 
+    def command(self):
+        return Command("true", self.log, self.profile, "c")
 
-class TestTheSnapshotBackedCase(InputSizeTestCase):
-    def test_an_input_that_is_gone_is_sized_from_what_the_backend_recorded(
-        self,
-    ):
-        """The bug: this path is real, but only inside a snapshot."""
-        missing = "/data/raw_chunks/chunk_000.mp4"
-        manifest = {"inputs": [missing], "outputs": []}
-        backend = RecordingBackend({missing: 5_000_000})
-        self.assertEqual(
-            compute_input_size(manifest, self.log, backend), 5_000_000
-        )
-        self.assertEqual(self.warnings, [])
-
-    def test_an_input_nobody_can_size_is_reported_not_silently_zero(self):
-        manifest = {"inputs": ["/data/vanished.bam"], "outputs": []}
-        total = compute_input_size(manifest, self.log, RecordingBackend({}))
-        self.assertEqual(total, 0)
-        self.assertEqual(len(self.warnings), 1)
-        self.assertIn("/data/vanished.bam", self.warnings[0])
-        self.assertIn("SCI", self.warnings[0])
-
-    def test_the_backend_is_asked_only_about_genuine_external_inputs(self):
-        """An input this run produced is excluded before the backend is asked.
-
-        Otherwise the intermediate exclusion would be defeated by the very
-        lookup that makes snapshot-backed inputs measurable.
-        """
-        produced = "/data/step1_out.bam"
-        external = "/data/reference.fa"
-        manifest = {
-            "inputs": [produced, external],
-            "outputs": [produced],
-        }
-        backend = RecordingBackend({produced: 999, external: 100})
-        total = compute_input_size(manifest, self.log, backend)
-        self.assertEqual(backend.asked, [external])
-        self.assertEqual(total, 100)
-
-    def test_a_real_file_still_wins_when_the_backend_knows_nothing(self):
-        """Genuinely external inputs are on the worker's disk, not a snapshot."""
-        real = self.file("models/yolov8m.onnx", 2048)
-        manifest = {"inputs": [real], "outputs": []}
-        total = compute_input_size(manifest, self.log, RecordingBackend({}))
-        self.assertEqual(total, 2048)
-        self.assertEqual(self.warnings, [])
+    def sizes(self):
+        manifest = json.loads((self.root / "log/input_manifest.json").read_text())
+        return compute_input_size(manifest)
 
 
-class TestTheLocalCaseIsUnchanged(InputSizeTestCase):
-    """Direct and overlay backends record nothing; stat stays authoritative."""
+class TestDeclaredInputs(InputSizeTestCase):
+    def test_an_upstream_file_in_a_shared_output_dir_counts(self):
+        """The delly case: inputs live in the folder the step writes to."""
+        a = self.file("calls/DEL.bcf", 100)
+        b = self.file("calls/DUP.bcf", 200)
+        cmd = self.command()
+        cmd.add_output(str(self.root / "calls"))
+        cmd.add_input(a)
+        cmd.add_input(b)
+        self.assertEqual(self.sizes(), (300, 0))
 
-    def test_a_direct_backend_records_nothing(self):
-        backend = DirectStorageBackend(self.log)
-        self.assertEqual(backend.recorded_sizes(["/anything"]), {})
+    def test_an_intermediate_is_mounted_but_not_counted(self):
+        merged = self.file("calls/merged.bcf", 999)
+        cmd = self.command()
+        cmd.add_input(merged, "recursive", intermediate=True)
+        self.assertIn(merged, cmd.inputs)
+        self.assertFalse((self.root / "log/input_manifest.json").exists())
 
-    def test_files_are_summed_through_the_filesystem(self):
-        a = self.file("a.bam", 100)
-        b = self.file("b.bam", 250)
-        manifest = {"inputs": [a, b], "outputs": []}
-        total = compute_input_size(
-            manifest, self.log, DirectStorageBackend(self.log)
-        )
-        self.assertEqual(total, 350)
+    def test_size_is_taken_at_declaration_not_after_the_run(self):
+        a = self.file("in.bam", 100)
+        self.command().add_input(a)
+        Path(a).write_bytes(b"x" * 5000)
+        self.assertEqual(self.sizes(), (100, 0))
 
     def test_a_directory_input_is_walked(self):
         self.file("chunks/one.mp4", 10)
         self.file("chunks/two.mp4", 20)
-        manifest = {"inputs": [str(self.root / "chunks")], "outputs": []}
-        total = compute_input_size(
-            manifest, self.log, DirectStorageBackend(self.log)
-        )
-        self.assertEqual(total, 30)
+        self.command().add_input(str(self.root / "chunks"))
+        self.assertEqual(self.sizes(), (30, 0))
 
-    def test_an_input_written_back_into_an_output_directory_is_excluded(self):
-        odir = self.root / "results"
-        self.file("results/kept.txt", 10)
-        manifest = {
-            "inputs": [str(odir)],
-            "outputs": [str(odir)],
-        }
-        self.assertEqual(
-            compute_input_size(
-                manifest, self.log, DirectStorageBackend(self.log)
-            ),
-            0,
-        )
-
-    def test_no_backend_at_all_still_works(self):
-        """compute_input_size predates the backend argument; keep it optional."""
-        a = self.file("a.bam", 64)
-        manifest = {"inputs": [a], "outputs": []}
-        self.assertEqual(compute_input_size(manifest, self.log), 64)
-
-    def test_an_empty_manifest_is_zero_and_quiet(self):
-        self.assertEqual(compute_input_size(None, self.log), 0)
-        self.assertEqual(compute_input_size({}, self.log), 0)
+    def test_a_snapshot_backed_input_is_sized_by_the_backend(self):
+        cmd = self.command()
+        cmd.backend = RecordingBackend({"/data/a.bam": 5_000_000})
+        cmd.add_input("/data/a.bam")
+        self.assertEqual(self.sizes(), (5_000_000, 0))
         self.assertEqual(self.warnings, [])
 
+    def test_an_input_nobody_can_size_is_reported_not_silently_zero(self):
+        cmd = self.command()
+        cmd.backend = RecordingBackend({})
+        cmd.add_input("/data/gone.bam")
+        self.assertEqual(self.sizes(), (0, 0))
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn("/data/gone.bam", self.warnings[0])
+
+    def test_an_empty_glob_warns(self):
+        self.command().add_input(str(self.root / "nothing"), "recursive")
+        self.assertEqual(len(self.warnings), 1)
+
+    def test_an_empty_manifest_is_zero(self):
+        self.assertEqual(compute_input_size(None), (0, 0))
+        self.assertEqual(compute_input_size({}), (0, 0))
+
+
+class TestReferenceFiles(InputSizeTestCase):
+    """Profile files are split out by path, however the snippet declared them."""
+
+    def setUp(self):
+        super().setUp()
+        self.genome = self.file("ref/genome.fa", 1000)
+        self.file("ref/genome.fa.fai", 10)
+        self.file("ref/genome.dict", 5)
+        self.file("vep/cache/a.idx", 50)
+        self.profile.files = {
+            "genome_fa": self.genome,
+            "vep_cache": str(self.root / "vep"),
+            "unset": "",
+        }
+        self.bam = self.file("sample/t.bam", 300)
+
+    def test_the_file_and_its_companions_are_reference(self):
+        cmd = self.command()
+        cmd.add_input(self.genome, "recursive")  # .fa and .fa.fai
+        cmd.add_input(str(self.root / "ref/genome.dict"))
+        cmd.add_input(self.bam)
+        self.assertEqual(self.sizes(), (300, 1015))
+
+    def test_the_folder_holding_a_profile_file_is_reference(self):
+        self.command().add_input(str(self.root / "ref"))
+        self.assertEqual(self.sizes(), (0, 1015))
+
+    def test_a_file_inside_a_profile_directory_is_reference(self):
+        self.command().add_input(str(self.root / "vep/cache/a.idx"))
+        self.assertEqual(self.sizes(), (0, 50))
+
+
+class TestMarkdownChunks(unittest.TestCase):
+    """An md input taken from a results_* key is an intermediate."""
+
+    def chunk(self, header, args):
+        chunk = CodeChunk.__new__(CodeChunk)
+        chunk.io_header = header
+        chunk.set_io(args)
+        return chunk
+
+    def test_results_keys_are_marked_and_passed_as_intermediate(self):
+        chunk = self.chunk(
+            ["_input_: results_merged* samplesfile", "_output_: output"],
+            {
+                "results_merged": "/o/merged.bcf",
+                "samplesfile": "/s.tsv",
+                "output": "/o",
+            },
+        )
+        chunk.id = "c"
+        owner = types.SimpleNamespace(commands={"c": mock.Mock()}, log=mock.Mock())
+        ChunksCommands.bind_io(owner, chunk, set())
+        cmd = owner.commands["c"]
+        cmd.add_input.assert_any_call("/o/merged.bcf", "recursive", True)
+        cmd.add_input.assert_any_call("/s.tsv", intermediate=False)
 
 
 class TestTheRegistryCarriesTheSize(unittest.TestCase):

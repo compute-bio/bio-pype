@@ -19,7 +19,6 @@ import json
 import os
 import signal
 import sys
-from pathlib import Path
 
 from pype.__config__ import (
     PYPE_CARBON_FALLBACK_G_PER_KWH,
@@ -75,72 +74,23 @@ def parse_args_to_dict(args_list):
     return arg_dict
 
 
-def _is_intermediate(path, outputs):
-    """True if path is, or lives under, a declared output (i.e. produced by this run)."""
-    return any(path == out or path.is_relative_to(out) for out in outputs)
-
-
-def compute_input_size(manifest, log, backend=None):
-    """Calculate total size of a snippet's true external inputs.
+def compute_input_size(manifest):
+    """Split the input sizes recorded at declaration into (input, reference).
 
     Args:
-        manifest: Dict with "inputs" and "outputs" path lists, as written to
-            input_manifest.json by Command.add_input/add_output (pype/process.py).
-        log: PypeLogger instance, used to warn (not silently skip) on paths
-            that can't be accessed.
-        backend: Storage backend, asked first for sizes it recorded when the
-            data was written. Required for any backend that does not leave
-            files at their real paths: this runs after the snippet, so a
-            snapshot-backed input is no longer on the filesystem and a plain
-            stat would contribute zero without saying so.
+        manifest: input_manifest.json as written by Command.add_input
+            (pype/process.py): "sizes" maps each declared input to its bytes,
+            "reference" lists the ones that belong to the profile.
 
     Returns:
-        Total size in bytes of input paths never produced by this run.
-        Excludes: inputs that are themselves a declared output, inputs nested
-        under a declared output directory, and (for directory inputs) any
-        individual file found during the walk that is itself a declared
-        output — e.g. a tool that writes its results back into the same
-        directory it read its input from.
+        (input_bytes, reference_bytes). Intermediates were never recorded.
     """
     if not manifest:
-        return 0
-    outputs = [Path(o) for o in manifest.get("outputs", [])]
-    external = [
-        path
-        for path in manifest.get("inputs", [])
-        if not _is_intermediate(Path(path), outputs)
-    ]
-    recorded = backend.recorded_sizes(external) if backend else {}
-
-    total_size = 0
-    for path in external:
-        if path in recorded:
-            total_size += recorded[path]
-            continue
-        p = Path(path)
-        try:
-            if p.is_file():
-                total_size += p.stat().st_size
-            elif p.is_dir():
-                total_size += sum(
-                    f.stat().st_size
-                    for f in p.rglob("*")
-                    if f.is_file() and not _is_intermediate(f, outputs)
-                )
-            else:
-                # Neither the backend nor the filesystem can account for this
-                # path.  Counting it as zero is what made a whole run report
-                # 0 GB of input and an SCI an order of magnitude too high,
-                # with nothing in the log to notice.
-                log.log.warning(
-                    f"Input '{path}' could not be sized: it is not on this "
-                    f"filesystem and the storage backend recorded no size for "
-                    f"it. It contributes nothing to the data total, so SCI is "
-                    f"understated."
-                )
-        except OSError as e:
-            log.log.warning(f"Could not determine size of input '{path}': {e}")
-    return total_size
+        return 0, 0
+    reference = set(manifest.get("reference", []))
+    sizes = manifest.get("sizes", {})
+    ref = sum(size for path, size in sizes.items() if path in reference)
+    return sum(sizes.values()) - ref, ref
 
 
 def format_bytes(size_bytes):
@@ -158,18 +108,20 @@ def format_bytes(size_bytes):
         size_bytes /= 1024.0
 
 
-def write_data_sizes(log, input_size, output_size):
+def write_data_sizes(log, input_size, output_size, reference_size=0):
     """Write input/output data sizes to JSON file in log directory.
 
     Args:
         log: PypeLogger instance with __path__ attribute
-        input_size: Total input size in bytes
+        input_size: Total input size in bytes (excluding profile files)
         output_size: Total output size in bytes
+        reference_size: Bytes of profile files read by the snippet
     """
     data_sizes_file = SnippetLogDir(log.__path__).data_sizes
     data = {
         "input_size_bytes": input_size,
         "output_size_bytes": output_size,
+        "reference_size_bytes": reference_size,
         "input_size_human": (
             format_bytes(input_size) if input_size > 0 else "0 B"
         ),
@@ -413,22 +365,23 @@ def snippets_args(parser, argv, profile):
                 # Validate expected result files if enabled (following pipeline.py pattern)
                 # Parse arguments using snippet's own argparse to get arg_dict
                 try:
-                    # One backend for both halves of the data accounting, so
-                    # inputs and outputs are measured against the same notion
-                    # of where this run's data lives.
                     backend = _resolve_backend(log)
 
-                    # Calculate input data size from the input_manifest.json written
-                    # by Command.add_input/add_output during snippet execution
+                    # Input sizes were recorded by Command.add_input when each
+                    # input was declared, before its command ran.
                     input_manifest = SnippetLogDir(
                         log.__path__
                     ).read_input_manifest()
-                    input_size = compute_input_size(
-                        input_manifest, log, backend
+                    input_size, reference_size = compute_input_size(
+                        input_manifest
                     )
                     if input_size > 0:
                         log.log.info(
                             f"Input data size: {format_bytes(input_size)}"
+                        )
+                    if reference_size > 0:
+                        log.log.info(
+                            f"Reference data size: {format_bytes(reference_size)}"
                         )
 
                     # Check if result validation is enabled
@@ -500,7 +453,9 @@ def snippets_args(parser, argv, profile):
                                         )
 
                                 # Write data sizes to JSON file for pipeline runtime
-                                write_data_sizes(log, input_size, output_size)
+                                write_data_sizes(
+                                    log, input_size, output_size, reference_size
+                                )
 
                                 # Write resource monitoring data
                                 write_resource_stats(log, resource_stats)

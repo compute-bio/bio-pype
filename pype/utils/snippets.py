@@ -579,6 +579,7 @@ class CodeChunk:
     def set_io(self, args: dict[str, Any]) -> None:
         """Set input/output for the chunk."""
         self.input = []
+        self.intermediate_input = set()  # inputs from results_* keys
         self.output = []
         items = None
         io_switch = None
@@ -603,10 +604,11 @@ class CodeChunk:
                         item = item[:-2]
                         wildcard = "(..)"
                     value = args[item]
-                    if isinstance(value, list):
-                        self.input += [f"{v}{wildcard}" for v in value]
-                    else:
-                        self.input.append(f"{value}{wildcard}")
+                    values = value if isinstance(value, list) else [value]
+                    entries = [f"{v}{wildcard}" for v in values]
+                    self.input += entries
+                    if item.startswith("results_"):
+                        self.intermediate_input.update(entries)
                 elif io_switch == "_output_":
                     value = args[item]
                     if isinstance(value, list):
@@ -897,9 +899,10 @@ class ChunksCommands:
         for input_file in chunk.input:
             if input_file in ("None", "None(*)", "None(~)", "None(..)"):
                 continue
+            mid = input_file in chunk.intermediate_input
             if input_file.endswith("(*)"):
                 input_file = input_file[:-3]
-                command.add_input(input_file, match="recursive")
+                command.add_input(input_file, "recursive", mid)
             elif input_file.endswith("(~)"):
                 # (~) binds the parent directory as read-only (a single mount
                 # for the whole folder, e.g. a reference genome directory).
@@ -910,7 +913,7 @@ class ChunksCommands:
                 # keep the ro constraint.  Either way the behaviour is undefined,
                 # so we emit a warning when the overlap is detected.
                 input_path = os.path.dirname(input_file)
-                command.add_input(input_path)
+                command.add_input(input_path, intermediate=mid)
                 overlapping = [
                     out
                     for out in chunk.output
@@ -932,9 +935,9 @@ class ChunksCommands:
                     os.path.dirname(input_file),
                     basename_no_extension(input_file),
                 )
-                command.add_input(input_file, match="recursive")
+                command.add_input(input_file, "recursive", mid)
             else:
-                command.add_input(input_file)
+                command.add_input(input_file, intermediate=mid)
         for output in chunk.output:
             if output == "None":
                 continue
