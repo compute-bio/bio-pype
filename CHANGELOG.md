@@ -21,11 +21,30 @@ Entries marked **Breaking** need action when upgrading.
   not mount a large scratch volume each.
 - `SCW_QUOTA_WAIT_S` (default 1800): a volume create refused for quota is
   retried for this long instead of failing the job.
-- `SCW_POOL_MAX_GB` (default 300): idle pooled volumes still count against the
-  project quota, so the coordinator keeps their total under this, largest
-  first. Volumes of terminated instances are removed.
+- `scaleway` queue: a job stays pending until its volumes fit the project's
+  block storage quota, instead of failing on a worker that is already billing.
+- `scaleway` queue: batch iterations run on lanes. An instance that finished an
+  iteration is reused by the same batch with its restored inputs still
+  attached, and a finished batch's snapshots are merged into one.
+  `compact --single` does the same for a profile.
+- API: `resubmit_all_failed` resubmits every failed or cancelled job of the run,
+  and a job can be resubmitted while its parents are still running.
+- `reference_size_bytes` in `data_sizes.json`: profile files a snippet reads,
+  recorded apart from its input.
 
 ### Changed
+- **Breaking**: `pype pipelines` without `--queue` now uses `dry_run` (unless
+  the queue package names a default), so a forgotten flag never submits work.
+- Input size is what a snippet is handed through its arguments, measured before
+  it runs. Files passed between its own commands are not counted, and profile
+  files are reported as reference and left out of the SCI. Sizes and SCI are
+  not comparable with logs of earlier versions.
+- `clean_after` also runs for steps that completed while no coordinator was
+  running (walltime, then `pype resume`), on every queue.
+- Step `requirements` in a pipeline override the snippet's key by key instead of
+  replacing them all.
+- `scaleway` queue: the shared volume pool is removed; a volume no longer
+  outlives the job that created it.
 - `scaleway` queue: every job now gets `ncpu` raised to the cores of the
   instance it runs on and `mem` raised to its RAM.
 - `scaleway` queue: the worker type is chosen by architecture, unavailable
@@ -40,6 +59,11 @@ Entries marked **Breaking** need action when upgrading.
 
 ### Fixed
 - Spelling and outdated information in the docs.
+- Input size of a step reading files from a folder it also writes to was
+  counted as near zero.
+- Resource monitor reported impossibly high usage at the end of a process.
+- `pype run` dropped int, float and bool arguments, and arguments used only in
+  `clean_after` were not exposed on the command line.
 - Boolean arguments in pipeline and profile spec steps (`--flag: true`) were
   passed to the snippet as the text `True`; they now become the bare flag
   (`false` drops it).
