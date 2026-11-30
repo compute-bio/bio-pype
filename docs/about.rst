@@ -62,10 +62,3 @@ allows you to:
 
 Workflows are distributed via git repositories, versioned, and can be updated
 while preserving any local customizations made to previous versions.
-
-Support
--------
-
-bio-pype is free and open source. If it is useful to you, you can support its
-development on `Liberapay <https://liberapay.com/bio-pype/donate>`_ (recurring)
-or `Ko-fi <https://ko-fi.com/computebio>`_ (one-off).
