@@ -58,6 +58,11 @@ Entries marked **Breaking** need action when upgrading.
   directories are removed. Docker containers run with `--init`.
 
 ### Fixed
+- Overlay harvest failed (rsync "Permission denied") on a scratch file its
+  owner could not read, e.g. one moved from an ACL-managed filesystem with mode
+  0000; the output was then lost with the scratch cleanup. Harvest now adds
+  owner read to files (other bits kept) and owner rwx to folders, so harvested
+  outputs can still be removed.
 - Spelling and outdated information in the docs.
 - Input size of a step reading files from a folder it also writes to was
   counted as near zero.

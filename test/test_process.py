@@ -10,6 +10,7 @@ Tests for container and process management including:
 """
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -298,6 +299,36 @@ class TestCommand(unittest.TestCase):
                     binds,
                     f"{flag} -> {args[flag]} is not inside a bound directory",
                 )
+
+    def test_overlay_harvest_reads_owner_unreadable_files(self):
+        """Mode-0000 files and folders in scratch are harvested and removable.
+
+        Files gain only u+r (other bits kept), folders gain u+rwx.
+        """
+        from pype.utils.overlay import OverlayStorageBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            upper, dest = Path(tmp) / "upper", Path(tmp) / "dest"
+            sub = upper / "sub"
+            sub.mkdir(parents=True)
+            locked = sub / "out.cram"
+            locked.write_text("data")
+            tool = upper / "run.sh"
+            tool.write_text("#!/bin/sh\n")
+            tool.chmod(0o750)
+            locked.chmod(0)
+            sub.chmod(0)
+            dest.mkdir()
+
+            OverlayStorageBackend(self.mock_log).harvest(upper, dest)
+
+            out = dest / "sub" / "out.cram"
+            self.assertEqual(out.read_text(), "data")
+            self.assertEqual(out.stat().st_mode & 0o777, 0o400)
+            self.assertEqual((dest / "run.sh").stat().st_mode & 0o777, 0o750)
+            out.unlink()  # dest folder is writable
+            shutil.rmtree(upper)  # scratch cleanup reaches every file
+            self.assertFalse(upper.exists())
 
     def test_argument_inside_bound_directory_is_translated(self):
         """An index prefix under a bound input dir maps into the container."""

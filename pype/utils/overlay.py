@@ -233,6 +233,16 @@ class OverlayStorageBackend:
         )
 
     def harvest(self, upper: Path, original_dir: Path) -> None:
+        # The scratch tree is ours, but a file or folder can land in it
+        # without owner bits (mv from an ACL-managed fs carries mode 0000
+        # over). rsync must read every file, and folders need u+w so their
+        # contents can be removed later. Additive: no bit is removed, files
+        # gain only u+r.
+        subprocess.run(["chmod", "-R", "u+rX", str(upper)], check=True)
+        subprocess.run(
+            ["find", str(upper), "-type", "d", "-exec", "chmod", "u+w", "{}", "+"],
+            check=True,
+        )
         subprocess.run(
             ["rsync", "-a", "-O", f"{upper}/", f"{original_dir}/"], check=True
         )
