@@ -5,7 +5,7 @@
 Your First Run
 ==============
 
-The quickest way to see Bio_pype work is a workflow that needs no genome, no
+The quickest way to see Bio-Pype work is a workflow that needs no genome, no
 protected data and no cluster. ``video_processing`` is a toy workflow kept for
 exactly that: it downloads a public video, splits it into chunks, and processes
 the chunks in parallel (filtering, audio analysis, object detection, scene
@@ -23,12 +23,12 @@ You need ``pype`` installed (:ref:`getting_started`) and two things the
 workflow's tools run in:
 
 - **conda**, or a compatible tool. The profile creates five small conda
-  environments. Bio_pype calls ``conda`` unless told otherwise, so with mamba
+  environments. Bio-Pype calls ``conda`` unless told otherwise, so with mamba
   or micromamba set ``PYPE_CONDA``::
 
       export PYPE_CONDA=mamba
 
-- **a container runtime**, docker or singularity. Bio_pype calls ``docker``
+- **a container runtime**, docker or singularity. Bio-Pype calls ``docker``
   unless told otherwise::
 
       export PYPE_DOCKER=singularity
@@ -50,7 +50,7 @@ using the version it reports::
 
     source pype-activate video_processing==<version>
 
-``pype-activate`` only sets ``PYPE_MODULES``, the variable that tells Bio_pype
+``pype-activate`` only sets ``PYPE_MODULES``, the variable that tells Bio-Pype
 which workflow is in use, to the installed path. The same thing by hand is::
 
     export PYPE_MODULES=$(pype registry path video_processing==<version>)
@@ -67,7 +67,7 @@ Step 2: build the profile
 -------------------------
 
 A *profile* tells a workflow where its software and reference files are on
-your system. This workflow ships a *spec*, so Bio_pype builds the profile for
+your system. This workflow ships a *spec*, so Bio-Pype builds the profile for
 you. Choose where the environments and the model file should live::
 
     pype profiles build yolov8n \

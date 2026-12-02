@@ -2,13 +2,13 @@
 
 .. _logs:
 
-Understanding Bio_pype Logs
+Understanding Bio-Pype Logs
 ===========================
 
 Log Structure
 -------------
 
-Bio_pype organizes logs hierarchically in PYPE_LOGDIR (default:
+Bio-Pype organizes logs hierarchically in PYPE_LOGDIR (default:
 ~/.bio_pype/logs). Each pipeline run creates a unique log folder containing
 runtime state and nested logs::
 

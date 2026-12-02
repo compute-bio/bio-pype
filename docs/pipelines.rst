@@ -339,12 +339,12 @@ Steps/Items
 DAG Execution Model
 -------------------
 
-Bio_pype uses a Directed Acyclic Graph (DAG) model to execute pipeline steps
+Bio-Pype uses a Directed Acyclic Graph (DAG) model to execute pipeline steps
 efficiently and correctly.
 
 **How It Works**
 
-Bio_pype builds a flat dependency graph where:
+Bio-Pype builds a flat dependency graph where:
 
 1. **All steps coexist at the same level**: No nested hierarchies of
    dependencies
@@ -405,7 +405,7 @@ See :ref:`progress` for details on the deduplication strategy.
 Job Deduplication and Batch Items
 ----------------------------------
 
-Bio_pype tracks and deduplicates jobs intelligently to handle both:
+Bio-Pype tracks and deduplicates jobs intelligently to handle both:
 
 - Resuming previously completed work
 - Tracking each item in batch processing separately
@@ -645,7 +645,7 @@ more.
 
 Nothing is removed when the job fails or is cancelled, so a resume still finds
 its inputs. The step that declares ``clean_after`` should be the last consumer
-of the files: Bio_pype does not check whether another step still needs them.
+of the files: Bio-Pype does not check whether another step still needs them.
 Give the producer ``final_outputs`` so that a later run treats it as complete
 instead of rebuilding what was cleaned. ``clean_after`` is accepted on
 ``snippet`` steps only.
@@ -677,7 +677,7 @@ consumed.
 Output Path Conflicts
 ~~~~~~~~~~~~~~~~~~~~~
 
-While building the manifest, Bio_pype also checks that two different snippets
+While building the manifest, Bio-Pype also checks that two different snippets
 never claim the same output path. If they do, the run stops before submitting
 anything:
 

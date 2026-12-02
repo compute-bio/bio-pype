@@ -8,7 +8,7 @@ Configuration
 Configuration Overview
 ----------------------
 
-Bio_pype uses a flexible configuration system that allows you to:
+Bio-Pype uses a flexible configuration system that allows you to:
 
 - Customize module locations
 - Set system-specific parameters
@@ -18,7 +18,7 @@ Bio_pype uses a flexible configuration system that allows you to:
 Module Paths
 ------------
 
-By default, Bio_pype modules (snippets, pipelines, profiles, and queues) are
+By default, Bio-Pype modules (snippets, pipelines, profiles, and queues) are
 installed in Python's site-packages directory. However, you can customize these
 locations to:
 
@@ -67,7 +67,7 @@ Configuration Variables
    * - PYPE_QUEUES
      - Path to queue system adapters (overridden by PYPE_MODULES)
    * - PYPE_HOME
-     - Base directory for Bio_pype state: config file, logs, caches (default: ~/.bio_pype)
+     - Base directory for Bio-Pype state: config file, logs, caches (default: ~/.bio_pype)
    * - PYPE_REGISTRY
      - Registry git URL or local path (default: https://codeberg.org/bio-pype/workflows-registry.git)
    * - PYPE_NCPU
@@ -239,7 +239,7 @@ These variables enable and tune CO2eq/energy estimation.  See
 Compute.bio API Integration
 ----------------------------
 
-Bio_pype can optionally integrate with compute.bio for web-based pipeline
+Bio-Pype can optionally integrate with compute.bio for web-based pipeline
 monitoring and control.
 
 .. note::
@@ -247,7 +247,7 @@ monitoring and control.
    The compute.bio backend API is not yet public. There is currently one
    hosted instance (``app.compute.bio``), its API is undocumented, and there
    is no open-source implementation you can run yourself. The client side
-   described below ships with Bio_pype and works against that instance, but
+   described below ships with Bio-Pype and works against that instance, but
    without access to it these settings have no effect. Leaving
    ``COMPUTE_BIO_TOKEN`` unset disables the integration entirely, which is
    the default.
@@ -272,7 +272,7 @@ Or set environment variables::
 Features
 ^^^^^^^^
 
-When configured, Bio_pype automatically:
+When configured, Bio-Pype automatically:
 
 - **Registers workers**: Each pipeline run registers with a unique worker ID
 - **Sends progress updates**: Pipeline status sent every 30 seconds (default)
@@ -331,7 +331,7 @@ monitoring::
 CLI Commands
 ^^^^^^^^^^^^
 
-Bio_pype provides CLI commands for testing and running the compute.bio
+Bio-Pype provides CLI commands for testing and running the compute.bio
 integration.
 
 **Test API connectivity**::

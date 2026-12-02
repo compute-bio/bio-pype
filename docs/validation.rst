@@ -5,7 +5,7 @@
 Validation and Editor Integration
 =================================
 
-Bio_pype includes a validation system that checks snippets, profiles, and
+Bio-Pype includes a validation system that checks snippets, profiles, and
 pipelines for correctness. The validation can be used from the command line or
 integrated with editors through the Language Server Protocol (LSP).
 
@@ -146,7 +146,7 @@ The validator checks:
 LSP Server
 ----------
 
-The LSP server provides real-time validation and editor features for Bio_pype
+The LSP server provides real-time validation and editor features for Bio-Pype
 files.
 
 Starting the LSP Server

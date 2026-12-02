@@ -5,7 +5,7 @@
 Progress Tracking
 ==================
 
-Bio_pype includes a comprehensive progress tracking and display system that
+Bio-Pype includes a comprehensive progress tracking and display system that
 monitors pipeline execution and provides real-time visibility into job status.
 
 Overview
@@ -198,7 +198,7 @@ resume command.
 Compute.bio API Integration
 ----------------------------
 
-Bio_pype can optionally integrate with compute.bio API for web-based monitoring
+Bio-Pype can optionally integrate with compute.bio API for web-based monitoring
 and remote control of pipeline execution. When configured, progress updates are
 automatically sent to the API.
 
@@ -261,4 +261,4 @@ See Also
 - :ref:`resume` - Using resume functionality from CLI
 - :ref:`pipelines` - Pipeline definition and execution
 - :ref:`queues` - Queue system integration
-- :ref:`logs` - Understanding Bio_pype logs
+- :ref:`logs` - Understanding Bio-Pype logs

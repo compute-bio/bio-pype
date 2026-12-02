@@ -467,5 +467,5 @@ See Also
 --------
 
 - :ref:`pipelines`: Full pipeline configuration reference
-- :ref:`getting_started`: Getting started with Bio-pype
+- :ref:`getting_started`: Getting started with Bio-Pype
 - :ref:`profiles`: Profile configuration and management

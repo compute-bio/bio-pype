@@ -240,7 +240,7 @@ Step 2: the worker image
 ------------------------
 
 A fresh instance needs about nine minutes of provisioning: SingularityCE,
-micromamba, rclone, a Python environment and Bio_pype. Paying that on every job
+micromamba, rclone, a Python environment and Bio-Pype. Paying that on every job
 is unusable, so provision once and snapshot the result::
 
     pype queues scaleway save-image <server-id>
@@ -272,7 +272,7 @@ Three things to know, because each has caused a confusing run:
 - The lookup takes the **first private image with that exact name**, so if you
   rebuild without bumping the version you must delete the old image or it keeps
   winning.
-- The Bio_pype virtualenv is installed at build time and never updated
+- The Bio-Pype virtualenv is installed at build time and never updated
   afterwards. An image left unrebuilt runs an older pype than its coordinator.
   The symptom is subtle rather than loud: a workflow that runs fine but records
   no output sizes, after which runtime compaction correctly declines to do

@@ -20,7 +20,7 @@ A workflow is a directory with three folders, and ``PYPE_MODULES`` names it::
     mkdir -p ~/my_workflow/{snippets,pipelines,profiles}
     export PYPE_MODULES=~/my_workflow
 
-Nothing else is needed for Bio_pype to find what you put there.
+Nothing else is needed for Bio-Pype to find what you put there.
 
 A snippet
 ---------
@@ -82,7 +82,7 @@ Four things carry the weight:
   ``-o/--output``, and are available in every code chunk as ``%(input)s`` and
   ``%(output)s``.
 - **results** is a small script that *prints* the files the snippet produces,
-  as ``name: path``. It is how Bio_pype knows what a step makes without running
+  as ``name: path``. It is how Bio-Pype knows what a step makes without running
   it, which is what lets it skip a finished step and connect one step to the
   next.
 - ``> _input_:`` and ``> _output_:`` declare which arguments and results are

@@ -5,7 +5,7 @@
 Pipeline Resume
 ===============
 
-Bio_pype provides a dedicated ``resume`` command to continue previously-started
+Bio-Pype provides a dedicated ``resume`` command to continue previously-started
 pipelines from their runtime YAML files. The resume command automatically
 restores the pipeline environment and continues execution from where it left
 off.
@@ -359,7 +359,7 @@ Example 4: Switch Queue System
 
     # Original run was on SLURM, but cluster is down
     $ pype resume --queue parallel logs/251112224941_genomic_analysis/pipeline_runtime.yaml
-    # INFO: Using queue: local
+    # INFO: Using queue: parallel
     # Runs remaining jobs locally instead of on SLURM
 
 Example 5: Complete Re-execution
@@ -557,5 +557,5 @@ See Also
 
 - :ref:`progress` - Progress tracking API and internals
 - :ref:`pipelines` - Pipeline definition and execution
-- :ref:`logs` - Understanding Bio_pype logs
+- :ref:`logs` - Understanding Bio-Pype logs
 - :ref:`queues` - Queue system integration

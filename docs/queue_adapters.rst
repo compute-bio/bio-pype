@@ -5,8 +5,8 @@
 Writing a Queue Adapter
 =======================
 
-A *queue adapter* teaches Bio_pype how to run jobs on a particular execution
-backend: a local machine, an HPC scheduler, or a cloud provider. Bio_pype ships
+A *queue adapter* teaches Bio-Pype how to run jobs on a particular execution
+backend: a local machine, an HPC scheduler, or a cloud provider. Bio-Pype ships
 adapters for ``parallel`` (local), ``slurm``, ``lsf``, ``pbs`` (Torque),
 ``pbs_pro``, ``scaleway`` and ``dry_run`` (see :ref:`queues`); this page
 explains how to write your own for any other system (SGE, another cloud …).

@@ -8,13 +8,13 @@ Getting Started
 Requirements
 ------------
 
-Bio-pype requires:
+Bio-Pype requires:
 
 - Python 3.12 or later
 - The Python dependencies, installed automatically with pip
 - For most workflows, something to run their tools in: a container runtime
   (docker or singularity) and/or conda. Which one a workflow needs is decided
-  by its profile, not by Bio_pype. Bio_pype calls ``docker`` and ``conda`` by
+  by its profile, not by Bio-Pype. Bio-Pype calls ``docker`` and ``conda`` by
   default; if you use singularity, mamba or micromamba instead, say so::
 
       export PYPE_DOCKER=singularity
@@ -46,7 +46,7 @@ For latest features or development::
 
 .. tip::
 
-   New to Bio_pype? :ref:`first_run` walks through a complete run of a small
+   New to Bio-Pype? :ref:`first_run` walks through a complete run of a small
    example workflow that needs no reference data.
 
 Quick Start: Using Workflows from the Registry
@@ -76,7 +76,7 @@ No manual directory setup is required.
 5. **Set up your execution profile** (the profile stores paths to reference
    data, software, and system settings).
 
-   If the workflow ships a profile **spec** (a ``.yaml.spec`` file), let Bio_pype
+   If the workflow ships a profile **spec** (a ``.yaml.spec`` file), let Bio-Pype
    fetch and build everything for you, with no manual editing needed. The
    flags after the profile name belong to the spec, so they differ per
    workflow; ``pype profiles build hg38 --help`` lists them::

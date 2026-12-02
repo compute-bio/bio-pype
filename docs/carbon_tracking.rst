@@ -5,7 +5,7 @@
 Energy and Carbon Tracking
 ==========================
 
-Bio_pype can estimate the **energy consumption** (kWh) and **CO2eq footprint**
+Bio-Pype can estimate the **energy consumption** (kWh) and **CO2eq footprint**
 (grams) of every snippet it runs and roll those numbers up to a pipeline-level
 summary.  The feature reuses the per-second telemetry already collected by the
 :ref:`resource monitor <logs>` (CPU utilisation, memory, GPU power) and
@@ -385,7 +385,7 @@ Green-window scheduling
 -----------------------
 
 When the configured provider publishes a forecast (``entsoe``, ``uk``, ``au``,
-``electricitymaps``), Bio_pype also caches the upcoming carbon intensity slots.
+``electricitymaps``), Bio-Pype also caches the upcoming carbon intensity slots.
 This enables finding the lowest-carbon contiguous window in which to run a
 deferrable workload of a given duration before a deadline, which is the basis
 for scheduling jobs when the grid is cleanest.  This is consumed
@@ -444,5 +444,5 @@ All carbon-related variables, for quick reference:
      - ``6.0``
      - Full-load power of one logical CPU (W).
 
-See :ref:`configuration` for the complete list of Bio_pype environment
+See :ref:`configuration` for the complete list of Bio-Pype environment
 variables.

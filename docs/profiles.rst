@@ -5,7 +5,7 @@
 Profiles
 ========
 
-Profiles define execution environments for Bio_pype workflows. They
+Profiles define execution environments for Bio-Pype workflows. They
 specify reference data locations and software configurations in a
 portable, reproducible way. By separating environment configuration from
 workflow logic, profiles enable the same pipeline to run across
@@ -151,7 +151,7 @@ checked as file paths by ``pype profiles check``.
 
 Configures software execution environments. Each program specifies how it should
 be executed and is referenced by name in snippet ``namespace=`` options.
-Bio_pype supports four namespace types: ``path``, ``env_module``, ``docker``
+Bio-Pype supports four namespace types: ``path``, ``env_module``, ``docker``
 and ``conda`` (see Namespace Types below).
 
 .. code:: yaml
@@ -199,7 +199,7 @@ The conda fields are covered in full under Namespace Types, section 4 below.
 Namespace Types
 ---------------
 
-Namespaces define how programs are executed. Bio_pype supports four
+Namespaces define how programs are executed. Bio-Pype supports four
 main types:
 
 1. Path
@@ -322,7 +322,7 @@ Runs programs inside containers.
    ​```
 
 **Note:** The system supports Docker, Singularity, and uDocker. The
-specific runtime used depends on your Bio_pype configuration.
+specific runtime used depends on your Bio-Pype configuration.
 
 4. Conda Environments
 ~~~~~~~~~~~~~~~~~~~~~
@@ -441,7 +441,7 @@ execution. This is particularly useful when:
 Dependency Resolution
 ~~~~~~~~~~~~~~~~~~~~~
 
-When a program with dependencies is used, Bio_pype:
+When a program with dependencies is used, Bio-Pype:
 
 1. Processes all dependencies in order
 2. Loads/activates each dependency
@@ -975,7 +975,7 @@ See :ref:`snippets` for complete variable substitution documentation.
 Profile CLI Commands
 --------------------
 
-Bio_pype provides CLI commands for managing and validating profiles.
+Bio-Pype provides CLI commands for managing and validating profiles.
 
 pype profiles info
 ~~~~~~~~~~~~~~~~~~
@@ -1097,7 +1097,7 @@ Building Profiles Automatically
 
 A profile points at reference files and software that must exist before a
 pipeline can run.  Rather than downloading genomes, building indexes and pulling
-containers by hand, Bio_pype can **fetch and build all of a profile's resources
+containers by hand, Bio-Pype can **fetch and build all of a profile's resources
 for you** from a declarative *spec* file.
 
 This is the recommended entry point for setting up a new environment::
@@ -1173,7 +1173,7 @@ CLI arguments are discovered, is documented in :ref:`profile_specs`.
 Additional Resources
 --------------------
 
--  **Bio_pype Snippets Documentation**: See how to use profile variables in
+-  **Bio-Pype Snippets Documentation**: See how to use profile variables in
    snippets
 -  **Environment Modules**: http://modules.sourceforge.net
 -  **Conda Documentation**: https://docs.conda.io

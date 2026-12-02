@@ -91,7 +91,7 @@ a project activation script.
 **5. Set up your profile**
 
 Workflow packages often include a profile **spec** (a ``.yaml.spec`` file). When
-one is present, build the profile automatically. Bio_pype downloads and builds
+one is present, build the profile automatically. Bio-Pype downloads and builds
 the reference files and pulls the software for you::
 
     pype profiles build hg38 --ref_dir /data/references

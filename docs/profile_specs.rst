@@ -349,7 +349,7 @@ only one is named by ``results_key``: the others are what makes the resume
 check honest.
 
 **Generic snippets number their results.**  ``_download_files``, shipped with
-Bio_pype, accepts any number of URLs and cannot know what to call them, so it
+Bio-Pype, accepts any number of URLs and cannot know what to call them, so it
 emits ``file_0``, ``file_1`` and so on in argument order.  This is why so many
 entries end in:
 

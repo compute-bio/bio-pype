@@ -3,11 +3,11 @@
 Developer Guide
 ===============
 
-How to extend Bio_pype: write reusable snippets, compose them into pipelines,
+How to extend Bio-Pype: write reusable snippets, compose them into pipelines,
 wire arguments and results between steps, build execution environments, and
 hook into the validation, storage and queue internals.
 
-New to Bio_pype? Start with the :ref:`user_guide` to understand how workflows
+New to Bio-Pype? Start with the :ref:`user_guide` to understand how workflows
 are installed and run before authoring your own.
 
 .. toctree::

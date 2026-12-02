@@ -4,11 +4,11 @@
 About
 =====
 
-Like other pipeline/workflow managers, Bio_pype improves
+Like other pipeline/workflow managers, Bio-Pype improves
 scalability and reproducibility while simplifying daily bioinformatics 
 analyses.
 
-Bio_pype provides a modular framework for building analysis pipelines
+Bio-Pype provides a modular framework for building analysis pipelines
 through three major components: Snippets, Pipelines, and Profiles.
 
 Snippets
@@ -22,13 +22,13 @@ that handle:
 - Tool execution
 - Output management
 
-Most importantly, snippets provide a uniform interface that allows Bio_pype
+Most importantly, snippets provide a uniform interface that allows Bio-Pype
 to connect multiple analysis steps into a complete pipeline.
 
 Pipelines
 ---------
 
-A pipeline represents a series of analysis steps. In Bio_pype, pipelines
+A pipeline represents a series of analysis steps. In Bio-Pype, pipelines
 are defined using YAML files that specify:
 
 - Which snippets to run

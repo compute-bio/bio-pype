@@ -3,7 +3,7 @@
 User Guide
 ==========
 
-Everything you need to install Bio_pype, configure it for your system, pull
+Everything you need to install Bio-Pype, configure it for your system, pull
 workflows from the registry, and run them, without writing any pipeline code
 yourself.
 

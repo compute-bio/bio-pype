@@ -5,14 +5,14 @@
 Queue Systems
 =============
 
-Bio_pype supports multiple queue/scheduling systems through a modular adapter
+Bio-Pype supports multiple queue/scheduling systems through a modular adapter
 architecture. This allows pipelines to run on different computational
 environments without changing pipeline definitions.
 
 Overview
 --------
 
-Queue systems in Bio_pype:
+Queue systems in Bio-Pype:
 
 - Run jobs locally, on an HPC scheduler (SLURM, LSF, PBS), or in the cloud
   (Scaleway)
@@ -24,7 +24,7 @@ Queue systems in Bio_pype:
 Available Queue Systems
 -----------------------
 
-Bio_pype ships seven queue modules. Select one per run with ``--queue``::
+Bio-Pype ships seven queue modules. Select one per run with ``--queue``::
 
     pype pipelines --queue slurm my_pipeline --input data.txt
 
@@ -87,7 +87,7 @@ SLURM
    :widths: 33 33 33
    :header-rows: 1
 
-   * - Bio_pype
+   * - Bio-Pype
      - SLURM Flag
      - Example
    * - ncpu
@@ -127,7 +127,7 @@ request is spelled:
    :widths: 20 40 40
    :header-rows: 1
 
-   * - Bio_pype
+   * - Bio-Pype
      - ``pbs`` (Torque)
      - ``pbs_pro`` (PBS Pro)
    * - ncpu
@@ -232,7 +232,7 @@ Job Dependencies
 Automatic Dependency Management
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Bio_pype automatically handles job dependencies:
+Bio-Pype automatically handles job dependencies:
 
 1. **Within pipelines**: Jobs wait for dependencies to complete
 2. **Across steps**: Output from one step becomes input to the next
@@ -259,7 +259,7 @@ Bio_pype automatically handles job dependencies:
 Queue System Dependency Handling
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Bio_pype always resolves the dependency graph itself: a job is only released
+Bio-Pype always resolves the dependency graph itself: a job is only released
 once all of its dependencies have completed. Depending on the queue, it either
 submits the next job at that point or hands the dependency to the scheduler.
 
@@ -276,7 +276,7 @@ Job Submission and Monitoring
 Submitting Jobs
 ^^^^^^^^^^^^^^^
 
-Bio_pype handles job submission automatically when you run a pipeline::
+Bio-Pype handles job submission automatically when you run a pipeline::
 
     $ pype pipelines --queue slurm genomic_analysis --input sample.fq
 
@@ -291,7 +291,7 @@ For each snippet in the pipeline, the queue:
 Monitoring Jobs
 ^^^^^^^^^^^^^^^
 
-During a run, Bio_pype shows a live status table in the terminal (see
+During a run, Bio-Pype shows a live status table in the terminal (see
 :ref:`progress`). You can also inspect the underlying queue directly.
 
 **SLURM**::
@@ -323,7 +323,7 @@ Each job entry records its status, queue ID and timestamps::
 Custom Queue Adapters
 ---------------------
 
-To run on a queue system that Bio_pype does not ship (SGE, another cloud),
+To run on a queue system that Bio-Pype does not ship (SGE, another cloud),
 you write a small adapter module and point ``PYPE_QUEUES`` at
 it::
 
@@ -340,14 +340,14 @@ a worked example, is in
 Best Practices
 --------------
 
-1. **Choose appropriate queue**: Use ``none`` for testing, cluster queues for
+1. **Choose appropriate queue**: Use ``dry_run`` for testing, cluster queues for
    production
 
 2. **Set realistic resource requirements**: Don't over-request resources
 
 3. **Monitor queue usage**: Check for failed or stuck jobs regularly
 
-4. **Use resume functionality**: Let Bio_pype handle interrupted runs
+4. **Use resume functionality**: Let Bio-Pype handle interrupted runs
 
 5. **Test locally first**: Use ``--queue parallel`` (or ``--queue dry_run`` to
    only validate the plan) before submitting to a cluster
@@ -473,7 +473,7 @@ Integration with Progress Tracking
 -----------------------------------
 
 All queues share the same execution loop (via ``BaseQueue``), so they integrate
-uniformly with Bio_pype's progress tracking:
+uniformly with Bio-Pype's progress tracking:
 
 - **Live display**: a status table updates in the terminal as jobs change state
 - **Status tracking**: each job's state (pending, running, completed, failed) is

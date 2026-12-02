@@ -5,7 +5,7 @@
 Snippets
 ========
 
-A snippet is the basic execution unit of Bio_pype. Snippets define
+A snippet is the basic execution unit of Bio-Pype. Snippets define
 reusable computational tasks and can be written in two formats:
 
 1. **Markdown format** (recommended): Structured markdown file with embedded
@@ -440,7 +440,7 @@ configured in profile files and referenced in snippet chunk headers using
    ​```
 
 The ``namespace=samtools`` references a program defined in the active profile.
-Bio_pype supports three namespace types:
+Bio-Pype supports three namespace types:
 
 - **path**: Uses programs from system PATH
 - **env_module@name**: Loads Environment Modules before execution
@@ -825,7 +825,7 @@ Accessing profile variables
 Additional Resources
 --------------------
 
--  Profile configuration: See Bio_pype :ref:`profiles` documentation
+-  Profile configuration: See Bio-Pype :ref:`profiles` documentation
 -  Variable substitution:
    `Python string formatting <https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting>`__
 -  Environment Modules:
