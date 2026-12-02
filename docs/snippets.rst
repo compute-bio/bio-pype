@@ -336,7 +336,7 @@ Use blockquotes to declare dependencies for each code chunk:
 
    > _output_: results_aligned_bam
 
-**Input declaration (``_input_``):**
+**Input declaration** (``_input_``):
 
 Specifies which variables the chunk reads. This tells Docker/Singularity which
 files and directories need to be mounted into the container as **read-only
@@ -346,7 +346,7 @@ files and directories need to be mounted into the container as **read-only
 - Supports wildcard suffixes to control which related files are bound
 - All input files are mounted read-only for safety
 
-**Output declaration (``_output_``):**
+**Output declaration** (``_output_``):
 
 Specifies which results keys this chunk produces. Docker/Singularity mounts the
 parent directory of each output file as **read-write (rw)**.
@@ -468,7 +468,7 @@ Python snippets must be in a proper Python module:
    ├── align_reads.py       # Snippet file
    └── process_variants.py  # Another snippet
 
-The snippet name is the **filename without ``.py`` extension**.
+The snippet name is the **filename** without the ``.py`` extension.
 
 Required Functions
 ~~~~~~~~~~~~~~~~~~

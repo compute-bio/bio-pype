@@ -376,7 +376,7 @@ On a fresh coordinator::
       --workflow ${WORKFLOW} --profile ${PROFILE} --version ${VERSION}
 
 This writes the registry to ``PYPE_SNAPSHOT_REGISTRY``, restores the workflow
-modules, and **writes ``PYPE_MODULES`` into pype's config file**
+modules, and writes ``PYPE_MODULES`` **into pype's config file**
 (``PYPE_HOME/config``) so that it holds for every shell, for a non-login
 ``ssh host pype ...``, and for a resume submitted as a job, where an export
 would have to be repeated each time. ``--force`` replaces a non-empty modules
@@ -1148,7 +1148,7 @@ through the harvest; rebuild the image for the next run.
 running an older pype than the coordinator, because the image's virtualenv is
 baked at build time. Rebuild the image.
 
-**``pype profiles check`` says a healthy profile is broken.**
+``pype profiles check`` **says a healthy profile is broken.**
 ``PYPE_OVERLAY_MODE`` is not set, so the check is stating the local filesystem
 instead of resolving through the snapshot registry.
 
@@ -1177,7 +1177,7 @@ Known limitations
   that is many minutes.
 - **What the run knows about a batch is in memory.** A resumed run starts each
   batch on one lane again, and does not merge a batch it did not see finish.
-- **Only ``batch_snippet`` steps get lanes.** The iterations of a
+- **Only** ``batch_snippet`` **steps get lanes.** The iterations of a
   ``batch_pipeline`` are separate jobs with nothing marking them as a batch.
 - **A batch iteration is admitted on its full estimate** even when it is about
   to reuse a lane that already holds its inputs, so a batch can wait for

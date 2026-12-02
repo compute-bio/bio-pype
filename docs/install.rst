@@ -38,6 +38,13 @@ For most users, installing from PyPI is recommended::
 
     pip install --pre bio-pype
 
+.. note::
+
+   ``--pre`` is needed because the 2.1.0 series is published as release
+   candidates. Without it pip installs the last stable release, 1.x, which
+   cannot run 2.1.0 workflows. It will no longer be needed once 2.1.0 is
+   released.
+
 From Source
 ^^^^^^^^^^^
 For latest features or development::

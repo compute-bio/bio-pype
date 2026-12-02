@@ -147,8 +147,8 @@ Directory Creation
 Before pipeline execution, ``pype run`` automatically creates all required
 directories:
 
-- **For ``type: directory``**: Creates the path directly with ``mkdir -p``
-- **For ``type: file``**: Creates parent directories with
+- ``type: directory``: Creates the path directly with ``mkdir -p``
+- ``type: file``: Creates parent directories with
   ``mkdir -p $(dirname path)``
 
 Example:

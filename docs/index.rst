@@ -4,7 +4,7 @@ Bio-Pype
 A lightweight Python framework to organize, standardize and execute
 bioinformatics scripts and analyses.
 
-Quickstart::
+Quickstart (requires Python 3.12 or later)::
 
     pip install --pre bio-pype
     pype registry sync https://codeberg.org/bio-pype/test-workflows-registry.git

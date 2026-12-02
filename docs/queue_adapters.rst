@@ -20,7 +20,7 @@ specific to your backend.
 .. note::
 
    The pipeline→queue interface was renamed. The two module-level entry points
-   are now **``register``** (previously ``submit``) and **``execute``**
+   are now ``register`` (previously ``submit``) and ``execute``
    (previously ``post_run``). Older adapters defining ``submit`` / ``post_run``
    must be updated.
 
