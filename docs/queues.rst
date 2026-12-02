@@ -478,8 +478,8 @@ uniformly with Bio-Pype's progress tracking:
 - **Live display**: a status table updates in the terminal as jobs change state
 - **Status tracking**: each job's state (pending, running, completed, failed) is
   written to ``pipeline_runtime.yaml``
-- **Resume**: failed or cancelled jobs can be rerun, and ``resume --sync`` can
-  reconcile state without cancelling live jobs
+- **Resume**: failed or cancelled jobs can be rerun, and ``pype resume``
+  reconciles state without cancelling live jobs
 - **API integration**: when compute.bio is configured, progress is streamed and
   remote commands (cancel, resubmit, log requests) are handled
 
@@ -489,7 +489,7 @@ See Also
 --------
 
 - :ref:`progress` - Progress tracking and the live status display
-- :ref:`resume` - Pipeline resume and ``--sync`` reconciliation
+- :ref:`resume` - Pipeline resume and state reconciliation
 - :ref:`queue_adapters` - Writing a queue adapter with ``BaseQueue``
 - :ref:`storage_backends` - How cloud queues move data
 - :ref:`profiles` - Profile configuration
