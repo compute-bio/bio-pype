@@ -56,8 +56,11 @@ Entries marked **Breaking** need action when upgrading.
 - Snippets handle SIGTERM (queue cancel, walltime, memory kill): the child
   processes and containers are stopped, and the per-stage container working
   directories are removed. Docker containers run with `--init`.
+- Pipelines depends_on now accept any level of nested subpipelines, for instance
+  to pick up a specific substep we can use: `step_align.step_qc.step_mosdepth`
 
 ### Fixed
+- Batch file argument definitions don't break nargs arguments anymore. 
 - Overlay harvest failed (rsync "Permission denied") on a scratch file its
   owner could not read, e.g. one moved from an ACL-managed filesystem with mode
   0000; the output was then lost with the scratch cleanup. Harvest now adds
