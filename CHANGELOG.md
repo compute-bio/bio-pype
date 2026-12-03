@@ -6,7 +6,7 @@ are folded into the next tagged release.
 
 Entries marked **Breaking** need action when upgrading.
 
-## current
+## 2.0.99rc14 (2026-12-03)
 
 ### Added
 - `scaleway` queue: instances are reused within the 60 minute minimum billing
