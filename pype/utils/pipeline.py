@@ -505,10 +505,10 @@ def _merge_node(dst: Any, src: Any) -> Any:
     return dst
 
 
-def _subpipeline_step_ids(
+def _subpipeline_steps(
     pipeline_name: str, pype_pipelines: Any = PYPE_PIPELINES
-) -> set:
-    """Return the set of top-level step ids of a pipeline referenced by name.
+) -> dict[str, Any]:
+    """Return the top-level step definitions of a pipeline referenced by name.
 
     Args:
         pipeline_name: Name of the pipeline, without the .yaml extension.
@@ -516,7 +516,7 @@ def _subpipeline_step_ids(
             configured one.
 
     Returns:
-        Set of the pipeline's top-level step ids.
+        Dict of the pipeline's top-level step id to its definition.
 
     Raises:
         PipelineError: If the pipeline cannot be found or read.
@@ -533,7 +533,7 @@ def _subpipeline_step_ids(
         )
     with open(path, "rb") as handle:
         definition = yaml.safe_load(handle)
-    return set((definition.get("steps") or {}).keys())
+    return definition.get("steps") or {}
 
 
 def resolve_item_arguments(item: "PipelineItem", argv: list[str]) -> Any:
@@ -858,9 +858,9 @@ class Pipeline:
 
         Catches typos and enforces dotted-dependency rules:
         - the top-level (head) step must exist in this pipeline;
-        - a dotted dep may only reference a step that is a (batch_)pipeline;
-        - the referenced sub-step must exist in that sub-pipeline;
-        - references may not go deeper than one level (single dot) for now.
+        - every segment of a dotted dep but the last must be a
+          (batch_)pipeline step, at any depth;
+        - each segment must be a step of the pipeline the previous one runs.
 
         Also enforces the batch_align rules:
         - only a batch step may align its dependencies;
@@ -905,14 +905,6 @@ class Pipeline:
                     )
             for dep in self.steps[step_id].get("depends_on", []):
                 segments = dep.split(".")
-                if len(segments) > 2:
-                    # Policy gate: lift this bound to allow deeper references.
-                    raise PipelineDependencyError(
-                        step_id,
-                        dep,
-                        "references deeper than one level",
-                        self.__name__,
-                    )
                 head = segments[0]
                 if head not in self.steps:
                     raise PipelineDependencyError(
@@ -929,35 +921,37 @@ class Pipeline:
                         f"{types[head]}, not a batch step",
                         self.__name__,
                     )
-                if len(segments) == 1:
-                    continue
-                if types[head] not in ("pipeline", "batch_pipeline"):
-                    raise PipelineDependencyError(
-                        step_id,
-                        dep,
-                        f"'{head}' is a {types[head]}, not a pipeline — "
-                        "cannot reference a sub-step",
-                        self.__name__,
-                    )
-                sub_name = self.steps[head]["name"]
-                try:
-                    sub_steps = _subpipeline_step_ids(
-                        sub_name, self.__pipelines__
-                    )
-                except PipelineError:
-                    raise PipelineDependencyError(
-                        step_id,
-                        dep,
-                        f"sub-pipeline '{sub_name}' could not be resolved",
-                        self.__name__,
-                    )
-                if segments[1] not in sub_steps:
-                    raise PipelineDependencyError(
-                        step_id,
-                        dep,
-                        f"'{segments[1]}' is not a step of pipeline '{head}'",
-                        self.__name__,
-                    )
+                parent, level_steps = head, self.steps
+                for segment in segments[1:]:
+                    parent_type = level_steps[parent].get("type")
+                    if parent_type not in ("pipeline", "batch_pipeline"):
+                        raise PipelineDependencyError(
+                            step_id,
+                            dep,
+                            f"'{parent}' is a {parent_type}, not a pipeline — "
+                            "cannot reference a sub-step",
+                            self.__name__,
+                        )
+                    sub_name = level_steps[parent]["name"]
+                    try:
+                        level_steps = _subpipeline_steps(
+                            sub_name, self.__pipelines__
+                        )
+                    except PipelineError:
+                        raise PipelineDependencyError(
+                            step_id,
+                            dep,
+                            f"sub-pipeline '{sub_name}' could not be resolved",
+                            self.__name__,
+                        )
+                    if segment not in level_steps:
+                        raise PipelineDependencyError(
+                            step_id,
+                            dep,
+                            f"'{segment}' is not a step of pipeline '{parent}'",
+                            self.__name__,
+                        )
+                    parent = segment
 
     def _prune_upstream_jobs(
         self,

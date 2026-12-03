@@ -157,6 +157,42 @@ class TestBatchAlignValidation(unittest.TestCase):
             )
 
 
+class TestDeepDottedDependency(unittest.TestCase):
+    """A dotted dependency may name a step any number of pipelines down."""
+
+    setUp = TestBatchAlignValidation.setUp
+    tearDown = TestBatchAlignValidation.tearDown
+    _pipeline = TestBatchAlignValidation._pipeline
+
+    def _deep(self, dep):
+        return self._pipeline(
+            {
+                "step_mid": {
+                    "name": "deep_dep_mid",
+                    "type": "pipeline",
+                    "arguments": {},
+                },
+                "b": {
+                    "name": "complement_fa",
+                    "type": "snippet",
+                    "arguments": {},
+                    "depends_on": [dep],
+                },
+            }
+        )
+
+    def test_two_levels_down_is_accepted(self):
+        self._deep("step_mid.step_sub.step_lower")
+
+    def test_a_snippet_in_the_middle_is_rejected(self):
+        with self.assertRaisesRegex(PipelineDependencyError, "not a pipeline"):
+            self._deep("step_mid.step_rev.step_lower")
+
+    def test_an_unknown_deep_step_is_rejected(self):
+        with self.assertRaisesRegex(PipelineDependencyError, "not a step"):
+            self._deep("step_mid.step_sub.step_nope")
+
+
 class TestBatchAlignRuntime(unittest.TestCase):
 
     def setUp(self):
@@ -244,6 +280,23 @@ class TestBatchAlignRuntime(unittest.TestCase):
             self.assertEqual(
                 dag["complement_fa:%s.cpl" % tag], ["lower_fa:%s.low" % tag]
             )
+
+    def test_deep_dependency_waits_only_for_the_named_step(self):
+        dag = _run(
+            self.subparsers,
+            "deep_dep_test",
+            [
+                "--input_fa",
+                "a.fa",
+                "--lower_fa",
+                "a.low",
+                "--rev_fa",
+                "a.rev",
+                "--compl_fa",
+                "a.cpl",
+            ],
+        )
+        self.assertEqual(dag["complement_fa:a.cpl"], ["lower_fa:a.low"])
 
     def test_without_batch_align_every_iteration_fans_in(self):
         """The default is unchanged: no batch_align means a full barrier."""

@@ -393,6 +393,30 @@ Execution order is determined by topological sorting::
     3. step_2_process_b        (after step_1 completes)
     4. step_3_aggregate        (after both step_2s complete)
 
+**Depending on a step inside a sub-pipeline**
+
+A ``depends_on`` entry may name a step inside a ``pipeline`` or
+``batch_pipeline`` step with a dotted path, at any depth. The step then waits
+only for that sub-step, not for the whole sub-pipeline::
+
+    steps:
+      step_align:              # runs pipeline align_lanes
+        ...
+      step_calls:
+        depends_on:
+        - step_align.step_bqsr                      # one level down
+        - step_align.step_qc_bam.step_mosdepth      # two levels down
+
+Every segment but the last must be a pipeline step, and each must exist in the
+pipeline the previous one runs; anything else is reported when the pipeline is
+loaded. On a ``batch_pipeline`` the reference covers that sub-step in every
+iteration.
+
+When the dependent step is itself a pipeline, the narrower wait applies to all
+of its steps. A step inside it that reads the outputs of other sub-steps (a
+MultiQC report reading every QC metric, for instance) is then no longer
+covered, and is better placed at the top level with its own dependencies.
+
 **Benefits**
 
 - No duplicate execution of shared dependencies
