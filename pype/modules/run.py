@@ -336,6 +336,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                 dest=arg_name,
                 help=description,
                 type=str,
+                nargs=nargs,
                 required=True,
             )
         elif default_val is not None:

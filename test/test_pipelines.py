@@ -154,6 +154,31 @@ class TestPipelines(unittest.TestCase):
 
         self.assertFalse(os.path.exists(output_file))
 
+    def test_batch_description_keeps_nargs(self):
+        """info.batches only adds help text: an argument it describes must
+        keep its info.nargs in both the pipelines and the run parser."""
+        import logging
+        from types import SimpleNamespace
+
+        from pype.modules.run import build_run_argparse
+        from pype.utils.pipeline import pipeline_argparse_ui
+
+        pipeline = get_pipelines(self.subparsers, {})["rev_compl_low_fa_210"]
+        pipeline.info["nargs"] = {"input_fa": "*"}
+        pipeline.info["batches"] = {
+            "input_fa": {"snippet": "reverse_fa", "required": ["-i"]}
+        }
+        log = SimpleNamespace(log=logging.getLogger("test"))
+        parsers = {
+            "pipelines": pipeline_argparse_ui(
+                pipeline, argparse.ArgumentParser().add_subparsers(), log
+            ),
+            "run": build_run_argparse(pipeline, argparse.ArgumentParser()),
+        }
+        for name, parser in parsers.items():
+            action = next(a for a in parser._actions if a.dest == "input_fa")
+            self.assertEqual(action.nargs, "*", name)
+
     def test_pipelines210(self):
         input_fa = "test/data/files/input.fa"
         rev_fa = "test/data/tmp/rev210.fa"

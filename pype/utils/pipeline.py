@@ -1433,6 +1433,7 @@ def pipeline_argparse_ui(
                         dest=arg,
                         help=description,
                         type=locate(arg_type),
+                        nargs=nargs,
                         required=True,
                     )
             else:
