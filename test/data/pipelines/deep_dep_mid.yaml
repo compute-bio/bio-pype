@@ -1,0 +1,21 @@
+info:
+  description: middle pipeline used by the deep dotted-dependency test
+  date: '2026-12-03'
+  api: 2.1.0
+  arguments:
+    input: Input fasta file
+    lowered: Lower case output
+    reversed: Reversed output
+steps:
+  step_sub:
+    name: batch_align_sub
+    type: pipeline
+    arguments:
+      --input: '%(input)s'
+      --lowered: '%(lowered)s'
+  step_rev:
+    name: reverse_fa
+    type: snippet
+    arguments:
+      '-i': '%(input)s'
+      '-o': '%(reversed)s'

@@ -135,6 +135,15 @@ class TestSnippets(unittest.TestCase):
 
         self.assertFalse(os.path.exists(output_file))
 
+    def test_return_args_fills_defaults(self):
+        """Arguments not given take their default at submission, as they
+        do when the snippet runs (results and name templates use them)."""
+        args = snippets.PYPE_SNIPPETS_MODULES["test_base"].return_args(
+            {"--input": "a.txt"}
+        )
+        self.assertEqual(args["input"], "a.txt")
+        self.assertEqual(args["output"], "output.txt")
+
     def test_snippet_exit_code_failure(self):
         """Test that snippet with non-zero exit code causes sys.exit(1)."""
         tmp_path = os.path.join("test", "data", "tmp")

@@ -455,6 +455,14 @@ class SnippetMd:
                             ]
                         else:
                             matching_args[dest] = action.type(args[key])
+            # Arguments not given take their default, as argparse does when
+            # the snippet runs (a pipeline leaves unset arguments out)
+            for action in arg_parser._actions:
+                if action.dest not in matching_args and action.dest != "help":
+                    default = action.default
+                    if isinstance(default, str) and action.type is not None:
+                        default = action.type(default)
+                    matching_args[action.dest] = default
             args = matching_args
         return args
 

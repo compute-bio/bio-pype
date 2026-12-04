@@ -345,8 +345,8 @@ class TestExpandListValuesGuard(unittest.TestCase):
         with self.assertRaises(ArgumentError):
             self.expand(
                 {
-                    "--input": ExpandableList(["a", "b"]),
-                    "--output": ExpandableList(["x"]),
+                    "--input": ExpandableList(["a", "b", "c"]),
+                    "--output": ExpandableList(["x", "y"]),
                 }
             )
 

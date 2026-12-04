@@ -1,0 +1,25 @@
+info:
+  description: depend on a step two pipelines down (step.sub.sub_step)
+  date: '2026-12-03'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta file
+    lower_fa: Lower case output
+    rev_fa: Reversed output
+    compl_fa: Complement output
+steps:
+  step_mid:
+    name: deep_dep_mid
+    type: pipeline
+    arguments:
+      --input: '%(input_fa)s'
+      --lowered: '%(lower_fa)s'
+      --reversed: '%(rev_fa)s'
+  step_compl:
+    name: complement_fa
+    type: snippet
+    depends_on:
+    - step_mid.step_sub.step_lower
+    arguments:
+      '-i': '%(input_fa)s'
+      '-o': '%(compl_fa)s'

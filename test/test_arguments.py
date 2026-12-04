@@ -148,6 +148,27 @@ class TestPipelineItemArguments(unittest.TestCase):
         result = args.to_dict({"unused": "var"})
         self.assertEqual(result["--threads"], 8)
 
+    def test_unset_values_left_out(self):
+        """None, "None" and all-None lists are not passed (like a False
+        store_true flag); False, 0 and empty lists are real values."""
+        args = PipelineItemArguments()
+        for prefix in ("--a", "--b", "--c", "--d", "--e", "--f", "--g"):
+            args.add_argument({"prefix": prefix, "pipeline_arg": "%(" + prefix[2:] + ")s"})
+        result = args.to_dict(
+            {
+                "a": None,
+                "b": "None",
+                "c": ["None"],
+                "d": ["None", "x.txt"],
+                "e": False,
+                "f": 0,
+                "g": [],
+            }
+        )
+        self.assertEqual(
+            result, {"--d": ["None", "x.txt"], "--e": False, "--f": 0, "--g": []}
+        )
+
     def test_invalid_argument_type(self):
         args = PipelineItemArguments()
         with self.assertRaises(ArgumentError):
@@ -504,14 +525,55 @@ class TestBatchListArgument(unittest.TestCase):
             {
                 "prefix": "batch",
                 "pipeline_arg": {
-                    "--input": ["file1.txt", "file2.txt"],
-                    "--output": ["out1.txt"],
+                    "--input": ["file1.txt", "file2.txt", "file3.txt"],
+                    "--output": ["out1.txt", "out2.txt"],
                 },
             }
         )
         with self.assertRaises(ArgumentError) as ctx:
             arg.to_argv({"unused": "var"})
         self.assertIn("mismatched lengths", str(ctx.exception))
+
+    def test_dict_args_single_value_list_broadcast(self):
+        """A one-value list applies to every item."""
+        arg = BatchListArgument(
+            {
+                "prefix": "batch",
+                "pipeline_arg": {
+                    "--input": ["file1.txt", "file2.txt"],
+                    "--cellularity": ["0.8"],
+                },
+            }
+        )
+        result = arg.to_argv({"unused": "var"})
+        expected = [
+            {"--input": "file1.txt", "--cellularity": "0.8"},
+            {"--input": "file2.txt", "--cellularity": "0.8"},
+        ]
+        self.assertEqual(result, expected)
+
+    def test_dict_args_unset_values_left_out(self):
+        """Unset values are not passed, per batch item: an all-None list
+        (nargs default) is dropped from every item, a None item only from
+        its own item."""
+        arg = BatchListArgument(
+            {
+                "prefix": "batch",
+                "pipeline_arg": {
+                    "--input": ["file1.txt", "file2.txt"],
+                    "--ploidy": ["None"],
+                    "--cellularity": ["None", "0.8"],
+                },
+            }
+        )
+        items = PipelineItemArguments()
+        items.arguments.append(arg)
+        result = items.to_dict({"unused": "var"})
+        expected = [
+            {"--input": "file1.txt"},
+            {"--input": "file2.txt", "--cellularity": "0.8"},
+        ]
+        self.assertEqual(result, expected)
 
     def test_dict_args_with_typed_value(self):
         """Dict format with type specified."""
@@ -667,11 +729,32 @@ class TestCompositeArgumentExpandListValues(unittest.TestCase):
         with self.assertRaises(ArgumentError) as ctx:
             arg._expand_list_values(
                 {
-                    "--input": ExpandableList(["f1", "f2"]),
-                    "--output": ExpandableList(["o1"]),
+                    "--input": ExpandableList(["f1", "f2", "f3"]),
+                    "--output": ExpandableList(["o1", "o2"]),
                 }
             )
         self.assertIn("mismatched lengths", str(ctx.exception))
+
+    def test_expand_single_value_broadcast(self):
+        """A one-value ExpandableList applies to every item."""
+        from pype.utils.arguments import ExpandableList
+
+        arg = object.__new__(CompositeArgument)
+        arg._expand_list_values = CompositeArgument._expand_list_values.__get__(
+            arg
+        )
+
+        result = arg._expand_list_values(
+            {
+                "--input": ExpandableList(["f1", "f2"]),
+                "--output": ExpandableList(["o1"]),
+            }
+        )
+        expected = [
+            {"--input": "f1", "--output": "o1"},
+            {"--input": "f2", "--output": "o1"},
+        ]
+        self.assertEqual(result, expected)
 
 
 class TestCompositeArgumentToArgv(unittest.TestCase):

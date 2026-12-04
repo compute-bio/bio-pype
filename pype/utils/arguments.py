@@ -17,7 +17,7 @@ Key components:
 
 import re
 from copy import copy
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 
 
 class ExpandableList(list):
@@ -139,6 +139,16 @@ def __add_argument_by_type__(argument_type: str) -> Any:
         raise ArgumentError(f"Invalid argument type: {argument_type}")
 
 
+def is_unset(value: Any) -> bool:
+    """True for a value that was not given: None, the text "None" (a
+    template variable without a value) or a list of only those (the
+    default of an nargs argument).
+    """
+    if isinstance(value, list):
+        return bool(value) and all(is_unset(v) for v in value)
+    return value is None or value == "None"
+
+
 class PipelineItemArguments:
     """Container for pipeline item arguments.
 
@@ -177,7 +187,10 @@ class PipelineItemArguments:
             args_dict: Optional existing arguments dictionary
 
         Returns:
-            Dictionary of processed arguments
+            Dictionary of processed arguments. Unset values (see is_unset)
+            are left out, like a False store_true flag: the snippet or
+            pipeline then uses its own default, or fails if the argument is
+            required.
         """
         res_args = {}
         batch_argv = []
@@ -206,10 +219,11 @@ class PipelineItemArguments:
                 else:
                     res_args[arg_argv[0]] = arg_argv[1]
 
+        res_args = {k: v for k, v in res_args.items() if not is_unset(v)}
         if batch_argv:
             res_args_batch = []
             for item in batch_argv:
-                temp_item = item.copy()
+                temp_item = {k: v for k, v in item.items() if not is_unset(v)}
                 temp_item.update(res_args)
                 res_args_batch.append(temp_item)
             res_args = res_args_batch
@@ -235,6 +249,46 @@ class Argument:
             self.nargs = argument["nargs"]
         except KeyError:
             self.nargs = None
+
+    def _zip_list_values(
+        self, arg_dict: dict[str, Any], is_list: Callable[[Any], bool]
+    ) -> list[dict[str, Any]]:
+        """Zip the list values of arg_dict into one dict per item.
+
+        Values that are not lists (according to is_list) are copied into every
+        item. So is a list holding a single value, when other lists have more
+        items: e.g. the default of an nargs argument (['None']) applies to
+        every item of a batch. Lists of any other length must all match.
+        Shared by BatchListArgument and CompositeArgument.
+        """
+        list_args = {}
+        scalar_args = {}
+        for k, v in arg_dict.items():
+            if is_list(v):
+                # Flatten [[item1, item2]] to [item1, item2]
+                list_args[k] = (
+                    v[0] if len(v) == 1 and isinstance(v[0], list) else v
+                )
+            else:
+                scalar_args[k] = v
+
+        if not list_args:
+            return [scalar_args]
+
+        num_items = max(len(v) for v in list_args.values())
+        for k in [k for k, v in list_args.items() if len(v) == 1 and num_items > 1]:
+            scalar_args[k] = list_args.pop(k)[0]
+
+        lengths = {k: len(v) for k, v in list_args.items()}
+        if len(set(lengths.values())) > 1:
+            raise ArgumentError(
+                f"{type(self).__name__}: list arguments have mismatched lengths: {lengths}"
+            )
+
+        return [
+            {**{k: v[i] for k, v in list_args.items()}, **scalar_args}
+            for i in range(num_items)
+        ]
 
     def _validate_template_format(self) -> None:
         """Validate that template variables are not mixed with static text.
@@ -374,33 +428,9 @@ class CompositeArgument(Argument):
         Plain lists (explicit multi-value YAML args) are treated as scalar and passed
         as-is to a single results() call.
         """
-        list_args = {}
-        scalar_args = {}
-        for k, v in arg_dict.items():
-            if isinstance(v, ExpandableList):
-                # Flatten [[item1, item2]] to [item1, item2]
-                list_args[k] = (
-                    v[0] if len(v) == 1 and isinstance(v[0], list) else v
-                )
-            else:
-                scalar_args[k] = v
-
-        if not list_args:
-            return [arg_dict]
-
-        # Validate all lists have same length
-        lengths = {k: len(v) for k, v in list_args.items()}
-        if len(set(lengths.values())) > 1:
-            raise ArgumentError(
-                f"CompositeArgument: list arguments have mismatched lengths: {lengths}"
-            )
-
-        # Zip lists together
-        num_items = list(lengths.values())[0]
-        return [
-            {**{k: v[i] for k, v in list_args.items()}, **scalar_args}
-            for i in range(num_items)
-        ]
+        return self._zip_list_values(
+            arg_dict, lambda v: isinstance(v, ExpandableList)
+        )
 
 
 class BatchFileArgument(Argument):
@@ -527,35 +557,9 @@ class BatchListArgument(Argument):
 
         # Process dict-of-arguments through PipelineItemArguments
         processed = self.arguments.to_dict(args_dict)
-
-        # Separate list-valued from scalar-valued, flatten nested lists from CompositeArgument
-        list_args = {}
-        scalar_args = {}
-        for k, v in processed.items():
-            if isinstance(v, list):
-                # Flatten [[item1, item2]] to [item1, item2]
-                list_args[k] = (
-                    v[0] if len(v) == 1 and isinstance(v[0], list) else v
-                )
-            else:
-                scalar_args[k] = v
-
-        if not list_args:
-            return [scalar_args] if scalar_args else []
-
-        # Validate all lists have same length
-        lengths = {k: len(v) for k, v in list_args.items()}
-        if len(set(lengths.values())) > 1:
-            raise ArgumentError(
-                f"BatchListArgument: list arguments have mismatched lengths: {lengths}"
-            )
-
-        # Zip lists together
-        num_items = list(lengths.values())[0]
-        return [
-            {**{k: v[i] for k, v in list_args.items()}, **scalar_args}
-            for i in range(num_items)
-        ]
+        if not processed:
+            return []
+        return self._zip_list_values(processed, lambda v: isinstance(v, list))
 
 
 class ConstantArgument(Argument):
