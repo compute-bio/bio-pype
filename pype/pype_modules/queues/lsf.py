@@ -1038,7 +1038,7 @@ class LsfQueue(BaseQueue):
         )
 
     def _initialize_queue(self) -> None:
-        self.log.log.info(f"Max jobs in queue: {PYPE_MAX_JOBS_IN_QUEUE}")
+        self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
         self.log.log.info(f"LSF User: {USER}")
         self.log.log.info(f"LSF Project: {PYPE_QUEUE_ACCOUNT}")
         self.log.log.info(f"LSF Queue: {PYPE_QUEUE_PARTITION}")

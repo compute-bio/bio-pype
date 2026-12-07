@@ -266,8 +266,10 @@ class ResourceMatcher:
 
     Selection strategy:
     1. Filter partitions by GPU requirement (GPU jobs only go to GPU partitions)
-    2. Score partitions by fit and capacity (prefer highest-capacity partition that fits)
-    3. If nothing fits perfectly, select highest-capacity partition and cap requirements
+    2. Partitions that hold the whole request always win; among them the
+       queue score (e.g. fairshare) decides
+    3. If none does, take the one that keeps most of the request and cap it;
+       the queue score only breaks ties
     """
 
     def __init__(
@@ -303,8 +305,8 @@ class ResourceMatcher:
         Strategy:
         1. If no partition config, return default partition with unchanged requirements
         2. Filter by GPU requirement (GPU jobs -> GPU partitions only)
-        3. Score partitions: prefer highest-capacity that fits all requirements
-        4. If nothing fits, select highest-capacity and cap requirements
+        3. Rank by fit, then by how much of the request is kept, then score
+        4. If nothing fits, the top ranked one has its requirements capped
 
         Args:
             requirements: Job requirements dict with keys:
@@ -352,23 +354,20 @@ class ResourceMatcher:
                 continue
 
             fits = self._check_fit(req, limits)
+            # Resources come first: a queue score (fairshare) must never pick
+            # a partition that truncates the request over one that holds it.
+            # A truncated walltime is a job killed at the limit.
+            coverage = self._coverage(req, limits)
             hook_score = self._score_partition(name, limits)
-            # fits_bonus is small so hook_score (e.g. fairshare) can dominate
-            fits_bonus = 0.05 if fits else 0.0
-            # Reward whichever max_time is closest to the requested time:
-            # prefers the tightest-fitting queue when time fits (e.g. 'short'
-            # over 'verylong' for a 1h job), and the longest available queue
-            # when nothing fits (minimises how much _adjust_requirements has
-            # to truncate the requested time). Scaled below fits_bonus so it
-            # never outranks an actually-fitting candidate.
+            # Prefers the tightest time ceiling among equals (e.g. 'short'
+            # over 'verylong' for a 1h job). Below any realistic fairshare gap.
             time_fit_score = self._time_fit_score(
                 req.time_seconds, limits.max_time_seconds
             )
             # node_count as tiebreaker: more nodes = more availability
-            # normalised to stay well below fits_bonus (max realistic ~100 nodes -> 0.001)
             node_score = limits.node_count / 100_000
-            score = hook_score + fits_bonus + time_fit_score + node_score
-            scored.append((name, limits, fits, score))
+            score = hook_score + time_fit_score + node_score
+            scored.append((name, limits, fits, (fits, coverage, score)))
 
         if not scored:
             return self._fallback_selection(req, requirements)
@@ -450,6 +449,28 @@ class ResourceMatcher:
             min(req_seconds, max_time_seconds)
             / max(req_seconds, max_time_seconds)
         )
+
+    @staticmethod
+    def _coverage(
+        req: "ParsedRequirements", limits: ComputeTargetLimits
+    ) -> float:
+        """Fraction of the request a partition keeps after capping, in (0, 1].
+
+        Product of min(1, limit / requested) over cpu, memory, time and gpu,
+        so a partition cutting two resources ranks below one cutting one.
+        """
+        # ponytail: plain product weighs every resource equally; weight time
+        # higher if memory cuts turn out to be the lesser evil in practice.
+        coverage = 1.0
+        for wanted, limit in (
+            (req.cpus, limits.max_cpus),
+            (req.mem_gb, limits.max_mem_gb),
+            (req.time_seconds, limits.max_time_seconds),
+            (req.gpus, limits.max_gpus),
+        ):
+            if wanted > 0 and limit < wanted:
+                coverage *= max(limit, 0) / wanted
+        return coverage
 
     def _check_fit(
         self, req: "ParsedRequirements", limits: ComputeTargetLimits

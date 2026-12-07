@@ -997,7 +997,7 @@ class PbsProQueue(BaseQueue):
         )
 
     def _initialize_queue(self) -> None:
-        self.log.log.info(f"Max jobs in queue: {PYPE_MAX_JOBS_IN_QUEUE}")
+        self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
         self.log.log.info(f"PBS Pro User: {USER}")
         self.log.log.info(f"PBS Pro Account: {PYPE_QUEUE_ACCOUNT}")
         self.log.log.info(f"PBS Pro Queue: {PYPE_QUEUE_PARTITION}")

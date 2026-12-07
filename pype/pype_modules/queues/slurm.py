@@ -617,7 +617,7 @@ class SlurmQueue(BaseQueue):
         )
 
     def _initialize_queue(self) -> None:
-        self.log.log.info(f"Max jobs in queue: {PYPE_MAX_JOBS_IN_QUEUE}")
+        self.log.log.info(f"Max jobs in queue: {MAX_JOBS_IN_QUEUE}")
         self.log.log.info(f"SLURM User: {USER}")
         self.log.log.info(f"SLURM Account: {PYPE_QUEUE_ACCOUNT}")
         self.log.log.info(f"SLURM Partition: {PYPE_QUEUE_PARTITION}")

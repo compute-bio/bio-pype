@@ -271,3 +271,68 @@ class TestFromFileLogging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _FairshareMatcher(ResourceMatcher):
+    def __init__(self, config, fairshare):
+        super().__init__(config)
+        self.fairshare = fairshare
+
+    def _score_partition(self, name, limits):
+        return self.fairshare.get(name, 0.0)
+
+
+class TestResourcesBeforeFairshare(unittest.TestCase):
+    """A queue score must never buy a truncated request."""
+
+    def _select(self, partitions, fairshare, requirements):
+        matcher = _FairshareMatcher(_make_config(partitions), fairshare)
+        sys.stdout = io.StringIO()
+        try:
+            return matcher.select_partition(requirements)
+        finally:
+            sys.stdout = sys.__stdout__
+
+    def test_fitting_partition_beats_better_fairshare(self):
+        partitions = {
+            "normal_prio": {"max_time_seconds": 86400.0},
+            "no_job_limit": {
+                "max_time_seconds": 172800.0,
+                "raw_max_time": "2-00:00:00",
+            },
+        }
+        req = {"ncpu": 2, "mem": "16G", "time": "48:00:00", "gpu": 0}
+        partition, adjusted = self._select(
+            partitions, {"normal_prio": 0.9, "no_job_limit": 0.01}, req
+        )
+        self.assertEqual(partition, "no_job_limit")
+        self.assertEqual(adjusted["time"], "48:00:00")
+
+    def test_fairshare_decides_among_fitting(self):
+        partitions = {"a": {}, "b": {}}
+        req = {"ncpu": 2, "mem": "16G", "time": "1:00:00", "gpu": 0}
+        partition, _ = self._select(partitions, {"a": 0.1, "b": 0.6}, req)
+        self.assertEqual(partition, "b")
+
+    def test_nothing_fits_keeps_most_of_the_request(self):
+        partitions = {
+            "short": {"max_time_seconds": 3600.0, "raw_max_time": "1:00:00"},
+            "long": {"max_time_seconds": 86400.0},
+        }
+        req = {"ncpu": 2, "mem": "16G", "time": "3-00:00:00", "gpu": 0}
+        partition, adjusted = self._select(
+            partitions, {"short": 0.9, "long": 0.01}, req
+        )
+        self.assertEqual(partition, "long")
+        self.assertEqual(adjusted["time"], "1-00:00:00")
+
+    def test_one_cut_beats_two_cuts(self):
+        partitions = {
+            "time_only": {"max_time_seconds": 86400.0},
+            "time_and_mem": {"max_time_seconds": 86400.0, "max_mem_gb": 8.0},
+        }
+        req = {"ncpu": 2, "mem": "16G", "time": "2-00:00:00", "gpu": 0}
+        partition, _ = self._select(
+            partitions, {"time_and_mem": 0.9}, req
+        )
+        self.assertEqual(partition, "time_only")
