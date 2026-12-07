@@ -179,6 +179,31 @@ class TestMarkdownChunks(unittest.TestCase):
         cmd.add_input.assert_any_call("/o/merged.bcf", "recursive", True)
         cmd.add_input.assert_any_call("/s.tsv", intermediate=False)
 
+    def test_unset_optional_arguments_bind_nothing(self):
+        """An optional file left unset is not bound, in any wildcard form.
+        Bound, it became "--volume=:/...:ro" (docker refuses the run) or a
+        mount of a file named None; first fixed in f82d467."""
+        chunk = self.chunk(
+            ["_input_: r1 r2 adapters* ref~ known.. batch", "_output_: out qc"],
+            {
+                "r1": "/d/r1.fq",
+                "r2": None,  # argparse default of an optional argument
+                "adapters": "",  # given empty
+                "ref": "None",  # an unset batch item, as the command line has it
+                "known": None,
+                "batch": ["/d/a.fq", "None"],
+                "out": "/o",
+                "qc": None,
+            },
+        )
+        chunk.id = "c"
+        owner = types.SimpleNamespace(commands={"c": mock.Mock()}, log=mock.Mock())
+        ChunksCommands.bind_io(owner, chunk, set())
+        cmd = owner.commands["c"]
+        bound = [c.args[0] for c in cmd.add_input.call_args_list]
+        self.assertEqual(bound, ["/d/r1.fq", "/d/a.fq"])
+        self.assertEqual([c.args[0] for c in cmd.add_output.call_args_list], ["/o"])
+
 
 class TestTheRegistryCarriesTheSize(unittest.TestCase):
     """Sizes are recorded at harvest and read back with no I/O.

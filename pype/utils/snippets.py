@@ -611,18 +611,22 @@ class CodeChunk:
                     elif item.endswith(".."):
                         item = item[:-2]
                         wildcard = "(..)"
-                    value = args[item]
-                    values = value if isinstance(value, list) else [value]
-                    entries = [f"{v}{wildcard}" for v in values]
+                    entries = [f"{v}{wildcard}" for v in set_values(args[item])]
                     self.input += entries
                     if item.startswith("results_"):
                         self.intermediate_input.update(entries)
                 elif io_switch == "_output_":
-                    value = args[item]
-                    if isinstance(value, list):
-                        self.output += value
-                    else:
-                        self.output.append(args[item])
+                    self.output += set_values(args[item])
+
+
+def set_values(value: Any) -> list:
+    """The paths an _input_/_output_ value names, as a list.
+
+    An optional argument left unset binds nothing: None (its argparse
+    default), "None" (how an unset batch item arrives) or "" (given empty).
+    """
+    values = value if isinstance(value, list) else [value]
+    return [v for v in values if v not in (None, "None", "")]
 
 
 class ResultsChunk(CodeChunk):
@@ -905,8 +909,6 @@ class ChunksCommands:
         """
         command = self.commands[chunk.id]
         for input_file in chunk.input:
-            if input_file in ("None", "None(*)", "None(~)", "None(..)"):
-                continue
             mid = input_file in chunk.intermediate_input
             if input_file.endswith("(*)"):
                 input_file = input_file[:-3]
@@ -947,8 +949,6 @@ class ChunksCommands:
             else:
                 command.add_input(input_file, intermediate=mid)
         for output in chunk.output:
-            if output == "None":
-                continue
             # An output may be a path or a file prefix (`prefix` -> `prefix.pac`).
             harvest = any(
                 Path(r).is_relative_to(output)

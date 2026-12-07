@@ -8,9 +8,11 @@ Tests cover:
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
+from pype.lsp.handlers.diagnostics import DiagnosticsHandler
 from pype.utils.snippets import find_unescaped_percent
 from pype.validation.core import (
     Diagnostic,
@@ -27,6 +29,7 @@ from pype.validation.parsers import (
     MarkdownSectionParser,
     VariableTracker,
 )
+from pype.validation.snippet_validator import SnippetValidator
 
 
 class TestLocation(unittest.TestCase):
@@ -619,3 +622,86 @@ class TestDottedDependencyResolvesWithoutEnv(unittest.TestCase):
         # location.
         output = self._validate(PYPE_MODULES=str(self.repo_root / "test"))
         self.assertIn("ERROR", output)
+
+
+class TestQuotedEmptyDefault(unittest.TestCase):
+    """default: '' is not empty: argument defaults are taken as written, so
+    the value is the two characters ''. Bound as an input it broke the
+    container run; the warning says what to write instead."""
+
+    SNIPPET = """# t
+
+## description
+
+t
+
+## requirements
+
+```yaml
+ncpu: 1
+time: '00:01:00'
+mem: 1gb
+```
+
+## results
+
+```bash
+@/bin/sh, yaml
+
+echo 'out: %(output)s'
+```
+
+## arguments
+
+1. output/o
+    - help: output
+    - type: str
+    - required: true
+2. single/s
+    - help: quoted single
+    - type: str
+    - default: ''
+3. double/d
+    - help: quoted double
+    - type: str
+    - default: ""
+4. bare/b
+    - help: real empty string
+    - type: str
+    - default:
+5. unset/u
+    - help: reads None
+    - type: str
+
+## snippet
+
+> _output_: output
+
+```bash
+@/bin/sh, run
+
+echo %(single)s %(double)s %(bare)s %(unset)s > %(output)s
+```
+"""
+
+    def test_quoted_defaults_warn_with_a_suggestion(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "t.md"
+            path.write_text(self.SNIPPET)
+            context = ValidationContext(workspace_root=Path(d), snippet_paths=[path])
+            result = SnippetValidator(context).validate(path)
+        found = [x for x in result.diagnostics if x.code == "quoted-empty-default"]
+        lines = self.SNIPPET.split("\n")
+        self.assertEqual(
+            [lines[x.location.line].strip() for x in found],
+            ["- default: ''", '- default: ""'],
+        )
+        self.assertTrue(all(x.severity == DiagnosticSeverity.WARNING for x in found))
+        self.assertIn("Leave the default out", found[0].suggestion)
+
+    def test_the_editor_shows_the_suggestion(self):
+        diag = Diagnostic(
+            DiagnosticSeverity.WARNING, Location(3, 0, 50), "msg", "c", "fix"
+        )
+        lsp = DiagnosticsHandler._convert_diagnostic(None, diag)
+        self.assertEqual(lsp.message, "msg\n→ fix")

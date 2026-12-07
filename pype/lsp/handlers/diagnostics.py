@@ -333,6 +333,10 @@ class DiagnosticsHandler:
                 pype_diag.severity, types.DiagnosticSeverity.Error
             ),
             code=pype_diag.code,
-            message=pype_diag.message,
+            message=(
+                f"{pype_diag.message}\n→ {pype_diag.suggestion}"
+                if pype_diag.suggestion
+                else pype_diag.message
+            ),
             source="bio_pype",
         )

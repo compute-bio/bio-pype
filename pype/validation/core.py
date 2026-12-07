@@ -225,6 +225,7 @@ class DiagnosticCollector:
         end_char: int,
         message: str,
         code: str,
+        suggestion: Optional[str] = None,
     ) -> None:
         """Add a diagnostic to the list."""
         self.diagnostics.append(
@@ -233,5 +234,6 @@ class DiagnosticCollector:
                 location=Location(line, start_char, end_char),
                 message=message,
                 code=code,
+                suggestion=suggestion,
             )
         )

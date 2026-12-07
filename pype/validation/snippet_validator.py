@@ -687,6 +687,27 @@ class SnippetValidator(DiagnosticCollector):
                     "invalid-argument-action",
                 )
 
+        # Defaults are taken verbatim, not as YAML: '' is a two-character value
+        default = options.get("default")
+        if default in ("''", '""'):
+            header = self._find_raw_line(
+                f"{arg['number']}. {'/'.join(arg['names'])}", arg["line"]
+            )
+            line = self._find_raw_line(f"- default: {default}", header)
+            self._add_diagnostic(
+                DiagnosticSeverity.WARNING,
+                line,
+                0,
+                50,
+                f"Argument '{arg['names'][0]}' has default {default}: defaults "
+                f"are taken as written, so its value is the text {default}, "
+                "not an empty string",
+                "quoted-empty-default",
+                suggestion="Leave the default out: unset, the argument reads as "
+                "None (test != None in the chunk) and binds nothing. For an "
+                "empty string, write 'default:' with nothing after it.",
+            )
+
         # Validate required field
         if "required" in options:
             req_val = options["required"].lower()
