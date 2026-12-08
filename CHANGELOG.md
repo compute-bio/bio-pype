@@ -6,6 +6,22 @@ are folded into the next tagged release.
 
 Entries marked **Breaking** need action when upgrading.
 
+## current
+
+### Fixed
+- `resource_matcher` abide the requested resources if any of the partitions can
+  allocate the amount requested; Before this fix the requests were cut to match
+  the partition with higher score, factiring the fair-share (slurm) as a preferred
+  criteria. Job requesting 2 days or walltime where allocater to 1day max queue.
+
+### Changed
+- `nargs arguments` with defaults in pipelines are expanded to match the size of
+  other nargs arguments, to zip the arg with each element of a batch. This also
+  allows to set only 1 argument when it's the same for all the batch:
+  `pype pipelines my_wf --batch_list_arg_0 1 2 --batch_list_arg_1 A B --batch_list_arg_2 C`
+  will results in the argument sets `[1, A, C] [2, B, C]` (behaving like a non
+  batch argument)
+
 ## 2.0.99rc14 (2026-12-03)
 
 ### Added
