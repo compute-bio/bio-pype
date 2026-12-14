@@ -20,7 +20,9 @@ Entries marked **Breaking** need action when upgrading.
   allows to set only 1 argument when it's the same for all the batch:
   `pype pipelines my_wf --batch_list_arg_0 1 2 --batch_list_arg_1 A B --batch_list_arg_2 C`
   will results in the argument sets `[1, A, C] [2, B, C]` (behaving like a non
-  batch argument)
+  batch argument).
+- `singularity` containers are now executed with the `--cleanenv`. Profiles that include
+  this option as `extra_args` need to be updated.
 
 ## 2.0.99rc14 (2026-12-03)
 
