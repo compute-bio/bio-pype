@@ -362,6 +362,32 @@ class TestCommand(unittest.TestCase):
             self.assertTrue(token.startswith("/var/lib/pype/"), token)
             self.assertEqual(os.path.basename(token), "idx")
 
+    def test_singularity_cleanenv_keeps_gpu_assignment(self):
+        """--cleanenv is set, and scheduler GPU variables are passed back in."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = Command("tool", self.mock_log, self.mock_profile, name="gpu")
+            cmd.docker = DockerConfig(
+                exec_path=Path("/usr/bin/singularity"), runtime="singularity"
+            )
+            cmd.tmp = Path(tmp) / "tmp"
+            cmd.tmp.mkdir()
+            cmd.profile = MagicMock()
+            cmd.profile.__name__ = "test_profile"
+            cmd.namespace = MagicMock(type="docker", docker_extra_args="--nv")
+            cmd.namespace.name = "img"
+            cmd.namespace.last.return_value = "img.sif"
+
+            env = {"CUDA_VISIBLE_DEVICES": "2,3"}
+            with patch.dict(os.environ, env), patch.object(Command, "_spawn"):
+                os.environ.pop("ROCR_VISIBLE_DEVICES", None)
+                cmd.run()
+
+            self.assertIn("--cleanenv", cmd.cmd)
+            self.assertIn("CUDA_VISIBLE_DEVICES=2,3", cmd.cmd)
+            self.assertFalse(
+                any(a.startswith("ROCR_VISIBLE_DEVICES") for a in cmd.cmd)
+            )
+
     def test_path_embedded_in_argument_is_translated(self):
         """Host paths inside X=path or quoted option strings map to the container."""
         with tempfile.TemporaryDirectory() as tmp:

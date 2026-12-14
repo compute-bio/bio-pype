@@ -26,6 +26,26 @@ from pype.utils.containers import (
 from pype.utils.logs import SnippetLogDir
 from pype.utils.overlay import OverlayVolume, _resolve_backend
 
+# Host variables forwarded into a container that otherwise starts with a clean
+# environment (singularity --cleanenv). The scheduler sets these to the GPUs it
+# allocated; without them a tool sees every GPU on the node.
+CONTAINER_PASSTHROUGH_ENV = (
+    "CUDA_VISIBLE_DEVICES",
+    "NVIDIA_VISIBLE_DEVICES",
+    "ROCR_VISIBLE_DEVICES",
+    "HIP_VISIBLE_DEVICES",
+    "GPU_DEVICE_ORDINAL",
+)
+
+
+def container_env_args() -> str:
+    """``--env`` flags for each CONTAINER_PASSTHROUGH_ENV set in the environment."""
+    return " ".join(
+        f"--env {shlex.quote(f'{k}={os.environ[k]}')}"
+        for k in CONTAINER_PASSTHROUGH_ENV
+        if k in os.environ
+    )
+
 
 @dataclass
 class DockerConfig:
@@ -634,9 +654,9 @@ class Command:
         elif self.docker.is_singularity:
             docker_cmd = (
                 f"{docker_data['docker']} --quiet exec "
-                f"{self.namespace.docker_extra_args} --contain "
+                f"{self.namespace.docker_extra_args} --contain --cleanenv "
                 f"--pid --ipc --pwd {docker_data['random_dir']} "
-                f"--env 'TMPDIR={tmpdir_in_container}' "
+                f"--env 'TMPDIR={tmpdir_in_container}' {container_env_args()} "
                 f"--home {docker_data['cwd']}:{docker_data['random_dir']}"
             )
         else:
