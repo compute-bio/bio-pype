@@ -12,6 +12,56 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
+# Known git hosts. For each web host: the other hosts its ssh remotes use, and
+# the URL of a file at a ref, to view it in a browser and to download it.
+# When a provider changes its hosts or URLs, update this table.
+GIT_PROVIDERS = {
+    "bitbucket.org": {
+        "ssh_hosts": ("ssh.bitbucket.org",),
+        "view": "https://bitbucket.org/{repo}/src/{ref}/{path}",
+        "raw": "https://bitbucket.org/{repo}/raw/{ref}/{path}",
+    },
+    "github.com": {
+        "ssh_hosts": ("ssh.github.com",),
+        "view": "https://github.com/{repo}/blob/{ref}/{path}",
+        "raw": "https://raw.githubusercontent.com/{repo}/{ref}/{path}",
+    },
+    "gitlab.com": {
+        "ssh_hosts": ("altssh.gitlab.com",),
+        "view": "https://gitlab.com/{repo}/-/blob/{ref}/{path}",
+        "raw": "https://gitlab.com/{repo}/-/raw/{ref}/{path}",
+    },
+    "codeberg.org": {
+        "ssh_hosts": (),
+        "view": "https://codeberg.org/{repo}/src/commit/{ref}/{path}",
+        "raw": "https://codeberg.org/{repo}/raw/commit/{ref}/{path}",
+    },
+}
+
+# any host of a remote (web or ssh) -> its web host in GIT_PROVIDERS
+_GIT_HOSTS = {
+    host: web
+    for web, provider in GIT_PROVIDERS.items()
+    for host in (web, *provider["ssh_hosts"])
+}
+
+
+def split_remote(url: str) -> tuple[str, str]:
+    """Host and repo path of a git remote, ("", url) for a local path.
+
+    Handles scheme://[user@]host[:port]/repo and the scp-style
+    [user@]host:repo; a trailing .git is dropped.
+    """
+    url = url.strip().removesuffix(".git")
+    if "://" in url:
+        host, _, repo = url.split("://", 1)[1].partition("/")
+        return host.rsplit("@", 1)[-1].split(":")[0], repo
+    head, sep, repo = url.partition(":")
+    if sep and "/" not in head:
+        return head.rsplit("@", 1)[-1], repo
+    return "", url
+
+
 @dataclass
 class GitInfo:
     """Git repository information for version tracking."""
@@ -33,35 +83,39 @@ class GitInfo:
             "is_dirty": self.is_dirty,
         }
 
+    @property
+    def known_host(self) -> bool:
+        """True when the remote is on a host of GIT_PROVIDERS."""
+        return split_remote(self.remote_url)[0] in _GIT_HOSTS
+
     def _normalize_remote_url(self) -> str:
-        """Convert git remote URL to HTTPS format.
+        """Web (https) URL of the repository, from any remote form.
 
         Every URL a registry publishes is fetched over HTTP by the installer,
-        so an ssh remote has to be rewritten. Both spellings git uses for ssh
-        are handled: the scp-style git@host:path and the ssh://git@host/path
-        URL form.
+        so an ssh remote has to be rewritten. Known hosts map to their web
+        host through GIT_PROVIDERS; any other ssh host is assumed to serve
+        https under the same name, and an http(s) remote is kept as it is.
         """
         if not self.remote_url:
             return ""
-        url = self.remote_url.strip()
-        for scheme in ("ssh://", "git://"):
-            if url.startswith(scheme):
-                # ssh://git@codeberg.org:22/user/repo.git
-                #   -> https://codeberg.org/user/repo.git
-                host, _, tail = url[len(scheme) :].partition("/")
-                host = host.split("@")[-1].split(":")[0]
-                url = f"https://{host}/{tail}"
-                break
-        else:
-            if url.startswith("git@"):
-                # git@bitbucket.org:user/repo.git
-                #   -> https://bitbucket.org/user/repo.git
-                parts = url[4:].split(":", 1)
-                if len(parts) == 2:
-                    url = f"https://{parts[0]}/{parts[1]}"
-        if url.endswith(".git"):
-            url = url[:-4]
+        host, repo = split_remote(self.remote_url)
+        if host in _GIT_HOSTS:
+            return f"https://{_GIT_HOSTS[host]}/{repo}"
+        url = self.remote_url.strip().removesuffix(".git")
+        if host and not url.startswith(("http://", "https://")):
+            return f"https://{host}/{repo}"
         return url
+
+    def _file_url(self, kind: str, relative_path: str, use_commit: bool) -> str:
+        """URL of a file at the commit (or branch): kind is view or raw."""
+        if not self.remote_url or not self.commit:
+            return ""
+        ref = self.commit if use_commit else self.branch
+        host, repo = split_remote(self.remote_url)
+        if host in _GIT_HOSTS:
+            template = GIT_PROVIDERS[_GIT_HOSTS[host]][kind]
+            return template.format(repo=repo, ref=ref, path=relative_path)
+        return f"{self._normalize_remote_url()}/{relative_path}"
 
     def canonical_url(self, relative_path: str, use_commit: bool = True) -> str:
         """Generate URL to view file in git host (browser).
@@ -74,22 +128,7 @@ class GitInfo:
         Returns:
             URL to view file in browser
         """
-        if not self.remote_url or not self.commit:
-            return ""
-
-        url = self._normalize_remote_url()
-        ref = self.commit if use_commit else self.branch
-
-        # View URLs by host
-        if "bitbucket" in url:
-            return f"{url}/src/{ref}/{relative_path}"
-        elif "github" in url:
-            return f"{url}/blob/{ref}/{relative_path}"
-        elif "gitlab" in url:
-            return f"{url}/-/blob/{ref}/{relative_path}"
-        elif "codeberg" in url:
-            return f"{url}/src/commit/{ref}/{relative_path}"
-        return f"{url}/{relative_path}"
+        return self._file_url("view", relative_path, use_commit)
 
     def raw_url(self, relative_path: str, use_commit: bool = True) -> str:
         """Generate URL to download raw file content.
@@ -102,27 +141,7 @@ class GitInfo:
         Returns:
             URL to download raw file content
         """
-        if not self.remote_url or not self.commit:
-            return ""
-
-        url = self._normalize_remote_url()
-        ref = self.commit if use_commit else self.branch
-
-        # Raw URLs by host
-        if "bitbucket" in url:
-            return f"{url}/raw/{ref}/{relative_path}"
-        elif "github" in url:
-            # GitHub raw uses a different domain
-            # https://github.com/user/repo -> https://raw.githubusercontent.com/user/repo
-            raw_url = url.replace(
-                "https://github.com", "https://raw.githubusercontent.com"
-            )
-            return f"{raw_url}/{ref}/{relative_path}"
-        elif "gitlab" in url:
-            return f"{url}/-/raw/{ref}/{relative_path}"
-        elif "codeberg" in url:
-            return f"{url}/raw/commit/{ref}/{relative_path}"
-        return f"{url}/{relative_path}"
+        return self._file_url("raw", relative_path, use_commit)
 
     def version_string(self) -> str:
         """Generate YYYY.MM.DD version from git commit date.

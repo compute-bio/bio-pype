@@ -9,9 +9,12 @@ cache resolution, install outcomes) that had no coverage at all.
 """
 
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest import mock
 from argparse import Namespace
 from pathlib import Path
 
@@ -285,6 +288,56 @@ class TestRemoteUrlNormalization(unittest.TestCase):
     def test_no_remote_yields_no_url(self):
         self.assertEqual(self.raw(""), "")
 
+    def test_ssh_hosts_of_known_providers_map_to_the_web_host(self):
+        # ssh.bitbucket.org serves ssh only: https on it never answers
+        bitbucket = f"https://bitbucket.org/org/repo/raw/abc123/{self.FILE}"
+        for remote in (
+            "git@ssh.bitbucket.org:org/repo.git",
+            "git@bitbucket.org:org/repo.git",
+        ):
+            self.assertEqual(self.raw(remote), bitbucket)
+        self.assertEqual(
+            self.raw("ssh://git@ssh.github.com:443/org/repo.git"),
+            f"{self.GITHUB}/{self.FILE}",
+        )
+        self.assertEqual(
+            self.raw("ssh://git@altssh.gitlab.com:443/org/repo.git"),
+            f"https://gitlab.com/org/repo/-/raw/abc123/{self.FILE}",
+        )
+
+    def test_view_urls_follow_the_provider(self):
+        expected = {
+            "git@ssh.bitbucket.org:org/repo.git": "https://bitbucket.org/org/repo/src/abc123/",
+            "git@github.com:org/repo.git": "https://github.com/org/repo/blob/abc123/",
+            "git@gitlab.com:org/repo.git": "https://gitlab.com/org/repo/-/blob/abc123/",
+            "git@codeberg.org:org/repo.git": "https://codeberg.org/org/repo/src/commit/abc123/",
+        }
+        for remote, prefix in expected.items():
+            info = GitInfo(remote_url=remote, commit="abc123", branch="main")
+            self.assertEqual(info.canonical_url(self.FILE), prefix + self.FILE)
+
+    def test_https_remote_with_a_user_drops_it(self):
+        self.assertEqual(
+            self.raw("https://me@bitbucket.org/org/repo.git"),
+            f"https://bitbucket.org/org/repo/raw/abc123/{self.FILE}",
+        )
+
+    def test_provider_is_the_host_not_a_word_in_the_path(self):
+        self.assertEqual(
+            self.raw("git@codeberg.org:org/github-mirror.git"),
+            f"https://codeberg.org/org/github-mirror/raw/commit/abc123/{self.FILE}",
+        )
+
+    def test_unknown_hosts_keep_the_generic_url(self):
+        for remote, base in (
+            ("git@git.example.org:org/repo.git", "https://git.example.org/org/repo"),
+            ("https://git.example.org/org/repo.git", "https://git.example.org/org/repo"),
+            ("/srv/git/repo.git", "/srv/git/repo"),
+        ):
+            info = GitInfo(remote_url=remote, commit="abc123", branch="main")
+            self.assertFalse(info.known_host)
+            self.assertEqual(info.raw_url(self.FILE), f"{base}/{self.FILE}")
+
 
 class TestAtomParsing(unittest.TestCase):
     """registry::category/name==version, with every part optional but name."""
@@ -434,6 +487,28 @@ class TestUnderscoreAndQueuesArePublished(WorkflowRepoTestCase):
     def test_queue_is_published_without_init_or_cache(self):
         self.assertEqual([q.name for q in self.manifest.queues], ["mine"])
         self.assertTrue(self.manifest.queues[0].raw_url.endswith("mine.py"))
+
+
+class TestDownloadTimesOut(unittest.TestCase):
+    def test_a_server_that_never_answers_fails_instead_of_hanging(self):
+        # accepts the connection (listen backlog) but never replies
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/file.md"
+
+        tmp = Path(tempfile.mkdtemp(prefix="pype_install_test_"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        installer = PackageInstaller(
+            tmp, PackageDatabase(tmp / "db" / "installed.db")
+        )
+        start = time.monotonic()
+        with mock.patch("pype.registry.installer.DOWNLOAD_TIMEOUT", 0.5):
+            ok = installer._download_file(url, tmp / "file.md", retries=1)
+        self.assertFalse(ok)
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertFalse((tmp / "file.md").exists())
 
 
 class TestInstallFetchesQueues(unittest.TestCase):

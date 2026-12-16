@@ -15,6 +15,9 @@ from pathlib import Path
 from pype import __config__
 
 logger = logging.getLogger(__name__)
+
+# Seconds to wait for a registry file server to answer (per attempt)
+DOWNLOAD_TIMEOUT = 30
 from pype.registry.database import PackageDatabase
 from pype.registry.git_utils import run_git
 from pype.registry.hashing import ensure_dir
@@ -239,7 +242,12 @@ class PackageInstaller:
                 tmp_dest = self.tmp_dir / dest.name
                 ensure_dir(tmp_dest.parent)
 
-                urllib.request.urlretrieve(url, tmp_dest)
+                # urlretrieve has no timeout: a host that never answers
+                # would hang the install with no error
+                with urllib.request.urlopen(
+                    url, timeout=DOWNLOAD_TIMEOUT
+                ) as resp, open(tmp_dest, "wb") as out:
+                    shutil.copyfileobj(resp, out)
 
                 # Move to final location
                 tmp_dest.rename(dest)

@@ -32,6 +32,7 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
+from pype.registry.git_utils import GIT_PROVIDERS
 from pype.registry.hashing import compute_file_hash
 from pype.registry.snippet_registry import SnippetRegistry
 
@@ -185,6 +186,13 @@ class RegistryBuilder:
         if git_info:
             module_rel_path = git_info.get_path_from_repo_root(module_path)
             raw_url_base = git_info.raw_url(module_rel_path + "/")
+            if git_info.remote_url and not git_info.known_host:
+                logger.warning(
+                    "Unknown git host in %s: the published URLs may not "
+                    "resolve (known hosts: %s, see GIT_PROVIDERS)",
+                    git_info.remote_url,
+                    ", ".join(GIT_PROVIDERS),
+                )
 
         profiles_with_hashes = []
         for profile in manifest.profiles:
