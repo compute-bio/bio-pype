@@ -15,6 +15,7 @@ are installed and run before authoring your own.
    :caption: Writing modules
 
    first_workflow
+   cheatsheet
    snippets
    pipelines
    profiles
