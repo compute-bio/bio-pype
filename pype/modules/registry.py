@@ -102,7 +102,7 @@ def registry_args(parser, argv):
         "--all",
         action="store_true",
         default=False,
-        help="Show all versions, maintainer, tags, and homepage",
+        help="Show all versions, maintainer, tags, homepage and repository",
     )
 
     # update command

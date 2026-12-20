@@ -17,6 +17,8 @@ The registry structure follows:
 Each workflow module may contain a metadata.yaml at its root:
     description: Human-readable description
     homepage: https://...
+    repository: https://...   (the source repository, shown as given)
+    icon: https://...         (an image shown next to the workflow name)
     maintainer: Name <email>
     tags: [tag1, tag2]
 
@@ -31,6 +33,9 @@ from typing import Any, Optional
 import yaml
 
 logger = logging.getLogger(__name__)
+
+# metadata.yaml keys a published workflow is expected to set (all optional)
+METADATA_KEYS = ("description", "homepage", "repository", "maintainer", "tags")
 
 from pype.registry.git_utils import GIT_PROVIDERS
 from pype.registry.hashing import compute_file_hash
@@ -117,6 +122,13 @@ class RegistryBuilder:
         if meta_file.exists():
             with open(meta_file) as f:
                 meta = yaml.safe_load(f) or {}
+        missing = [k for k in METADATA_KEYS if not meta.get(k)]
+        if missing:
+            logger.warning(
+                "%s: %s not set, the registry and hub will show them empty",
+                meta_file if meta_file.exists() else f"No {meta_file}",
+                ", ".join(missing),
+            )
 
         # Extract workflow info (snippets, pipelines, profiles)
         snippet_registry = SnippetRegistry(
@@ -244,6 +256,8 @@ class RegistryBuilder:
                     "description", manifest.description or ""
                 ),
                 "homepage": meta.get("homepage", ""),
+                "repository": meta.get("repository", ""),
+                "icon": meta.get("icon", ""),
                 "maintainer": meta.get("maintainer", ""),
                 "tags": meta.get("tags", []),
             },
@@ -315,7 +329,7 @@ class RegistryBuilder:
     ) -> Path:
         """Rebuild manifest.yaml from version files on disk.
 
-        Reads description/homepage/maintainer/tags from the latest version YAML
+        Reads description/homepage/repository/icon/maintainer/tags from the latest version YAML
         so manifest.yaml stays in sync without separate input.
 
         Args:
@@ -372,6 +386,8 @@ class RegistryBuilder:
             "category": category,
             "description": workflow_meta.get("description", ""),
             "homepage": workflow_meta.get("homepage", ""),
+            "repository": workflow_meta.get("repository", ""),
+            "icon": workflow_meta.get("icon", ""),
             "maintainer": workflow_meta.get("maintainer", ""),
             "tags": workflow_meta.get("tags", []),
             "versions": versions,

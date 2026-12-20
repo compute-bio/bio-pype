@@ -429,9 +429,16 @@ class TestPublishedVersionYaml(WorkflowRepoTestCase):
         cls.registry_root = cls.tmp / "registry"
         builder = RegistryBuilder(cls.registry_root)
         builder.generate_repo_yaml(name="testreg")
-        cls.package_dir = builder.publish(
-            cls.repo / "wf", cls.registry_root / "sci-test" / "wf"
+        (cls.repo / "wf" / "metadata.yaml").write_text(
+            "maintainer: A Maintainer <a@example.org>\n"
+            "repository: https://example.org/org/repo\n"
+            "icon: https://example.org/wf.svg\n"
         )
+        with cls().assertLogs("pype.registry.builder", "WARNING") as logs:
+            cls.package_dir = builder.publish(
+                cls.repo / "wf", cls.registry_root / "sci-test" / "wf"
+            )
+        cls.warnings = "\n".join(logs.output)
         version_file = next(cls.package_dir.glob("wf-*.yaml"))
         cls.data = yaml.safe_load(version_file.read_text())
 
@@ -456,6 +463,18 @@ class TestPublishedVersionYaml(WorkflowRepoTestCase):
         self.assertEqual(manifest["category"], "sci-test")
         self.assertEqual(len(manifest["versions"]), 1)
         self.assertEqual(manifest["latest"], manifest["versions"][0])
+
+    def test_missing_metadata_is_reported(self):
+        self.assertIn("description, homepage, tags not set", self.warnings)
+
+    def test_metadata_is_published_as_given(self):
+        manifest = yaml.safe_load(
+            (self.package_dir / "manifest.yaml").read_text()
+        )
+        for doc in (self.data["workflow"], manifest):
+            self.assertEqual(doc["repository"], "https://example.org/org/repo")
+            self.assertEqual(doc["icon"], "https://example.org/wf.svg")
+            self.assertEqual(doc["maintainer"], "A Maintainer <a@example.org>")
 
 
 if __name__ == "__main__":

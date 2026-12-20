@@ -380,6 +380,7 @@ def cmd_search(args, cache_dir: Path = None):
             maintainer = (manifest or {}).get("maintainer", "")
             tags = (manifest or {}).get("tags", [])
             homepage = (manifest or {}).get("homepage", "")
+            repository = (manifest or {}).get("repository", "")
             print(f"  {pkg}")
             print(f"    registry:    {registry_name}")
             print(f"    category:    {category}")
@@ -394,6 +395,8 @@ def cmd_search(args, cache_dir: Path = None):
                 print(f"    tags:        {', '.join(tags)}")
             if homepage:
                 print(f"    homepage:    {homepage}")
+            if repository:
+                print(f"    repository:  {repository}")
 
     return 0
 

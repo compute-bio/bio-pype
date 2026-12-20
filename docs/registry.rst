@@ -159,6 +159,19 @@ commit hash, and the file URLs point at that commit, so a dirty tree would
 describe something that is not what anyone downloads. Untracked files are
 skipped with a warning rather than published, for the same reason.
 
+**Describe the workflow** with an optional ``metadata.yaml`` at the module
+root. Every key is optional and is published as written::
+
+    description: Somatic variant calling pipeline
+    homepage: https://example.org/my-workflow
+    repository: https://bitbucket.org/my-org/pype_modules
+    icon: https://example.org/my-workflow.svg
+    maintainer: Name <email>
+    tags: [variant-calling, somatic]
+
+Without a ``description``, the descriptions of the module's pipelines are
+joined into one.
+
 **Ship both the profile and its spec**
 
 When a workflow provides a profile spec, committing the built ``.yaml``

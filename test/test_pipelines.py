@@ -179,6 +179,37 @@ class TestPipelines(unittest.TestCase):
             action = next(a for a in parser._actions if a.dest == "input_fa")
             self.assertEqual(action.nargs, "*", name)
 
+    def test_run_parser_keeps_types_and_choices(self):
+        """`pype run` must type and cast choices like `pype pipelines`, for a
+        required argument and for one with a default (optional group)."""
+        import logging
+        from types import SimpleNamespace
+
+        from pype.modules.run import build_run_argparse
+        from pype.utils.pipeline import pipeline_argparse_ui
+
+        log = SimpleNamespace(log=logging.getLogger("test"))
+        for defaults in ({}, {"bin_size": 500}):
+            pipeline = get_pipelines(self.subparsers, {})["test_choice_pipeline"]
+            pipeline.info["defaults"] = defaults
+            parsers = {
+                "pipelines": pipeline_argparse_ui(
+                    pipeline, argparse.ArgumentParser().add_subparsers(), log
+                ),
+                "run": build_run_argparse(pipeline, argparse.ArgumentParser()),
+            }
+            for name, parser in parsers.items():
+                action = next(a for a in parser._actions if a.dest == "bin_size")
+                self.assertIs(action.type, int, (name, defaults))
+                self.assertEqual(action.choices, [100, 500, 1000], (name, defaults))
+                self.assertEqual(
+                    parser.parse_known_args(
+                        ["--bin_size", "500", "--output", "x"]
+                    )[0].bin_size,
+                    500,
+                    (name, defaults),
+                )
+
     def test_pipelines210(self):
         input_fa = "test/data/files/input.fa"
         rev_fa = "test/data/tmp/rev210.fa"
