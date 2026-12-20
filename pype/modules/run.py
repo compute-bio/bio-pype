@@ -314,6 +314,10 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
             if hasattr(pipeline, "info") and "choices" in pipeline.info:
                 choices = pipeline.info["choices"].get(arg_name)
                 if choices:
+                    # Cast like pipeline_argparse_ui, so int choices match
+                    # the parsed int value instead of the raw YAML strings
+                    if arg_type is not None:
+                        choices = [locate(arg_type)(c) for c in choices]
                     description = "%s. Choices: %s" % (
                         description,
                         ", ".join(map(str, choices)),
@@ -335,7 +339,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                 f"--{arg_name}",
                 dest=arg_name,
                 help=description,
-                type=str,
+                type=locate(arg_type),
                 nargs=nargs,
                 required=True,
             )
@@ -349,7 +353,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
                 f"--{arg_name}",
                 dest=arg_name,
                 help=description,
-                type=str,
+                type=locate(arg_type),
                 nargs=nargs,
                 choices=choices,
                 default=default_val,
