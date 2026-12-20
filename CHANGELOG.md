@@ -6,13 +6,27 @@ are folded into the next tagged release.
 
 Entries marked **Breaking** need action when upgrading.
 
-## current
+## 2.0.99rc15
+
+### Added
+- Registry: `metadata.yaml` at the module root can set `homepage` and `icon`,
+  published with the rest of the workflow metadata.
+- Docs: a cheatsheet page in the developer guide.
 
 ### Fixed
 - `resource_matcher` abide the requested resources if any of the partitions can
   allocate the amount requested; Before this fix the requests were cut to match
-  the partition with higher score, factiring the fair-share (slurm) as a preferred
-  criteria. Job requesting 2 days or walltime where allocater to 1day max queue.
+  the partition with higher score, factoring the fair-share (slurm) as a preferred
+  criteria. Jobs requesting 2 days of walltime were allocated to a 1 day max queue.
+- `dry_run` queue records batch steps like the real queues do (one `batch_id`
+  per batch step), so dry runs of batch pipelines show the right DAG.
+- `pype run` casts pipeline arguments to their declared type instead of passing
+  every value as a string; int choices now match.
+- An optional `_input_`/`_output_` argument whose default is an empty string no
+  longer binds an empty path, same as `None`. The validator warns about it.
+- Registry: file URLs come from a table of known git hosts (GitHub, GitLab,
+  Bitbucket, Codeberg) instead of guessing from the remote; an unknown host
+  warns at build time. Downloads time out after 30 s instead of hanging.
 
 ### Changed
 - `nargs arguments` with defaults in pipelines are expanded to match the size of
