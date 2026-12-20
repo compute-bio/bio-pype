@@ -233,6 +233,25 @@ class TestBatchAlignRuntime(unittest.TestCase):
                 % tag,
             )
 
+    def test_dry_run_records_the_batch(self):
+        """Each batch step's iterations share one batch_id (DAG viewers group on it)."""
+        _run(
+            self.subparsers,
+            "batch_align_test",
+            ["--input_fa", "a.fa", "b.fa", "--lower_fa", "a.low", "b.low",
+             "--compl_fa", "a.cpl", "b.cpl"],
+        )  # fmt: skip
+        run = sorted(os.listdir(LOG_ROOT))[-1]
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
+            jobs = [j for k, j in yaml.safe_load(fh).items() if not k.startswith("__")]
+        batches = {}
+        for j in jobs:
+            batches.setdefault(j["name"], set()).add(j.get("batch_id"))
+        for name in ("lower_fa", "complement_fa"):
+            self.assertEqual(len(batches[name]), 1, name)
+            self.assertIsNotNone(next(iter(batches[name])), name)
+        self.assertNotEqual(batches["lower_fa"], batches["complement_fa"])
+
     def test_positional_alignment_narrows_dependencies(self):
         dag = _run(
             self.subparsers,
