@@ -15,13 +15,11 @@ from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-import yaml
 
 from pype.__config__ import COMPUTE_BIO_API_URL, COMPUTE_BIO_TOKEN
 from pype.misc import responsive_sleep
 from pype.utils.queue_commands import execute_command
 from pype.utils.queues import (
-    get_job_entries,
     is_metadata_key,
     read_pipeline_runtime,
 )
@@ -862,7 +860,3 @@ class CommandWatcher(threading.Thread):
         """Stop the command watcher thread."""
         self._stop_event.set()
         self.queuelog.log.info("Command watcher stopped")
-
-    def get_pending_commands(self) -> list:
-        """Get list of pending commands."""
-        return self.pending_commands.copy()

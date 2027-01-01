@@ -6,7 +6,7 @@ reads the snapshot via Runtime.read() and constructs a new Scheduler each
 poll cycle, so decisions are always based on current state.
 """
 
-from typing import Any, Optional
+from typing import Any
 
 from pype.misc import bases_format
 from pype.utils.runtime import JobStatus, Runtime
@@ -61,9 +61,6 @@ class Scheduler:
         if not self.snap:
             return True
         return all(v.get("status") in _TERMINAL for v in self.snap.values())
-
-    def has_active_work(self) -> bool:
-        return any(v.get("status") in _ACTIVE for v in self.snap.values())
 
     def get_job_entries(self) -> list[tuple[str, dict[str, Any]]]:
         return list(self.snap.items())

@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
 from pype import argparse
-from pype.exceptions import CommandError
 
 
 def import_module(module_name: str, module_path: str) -> types.ModuleType:
@@ -250,30 +249,6 @@ def read_json(
                 % (label or "JSON file", path, error)
             )
         return default
-
-
-def check_exit_code(process, sting, results_dict, log):
-    log.log.info("Checking exit code for process %s" % string)
-    code = process.returncode
-    info = "Process terminated, exit code: %s" % code
-    if code == 0:
-        log.log.info(info)
-    else:
-        log.log.error(info)
-        log.log.warning("Removing results:")
-        for result in results_dict:
-            for res in results_dict[result]:
-                try:
-                    log.log.warning("Attempt to remove results: %s" % res)
-                    os.remove(res)
-                except OSError as e:
-                    log.log.warning(
-                        "Failed to remove results: %s; %s" % (res, e)
-                    )
-        log.log.warning("Terminate the process")
-        raise CommandError(
-            f"Process exited with code {code}", command=string, exit_code=code
-        )
 
 
 def human_format(num: Union[int, float], base: int = 1000) -> str:

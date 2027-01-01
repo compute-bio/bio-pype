@@ -132,17 +132,6 @@ class WorkspaceIndex:
             name = path.stem
             self._pipeline_map[name] = path
 
-    def get_snippet_path(self, name: str) -> Optional[Path]:
-        """Get path for snippet by name.
-
-        Args:
-            name: Snippet name (without .md extension)
-
-        Returns:
-            Path to snippet file, or None if not found
-        """
-        return self._snippet_map.get(name)
-
     def get_profile_path(self, name: str) -> Optional[Path]:
         """Get path for profile by name.
 
@@ -165,14 +154,6 @@ class WorkspaceIndex:
         """
         return self._pipeline_map.get(name)
 
-    def all_snippet_names(self) -> set[str]:
-        """Get all snippet names in workspace.
-
-        Returns:
-            Set of snippet names
-        """
-        return set(self._snippet_map.keys())
-
     def all_profile_names(self) -> set[str]:
         """Get all profile names in workspace.
 
@@ -180,11 +161,3 @@ class WorkspaceIndex:
             Set of profile names
         """
         return set(self._profile_map.keys())
-
-    def all_pipeline_names(self) -> set[str]:
-        """Get all pipeline names in workspace.
-
-        Returns:
-            Set of pipeline names
-        """
-        return set(self._pipeline_map.keys())

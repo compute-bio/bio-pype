@@ -34,7 +34,7 @@ from pype.__config__ import env_dict as PYPE_ENV_DICT
 from pype.__config__ import env_vars as PYPE_ENV_VARS
 from pype.argparse import ArgumentParser
 from pype.exceptions import CommandError
-from pype.misc import bases_format, generate_uid, get_module_method
+from pype.misc import generate_uid, get_module_method
 from pype.utils.carbon import measured_fraction
 from pype.utils.logs import PipelineLogDir, QueueLogDir
 from pype.utils.runtime import (  # noqa: F401 — re-exported for backward compat
@@ -592,18 +592,6 @@ class SnippetRuntime:
                     self.runtime, pipeline_runtime, default_flow_style=False
                 )
 
-    def change_sleep(self, sleep_sec: int) -> None:
-        """Set the sleep duration after queue submission.
-
-        Configures the number of seconds to wait after submitting a job to the
-        queue system. This delay is used in submit_queue().
-
-        Args:
-            sleep_sec: Number of seconds to sleep after submission.
-        """
-
-        self.sleep = sleep_sec
-
     def should_skip(self) -> tuple[bool, str]:
         """Check if this job should be skipped (already completed).
 
@@ -1098,9 +1086,9 @@ def _write_pipeline_carbon_summary(
     log: Any,
     runtime_obj: Any,
 ) -> Optional[dict[str, Any]]:
-    """Compute pipeline-level carbon and stall summary and write into __pipeline_metadata__.
+    """Compute pipeline-level carbon summary and write into __pipeline_metadata__.
 
-    Rolls up per-job ``resource_consumption.co2`` and stall metrics across all job entries.
+    Rolls up per-job ``resource_consumption.co2`` across all job entries.
     Computes SCI (Software Carbon Intensity) as total_co2_g / total_gb_processed when
     data sizes are available.
 
@@ -1116,11 +1104,6 @@ def _write_pipeline_carbon_summary(
     total_co2_g = 0.0
     total_energy_kwh = 0.0
     jobs_with_co2 = 0
-
-    total_stall_seconds = 0.0
-    total_duration_seconds = 0.0
-    total_stall_episodes = 0
-    jobs_with_stall = 0
 
     total_input_bytes = 0
     total_output_bytes = 0
@@ -1143,14 +1126,6 @@ def _write_pipeline_carbon_summary(
                 total_energy_kwh += co2.get("energy_kwh", 0.0)
                 jobs_with_co2 += 1
                 _accumulate_coverage(coverage_s, co2)
-
-            dur = rc.get("duration_seconds", 0.0)
-            stall_s = rc.get("stall_seconds", 0.0)
-            if dur > 0:
-                total_duration_seconds += dur
-                total_stall_seconds += stall_s
-                total_stall_episodes += rc.get("stall_episodes", 0)
-                jobs_with_stall += 1
 
         ds = job.get("data_sizes")
         if isinstance(ds, dict):
@@ -1195,16 +1170,6 @@ def _write_pipeline_carbon_summary(
         if total_gb > 0:
             summary["sci_g_co2_per_gb"] = round(total_co2_g / total_gb, 4)
             summary["total_gb_processed"] = round(total_gb, 4)
-
-    if jobs_with_stall > 0:
-        overall_stall_ratio = (
-            total_stall_seconds / total_duration_seconds
-            if total_duration_seconds > 0
-            else 0.0
-        )
-        summary["stall_ratio"] = round(overall_stall_ratio, 4)
-        summary["stall_seconds"] = round(total_stall_seconds, 1)
-        summary["stall_episodes"] = total_stall_episodes
 
     if not summary:
         return None

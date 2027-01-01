@@ -36,7 +36,6 @@ from pype.validation.core import (
     Diagnostic,
     DiagnosticCollector,
     DiagnosticSeverity,
-    Location,
     ValidationContext,
     ValidationResult,
 )

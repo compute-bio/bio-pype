@@ -32,7 +32,7 @@ from pype.__config__ import (
 from pype.argparse import ArgumentParser, _SubParsersAction
 from pype.exceptions import PipelineRunLockError
 from pype.logger import PypeLogger
-from pype.misc import _DummyProfile, responsive_sleep
+from pype.misc import _DummyProfile
 from pype.utils.compute_bio_api import create_api_client
 from pype.utils.logs import PipelineLogDir
 from pype.utils.queue_commands import command_needs_run_lock, execute_command

@@ -26,7 +26,6 @@ Example:
 """
 
 import json
-import os
 import re
 import shlex
 from abc import ABC, abstractmethod

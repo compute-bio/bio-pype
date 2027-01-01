@@ -84,13 +84,6 @@ _LIVE_NODES: dict[str, set] = {}
 # ===== Queue (partition) config auto-generation =====
 
 
-def _bhosts_resource(host_line_kv: dict[str, str], key: str) -> int:
-    try:
-        return int(float(host_line_kv.get(key, 0)))
-    except (ValueError, TypeError):
-        return 0
-
-
 # GPU resource tokens that may appear in the lshosts RESOURCES column on
 # sites that expose GPUs as boolean/numeric resources rather than via a
 # dedicated ngpus column. Extend per-site as needed. GEL doublehelix exposes

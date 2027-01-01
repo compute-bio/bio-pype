@@ -1116,23 +1116,6 @@ class ScalewayComputeAPI(_ScalewayAPI):
         ]
         return images[0] if images else None
 
-    def find_image(self, label: str, arch: str = "x86_64") -> dict:
-        data = self._marketplace_request(
-            "local-images",
-            params={
-                "image_label": label,
-                "zone": self.zone,
-                "arch": arch,
-                "page_size": 100,
-            },
-        )
-        images = data.get("local_images", [])
-        if images:
-            return images[0]
-        raise LookupError(
-            f"No marketplace image matching {label!r} in zone {self.zone}."
-        )
-
     def create_server(
         self,
         name: str,

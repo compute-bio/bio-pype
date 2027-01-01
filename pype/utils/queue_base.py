@@ -228,7 +228,6 @@ class BaseQueue(ABC):
         self.scheduler = None
         self.progress_display = None
         self.shutdown_pending = False
-        self.initial_jobs_observed = False
         self.api_client = None
         self.progress_watcher = None
         self.command_watcher = None
@@ -630,9 +629,6 @@ class BaseQueue(ABC):
                 if not self.shutdown_pending:
                     ready_jobs = self._get_ready_jobs_queue_specific()
                     submitted_jobs = self.scheduler.get_submitted_jobs()
-
-                    if len(submitted_jobs) > 0:
-                        self.initial_jobs_observed = True
 
                     # Include cancelled: an externally-cancelled job with pending
                     # dependents should trigger the blocking check even if no job

@@ -36,19 +36,6 @@ from pype.__config__ import (
 from pype.__config__ import PYPE_MONITOR_INTERVAL as _DEFAULT_MONITOR_INTERVAL
 from pype.utils.carbon import CarbonCache
 
-# ---------------------------------------------------------------------------
-# Stall detection thresholds
-# ---------------------------------------------------------------------------
-# A sample interval is considered "stalled" when ALL applicable conditions hold:
-#   - RSS change across the window < _STALL_MEMORY_DELTA_MB  (primary signal)
-#   - CPU utilisation < _STALL_CPU_PCT                        (confirming)
-#   - GPU utilisation < _STALL_GPU_PCT  (only when GPU data present)
-# A stall episode must last at least _STALL_MIN_SECONDS to be counted.
-_STALL_MEMORY_DELTA_MB: float = 50.0
-_STALL_CPU_PCT: float = 2.0
-_STALL_GPU_PCT: float = 5.0
-_STALL_MIN_SECONDS: float = 30.0
-
 # Package name: nvidia-ml-py (replaces deprecated pynvml)
 # Import name is still 'pynvml' for backward compatibility
 
@@ -828,92 +815,6 @@ class ResourceMonitor:
 
         return sample
 
-    def _sample_is_stalled(
-        self, s: dict[str, Any], has_gpu: bool, start_rss: float
-    ) -> bool:
-        """Return True if sample ``s`` meets all stall conditions relative to ``start_rss``."""
-        if s.get("cpu_percent", 0.0) >= _STALL_CPU_PCT:
-            return False
-        if (
-            abs(s.get("memory_rss_mb", 0.0) - start_rss)
-            >= _STALL_MEMORY_DELTA_MB
-        ):
-            return False
-        if has_gpu and "gpu_devices" in s:
-            gpu_utils = [
-                d.get("utilization_pct", 0.0) for d in s["gpu_devices"]
-            ]
-            if gpu_utils and max(gpu_utils) >= _STALL_GPU_PCT:
-                return False
-        return True
-
-    def _calculate_stall_stats(self) -> dict[str, Any]:
-        """Detect stall episodes from the collected samples.
-
-        A stall is a consecutive run of samples where:
-        - RSS change across the run < ``_STALL_MEMORY_DELTA_MB`` (primary)
-        - CPU < ``_STALL_CPU_PCT``                                (confirming)
-        - GPU utilisation < ``_STALL_GPU_PCT`` when GPU data present
-
-        Only episodes lasting at least ``_STALL_MIN_SECONDS`` are counted.
-
-        Returns a dict with ``stall_ratio``, ``stall_seconds``, and
-        ``stall_episodes``, or an empty dict when fewer than 2 samples exist.
-        """
-        if len(self._samples) < 2:
-            return {}
-
-        has_gpu = any("gpu_devices" in s for s in self._samples)
-        total_duration = (
-            self._samples[-1]["elapsed_seconds"]
-            - self._samples[0]["elapsed_seconds"]
-        )
-        if total_duration <= 0:
-            return {}
-
-        stall_seconds = 0.0
-        stall_episodes = 0
-        stall_start_elapsed = None
-        stall_start_rss = 0.0
-
-        for s in self._samples:
-            stalled = (
-                stall_start_elapsed is not None
-                and self._sample_is_stalled(s, has_gpu, stall_start_rss)
-            )
-
-            if stall_start_elapsed is None:
-                # Not in a stall — start one if CPU is low
-                if s.get("cpu_percent", 0.0) < _STALL_CPU_PCT:
-                    stall_start_elapsed = s["elapsed_seconds"]
-                    stall_start_rss = s.get("memory_rss_mb", 0.0)
-            elif not stalled:
-                # Stall window ended
-                episode_duration = s["elapsed_seconds"] - stall_start_elapsed
-                if episode_duration >= _STALL_MIN_SECONDS:
-                    stall_seconds += episode_duration
-                    stall_episodes += 1
-                stall_start_elapsed = None
-
-        # Close any open stall window at the end of the run
-        if stall_start_elapsed is not None:
-            last = self._samples[-1]
-            if self._sample_is_stalled(last, has_gpu, stall_start_rss):
-                episode_duration = last["elapsed_seconds"] - stall_start_elapsed
-                if episode_duration >= _STALL_MIN_SECONDS:
-                    stall_seconds += episode_duration
-                    stall_episodes += 1
-
-        return {
-            "stall_ratio": (
-                round(stall_seconds / total_duration, 4)
-                if total_duration > 0
-                else 0.0
-            ),
-            "stall_seconds": round(stall_seconds, 2),
-            "stall_episodes": stall_episodes,
-        }
-
     @staticmethod
     def _avg_max(values: list[float], prefix: str) -> dict[str, float]:
         """Return {prefix_avg, prefix_max} for a non-empty list, else {}."""
@@ -979,5 +880,4 @@ class ResourceMonitor:
                     sorted(set(self.gpu_monitor.device_names))
                 )
 
-        stats.update(self._calculate_stall_stats())
         return stats

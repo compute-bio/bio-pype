@@ -11,5 +11,4 @@ psutil
 # removed the behaviour the snippet/pipeline subcommand UI is built on.
 # Installing the PyPI `argparse` package shadows the stdlib module process-wide
 # and breaks that.
-semantic-version>=2.10.0
 pydata-sphinx-theme==0.15.4

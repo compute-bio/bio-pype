@@ -31,7 +31,6 @@ CarbonCache
 
 estimate_job_co2(resource_consumption, carbon_intensity_g_per_kwh, ...) -> dict
 estimate_job_co2_from_samples(resource_samples, fallback_intensity, ...) -> dict
-estimate_workflow_co2(runtime, carbon_intensity_g_per_kwh, ...) -> dict
 benchmark_partition_power(duration_s) -> dict
 find_green_window(forecast, duration_hours, deadline) -> dict | None
 """
@@ -1170,44 +1169,6 @@ def measured_fraction(coverage_s: dict[str, float]) -> float:
         return 0.0
     measured = sum(s for k, s in coverage_s.items() if k in MEASURED_KINDS)
     return measured / total
-
-
-def estimate_workflow_co2(
-    runtime: dict[str, Any],
-    carbon_intensity_g_per_kwh: float,
-    power_idle_w: Optional[float] = None,
-    power_loaded_w: Optional[float] = None,
-) -> dict[str, Any]:
-    """Aggregate CO2eq across all jobs in a pipeline runtime dict.
-
-    Power arguments are per logical CPU.  Each job's ``ncpu`` is read from its
-    own ``requirements``, so a pipeline of differently sized steps is priced
-    step by step rather than on one figure.
-    """
-    total_co2_g = 0.0
-    total_energy_kwh = 0.0
-    jobs: dict[str, Any] = {}
-    for run_id, job in runtime.items():
-        rc = job.get("resource_consumption")
-        if not rc:
-            continue
-        result = estimate_job_co2(
-            rc,
-            carbon_intensity_g_per_kwh,
-            power_idle_w,
-            power_loaded_w,
-            _requested_ncpu(job),
-        )
-        total_co2_g += result["co2_g"]
-        total_energy_kwh += result["energy_kwh"]
-        jobs[run_id] = result
-    return {
-        "total_co2_g": round(total_co2_g, 4),
-        "total_energy_kwh": round(total_energy_kwh, 6),
-        "job_count": len(jobs),
-        "jobs": jobs,
-        "carbon_intensity_g_per_kwh": carbon_intensity_g_per_kwh,
-    }
 
 
 def pipeline_power_curve(

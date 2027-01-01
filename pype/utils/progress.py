@@ -302,7 +302,7 @@ class ProgressDisplay:
         return result
 
     def show_carbon_summary(self, carbon: dict[str, Any]) -> None:
-        """Print pipeline-level carbon and stall summary to the console.
+        """Print pipeline-level carbon summary to the console.
 
         Args:
             carbon: The ``__pipeline_metadata__.carbon`` dict produced by
@@ -327,10 +327,4 @@ class ProgressDisplay:
                     f"  SCI:          {carbon['sci_g_co2_per_gb']:.2f} gCO2/GB"
                     f"  ({carbon['total_gb_processed']:.2f} GB processed)"
                 )
-        if "stall_ratio" in carbon:
-            pct = carbon["stall_ratio"] * 100
-            lines.append(
-                f"  Stall ratio:  {pct:.1f}%"
-                f"  ({carbon['stall_seconds']:.0f}s across {carbon['stall_episodes']} episode(s))"
-            )
         self.console.print("\n".join(lines))

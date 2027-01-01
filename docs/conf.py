@@ -160,7 +160,6 @@ autodoc_default_options = {
 autodoc_mock_imports = [
     "yaml",
     "psutil",
-    "semantic_version",
 ]
 
 # Create API docs directory if it doesn't exist

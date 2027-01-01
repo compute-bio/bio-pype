@@ -14,7 +14,6 @@ Example:
     pype profiles check my_profile --files
 """
 
-import os
 import subprocess
 import sys
 

@@ -5,13 +5,11 @@ Provides intelligent code completion for snippets, profiles, variables, and argu
 
 import logging
 import re
-from ast import Return
 from pathlib import Path
 from typing import Optional
 
 from lsprotocol import types
 
-from pype.utils.snippets import SnippetMd
 from pype.validation import (
     PipelineValidator,
     SnippetValidator,

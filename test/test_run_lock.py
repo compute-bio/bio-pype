@@ -338,7 +338,6 @@ class TestFinalisationOnAnAlreadyCompletePipeline(LockTestCase):
                         "resource_consumption": {
                             "co2": {"co2_g": 1.5, "energy_kwh": 0.01},
                             "duration_seconds": 10,
-                            "stall_seconds": 0,
                         },
                         "data_sizes": {
                             "input_size_bytes": 1073741824,

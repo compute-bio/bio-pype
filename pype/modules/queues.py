@@ -16,7 +16,6 @@ from typing import Any, Optional
 
 from pype.__config__ import PYPE_LOGDIR, PYPE_QUEUES
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.exceptions import PypeError
 from pype.logger import PypeLogger
 from pype.misc import (
     _DummyProfile,

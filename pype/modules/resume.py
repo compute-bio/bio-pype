@@ -24,7 +24,7 @@ import yaml
 
 from pype.__config__ import PYPE_QUEUE_POLL_INTERVAL
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.exceptions import PipelineRunLockError, PypeError
+from pype.exceptions import PipelineRunLockError
 from pype.logger import PypeLogger
 from pype.misc import _DummyProfile, get_module_method
 from pype.utils.logs import PipelineLogDir, QueueLogDir

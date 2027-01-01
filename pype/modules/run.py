@@ -31,7 +31,6 @@ Usage:
 
 import os
 import sys
-from pathlib import Path
 from pydoc import locate
 from typing import Any, Optional
 
@@ -75,49 +74,6 @@ def get_templated_pipelines(pipelines_dict: dict[str, Any]) -> dict[str, Any]:
             pass
 
     return templated
-
-
-def extract_user_args(
-    pipeline: Any, argv: list[str], profile_name: str
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Extract user-provided arguments and build vars dictionary for templates.
-
-    Simple approach: parse argv directly looking for --key value patterns
-    and build both user_args and vars_dict.
-
-    Args:
-        pipeline: Pipeline object with template_paths
-        argv: Command-line arguments from parse_known_args
-        profile_name: Name of current profile (injected into templates)
-
-    Returns:
-        Tuple of (user_args dict, vars_dict for templates)
-    """
-    # Parse argv to extract user-provided values
-    user_args = {}
-    vars_dict = {"profile_name": profile_name}
-
-    i = 0
-    while i < len(argv):
-        arg = argv[i]
-        if arg.startswith("--"):
-            arg_name = arg[2:]  # Remove '--' prefix
-            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
-                arg_value = argv[i + 1]
-                # Store both in user_args and vars_dict
-                user_args[arg_name] = arg_value
-                vars_dict[arg_name] = arg_value
-
-                i += 2
-            else:
-                # Flag without value
-                user_args[arg_name] = True
-                vars_dict[arg_name] = True
-                i += 1
-        else:
-            i += 1
-
-    return user_args, vars_dict
 
 
 def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:

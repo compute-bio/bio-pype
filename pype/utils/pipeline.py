@@ -389,44 +389,6 @@ def build_dag_structure(steps: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
-def build_nested_structure(steps):
-    """
-    Convert flattened steps into the API 2.0.0 nested structure.
-    Each step lists the steps it *depends on* as nested dependencies.
-
-    TODO: API 2.0.0 (nested) and API 2.1.0 (flat DAG) currently use two separate
-    execution paths in Pipeline.submit(). The nested path has a latent bug: steps
-    shared by multiple dependents (diamond DAGs) are executed more than once.
-    Consolidate both APIs onto the flat DAG execution path and remove build_nested_structure.
-    """
-    step_map = {k: v for k, v in steps.items()}
-
-    # Identify which steps are depended upon by others
-    all_steps = set(step_map.keys())
-    depended_on = {
-        dep for step in step_map.values() for dep in step.get("depends_on", [])
-    }
-    roots = list(all_steps - depended_on)  # top-level (final output) steps
-
-    def build_item(step_id):
-        step = step_map[step_id]
-        item = {
-            "name": step["name"],
-            "type": step["type"],
-            "arguments": normalize_arguments(step.get("arguments", {})),
-        }
-
-        # Steps it depends on should appear as nested dependencies
-        if step.get("depends_on"):
-            item["dependencies"] = {
-                "items": [build_item(dep) for dep in step["depends_on"]]
-            }
-
-        return item
-
-    return {"items": [build_item(r) for r in roots]}
-
-
 def _resolve_dep(
     dep: str,
     step_results: dict[str, Any],

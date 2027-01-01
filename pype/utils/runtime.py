@@ -258,14 +258,6 @@ class Runtime:
 
             return True
 
-    def update_resources(self, run_id: str, point: dict) -> None:
-        """Append a resource sample point to the job's timeline."""
-        with self._lock:
-            if run_id in self._data:
-                self._data[run_id].setdefault("resource_timeline", []).append(
-                    point
-                )
-
     def batch_update_resources(self, points: dict[str, dict]) -> None:
         """Append resource timeline points for multiple jobs in a single lock acquisition."""
         if not points:

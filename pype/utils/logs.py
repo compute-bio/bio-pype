@@ -233,10 +233,6 @@ class QueueLogDir:
             kept.append(stream)
         return kept
 
-    @property
-    def pipeline_log(self) -> "PipelineLogDir":
-        return PipelineLogDir(os.path.dirname(self.path))
-
     # --- snippet subdir ---
 
     def snippet_log(self, snippet_name: str) -> SnippetLogDir:
@@ -257,13 +253,6 @@ class QueueLogDir:
         return None
 
     # --- reading ---
-
-    def read_stderr(self) -> str:
-        return _read_text(self.stderr)
-
-    def read_stdout(self) -> str:
-        return _read_text(self.stdout)
-
 
 class PipelineLogDir:
     """Top-level log directory created by PypeLogger for the pipeline run.

@@ -14,13 +14,11 @@ import sys
 from pathlib import Path
 
 from pype.argparse import ArgumentParser, _SubParsersAction
-from pype.logger import PypeLogger
 from pype.lsp import start_server
 from pype.validation import (
     PipelineValidator,
     ProfileValidator,
     SnippetValidator,
-    ValidationContext,
     detect_module_root,
     discover_modules,
 )

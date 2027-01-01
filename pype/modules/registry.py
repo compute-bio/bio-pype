@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-from pype import __config__, argparse
+from pype import __config__
 from pype.misc import SubcommandHelpFormatter
 
 # Import command handlers
