@@ -1,0 +1,27 @@
+info:
+  description: sub-pipeline with a missing final, feeding a finished parent step
+  date: '2027-01-01'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    a_fa: Sub-pipeline intermediate
+    b_fa: Sub-pipeline deliverable
+    c_fa: Parent deliverable
+steps:
+  step_sub:
+    name: prune_sub_chain_test
+    type: pipeline
+    arguments:
+      --a_fa: '%(input_fa)s'
+      --b_fa: '%(a_fa)s'
+      --c_fa: '%(b_fa)s'
+  step_c:
+    name: reverse_fa
+    type: snippet
+    depends_on:
+    - step_sub
+    final_outputs:
+    - out
+    arguments:
+      '-i': '%(b_fa)s'
+      '-o': '%(c_fa)s'

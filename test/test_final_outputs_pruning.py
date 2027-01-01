@@ -464,5 +464,20 @@ class TestFeederOutsideFinalizedSubPipeline(PruningCase):
         )
 
 
+class TestMissingFinalInSubPipeline(PruningCase):
+    """A missing final runs again even if a later final is present."""
+
+    def test_step_inside_the_sub_pipeline(self):
+        _touch(self.c_fa)
+        jobs = self.run_pipeline("prune_parent_finals_test")
+        self.assertEqual("pending", jobs.get("b.fa"))
+        self.assertEqual("pending", jobs.get("a.fa"))
+
+    def test_sub_pipeline_that_feeds_a_finished_step(self):
+        _touch(self.c_fa)
+        jobs = self.run_pipeline("prune_sub_feeder_test")
+        self.assertEqual("pending", jobs.get("b.fa"))
+
+
 if __name__ == "__main__":
     unittest.main()

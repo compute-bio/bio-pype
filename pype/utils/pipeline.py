@@ -70,6 +70,9 @@ class PipelineRegistry:
         # iterations still need. Promotion happens in Pipeline.submit, which
         # knows the iteration count.
         self.finalized_iterations: dict[str, int] = {}
+        # Qualified steps with at least one final output missing: they have to
+        # run, so neither they nor what feeds them can be pruned.
+        self.missing_finals: set = set()
         # Stack of enclosing step ids, pushed by exec_pipeline_unit around a
         # sub-pipeline run. Registration is sequential, so a plain stack is
         # enough; nothing here is touched once jobs are executing.
@@ -82,6 +85,13 @@ class PipelineRegistry:
         ``step_sub.step_align`` means the same thing in both places.
         """
         return ".".join(self.step_path + [step_id])
+
+    def misses_finals(self, path: str) -> bool:
+        """True if the step, or any step inside it, misses a final output."""
+        return any(
+            name == path or name.startswith(path + ".")
+            for name in self.missing_finals
+        )
 
     def write_tsv(self, path: str) -> None:
         if not self.manifest:
@@ -974,30 +984,6 @@ class Pipeline:
         running jobs are left alone.
         """
 
-        # Build finals status per step from the registry manifest.
-        # Collect all final paths first so check_outputs can group by snapshot
-        # (one mount per distinct snapshot rather than one per path).
-        final_paths = [
-            row.get("path", "")
-            for row in registry.manifest
-            if row.get("final", "").lower() == "true" and row.get("path", "")
-        ]
-        presence = (
-            _resolve_backend(log).check_outputs(final_paths)
-            if final_paths
-            else {}
-        )
-
-        step_finals_status: dict[str, dict] = {}
-        for row in registry.manifest:
-            step_name = row.get("step_name", "")
-            if row.get("final", "").lower() == "true":
-                entry = step_finals_status.setdefault(
-                    step_name, {"has_finals": True, "all_present": True}
-                )
-                if presence.get(row.get("path", "")) is None:
-                    entry["all_present"] = False
-
         # Collect all steps reachable backward from finalized_step_id
         step_to_upstream = {
             item.step_id: [d.split(".", 1)[0] for d in item.depends_on]
@@ -1025,15 +1011,9 @@ class Pipeline:
             downstream = step_to_downstream.get(sid, [])
             if not all(d in prunable for d in downstream):
                 continue
-            finals = step_finals_status.get(sid)
-            if finals:
-                if finals["all_present"]:
-                    prunable.add(sid)
-                # else: finals missing — step must run, stop propagation
-            else:
-                prunable.add(
-                    sid
-                )  # no finals: only purpose was feeding downstream
+            # finals missing: the step must run, stop propagation
+            if not registry.misses_finals(registry.qualified(sid)):
+                prunable.add(sid)
 
         prunable.discard(finalized_step_id)
         if not prunable:
@@ -1692,6 +1672,7 @@ def exec_snippet_unit(
                 % item.name
             )
             return []
+        registry.missing_finals.add(registry.qualified(item.step_id))
 
     # LAYER 2b: Check if all result files exist (standard skip)
     files_exist = bool(results) and all(
@@ -1830,7 +1811,7 @@ def exec_pipeline_unit(
             item.sub_finalized = bool(leaves) and all(
                 registry.qualified(leaf) in registry.finalized_steps
                 for leaf in leaves
-            )
+            ) and not registry.misses_finals(".".join(registry.step_path))
     finally:
         if registry is not None and item.step_id:
             registry.step_path.pop()
