@@ -50,6 +50,7 @@ from pype.utils.logs import PipelineLogDir
 from pype.utils.overlay import _resolve_backend
 from pype.utils.runtime import JobStatus, Runtime
 from pype.utils.snippets import Snippet
+from pype.utils.templates import template_counts
 
 
 class PipelineRegistry:
@@ -799,6 +800,10 @@ class Pipeline:
             raise PipelineVersionError(
                 api_version, PIPELINES_API[0], self.__name__
             )
+        try:
+            template_counts(self.info)
+        except ValueError as e:
+            raise PipelineError(str(e), self.__name__) from e
         self.pipelineitems = []
         self.step_map = {}  # Map of step_id -> PipelineItem for DAG execution
 

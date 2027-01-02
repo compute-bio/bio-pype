@@ -542,6 +542,9 @@ every path (:ref:`run`):
   ``type: file`` its parent.
 - A template over a list argument (``nargs: '*'``) expands element by element
   into a list, so ``sample_name_tumor: [t1, t2]`` gives one path per tumor.
+- ``n_tumors: {count: sample_name_tumor}`` in ``template_arguments`` makes
+  ``%(n_tumors)s`` the number of values (here 2): a multi-sample output gets a
+  new folder when a sample is added. Only for ``nargs`` ``'*'`` or ``'+'``.
 - Include ``%(profile_name)s`` in outputs that depend on the reference, so two
   builds never overwrite each other.
 

@@ -119,6 +119,31 @@ shown in help.
       sample_name: "Sample identifier or name"
       profile_name: "Pipeline profile name"  # Not needed - auto-injected
 
+**Counting the values of a list:**
+
+An entry with ``count`` is not asked to the user: it is the number of values
+given to another argument, which must have ``nargs`` ``'*'`` or ``'+'`` in the
+``info`` section. Use it for tools that call all the samples together: adding a
+sample changes the folder, so the old result is not found and the step runs
+again.
+
+.. code-block:: yaml
+
+    nargs:
+      sample_name_tumor: '*'
+    template_arguments:
+      project_dir: "Project root directory"
+      n_tumors:
+        count: sample_name_tumor
+    template_paths:
+      mutect2_dir:
+        template: "%(project_dir)s/mutect2_%(n_tumors)s_tumors"
+        type: directory
+
+Only the number is used: replacing a sample with another one gives the same
+folder. Steps that read such a result need the count in their own output folder
+too, otherwise their old results are kept.
+
 
 Template Variables
 ~~~~~~~~~~~~~~~~~~

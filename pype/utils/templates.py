@@ -46,6 +46,33 @@ def template_variables(template_str: str) -> list[str]:
     return list(seen.keys())
 
 
+def template_counts(info: dict[str, Any]) -> dict[str, str]:
+    """Return the counts declared in info.template_arguments.
+
+    An entry `n_tumors: {count: sample_name_tumor}` is not asked to the user:
+    it is the number of values given to the nargs argument it names.
+
+    Returns:
+        Dictionary of count name -> name of the counted argument
+
+    Raises:
+        ValueError: If the counted argument is not a list (nargs '*' or '+')
+    """
+    counts = {}
+    nargs = info.get("nargs") or {}
+    for name, spec in (info.get("template_arguments") or {}).items():
+        if not isinstance(spec, dict):
+            continue  # a plain description
+        source = spec.get("count")
+        if nargs.get(source) not in ("*", "+"):
+            raise ValueError(
+                f"template_arguments '{name}' counts '{source}', which needs "
+                "nargs '*' or '+' in the info section"
+            )
+        counts[name] = source
+    return counts
+
+
 def resolve_templates(
     pipeline: Any, vars_dict: dict[str, Any]
 ) -> dict[str, Union[str, list[str]]]:

@@ -50,6 +50,7 @@ from pype.utils.pipeline import get_pipelines, step_arguments
 from pype.utils.templates import (
     create_template_directories,
     resolve_templates,
+    template_counts,
     template_variables,
 )
 
@@ -126,7 +127,10 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     # Filter arguments to user inputs:
     # Include: template variables (user provides these to generate paths) + non-template arguments
     # Exclude: template_arg_names (auto-generated paths) + auto_injected (like profile_name)
-    auto_injected = {"profile_name"}
+    # A count is computed from its list argument, which the user must give
+    counts = template_counts(pipeline.info)
+    template_variables_set.update(counts.values())
+    auto_injected = {"profile_name", *counts}
     user_input_arg_objs = []
     user_input_arg_names = set()
 
@@ -427,6 +431,10 @@ def run_args(
             # Parse and validate args — argparse handles missing required args
             parsed = pipeline_parser.parse_args(extra)
             user_args = {k: v for k, v in vars(parsed).items() if v is not None}
+            for name, source in template_counts(pipeline.info).items():
+                value = user_args.get(source)
+                # A default can be a plain string: one value, not its letters
+                user_args[name] = len(value) if isinstance(value, list) else 1
             vars_dict = {**user_args, "profile_name": profile_obj.__name__}
 
             # Resolve templates
