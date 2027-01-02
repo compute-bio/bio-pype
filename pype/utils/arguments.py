@@ -149,6 +149,18 @@ def is_unset(value: Any) -> bool:
     return value is None or value == "None"
 
 
+def when_matches(when: Optional[dict[str, Any]], values: dict[str, Any]) -> bool:
+    """True if every switch named in ``when`` has one of the wanted values.
+
+    Compared as text: a choice comes from the command line as a string.
+    """
+    return all(
+        str(values.get(name))
+        in [str(v) for v in (wanted if isinstance(wanted, list) else [wanted])]
+        for name, wanted in (when or {}).items()
+    )
+
+
 class PipelineItemArguments:
     """Container for pipeline item arguments.
 
@@ -177,6 +189,16 @@ class PipelineItemArguments:
             )
         except KeyError as e:
             raise ArgumentError(f"Invalid argument type: {argument_type}")
+
+    def switch_off(self, values: dict[str, Any]) -> None:
+        """Remove the arguments, nested ones too, whose ``when`` is not met."""
+        self.arguments = [
+            arg for arg in self.arguments if when_matches(arg.when, values)
+        ]
+        for arg in self.arguments:
+            nested = getattr(arg, "arguments", None)
+            if nested is not None:
+                nested.switch_off(values)
 
     def to_dict(
         self, args_dict: Optional[dict[str, Any]] = None
@@ -237,6 +259,8 @@ class Argument:
         self.type = "argv_arg"
         self.value = argument["pipeline_arg"]
         self.key = argument["prefix"]
+        # Switch values this argument needs, see Pipeline.switch_off
+        self.when = argument.get("when")
 
         # Validate template variable format before continuing
         self._validate_template_format()
@@ -392,7 +416,9 @@ class CompositeArgument(Argument):
             except KeyError:
                 arg_type = "argv_arg"
             arg_main = {
-                key: argument_i[key] for key in ["prefix", "pipeline_arg"]
+                key: argument_i[key]
+                for key in ["prefix", "pipeline_arg", "when"]
+                if key in argument_i
             }
             self.arguments.add_argument(arg_main, arg_type)
         self.type = "composite_arg"
@@ -535,7 +561,12 @@ class BatchListArgument(Argument):
                         "value", arg_spec.get("pipeline_arg")
                     )
                     self.arguments.add_argument(
-                        {"prefix": prefix, "pipeline_arg": arg_value}, arg_type
+                        {
+                            "prefix": prefix,
+                            "pipeline_arg": arg_value,
+                            "when": arg_spec.get("when"),
+                        },
+                        arg_type,
                     )
                 else:
                     self.arguments.add_argument(

@@ -25,7 +25,7 @@ from copy import copy
 from difflib import get_close_matches
 from pathlib import Path
 from pydoc import locate
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import yaml
 
@@ -46,12 +46,14 @@ from pype.utils.arguments import (
     PipelineItemArguments,
     compose_batch_description,
     get_arg_from_string,
+    is_unset,
+    when_matches,
 )
 from pype.utils.logs import PipelineLogDir
 from pype.utils.overlay import _resolve_backend
 from pype.utils.runtime import JobStatus, Runtime
 from pype.utils.snippets import Snippet
-from pype.utils.templates import template_counts
+from pype.utils.templates import template_counts, template_variables
 
 
 class PipelineRegistry:
@@ -221,7 +223,7 @@ def normalize_arg_spec(arg_spec: Any) -> Any:
             composite_value["result_arguments"] = normalize_arguments(
                 composite_value["result_arguments"]
             )
-        return {"type": arg_spec["type"], "value": composite_value}
+        return {**arg_spec, "value": composite_value}
     return arg_spec
 
 
@@ -358,6 +360,7 @@ OPTIONAL_STEP_KEYS = (
     "final_outputs",
     "batch_align",
     "clean_after",
+    "when",
 )
 STEP_KEYS = ("name", "type", "arguments", "depends_on") + OPTIONAL_STEP_KEYS
 
@@ -419,6 +422,10 @@ def build_dag_structure(steps: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
+# In the results of a switched off sub-pipeline: the jobs all its steps stand for
+OFF_STEP = "*"
+
+
 def _resolve_dep(
     dep: str,
     step_results: dict[str, Any],
@@ -429,16 +436,18 @@ def _resolve_dep(
     A bare ``step_id`` looks up this level's results. A dotted
     ``step_id.sub_step`` descends into the referenced sub-pipeline's exposed
     ``(results, children)`` node. Recurses for any depth (depth is capped at
-    validation time, not here).
+    validation time, not here). Any step of a switched off sub-pipeline
+    resolves to what that sub-pipeline depended on.
     """
+    inherited = step_results.get(OFF_STEP, [])
     if "." not in dep:
         result = step_results.get(dep, [])
-        return result if isinstance(result, list) else [result]
+        return (result if isinstance(result, list) else [result]) + inherited
     head, _, tail = dep.partition(".")
     child = step_children.get(head)
     if child is None:
-        return []
-    return _resolve_dep(tail, child[0], child[1])
+        return list(inherited)
+    return _resolve_dep(tail, child[0], child[1]) + inherited
 
 
 def _normalize_batch_align(spec: Any) -> dict[str, Optional[str]]:
@@ -566,6 +575,180 @@ def step_arguments(item: Any) -> list:
     return arguments
 
 
+def _walk_arguments(item: Any) -> Any:
+    """Yield every argument of a step, nested ones too, with its conditions.
+
+    The conditions are the ``when`` of the step, of the arguments around it
+    and its own.
+    """
+
+    def walk(container: Any, outer: list[Any]) -> Any:
+        for arg in container.arguments:
+            conditions = outer + ([arg.when] if arg.when else [])
+            yield arg, conditions
+            if getattr(arg, "arguments", None) is not None:
+                yield from walk(arg.arguments, conditions)
+
+    outer = [item.when] if item.when else []
+    yield from walk(item.arguments, outer)
+    if item.clean_after is not None:
+        yield from walk(item.clean_after, outer)
+
+
+def _count_when(node: Any) -> int:
+    """Number of ``when`` keys anywhere in a step as written in the YAML."""
+    if isinstance(node, dict):
+        return sum(
+            1 if key == "when" else _count_when(value)
+            for key, value in node.items()
+        )
+    if isinstance(node, list):
+        return sum(_count_when(value) for value in node)
+    return 0
+
+
+def argument_uses(
+    pipeline: Any, templates: bool = False
+) -> dict[str, list[list[Any]]]:
+    """Names of the arguments a pipeline uses, with the conditions of each use.
+
+    Args:
+        pipeline: Pipeline object
+        templates: Also the variables of the templates and of the counts, as
+            asked by ``pype run``. They follow the argument they make.
+
+    Returns:
+        Dictionary of argument name -> one list of ``when`` for each use, empty
+        where it is always used
+    """
+    uses: dict[str, list[list[Any]]] = {}
+    for item in pipeline.pipelineitems:
+        for arg, conditions in _walk_arguments(item):
+            if isinstance(arg.value, str):
+                name = get_arg_from_string(arg.value)["arg"]
+                if name:
+                    uses.setdefault(name, []).append(conditions)
+    if templates:
+        made_from = [
+            (name, template_variables(spec.get("template", "")))
+            for name, spec in (pipeline.info.get("template_paths") or {}).items()
+        ]
+        for name, variables in made_from:
+            for variable in variables:
+                uses.setdefault(variable, []).extend(uses.get(name, [[]]))
+        for name, counted in template_counts(pipeline.info).items():
+            if name in uses:
+                uses.setdefault(counted, []).extend(uses[name])
+    return uses
+
+
+def describe_when(when: dict[str, Any]) -> str:
+    """A ``when`` as the options to write on the command line."""
+    words = []
+    for name, wanted in when.items():
+        wanted = wanted if isinstance(wanted, list) else [wanted]
+        if not all(isinstance(v, bool) for v in wanted):
+            words.append("--%s %s" % (name, "/".join(map(str, wanted))))
+        elif len(set(wanted)) == 1:
+            words.append(("--%s" if wanted[0] else "no --%s") % name)
+    return ", ".join(words)
+
+
+def path_notes(pipeline: Any, templates: bool = False) -> dict[str, str]:
+    """Help text for the arguments that are used only with some switches."""
+    if not getattr(pipeline, "switches", None):
+        return {}
+    notes = {}
+    for name, uses in argument_uses(pipeline, templates).items():
+        if all(uses):
+            paths = dict.fromkeys(
+                ", ".join(dict.fromkeys(map(describe_when, conditions)))
+                for conditions in uses
+            )
+            notes[name] = " (only with %s)" % " or ".join(paths)
+    return notes
+
+
+def add_switches(pipeline: Any, parser: ArgumentParser) -> None:
+    """Add ``info.switches`` to a parser, in their own group."""
+    if not getattr(pipeline, "switches", None):
+        return
+    group = parser.add_argument_group(
+        title="Switches", description="Choose what the pipeline runs"
+    )
+    for name, description in pipeline.switches.items():
+        choices = (pipeline.info.get("choices") or {}).get(name)
+        if choices is None:
+            group.add_argument(
+                "--%s" % name, dest=name, help=description, action="store_true"
+            )
+            continue
+        choices = [str(choice) for choice in choices]
+        default = (pipeline.info.get("defaults") or {}).get(name)
+        description = "%s. Choices: %s" % (description, ", ".join(choices))
+        if default is not None:
+            description = "%s. Default: %s" % (description, default)
+        group.add_argument(
+            "--%s" % name,
+            dest=name,
+            help=description,
+            choices=choices,
+            default=None if default is None else str(default),
+            required=default is None,
+        )
+
+
+def choose_path(
+    pipeline: Any,
+    build_parser: Callable[[], ArgumentParser],
+    argv: list[str],
+    templates: bool = False,
+) -> None:
+    """Read the switches from the command line and keep only their path.
+
+    An argument is required only if something that is switched on uses it, and
+    refused if nothing does: a forgotten normal sample, or a forgotten switch,
+    stops here and never changes the analysis silently. Does nothing for a
+    pipeline without switches.
+
+    Args:
+        pipeline: Pipeline object, changed in place
+        build_parser: Returns a new parser for the pipeline as it is now
+        argv: Command line arguments of the pipeline
+        templates: True if the parser asks for the template variables
+    """
+    if not getattr(pipeline, "switches", None):
+        return
+    parser = build_parser()
+    for action in parser._actions:
+        if action.dest not in pipeline.switches:
+            action.required = False
+    values = vars(parser.parse_args(argv))
+
+    before = argument_uses(pipeline, templates)
+    pipeline.switch_off(values)
+    off = set(before) - set(argument_uses(pipeline, templates))
+
+    chosen = describe_when({name: values[name] for name in pipeline.switches})
+    unused = [
+        "--%s" % action.dest
+        for action in parser._actions
+        if action.dest in off
+        and action.dest not in pipeline.switches
+        and not is_unset(values[action.dest])
+        and str(values[action.dest]) != str(action.default)
+    ]
+    if unused:
+        parser.error("not used with %s: %s" % (chosen, ", ".join(unused)))
+    missing = [
+        "--%s" % action.dest
+        for action in build_parser()._actions
+        if action.required and values.get(action.dest) is None
+    ]
+    if missing:
+        parser.error("required with %s: %s" % (chosen, ", ".join(missing)))
+
+
 def dump_arguments(
     item_arguments: PipelineItemArguments, pipeline_item: Optional[Any] = None
 ) -> list[Any]:
@@ -634,6 +817,8 @@ class PipelineItem:
             self.arguments.add_argument(argument, arg_type)
 
         self.type = item["type"]
+        # Switch values this step needs, see Pipeline.switch_off
+        self.when: Optional[dict[str, Any]] = item.get("when")
         self.jobs = []
         self.requirements = {}
         self.depends_on = item.get("depends_on", [])
@@ -833,6 +1018,10 @@ class Pipeline:
             template_counts(self.info)
         except ValueError as e:
             raise PipelineError(str(e), self.__name__) from e
+        # Arguments that choose which steps and arguments are part of the run
+        self.switches: dict[str, str] = self.info.get("switches") or {}
+        # Steps removed by switch_off -> what they depended on
+        self.off_steps: dict[str, list[str]] = {}
         self.pipelineitems = []
         self.step_map = {}  # Map of step_id -> PipelineItem for DAG execution
 
@@ -859,6 +1048,185 @@ class Pipeline:
 
         if hasattr(self, "steps"):
             self._validate_dependencies()
+        self._validate_switches()
+
+    def _validate_switches(self) -> None:
+        """Check ``info.switches`` and every ``when``, so a typo stops the load.
+
+        Raises:
+            PipelineError: With the step in its context, for the line number
+        """
+
+        def fail(message: str, step_id: Any = None, key: Any = None) -> None:
+            raise PipelineError(
+                message, self.__name__, step_id=step_id, key=key
+            )
+
+        if not isinstance(self.switches, dict):
+            fail("switches must map each name to its description")
+        if self.switches and not hasattr(self, "steps"):
+            fail("switches need 'steps' (API 2.1.0)")
+        choices = self.info.get("choices") or {}
+        defaults = self.info.get("defaults") or {}
+        for name, description in self.switches.items():
+            if not isinstance(description, str) or not description.strip():
+                fail("Switch '%s' needs a description" % name, key=name)
+            for section in (
+                "arguments",
+                "template_arguments",
+                "template_paths",
+                "nargs",
+                "batches",
+            ):
+                if name in (self.info.get(section) or {}):
+                    fail(
+                        "Switch '%s' can't be in '%s' too" % (name, section),
+                        key=name,
+                    )
+            if name not in choices:
+                continue
+            values = choices[name]
+            if (
+                not isinstance(values, list)
+                or not values
+                or any(isinstance(v, (bool, type(None))) for v in values)
+            ):
+                fail(
+                    "The choices of switch '%s' must be a list of names, with "
+                    "quotes for words like yes, no, on and off" % name,
+                    key=name,
+                )
+            if name in defaults and str(defaults[name]) not in map(str, values):
+                fail(
+                    "The default of switch '%s' is '%s', not one of its "
+                    "choices: %s"
+                    % (name, defaults[name], ", ".join(map(str, values))),
+                    key=name,
+                )
+
+        if not hasattr(self, "steps"):
+            return
+        for item in self.pipelineitems:
+            found = [(item.when, "")] if item.when is not None else []
+            for arg, _ in _walk_arguments(item):
+                if arg.when is None:
+                    continue
+                if arg.type == "batch_arg":
+                    fail(
+                        "Step '%s': 'when' can't be on a whole batch argument "
+                        "('%s'), use two steps" % (item.step_id, arg.key),
+                        item.step_id,
+                        arg.key,
+                    )
+                found.append((arg.when, " ('%s')" % arg.key))
+            for when, where in found:
+                where = "Step '%s'%s: " % (item.step_id, where)
+                if not isinstance(when, dict) or not when:
+                    fail(
+                        where + "'when' must map a switch to its value",
+                        item.step_id,
+                        "when",
+                    )
+                for name, wanted in when.items():
+                    if name not in self.switches:
+                        close = get_close_matches(str(name), self.switches, 1)
+                        fail(
+                            where
+                            + "'%s' is not declared in info.switches" % name
+                            + (", did you mean '%s'?" % close[0] if close else ""),
+                            item.step_id,
+                            name,
+                        )
+                    wanted = wanted if isinstance(wanted, list) else [wanted]
+                    if name in choices:
+                        allowed = [str(v) for v in choices[name]]
+                        wrong = [v for v in wanted if str(v) not in allowed]
+                    else:
+                        allowed = ["true", "false"]
+                        wrong = [v for v in wanted if not isinstance(v, bool)]
+                    if wrong or not wanted:
+                        fail(
+                            where
+                            + "switch '%s' can't be '%s', only: %s"
+                            % (
+                                name,
+                                ", ".join(map(str, wrong)),
+                                ", ".join(allowed),
+                            ),
+                            item.step_id,
+                            name,
+                        )
+            if _count_when(self.steps[item.step_id]) != len(found):
+                fail(
+                    "Step '%s' has a 'when' in a place where it is not read: "
+                    "it goes on the step or next to the 'value' of an argument"
+                    % item.step_id,
+                    item.step_id,
+                    "when",
+                )
+
+    def switch_off(self, values: dict[str, Any]) -> None:
+        """Keep only the steps and arguments of the chosen path.
+
+        What is left is the pipeline as if it was written for these values, so
+        nothing after this has to know about ``when``. A step that depended on
+        a removed one depends on what that one depended on.
+
+        Args:
+            values: Value of each switch
+        """
+        before = set(argument_uses(self, templates=True))
+        before_steps = set(argument_uses(self))
+
+        def inherit(deps: list[str]) -> list[str]:
+            kept: list[str] = []
+            for dep in deps:
+                head = dep.split(".", 1)[0]
+                kept += self.off_steps.get(head, [dep])
+            return list(dict.fromkeys(kept))
+
+        items = []
+        for item in self.pipelineitems:  # dependencies first
+            deps = inherit(item.depends_on)
+            if not when_matches(item.when, values):
+                self.off_steps[item.step_id] = deps
+                self.step_map.pop(item.step_id, None)
+                continue
+            item.depends_on = deps
+            # ponytail: the steps inherited from a removed aligned one are not
+            # aligned, every iteration waits for all of theirs
+            item.batch_align = {
+                dep: key
+                for dep, key in item.batch_align.items()
+                if dep.split(".", 1)[0] not in self.off_steps
+            }
+            item.arguments.switch_off(values)
+            if item.clean_after is not None:
+                item.clean_after.switch_off(values)
+            items.append(item)
+        self.pipelineitems = items
+
+        info = dict(self.info)
+        off = before_steps - set(argument_uses(self))
+        if "template_paths" in info:
+            info["template_paths"] = {
+                k: v for k, v in info["template_paths"].items() if k not in off
+            }
+        self.info = info
+        off = before - set(argument_uses(self, templates=True))
+        if info.get("template_extra_paths"):
+            info["template_extra_paths"] = [
+                path
+                for path in info["template_extra_paths"]
+                if off.isdisjoint(template_variables(path))
+            ]
+        counts = template_counts(info)
+        if off.intersection(counts.values()):
+            info["template_arguments"] = {
+                k: v
+                for k, v in info["template_arguments"].items()
+                if counts.get(k) not in off
+            }
 
     def _validate_dependencies(self) -> None:
         """Validate every depends_on entry (API 2.1.0 flat DAG).
@@ -1128,6 +1496,16 @@ class Pipeline:
         if jobs is None:
             jobs = []
 
+        choose_path(
+            self,
+            lambda: pipeline_argparse_ui(
+                self, ArgumentParser(prog="pype").add_subparsers(), log
+            ),
+            argv,
+        )
+        for step_id in self.off_steps:
+            log.log.info("Step '%s' is switched off" % step_id)
+
         log.log.info("Prepare argument parser for pipeline")
         parse_snippets = pipeline_argparse_ui(self, parser, log)
         log.log.info("Parse arguments %s" % ", ".join(str(a) for a in argv))
@@ -1258,6 +1636,17 @@ class Pipeline:
             if not item.step_id or item.step_id not in depended_step_ids:
                 self.__results__ += results if results else []
 
+        # A parent can depend on a step that is switched off: it waits for what
+        # that step depended on.
+        for step_id, deps in self.off_steps.items():
+            inherited: list[Any] = []
+            for dep in deps:
+                inherited += _resolve_dep(dep, step_results, step_children)
+            if not deps:
+                inherited = list(jobs) if isinstance(jobs, list) else [jobs]
+            step_results[step_id] = list(dict.fromkeys(inherited))
+            step_children[step_id] = ({OFF_STEP: step_results[step_id]}, {})
+
         # Expose this pipeline's step maps so a parent pipeline can resolve dotted
         # dependencies that reference our steps.
         self.__step_results__ = step_results
@@ -1279,6 +1668,8 @@ def pipeline_argparse_ui(
         add_help=False,
         formatter_class=RawTextHelpFormatter,
     )
+    add_switches(pipeline, parse_snippets)
+    notes = path_notes(pipeline)
     log.log.info("Retrieve all arguments required in the pipeline snippets")
     arguments = []
     arguments_items = []
@@ -1332,7 +1723,7 @@ def pipeline_argparse_ui(
         arg_str_dict = get_arg_from_string(arg)
         arg = arg_str_dict["arg"]
         arg_type = arg_str_dict["arg_type"]
-        if arg is not None:
+        if arg is not None and arg not in getattr(pipeline, "switches", {}):
             try:
                 description = "%s, type: %s" % (
                     pipeline.info["arguments"][arg],
@@ -1340,6 +1731,7 @@ def pipeline_argparse_ui(
                 )
             except KeyError:
                 description = "%s, type: %s" % (arg, arg_type)
+            description += notes.get(arg, "")
             try:
                 default_val = pipeline.info["defaults"][arg]
                 description = "%s. Default: %s" % (description, default_val)

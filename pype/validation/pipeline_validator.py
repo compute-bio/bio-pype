@@ -10,6 +10,7 @@ import logging
 import os
 import re
 from copy import copy
+from itertools import islice, product
 from pathlib import Path
 from typing import Any, Optional
 
@@ -30,11 +31,15 @@ from pype.utils.arguments import get_arg_from_string, is_unset
 from pype.utils.introspect import get_pipeline_interface, get_snippet_interface
 from pype.utils.pipeline import (
     Pipeline,
+    _walk_arguments,
+    argument_uses,
+    describe_when,
     pipeline_argparse_ui,
     step_arguments,
 )
 from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
+from pype.utils.templates import template_variables
 from pype.validation.context import WorkspaceIndex
 from pype.validation.core import (
     Diagnostic,
@@ -380,10 +385,104 @@ class PipelineValidator(DiagnosticCollector):
         if not self.pipeline:
             return
 
-        for item in self.pipeline.pipelineitems:
-            self._validate_item_arguments(item)
-            self._validate_final_outputs(item)
+        if self.pipeline.switches:
+            self._validate_paths()
+        else:
+            for item in self.pipeline.pipelineitems:
+                self._validate_item_arguments(item)
+                self._validate_final_outputs(item)
         self._validate_flag_defaults()
+
+    def _validate_paths(self) -> None:
+        """Validate each path of a pipeline with switches as its own pipeline.
+
+        A problem of some paths only is reported once, with the switches of
+        the first path that has it.
+        """
+        pipeline = self.pipeline
+        names = list(pipeline.switches)
+        choices = pipeline.info.get("choices") or {}
+        reported, self.diagnostics = self.diagnostics, []
+        seen: dict[Any, list[Any]] = {}
+        total = 0
+        # ponytail: the first 64 combinations, one by one; enough for 6 flags
+        for values in islice(
+            product(*(choices.get(name, [True, False]) for name in names)), 64
+        ):
+            total += 1
+            path = dict(zip(names, values))
+            one = Pipeline(
+                pipeline.__path__,
+                pipeline.__name__,
+                self.pype_snippets_modules,
+                pype_pipelines=self.pype_pipelines,
+            )
+            one.switch_off(path)
+            self.diagnostics = []
+            for item in one.pipelineitems:
+                self._validate_item_arguments(item)
+                self._validate_final_outputs(item)
+                self._validate_off_snippets(item, one)
+            for key, found in {
+                (d.code, d.location.line, d.message): d
+                for d in self.diagnostics
+            }.items():
+                seen.setdefault(key, [found, path, 0])[2] += 1
+        for found, path, count in seen.values():
+            if count < total:
+                found.message += " (with %s)" % describe_when(path)
+            reported.append(found)
+        self.diagnostics = reported
+        self._validate_unused_switches()
+
+    def _validate_off_snippets(self, item: Any, path: Pipeline) -> None:
+        """Warn if a step reads the result of a step that is switched off.
+
+        Only a warning: the file can be there already, e.g. with a switch that
+        skips an alignment.
+        """
+        running = {step.name for step in path.pipelineitems}
+        off = {
+            self.pipeline.step_map[step_id].name
+            for step_id in path.off_steps
+        } - running
+        for arg, _ in _walk_arguments(item):
+            if arg.type != "composite_arg":
+                continue
+            snippet = arg.argument["pipeline_arg"]["snippet_name"]
+            if snippet in off:
+                self._add_diagnostic(
+                    DiagnosticSeverity.WARNING,
+                    self._get_line_nr(snippet, in_step=item.step_id),
+                    0,
+                    10,
+                    f"Argument '{arg.key}' of step '{item.step_id}' reads a "
+                    f"result of '{snippet}', which is switched off: add the "
+                    "same 'when' to the argument, unless the file is there "
+                    "already",
+                    "result-of-switched-off-step",
+                )
+
+    def _validate_unused_switches(self) -> None:
+        """Warn about a switch that changes nothing."""
+        uses = argument_uses(self.pipeline, templates=True)
+        used = set(uses)
+        for item in self.pipeline.pipelineitems:
+            used.update(item.when or {})
+            for _, conditions in _walk_arguments(item):
+                used.update(*conditions)
+        for path in self.pipeline.info.get("template_extra_paths") or []:
+            used.update(template_variables(path))
+        for name in self.pipeline.switches:
+            if name not in used:
+                self._add_diagnostic(
+                    DiagnosticSeverity.WARNING,
+                    self._get_line_nr(f"{name}:", in_step="switches"),
+                    0,
+                    10,
+                    f"Switch '{name}' is not used in any 'when' or argument",
+                    "unused-switch",
+                )
 
     def _validate_flag_defaults(self) -> None:
         """A flag (store_true) is off unless given: no default can turn it on.
@@ -399,6 +498,9 @@ class PipelineValidator(DiagnosticCollector):
             if getattr(arg, "action", None) == "store_true"
             and isinstance(arg.value, str)
         }
+        flags |= set(self.pipeline.switches) - set(
+            self.pipeline.info.get("choices") or {}
+        )
         for name in sorted(flags & set(defaults)):
             value = defaults[name]
             if is_unset(value) or str(value).lower() in ("false", "0", ""):
@@ -408,8 +510,8 @@ class PipelineValidator(DiagnosticCollector):
                 self._get_line_nr(f"{name}:", in_step="defaults"),
                 0,
                 10,
-                f"The default of '{name}' is ignored: it is a flag "
-                "(action: store_true), false unless it is given",
+                f"The default of '{name}' is ignored: it is a flag, "
+                "false unless it is given",
                 "flag-default-ignored",
             )
 

@@ -46,7 +46,13 @@ from pype.modules.pipelines import (
     _get_queue_system,
 )
 from pype.utils.arguments import compose_batch_description, get_arg_from_string
-from pype.utils.pipeline import get_pipelines, step_arguments
+from pype.utils.pipeline import (
+    add_switches,
+    choose_path,
+    get_pipelines,
+    path_notes,
+    step_arguments,
+)
 from pype.utils.templates import (
     create_template_directories,
     resolve_templates,
@@ -130,7 +136,10 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
     # A count is computed from its list argument, which the user must give
     counts = template_counts(pipeline.info)
     template_variables_set.update(counts.values())
-    auto_injected = {"profile_name", *counts}
+    switches = getattr(pipeline, "switches", {})
+    auto_injected = {"profile_name", *counts, *switches}
+    add_switches(pipeline, parser)
+    notes = path_notes(pipeline, templates=True)
     user_input_arg_objs = []
     user_input_arg_names = set()
 
@@ -234,6 +243,7 @@ def build_run_argparse(pipeline: Any, parser: ArgumentParser) -> ArgumentParser:
         # Add type info to description (but not for boolean flags)
         if arg_type and arg_obj.action not in ["store_true", "store_false"]:
             description = "%s, type: %s" % (description, arg_type)
+        description += notes.get(arg_name, "")
 
         # Check if it has a default value
         default_val = None
@@ -421,10 +431,19 @@ def run_args(
         if used_pipeline in templated_pipelines.keys():
             pipeline = templated_pipelines[used_pipeline]
             pipeline_parser = lastparsers.choices[used_pipeline]
-            build_run_argparse(pipeline, pipeline_parser)
-
             if not extra:
+                build_run_argparse(pipeline, pipeline_parser)
                 return pipeline_parser.print_help()
+
+            choose_path(
+                pipeline,
+                lambda: build_run_argparse(
+                    pipeline, ArgumentParser(prog="pype run %s" % used_pipeline)
+                ),
+                extra,
+                templates=True,
+            )
+            build_run_argparse(pipeline, pipeline_parser)
 
             profile_obj = _get_profile_object(profile)
 
@@ -472,7 +491,7 @@ def run_args(
                 full_argv = []
 
                 # Get all actual pipeline arguments (from %(name)s tags in steps)
-                all_step_args = set()
+                all_step_args = set(pipeline.switches)
                 for item in pipeline.pipelineitems:
                     arguments_items = step_arguments(item)
                     for arg in arguments_items:
