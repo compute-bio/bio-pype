@@ -26,9 +26,13 @@ from pype.exceptions import (
     SnippetResultsTemplateSobstitutionError,
 )
 from pype.misc import _DummyLog, _DummyProfile
-from pype.utils.arguments import get_arg_from_string
+from pype.utils.arguments import get_arg_from_string, is_unset
 from pype.utils.introspect import get_pipeline_interface, get_snippet_interface
-from pype.utils.pipeline import Pipeline, pipeline_argparse_ui
+from pype.utils.pipeline import (
+    Pipeline,
+    pipeline_argparse_ui,
+    step_arguments,
+)
 from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
 from pype.validation.context import WorkspaceIndex
@@ -351,7 +355,10 @@ class PipelineValidator(DiagnosticCollector):
         except PipelineError as e:
             self._add_diagnostic(
                 DiagnosticSeverity.ERROR,
-                0,
+                self._get_line_nr(
+                    str(e.context.get("key") or ""),
+                    in_step=e.context.get("step_id"),
+                ),
                 0,
                 10,
                 f"Pipeline structure error: {e}",
@@ -376,6 +383,35 @@ class PipelineValidator(DiagnosticCollector):
         for item in self.pipeline.pipelineitems:
             self._validate_item_arguments(item)
             self._validate_final_outputs(item)
+        self._validate_flag_defaults()
+
+    def _validate_flag_defaults(self) -> None:
+        """A flag (store_true) is off unless given: no default can turn it on.
+
+        ``defaults`` is not read for flags, so a true value there would be
+        ignored without a word.
+        """
+        defaults = self.pipeline.info.get("defaults") or {}
+        flags = {
+            get_arg_from_string(arg.value)["arg"]
+            for item in self.pipeline.pipelineitems
+            for arg in step_arguments(item)
+            if getattr(arg, "action", None) == "store_true"
+            and isinstance(arg.value, str)
+        }
+        for name in sorted(flags & set(defaults)):
+            value = defaults[name]
+            if is_unset(value) or str(value).lower() in ("false", "0", ""):
+                continue
+            self._add_diagnostic(
+                DiagnosticSeverity.ERROR,
+                self._get_line_nr(f"{name}:", in_step="defaults"),
+                0,
+                10,
+                f"The default of '{name}' is ignored: it is a flag "
+                "(action: store_true), false unless it is given",
+                "flag-default-ignored",
+            )
 
     def _validate_final_outputs(self, item: Any) -> None:
         """Check every ``final_outputs`` key against the snippet's results.

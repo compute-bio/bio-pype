@@ -409,6 +409,9 @@ Full reference: :ref:`profile_specs`.
      bwa_mem3_idx: '%(genome_dir)s/bwa_mem3_idx_hg38'
    programs: {}
 
+- The names differ from a pipeline's ``composite_arg``: here ``snippet``,
+  ``args`` and ``results_key``, there ``snippet_name``, ``result_arguments`` and
+  ``result_key``.
 - Every ``files`` entry is a build recipe; a hard coded path belongs in a hand
   written profile instead.
 - CLI flags are discovered from the ``%(key)s`` references that nothing in the

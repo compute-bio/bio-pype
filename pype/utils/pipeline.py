@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 from copy import copy
+from difflib import get_close_matches
 from pathlib import Path
 from pydoc import locate
 from typing import Any, Optional
@@ -351,6 +352,40 @@ def topological_sort(steps_dict: dict[str, Any]) -> list[str]:
     return sorted_steps
 
 
+OPTIONAL_STEP_KEYS = (
+    "requirements",
+    "mute",
+    "final_outputs",
+    "batch_align",
+    "clean_after",
+)
+STEP_KEYS = ("name", "type", "arguments", "depends_on") + OPTIONAL_STEP_KEYS
+
+
+def check_step_keys(steps: dict[str, Any], pipeline_name: str) -> None:
+    """Raise a PipelineError on a step key that does not exist.
+
+    A misspelled key would otherwise be ignored, and the pipeline would run
+    without what it asks for (a dependency, a final output).
+    """
+    for step_id, step in steps.items():
+        for key in step:
+            if key in STEP_KEYS:
+                continue
+            close = get_close_matches(str(key), STEP_KEYS, 1)
+            hint = (
+                "did you mean '%s'?" % close[0]
+                if close
+                else "the valid keys are %s" % ", ".join(STEP_KEYS)
+            )
+            raise PipelineError(
+                "Unknown key '%s' in step '%s': %s" % (key, step_id, hint),
+                pipeline_name,
+                step_id=step_id,
+                key=key,
+            )
+
+
 def build_dag_structure(steps: dict[str, Any]) -> list[dict[str, Any]]:
     """Build flat DAG structure for pipeline execution.
 
@@ -377,16 +412,7 @@ def build_dag_structure(steps: dict[str, Any]) -> list[dict[str, Any]]:
             "depends_on": step.get("depends_on", []),  # Store as flat list
         }
         # Copy optional fields
-        if "requirements" in step:
-            item["requirements"] = step["requirements"]
-        if "mute" in step:
-            item["mute"] = step["mute"]
-        if "final_outputs" in step:
-            item["final_outputs"] = step["final_outputs"]
-        if "batch_align" in step:
-            item["batch_align"] = step["batch_align"]
-        if "clean_after" in step:
-            item["clean_after"] = step["clean_after"]
+        item.update({k: step[k] for k in OPTIONAL_STEP_KEYS if k in step})
 
         items.append(item)
 
@@ -813,6 +839,7 @@ class Pipeline:
         # Handle both API 2.1.0 (steps with depends_on) and API 2.0.0 (items with nested dependencies)
         if hasattr(self, "steps"):
             # API 2.1.0: Use DAG structure for proper execution ordering
+            check_step_keys(self.steps, self.__name__)
             self.items = build_dag_structure(self.steps)
         elif hasattr(self, "items"):
             # API 2.0.0: items are already in the correct nested structure, keep as-is
@@ -859,6 +886,17 @@ class Pipeline:
                     "clean_after",
                     "clean_after is only valid on a snippet, not a %s"
                     % types[step_id],
+                    self.__name__,
+                )
+            if self.steps[step_id].get("final_outputs") and types[
+                step_id
+            ] in ("pipeline", "batch_pipeline"):
+                raise PipelineDependencyError(
+                    step_id,
+                    "final_outputs",
+                    "final_outputs is only valid on a snippet or "
+                    "batch_snippet, not a %s: declare it on the steps of the "
+                    "pipeline it runs" % types[step_id],
                     self.__name__,
                 )
             align = _normalize_batch_align(

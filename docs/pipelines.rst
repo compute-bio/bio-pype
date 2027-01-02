@@ -25,10 +25,21 @@ Info Section
 **Optional fields:**
 
 - ``arguments``: Documentation for pipeline arguments
-- ``defaults``: Default values for arguments
+- ``defaults``: Default values for arguments. Not for a flag
+  (``action: store_true``), which is false unless it is given
+- ``choices``: Accepted values of an argument
+- ``nargs``: Arguments that take more than one value (``'+'``, ``'*'``)
 - ``batches``: Batch processing configurations
 
-Example with all fields:
+Only for ``pype run`` (see :ref:`run`):
+
+- ``template_paths``: Paths made from other arguments
+- ``template_arguments``: Arguments used in the templates
+- ``template_extra_paths``: List of folders to create before the run, for a
+  snippet that needs one and does not create it. Same syntax as a template, but
+  it can only use the arguments, not the ``template_paths``
+
+Example:
 
 .. code-block:: yaml
 
@@ -771,7 +782,8 @@ Info Section
 
 **Required:** ``description``, ``api``
 
-**Optional:** ``arguments``, ``defaults``, ``batches``
+**Optional:** ``arguments``, ``defaults``, ``choices``, ``nargs``, ``batches``,
+``template_paths``, ``template_arguments``, ``template_extra_paths``
 
 Step Structure (API 2.1.0)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -787,8 +799,12 @@ Step Structure (API 2.1.0)
        clean_after: [paths_to_remove_when_done]              # optional, snippet only
        batch_align: {dep_step: shared_key}                   # optional, batch steps
        mute: true                                            # optional
+       requirements: {mem: 64gb}                             # optional
        arguments:
          --arg: value
+
+Any other key is an error when the pipeline is loaded. ``final_outputs`` goes on
+the steps that run a snippet: for a sub-pipeline, declare it inside that pipeline.
 
 See :ref:`final_outputs` for ``final_outputs`` and the run manifest.
 
