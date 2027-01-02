@@ -1,0 +1,21 @@
+info:
+  description: samples that share the job of their first step
+  date: '2027-01-02'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    shared_fa: File shared by all the samples, made once
+    out_fa: Deliverables, one for each sample
+  nargs:
+    out_fa: '+'
+steps:
+  step_samples:
+    name: prune_shared_sub
+    type: batch_pipeline
+    arguments:
+      --input_fa: '%(input_fa)s'
+      --shared_fa: '%(shared_fa)s'
+      --input_batch:
+        type: batch_list_arg
+        value:
+          --out_fa: '%(out_fa)s'

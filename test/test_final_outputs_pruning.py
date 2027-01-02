@@ -178,6 +178,23 @@ class TestFinalOutputsPruning(PruningCase):
             "step_a feeds step_b, which must run, so it must run too",
         )
 
+    def test_skipped_step_does_not_prune_what_others_need(self):
+        """step_b is skipped, and hands step_a's job on to step_c.
+
+        step_c is finalized, so step_b is not needed, but step_a's job is not
+        step_b's own: step_d still needs it.
+        """
+        _touch(self.b_fa)
+        _touch(self.c_fa)
+        jobs = self.run_pipeline("prune_fork_test", ["--d_fa", self.d_fa])
+        self.assertEqual({"a.fa": "pending", "d.fa": "pending"}, jobs)
+
+    def test_skipped_step_still_prunes_an_unneeded_feeder(self):
+        _touch(self.b_fa)
+        _touch(self.c_fa)
+        jobs = self.run_pipeline("prune_chain_test")
+        self.assertEqual({}, jobs)
+
 
 class TestBatchFinalOutputs(PruningCase):
     """A batch step tags final_outputs once, but each iteration finishes
@@ -266,6 +283,35 @@ class TestBatchFinalOutputs(PruningCase):
             jobs.get("a.fa"),
             "step_a feeds the iteration that still has to run",
         )
+
+
+class TestSharedJob(PruningCase):
+    """A job shared by the samples of a batch (same snippet, same outputs)."""
+
+    def run_samples(self, done, n=2):
+        outs = [os.path.join(WORK, "o%d.fa" % i) for i in range(n)]
+        for i in done:
+            _touch(outs[i])
+        argv = ["--queue", "dry_run", "--log", LOG_ROOT, "prune_shared_test"]
+        argv += ["--input_fa", self.input_fa, "--shared_fa", self.a_fa]
+        pipelines(self.subparsers, None, argv + ["--out_fa"] + outs, "test_path")
+        run = sorted(os.listdir(LOG_ROOT))[-1]
+        with open(os.path.join(LOG_ROOT, run, "pipeline_runtime.yaml")) as fh:
+            data = yaml.safe_load(fh) or {}
+        return sorted(
+            os.path.basename(re.search(r"-o (\S+)", j["command"]).group(1))
+            for k, j in data.items()
+            if not k.startswith("__")
+        )
+
+    def test_first_sample_done(self):
+        self.assertEqual(["a.fa", "o1.fa"], self.run_samples([0]))
+
+    def test_last_sample_done(self):
+        self.assertEqual(["a.fa", "o0.fa"], self.run_samples([1]))
+
+    def test_all_samples_done(self):
+        self.assertEqual([], self.run_samples([0, 1]))
 
 
 class TestFinalOutputsMisconfiguration(PruningCase):

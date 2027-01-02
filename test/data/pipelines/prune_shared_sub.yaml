@@ -1,0 +1,25 @@
+info:
+  description: one sample, its first step makes a file shared by all the samples
+  date: '2027-01-02'
+  api: 2.1.0
+  arguments:
+    input_fa: Input fasta
+    shared_fa: File shared by all the samples, made once
+    out_fa: Deliverable of the sample
+steps:
+  step_shared:
+    name: lower_fa
+    type: snippet
+    arguments:
+      '-i': '%(input_fa)s'
+      '-o': '%(shared_fa)s'
+  step_final:
+    name: reverse_fa
+    type: snippet
+    depends_on:
+    - step_shared
+    final_outputs:
+    - out
+    arguments:
+      '-i': '%(shared_fa)s'
+      '-o': '%(out_fa)s'

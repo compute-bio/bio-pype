@@ -74,6 +74,9 @@ class PipelineRegistry:
         # Qualified steps with at least one final output missing: they have to
         # run, so neither they nor what feeds them can be pruned.
         self.missing_finals: set = set()
+        # Jobs of the steps found unnecessary. Only candidates: a job can have
+        # consumers that are not submitted yet, so _prune_orphan_jobs decides.
+        self.prunable_jobs: set = set()
         # Stack of enclosing step ids, pushed by exec_pipeline_unit around a
         # sub-pipeline run. Registration is sequential, so a plain stack is
         # enough; nothing here is touched once jobs are executing.
@@ -936,10 +939,9 @@ class Pipeline:
         step_to_downstream: dict[str, list[str]],
         step_results: dict[str, Any],
         registry: PipelineRegistry,
-        runtime_file: str,
         log: Any,
     ) -> None:
-        """Cancel pending YAML jobs upstream of a finalized step.
+        """Mark the jobs upstream of a finalized step as candidates to prune.
 
         Walks backward through the pipeline items. A step is prunable when:
         - ALL its downstream steps are already prunable, AND EITHER
@@ -947,8 +949,9 @@ class Pipeline:
           - all its declared final outputs are present on disk (already done).
 
         Steps whose finals are missing are never pruned — they still need to run.
-        Only jobs with status 'pending' in the YAML are cancelled; submitted or
-        running jobs are left alone.
+        The jobs are only marked here: a step can hold a job that others need
+        too (a shared job, or the upstream job a skipped step hands on), and
+        those others may not be submitted yet.
         """
 
         # Collect all steps reachable backward from finalized_step_id
@@ -986,24 +989,14 @@ class Pipeline:
         if not prunable:
             return
 
-        rt = Runtime(runtime_file)
         for sid in prunable:
             run_ids = step_results.get(sid)
             if not run_ids or not isinstance(run_ids, list):
                 continue
-            for run_id in run_ids:
-                if not isinstance(run_id, str):
-                    continue
-                log.log.info(
-                    "Pruning step '%s' (%s): not needed, downstream finals present"
-                    % (sid, run_id[:8])
-                )
-                rt.update(
-                    run_id,
-                    JobStatus.CANCELLED.value,
-                    error_msg="Pruned: downstream finals already present",
-                )
-        rt.flush()
+            log.log.info(
+                "Step '%s' is not needed: downstream finals present" % sid
+            )
+            registry.prunable_jobs.update(run_ids)
 
     @staticmethod
     def _prune_orphan_jobs(
@@ -1012,14 +1005,14 @@ class Pipeline:
         """Remove the jobs that pruning made unnecessary from the runtime file.
 
         Nothing runs before the pipeline is fully assembled, so a pruned job
-        is dropped, not left behind as cancelled. First the jobs
-        ``_prune_upstream_jobs`` marked cancelled are joined by every pending
-        job that owns no final output, has at least one dependent and whose
-        dependents are all pruned. This works on the job graph, not on the
-        step tree, so it reaches feeders declared outside the sub-pipeline
-        that holds the finals. Jobs without dependents (qc, reports) are never
-        touched. Then the pruned jobs are deleted and no remaining job keeps
-        them as a dependency.
+        is dropped, not left behind as cancelled. A pending job is pruned when
+        it owns no final output, all its dependents are pruned, and it either
+        has dependents or was marked by ``_prune_upstream_jobs``. This
+        works on the job graph, not on the step tree, so it reaches feeders
+        declared outside the sub-pipeline that holds the finals, and it keeps
+        a marked job that something else still needs. Unmarked jobs without
+        dependents (qc, reports) are never touched. Then the pruned jobs are
+        deleted and no remaining job keeps them as a dependency.
         """
         final_run_ids = set()
         for row in registry.manifest:
@@ -1036,20 +1029,18 @@ class Pipeline:
             for dep in job.get("dependencies") or []:
                 dependents.setdefault(dep, []).append(run_id)
 
-        cancelled = JobStatus.CANCELLED.value
-        status = {run_id: job.get("status") for run_id, job in jobs.items()}
+        candidates = registry.prunable_jobs.union(dependents)
+        pruned: set = set()
         changed = True
         while changed:
             changed = False
-            for run_id, consumers in dependents.items():
-                if (
-                    status.get(run_id) == JobStatus.PENDING.value
-                    and run_id not in final_run_ids
-                    and all(status.get(c) == cancelled for c in consumers)
+            for run_id in candidates - pruned - final_run_ids:
+                status = jobs.get(run_id, {}).get("status")
+                if status == JobStatus.PENDING.value and pruned.issuperset(
+                    dependents.get(run_id, [])
                 ):
-                    status[run_id] = cancelled
+                    pruned.add(run_id)
                     changed = True
-        pruned = {r for r, st in status.items() if st == cancelled}
         if not pruned:
             return
 
@@ -1216,7 +1207,6 @@ class Pipeline:
                         step_to_downstream,
                         step_results,
                         registry,
-                        runtime_file,
                         log,
                     )
                     step_results[item.step_id] = []
