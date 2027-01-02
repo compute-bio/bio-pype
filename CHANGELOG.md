@@ -6,7 +6,7 @@ are folded into the next tagged release.
 
 Entries marked **Breaking** need action when upgrading.
 
-## Unreleased
+## 2.0.99rc16
 
 ### Added
 - Switches: one pipeline with more than one path, e.g. with or without a normal.
