@@ -30,6 +30,8 @@ Info Section
 - ``choices``: Accepted values of an argument
 - ``nargs``: Arguments that take more than one value (``'+'``, ``'*'``)
 - ``batches``: Batch processing configurations
+- ``switches``: Arguments that choose which steps and arguments are part of the
+  run, see :ref:`switches`
 
 Only for ``pype run`` (see :ref:`run`):
 
@@ -346,6 +348,138 @@ Steps/Items
                 cpu: 8
                 mem: "16GB"
                 walltime: "12:00:00"
+
+.. _switches:
+
+Switches: More Than One Path
+----------------------------
+
+A pipeline can have more than one path, e.g. with or without a normal sample.
+``info.switches`` declares what chooses the path, and ``when``, on a step or on
+an argument, says for which value it is part of the run:
+
+.. code-block:: yaml
+
+    info:
+      description: Somatic calls
+      api: 2.1.0
+      switches:
+        mode: Analysis with or without the normal
+      choices:
+        mode: [tumor_normal, tumor_only]
+      defaults:
+        mode: tumor_normal
+      template_arguments:
+        project_dir: Base folder path
+      template_paths:
+        calls_dir:
+          template: '%(project_dir)s/calls_%(mode)s'
+          type: directory
+    steps:
+      step_align_normal:
+        name: align
+        type: pipeline
+        when: {mode: tumor_normal}
+        arguments:
+          --sample: '%(sample_normal)s'
+          --bam: '%(bam_normal)s'
+      step_align_tumor:
+        name: align
+        type: pipeline
+        arguments:
+          --sample: '%(sample_tumor)s'
+          --bam: '%(bam_tumor)s'
+      step_call:
+        name: call_variants
+        type: snippet
+        depends_on: [step_align_normal, step_align_tumor]
+        arguments:
+          --tumor: '%(bam_tumor)s'
+          --normal:
+            when: {mode: tumor_normal}
+            value: '%(bam_normal)s'
+          --outdir: '%(calls_dir)s'
+
+The path is chosen before anything else. What remains is the pipeline you would
+have written for that path only: skipping, pruning, ``dry_run`` and ``resume``
+work as usual, and nothing of the other path is registered or created.
+
+**An argument is required only if something that is part of the run uses it, and
+refused if nothing does.** Here ``--sample_normal`` and ``--bam_normal`` are:
+
+- asked by default. If they are forgotten the command stops: ``required with
+  --mode tumor_normal: --sample_normal, --bam_normal``;
+- not asked with ``--mode tumor_only``. If they are given the command stops:
+  ``not used with --mode tumor_only: ...``.
+
+So a missing value never changes the analysis, only a switch does. Don't give
+``None`` as default to an argument that one path needs: it removes this check.
+
+Rules
+~~~~~
+
+- A switch has a name and a description, as in ``arguments``, and must be
+  declared. With ``choices`` it takes one of them, without it is a flag:
+  ``when: {exome: true}`` or ``when: {exome: false}``.
+- Without a default, a switch with ``choices`` must always be given.
+- More switches in one ``when`` must all match. A list means any of its values:
+  ``when: {aligner: [bwa, minimap2]}``.
+- On an argument, ``when`` goes next to ``value``. It works in a list, in
+  ``result_arguments``, inside a ``batch_list_arg`` and in ``clean_after`` too,
+  but not on a whole ``batch_list_arg`` or ``batch_file_arg``: use two steps.
+- To choose between two values, give both:
+
+  .. code-block:: yaml
+
+      --bed:
+        - when: {exome: true}
+          value: '%(targets)s'
+        - when: {exome: false}
+          value: '%(genome)s'
+
+- A step that depends on a removed step waits for what the removed step depended
+  on. It can wait for a bit more than needed, never for less.
+- A switch is also a normal argument: ``%(mode)s`` works in a template or to
+  pass it on.
+
+A mistake in a ``when`` (a switch that is not declared, a value it can't have)
+is an error when the pipeline is loaded. ``pype validate`` checks every path:
+e.g. it reports a snippet that requires ``--normal`` in the path without it.
+
+Sub-pipelines
+~~~~~~~~~~~~~
+
+A ``when`` sees only the switches of its own pipeline. Pass them on as any other
+argument (the names can be different), with the same ``when`` on the arguments
+of one path:
+
+.. code-block:: yaml
+
+    step_calls:
+      name: somatic_calls
+      type: pipeline
+      arguments:
+        --mode: '%(mode)s'
+        --bam_normal:
+          when: {mode: tumor_normal}
+          value: '%(bam_normal)s'
+        --exome:                      # a flag
+          value: '%(exome)s'
+          action: store_true
+
+The same check on the arguments is done for each sub-pipeline. In a
+``batch_pipeline`` the switch can be a column of the batch file, one value for
+each sample. Write ``None`` in the columns that a sample doesn't use.
+
+Things to know
+~~~~~~~~~~~~~~
+
+- A step is skipped if its results exist, whatever the switch. If two paths
+  write different results to the same place, the second run keeps those of the
+  first. Put the switch in the path, as ``calls_%(mode)s`` above.
+- ``pype validate`` sees what a snippet declares. If ``--normal`` is optional but
+  the code needs it, only a real run shows it.
+- Release candidates before ``2.0.99rc16`` ignore ``when`` and run every path.
 
 DAG Execution Model
 -------------------
@@ -783,7 +917,8 @@ Info Section
 **Required:** ``description``, ``api``
 
 **Optional:** ``arguments``, ``defaults``, ``choices``, ``nargs``, ``batches``,
-``template_paths``, ``template_arguments``, ``template_extra_paths``
+``switches``, ``template_paths``, ``template_arguments``,
+``template_extra_paths``
 
 Step Structure (API 2.1.0)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -798,6 +933,7 @@ Step Structure (API 2.1.0)
        final_outputs: [result_keys_to_tag_as_deliverables]   # optional
        clean_after: [paths_to_remove_when_done]              # optional, snippet only
        batch_align: {dep_step: shared_key}                   # optional, batch steps
+       when: {switch: value}                                 # optional, see Switches
        mute: true                                            # optional
        requirements: {mem: 64gb}                             # optional
        arguments:

@@ -9,6 +9,12 @@ Entries marked **Breaking** need action when upgrading.
 ## Unreleased
 
 ### Added
+- Switches: one pipeline with more than one path, e.g. with or without a normal.
+  `info.switches` declares a flag or a choice, and `when: {mode: tumor_only}` on
+  a step or on an argument says when it is part of the run. An argument is
+  required only if something that is part of the run uses it, and refused if
+  nothing does, so a forgotten sample stops the command and never changes the
+  analysis. `pype validate` checks every path.
 - `pype run`: an entry of `template_arguments` can be the number of values of an
   `nargs` argument, `n_tumors: {count: sample_name_tumor}`. With `%(n_tumors)s`
   in the path of a multi-sample output, adding a sample gives a new folder and

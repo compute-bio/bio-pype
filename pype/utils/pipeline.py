@@ -575,7 +575,7 @@ def step_arguments(item: Any) -> list:
     return arguments
 
 
-def _walk_arguments(item: Any) -> Any:
+def walk_arguments(item: Any) -> Any:
     """Yield every argument of a step, nested ones too, with its conditions.
 
     The conditions are the ``when`` of the step, of the arguments around it
@@ -623,7 +623,7 @@ def argument_uses(
     """
     uses: dict[str, list[list[Any]]] = {}
     for item in pipeline.pipelineitems:
-        for arg, conditions in _walk_arguments(item):
+        for arg, conditions in walk_arguments(item):
             if isinstance(arg.value, str):
                 name = get_arg_from_string(arg.value)["arg"]
                 if name:
@@ -1108,7 +1108,7 @@ class Pipeline:
             return
         for item in self.pipelineitems:
             found = [(item.when, "")] if item.when is not None else []
-            for arg, _ in _walk_arguments(item):
+            for arg, _ in walk_arguments(item):
                 if arg.when is None:
                     continue
                 if arg.type == "batch_arg":

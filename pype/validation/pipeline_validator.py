@@ -31,11 +31,11 @@ from pype.utils.arguments import get_arg_from_string, is_unset
 from pype.utils.introspect import get_pipeline_interface, get_snippet_interface
 from pype.utils.pipeline import (
     Pipeline,
-    _walk_arguments,
     argument_uses,
     describe_when,
     pipeline_argparse_ui,
     step_arguments,
+    walk_arguments,
 )
 from pype.utils.queues import snippet_module_description
 from pype.utils.snippets import snippets_modules_list
@@ -446,7 +446,7 @@ class PipelineValidator(DiagnosticCollector):
             self.pipeline.step_map[step_id].name
             for step_id in path.off_steps
         } - running
-        for arg, _ in _walk_arguments(item):
+        for arg, _ in walk_arguments(item):
             if arg.type != "composite_arg":
                 continue
             snippet = arg.argument["pipeline_arg"]["snippet_name"]
@@ -469,7 +469,7 @@ class PipelineValidator(DiagnosticCollector):
         used = set(uses)
         for item in self.pipeline.pipelineitems:
             used.update(item.when or {})
-            for _, conditions in _walk_arguments(item):
+            for _, conditions in walk_arguments(item):
                 used.update(*conditions)
         for path in self.pipeline.info.get("template_extra_paths") or []:
             used.update(template_variables(path))
