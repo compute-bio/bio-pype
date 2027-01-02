@@ -6,6 +6,38 @@ are folded into the next tagged release.
 
 Entries marked **Breaking** need action when upgrading.
 
+## Unreleased
+
+### Added
+- `pype run`: an entry of `template_arguments` can be the number of values of an
+  `nargs` argument, `n_tumors: {count: sample_name_tumor}`. With `%(n_tumors)s`
+  in the path of a multi-sample output, adding a sample gives a new folder and
+  the step runs again instead of being skipped. The argument needs `nargs` `*`
+  or `+`, checked when the pipeline is loaded.
+- `pype validate` reports a default of `true` on a flag (`action: store_true`):
+  the default of a flag is never used.
+- Docs: all the keys of the `info` section, including `template_extra_paths`.
+
+### Fixed
+- `final_outputs` pruning removed jobs that were still needed, when the
+  intermediate files had been deleted:
+  - a job shared by the samples of a batch, if one of the samples was finished;
+  - the job before a skipped step, if another step needed it too;
+  - a step of a sub-pipeline with its own final output missing, if a later
+    final output was present.
+
+### Changed
+- **Breaking**: a step key that does not exist (`final_output` for
+  `final_outputs`) is an error when the pipeline is loaded, with the closest
+  valid key. Before it was ignored.
+- **Breaking**: `final_outputs` on a `pipeline` or `batch_pipeline` step is an
+  error. It did nothing there: declare it on the steps of that pipeline.
+
+### Removed
+- The stall metric of the snippets, which found almost nothing and did not look
+  at the I/O.
+- The `semantic-version` dependency, never used, and functions without callers.
+
 ## 2.0.99rc15
 
 ### Added
